@@ -9,20 +9,55 @@ on:
   schedule:
     - cron: "41 5 * * 1,4"
 
+# Read-only by default. Each job below adds only what it needs.
 permissions:
-  # write (not read) so the tagged-build step can publish Release assets.
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
+  # Tags only. Stops a bad tag before the 15-minute build.
+  preflight:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify build/VERSION matches tag
+        run: |
+          set -euo pipefail
+          FILE_VERSION=$(cat build/VERSION)
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$FILE_VERSION" != "$TAG_VERSION" ]]; then
+            echo "::error::build/VERSION ($FILE_VERSION) does not match tag ($TAG_VERSION)"
+            exit 1
+          fi
+          echo "build/VERSION and tag agree on $FILE_VERSION"
+
+      # The updater only offers a higher version, so a shipped tag stays final.
+      - name: Refuse a tag that is already released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # A draft is fine: it is what a failed earlier attempt leaves behind.
+          DRAFT=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null) || DRAFT=none
+          if [[ "$DRAFT" == "false" ]]; then
+            echo "::error::$GITHUB_REF_NAME is already published. Bump build/VERSION and tag a new version."
+            exit 1
+          fi
+          echo "no published release for $GITHUB_REF_NAME"
+
   # Rebuilds OpenCV without GPL FFmpeg; see plans/archive/OPENCV-SELF-COMPILE-PLAN.md.
   # A separate job, so scheduled runs touch the cache without building clipgen.
   opencv-wheel:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Restore no-FFmpeg OpenCV wheel
         id: opencv-wheel
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/opencv-wheel
           # Bump the trailing -v1 to force a rebuild without a version change.
@@ -30,7 +65,7 @@ jobs:
 
       - name: Setup uv (cache miss)
         if: steps.opencv-wheel.outputs.cache-hit != 'true'
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: false
@@ -63,7 +98,7 @@ jobs:
       # An artifact, not the cache: a cache save can fail with only a warning.
       - name: Hand the wheel to the build job
         if: github.event_name != 'schedule'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: opencv-wheel
           path: build/opencv-wheel
@@ -72,22 +107,25 @@ jobs:
 
   build:
     # !cancelled(): a failed wheel job must not skip the Windows leg.
-    if: ${{ !cancelled() && github.event_name != 'schedule' }}
-    needs: opencv-wheel
+    # preflight is skipped off a tag, so only its failure stops the build.
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.preflight.result != 'failure' }}
+    needs: [preflight, opencv-wheel]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # The tagged build signs a provenance attestation for its files.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          # release_glob is per-leg on purpose: each leg lists exactly the
-          # files it produces, so fail_on_unmatched_files (see the publish
-          # step) holds every pattern to account. A shared cross-platform list
-          # would fail whichever leg didn't produce the other OS's file.
+          # The files each leg ships. The attestation step signs exactly these.
           - os: macos-latest
-            artifact_name: clipgen-macos
-            release_glob: dist/*.dmg
+            asset_glob: dist/*.dmg
           - os: windows-latest
-            artifact_name: clipgen-windows
-            release_glob: |
+            asset_glob: |
               dist/*.zip
               dist/*-setup.exe
 
@@ -95,25 +133,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Verify build/VERSION matches tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          set -euo pipefail
-          FILE_VERSION=$(cat build/VERSION)
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "$FILE_VERSION" != "$TAG_VERSION" ]]; then
-            echo "::error::build/VERSION ($FILE_VERSION) does not match tag ($TAG_VERSION)"
-            exit 1
-          fi
-          echo "build/VERSION and tag agree on $FILE_VERSION"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
+          # A tag-scoped cache is never read again; skip the save.
+          enable-cache: false
 
       - name: Install dependencies
         # uv sync --locked (not `uv pip install .`) so the env exactly matches
@@ -127,7 +154,7 @@ jobs:
 
       - name: Download the no-FFmpeg OpenCV wheel (macOS)
         if: matrix.os == 'macos-latest'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: opencv-wheel
           path: build/opencv-wheel
@@ -149,7 +176,7 @@ jobs:
           fi
 
       - name: Cache pinned vendor files (ffmpeg + llama-server + OCR models)
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/vendor
           key: ffmpeg-vendor-${{ runner.os }}-${{ hashFiles('build/fetch_binaries.py') }}
@@ -481,54 +508,101 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "installed clipgen.exe --help exited with $LASTEXITCODE" }
           $out | Select-Object -First 5
 
-      # Only the upload steps below consume this, and they are non-tag-only, so
-      # the short sha is the whole answer — a tag branch here would be dead.
-      # GitHub expressions have no substring function, hence the step.
-      - name: Compute artifact suffix
-        id: suffix
-        shell: bash
-        run: echo "suffix=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-
-      # Non-tag builds only. upload-artifact always zips its payload (no opt-out
-      # — Actions has stored artifacts as zips since v4), so on a tag these would
-      # be a redundant double-zipped copy of assets the Release already carries,
-      # at ~800 MB of artifact storage per release. Dev builds keep them because
-      # the Actions tab is the only way to get one.
-      - name: Upload artifact (macOS)
-        if: matrix.os == 'macos-latest' && github.ref_type != 'tag'
-        uses: actions/upload-artifact@v6
+      # Tags only. Verify a download with:
+      #   gh attestation verify <file> --repo henedl/clipgen
+      - name: Attest build provenance (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          name: ${{ matrix.artifact_name }}-${{ steps.suffix.outputs.suffix }}
+          subject-path: ${{ matrix.asset_glob }}
+
+      # archive: false uploads one file as-is, named after the file. On a tag
+      # the publish job attaches these files to the release.
+      - name: Upload the disk image (macOS)
+        if: matrix.os == 'macos-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
           # The .dmg, not the raw .app — see the packaging step above.
           path: dist/*.dmg
+          archive: false
           if-no-files-found: error
+          retention-days: 14
 
-      - name: Upload artifact (Windows)
-        if: matrix.os == 'windows-latest' && github.ref_type != 'tag'
-        uses: actions/upload-artifact@v6
+      - name: Upload the portable zip (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact_name }}-${{ steps.suffix.outputs.suffix }}
-          # The .zip, not the raw folder: upload-artifact re-zips its payload and
-          # drops Unix permissions, and a loose folder is not a Release asset.
-          # The installer rides along; its own existence is asserted in the
-          # build-installer step (if-no-files-found only guards a total miss).
-          path: |
-            dist/*.zip
-            dist/*-setup.exe
+          path: dist/*.zip
+          archive: false
           if-no-files-found: error
+          retention-days: 14
 
-      # Assets only. release-notes.yml owns the body and runs on the same tag in
-      # parallel; this action falls back to the existing body when the `body`
-      # input is empty, which is what makes either ordering safe. Never add a
-      # `body:` here — it would clobber the generated notes.
-      - name: Publish to GitHub Releases (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - name: Upload the installer (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # This leg's own artifact only — the other leg uploads its own.
-          files: ${{ matrix.release_glob }}
-          # On a tag this is the only guard left that packaging produced anything
-          # (the upload-artifact steps above, which carry if-no-files-found:
-          # error, are skipped there) — a silent miss would otherwise publish a
-          # release with a platform absent.
-          fail_on_unmatched_files: true
+          path: dist/*-setup.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+  # Tags only. Renders the release body and creates the release as a draft.
+  notes:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: preflight
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-notes.yml
+    with:
+      tag: ${{ github.ref_name }}
+
+  # Tags only, after both legs. Attaches the files, then publishes the draft.
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, notes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: clipgen-${{ github.ref_name }}-*
+          path: assets
+          merge-multiple: true
+
+      - name: Attach the files and publish the release
+        run: |
+          set -euo pipefail
+          # The three names updater.asset_name() looks up.
+          FILES=()
+          for SUFFIX in macos.dmg windows.zip setup.exe; do
+            NAME="clipgen-${TAG}-${SUFFIX}"
+            FOUND=$(find assets -type f -name "$NAME" -print -quit)
+            if [[ -z "$FOUND" ]]; then
+              echo "::error::missing release asset $NAME"
+              exit 1
+            fi
+            FILES+=("$FOUND")
+          done
+
+          DRAFT=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [[ "$DRAFT" != "true" ]]; then
+            echo "::error::$TAG is already published. Bump build/VERSION and tag a new version."
+            exit 1
+          fi
+
+          # --clobber: a rerun after a failed upload replaces the partial file.
+          gh release upload "$TAG" "${FILES[@]}" --clobber
+
+          # Only the highest v* tag may hold "Latest".
+          NEWEST=$(git ls-remote --tags --refs "https://github.com/${GH_REPO}.git" 'v*' \
+            | sed 's#.*refs/tags/##' | sort -V | tail -n1)
+          if [[ "$NEWEST" == "$TAG" ]]; then LATEST=(--latest); else LATEST=(--latest=false); fi
+
+          gh release edit "$TAG" --verify-tag --draft=false "${LATEST[@]}"

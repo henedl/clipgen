@@ -13,6 +13,8 @@ mirror it when passing `--body` to `gh pr create`.
   `viewer`, `files`, … Lowercase and singular. Omit for cross-cutting changes.
 - Imperative mood ("add", not "added"), no trailing period, ≤ ~70 chars.
 - GitHub appends `(#NNN)` on squash-merge. Don't hand-add the PR number.
+- The repo allows squash-merge only, and the squash commit takes the PR title. The `pr-title`
+  check enforces the format above and that a `feat` PR touches `build/VERSION`.
 - **PR titles are the release notes.** [build/release_notes.py](../build/release_notes.py) groups
   merged commits by `type` into the GitHub Release body — `feat` → Features, `fix` → Bug Fixes,
   `perf` → Performance, `!` or a `BREAKING CHANGE:` trailer → its own leading section. The other

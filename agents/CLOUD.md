@@ -6,7 +6,8 @@ clipgen is a self-contained Python CLI tool with no databases or Docker services
 
 ## Dependency installation
 
-- Dependencies are installed via `uv pip install ".[dev]"` (or plain `uv sync`).
+- Dependencies are installed via `uv sync --locked --extra dev`, which also brings the pinned
+  ruff and ty (the `lint` dependency group).
 - The dependency tree is CPU-only since the RapidOCR switch removed torch; there is no
   GPU-package trap to dodge anymore, so no install-flag ceremony is needed.
 
@@ -14,15 +15,15 @@ clipgen is a self-contained Python CLI tool with no databases or Docker services
 
 | Task | Command |
 |------|---------|
-| Lint | `uvx ruff@0.16.0 check` and `uvx ruff@0.16.0 format --check` (match the CI pin; `pyproject.toml` sets `required-version = ">=0.16.0"`) |
-| Type check | `uvx ty@0.0.63 check` (match the CI pin; ty is pre-1.0 and each release adds diagnostics, so an unpinned `uvx ty` drifts from CI in both directions) |
+| Lint | `uv run ruff check` and `uv run ruff format --check` (the version CI runs, pinned in the `lint` group of `pyproject.toml`) |
+| Type check | `uv run ty check` (same pin; ty is pre-1.0 and each release adds diagnostics, so an unpinned `uvx ty` drifts from CI in both directions) |
 | Tests | `uv run --no-sync pytest -c tests/pytest.ini` |
 | Run app (CLI help) | `uv run clipgen.py --help` |
 | Run Screenspace UI | `uv run clipgen.py --screenspace -i DIR -o DIR` (no spreadsheet needed) |
 | Run Transcripts UI | `uv run clipgen.py --transcripts -i DIR -o DIR` (no spreadsheet needed) |
 | Run Studio UI | `uv run clipgen.py --studio` (requires a spreadsheet) |
 
-`--no-sync` on the tests command is a small cloud-specific optimization: it relies on the prior `uv pip install ".[dev]"` step having already installed pytest, and skips a redundant lockfile resolution. Locally, use AGENTS.md's `uv run --extra dev pytest ...` instead.
+`--no-sync` on the tests command is a small cloud-specific optimization: it relies on the prior `uv sync --locked --extra dev` step having already installed pytest, and skips a redundant lockfile resolution. Locally, use AGENTS.md's `uv run --extra dev pytest ...` instead.
 
 All web UIs serve on `http://127.0.0.1:8089`. The Flask server starts automatically when launching `--studio`, `--screenspace`, or `--transcripts`.
 

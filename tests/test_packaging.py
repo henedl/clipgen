@@ -218,14 +218,59 @@ def test_opencv_pin_agrees_across_pyproject_and_ci() -> None:
     assert other == {version}, other
 
 
-def test_ruff_pin_agrees_across_pyproject_and_ci() -> None:
-    required = _pyproject()["tool"]["ruff"]["required-version"]
-    version = required.removeprefix(">=")
-    workflow = (_ROOT / ".github" / "workflows" / "tests.yml").read_text(
-        encoding="utf-8"
-    )
-    pinned = set(re.findall(r"uvx ruff@([\d.]+)", workflow))
-    assert pinned == {version}, (required, pinned)
+def test_lint_tools_are_pinned_once() -> None:
+    """The ``lint`` group is the one pin: local ``uv run ruff`` and CI both read
+    it from ``uv.lock``, so a workflow that names a version would fork it."""
+    project = _pyproject()
+    group = project["dependency-groups"]["lint"]
+    pins = dict(dep.split("==") for dep in group)
+    assert set(pins) == {"ruff", "ty"}, group
+    assert "lint" in project["tool"]["uv"]["default-groups"]
+    assert project["tool"]["ruff"]["required-version"] == f">={pins['ruff']}"
+    for workflow in (_ROOT / ".github" / "workflows").glob("*.yml"):
+        text = workflow.read_text(encoding="utf-8")
+        assert not re.search(r"\b(ruff|ty)(@|==)\d", text), workflow.name
+    checks = (_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    assert "--only-group lint ruff check" in checks
+    assert "uv run --no-sync ty check" in checks
+
+
+def test_checks_workflow_runs_everywhere_from_the_lockfile() -> None:
+    """Tests read docs, the changelog and the workflows, so a path filter lets
+    those change unchecked; an unlocked install tests versions nobody ships."""
+    checks = (_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    assert not re.search(r"(?m)^\s*paths(-ignore)?:", checks)
+    assert "uv sync --locked --extra dev" in checks
+    assert 'uv pip install ".[dev]"' not in checks
+
+
+def test_workflow_actions_are_pinned_by_sha() -> None:
+    """A moving tag lets its owner swap the code a release job runs. Dependabot
+    bumps the SHA and the trailing version comment together."""
+    for workflow in (_ROOT / ".github" / "workflows").glob("*.yml"):
+        text = workflow.read_text(encoding="utf-8")
+        for ref in re.findall(r"(?m)^\s*(?:- )?uses:\s*(.+)$", text):
+            if ref.startswith("./"):
+                continue
+            assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40} # v[\d.]+", ref), (
+                workflow.name,
+                ref,
+            )
+
+
+def test_workflows_default_to_a_read_only_token() -> None:
+    """Only the publish path may write; every other job runs repo code or
+    third-party actions that have no business holding a write token."""
+    workflows = _ROOT / ".github" / "workflows"
+    for workflow in workflows.glob("*.yml"):
+        text = workflow.read_text(encoding="utf-8")
+        assert re.search(r"(?m)^permissions:", text), workflow.name
+    for name in ("tests.yml", "pin-health.yml", "pr-title.yml"):
+        assert "write" not in (workflows / name).read_text(encoding="utf-8"), name
+    build = (workflows / "build-binaries.yml").read_text(encoding="utf-8")
+    assert re.search(r"(?m)^permissions:\n  contents: read$", build)
+    # The notes call and the publish job, nothing else.
+    assert build.count("contents: write") == 2
 
 
 def test_pin_health_workflow_probes_every_url() -> None:
@@ -371,7 +416,7 @@ def test_installer_script_is_tracked_and_wired() -> None:
     )
     assert "clipgen.iss" in workflow, "CI must compile the installer"
     assert workflow.count("dist/*-setup.exe") >= 2, (
-        "the installer must be in both the artifact path and the release glob"
+        "the installer must be in both the attested glob and an upload step"
     )
 
 
@@ -401,10 +446,8 @@ def test_release_notes_workflow_fetches_full_history() -> None:
 
 
 def test_release_notes_workflow_updates_an_existing_release() -> None:
-    """build-binaries.yml publishes assets on the same tag with an action that
-    *creates* the release when absent. If this workflow skips a release that
-    already exists, losing that race leaves the body permanently empty — which is
-    the behaviour the create-or-update branch replaced."""
+    """A rerun, or a manual backfill of an old tag, must rewrite the body of a
+    release that already exists instead of skipping it."""
     workflow = (_ROOT / ".github" / "workflows" / "release-notes.yml").read_text(
         encoding="utf-8"
     )
@@ -412,14 +455,52 @@ def test_release_notes_workflow_updates_an_existing_release() -> None:
     assert "skipping (idempotent rerun)" not in workflow
 
 
-def test_build_workflow_does_not_set_a_release_body() -> None:
-    """A ``body`` input on the asset-upload step would overwrite the generated
-    notes; leaving it unset is what makes the two workflows order-independent."""
-    workflow = (_ROOT / ".github" / "workflows" / "build-binaries.yml").read_text(
+def test_release_is_a_draft_until_its_assets_exist() -> None:
+    """The updater caches ``releases/latest`` for hours, so a release published
+    before its downloads exist strands every app that checks in that window."""
+    workflows = _ROOT / ".github" / "workflows"
+    notes = (workflows / "release-notes.yml").read_text(encoding="utf-8")
+    build = (workflows / "build-binaries.yml").read_text(encoding="utf-8")
+    assert "workflow_call:" in notes
+    assert not re.search(r"(?m)^\s*tags:", notes), "the build calls it on a tag"
+    assert re.search(r"gh release create .*--draft", notes)
+    assert "--draft=false" not in notes
+    assert "uses: ./.github/workflows/release-notes.yml" in build
+    publish = build[build.index("\n  publish:\n") :]
+    assert "needs: [build, notes]" in publish
+    assert publish.index("gh release upload") < publish.index("--draft=false")
+    assert build.count("--draft=false") == 1
+    assert "softprops" not in build
+
+
+def test_publish_job_checks_the_names_the_updater_asks_for() -> None:
+    """``updater.asset_name`` matches release assets by exact name; publishing
+    without one leaves that platform with nothing to download."""
+    import updater
+
+    build = (_ROOT / ".github" / "workflows" / "build-binaries.yml").read_text(
         encoding="utf-8"
     )
-    # A YAML key, not the prose warning in the comment above that step.
-    assert re.search(r"(?m)^\s*body:", workflow) is None
+    match = re.search(r"for SUFFIX in ([^;]+); do", build)
+    assert match, "the publish job must list the asset suffixes"
+    assert 'NAME="clipgen-${TAG}-${SUFFIX}"' in build
+    names = [updater.asset_name("vX", s) for s in ("mac-app", "win-inno", "win-zip")]
+    wanted = {name.removeprefix("clipgen-vX-") for name in names if name}
+    assert len(wanted) == 3
+    assert set(match.group(1).split()) == wanted
+
+
+def test_a_published_tag_is_never_rebuilt() -> None:
+    """Replacing assets under a shipped version leaves its first downloaders on
+    the old build for good: the updater only offers a higher version."""
+    build = (_ROOT / ".github" / "workflows" / "build-binaries.yml").read_text(
+        encoding="utf-8"
+    )
+    preflight = build[
+        build.index("\n  preflight:\n") : build.index("\n  opencv-wheel:")
+    ]
+    assert "is already published" in preflight
+    assert "needs.preflight.result != 'failure'" in build
 
 
 def test_ui_suite_stays_opt_in() -> None:

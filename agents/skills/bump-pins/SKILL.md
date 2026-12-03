@@ -73,14 +73,14 @@ model is only safe once it matches LiteRT, the vendor's runtime.
 A new op makes `load_graph` raise. Add it to `tflite_numpy._OPS` with a unit test, then
 re-run step 3.
 
-## Procedure (PyInstaller / opencv / ruff)
+## Procedure (PyInstaller / opencv / ruff / ty)
 
 - PyInstaller: edit the `build` extra in `pyproject.toml`, `uv lock`. Nothing else names
   the version; the test fails if something starts to.
 - opencv: the `>=` floor in `pyproject.toml` must equal the sdist URL, cache key, and
   extracted-dir name in `build-binaries.yml` — four places, one test.
-- ruff: `required-version` in `pyproject.toml` must equal the `uvx ruff@…` pin in
-  `tests.yml`.
+- ruff / ty: edit the `lint` dependency group in `pyproject.toml`, `uv lock`. Local `uv run`
+  and CI both read that pin. For ruff, move the `required-version` floor to match.
 
 ## Health check
 

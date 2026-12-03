@@ -44,6 +44,11 @@ ui = ["playwright>=1.55"]
 # `uv sync --extra build`, so a bump is a one-line change plus `uv lock`.
 build = ["pyinstaller==6.19.0"]
 
+# Ruff and ty, pinned once for local runs and CI. A default group, so plain
+# `uv run ruff` / `uv run ty` use these versions. Bump both here, then `uv lock`.
+[dependency-groups]
+lint = ["ruff==0.16.0", "ty==0.0.63"]
+
 [tool.setuptools]
 packages = []
 # Every module lives in `source/`; the repo root holds only the `clipgen.py`
@@ -68,6 +73,7 @@ py-modules = [
 
 [tool.uv]
 required-version = ">=0.11.0"
+default-groups = ["lint"]
 # rapidocr declares non-headless opencv-python; clipgen ships
 # opencv-python-headless, which provides every cv2 API rapidocr uses.
 # Without this override uv would install both wheels into the same cv2/
@@ -93,8 +99,8 @@ root = [".", "./source", "./tests/perf"]
 
 [tool.ruff]
 # Ruff 0.16 enables ~413 rules by default (up from 59 in 0.15). We run those defaults
-# as-is; the carve-outs below are the only deliberate exceptions. Pinned so a stale
-# local ruff fails loudly instead of quietly disagreeing with CI (tests.yml lint job).
+# as-is; the carve-outs below are the only deliberate exceptions. The floor makes a
+# stale PATH ruff fail loudly; the `lint` group above holds the pin CI runs.
 # `requires-python` above already gives ruff target-version = py312.
 required-version = ">=0.16.0"
 
@@ -145,4 +151,4 @@ omit = ["tests/*"]
 [tool.coverage.report]
 # CI coverage ratchet. Raise this as coverage improves; never lower it to make
 # a PR pass. Measured on product modules only (tests/* omitted above).
-fail_under = 60
+fail_under = 80
