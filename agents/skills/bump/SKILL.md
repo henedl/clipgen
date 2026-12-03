@@ -19,5 +19,5 @@ The human may also bump `build/VERSION` manually at any time (any segment: patch
 ## What not to do
 
 - Do not bump on `fix:` / `refactor:` / `docs:` / `chore:` / `test:` / `build:` / `ci:` PRs.
-- Do not edit version strings in `CLAUDE.md`, `README.md`, or other docs. They reference `build/VERSION` or `utils.get_version()` by convention.
+- Do not edit version strings in `AGENTS.md`, `README.md`, or other docs. They reference `build/VERSION` or `utils.get_version()` by convention.
 - Do not introduce a new CI workflow to do this for you.
