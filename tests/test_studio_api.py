@@ -701,18 +701,46 @@ def test_api_returns_400_for_invalid_input(
     assert expected_err in data["error"]
 
 
+def _isolate_sibling_sheet_state(monkeypatch):
+    """Refresh re-pins every blueprint; give each a throwaway slot to write."""
+    import composer_server
+    import screenspace_server
+    import transcripts_server
+    import workflows_server
+
+    monkeypatch.setattr(workflows_server, "_sheet_context", None)
+    monkeypatch.setattr(workflows_server, "_worksheet", None)
+    monkeypatch.setattr(composer_server, "_sheet_context", None)
+    monkeypatch.setattr(composer_server, "_participant_source", None)
+    sources = []
+    for module in (screenspace_server, transcripts_server):
+        source = {"sheet_context": None, "dir": "/videos", "mtime": 1}
+        monkeypatch.setattr(module, "_participant_source", source)
+        sources.append(source)
+    return workflows_server, composer_server, sources
+
+
 def test_api_sheet_refresh_success(client, monkeypatch):
     import spreadsheet
 
     fake_context = object()
     monkeypatch.setattr(server, "_worksheet", object())
     monkeypatch.setattr(spreadsheet, "build_sheet_context", lambda ws: fake_context)
+    workflows_server, composer_server, sources = _isolate_sibling_sheet_state(
+        monkeypatch
+    )
 
     resp = client.post("/studio/api/sheet/refresh")
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["ok"] is True
     assert server._sheet_context is fake_context
+    # Every sibling follows, or a workflow run cuts the pre-refresh timestamps.
+    assert workflows_server._sheet_context is fake_context
+    assert composer_server._sheet_context is fake_context
+    for source in sources:
+        assert source["sheet_context"] is fake_context
+        assert source["dir"] == ""  # forces the participant list to rebuild
 
 
 def test_api_sheet_refresh_rereads_excel_workbook(client, monkeypatch, tmp_path):
@@ -730,6 +758,7 @@ def test_api_sheet_refresh_rereads_excel_workbook(client, monkeypatch, tmp_path)
 
     write("1:23-1:45")
     monkeypatch.setattr(server, "_worksheet", excel_io.open_excel_workbook(str(path)))
+    _isolate_sibling_sheet_state(monkeypatch)
     write("5:00-5:30")
 
     resp = client.post("/studio/api/sheet/refresh")
@@ -2578,6 +2607,7 @@ def test_api_sheet_refresh_invalidates_derived_payload(client, monkeypatch):
 
     monkeypatch.setattr(server, "_worksheet", object())
     monkeypatch.setattr(server, "_sheet_context", old_ctx)
+    _isolate_sibling_sheet_state(monkeypatch)
     monkeypatch.setattr(server.spreadsheet, "build_sheet_context", lambda ws: new_ctx)
     monkeypatch.setattr(
         server.utils, "parse_cell_annotations", fake_parse_cell_annotations

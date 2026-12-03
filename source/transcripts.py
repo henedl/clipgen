@@ -1212,6 +1212,9 @@ def label_speakers(
     if not video_paths or not segments:
         return None
     timeline = video_mod.timeline_or_none(video_paths)
+    # A failed probe on a multi-part recording: part one alone would mislabel.
+    if timeline is None and len(video_paths) >= 2:
+        return None
     resolved = _resolve_audio_index(video_paths[0], audio_index)
     return speakers.diarize_entry(
         video_paths,
@@ -1572,10 +1575,10 @@ def _format_timestamp(seconds: float, fmt: Literal["srt", "vtt"]) -> str:
 
     Markdown display times use :func:`utils.seconds_to_timestamp`.
     """
-    total = int(seconds)
+    # Round: truncating float error turned 12.34 into ,339.
+    total, ms = divmod(round(seconds * 1000), 1000)
     h, remainder = divmod(total, 3600)
     m, s = divmod(remainder, 60)
-    ms = int((seconds - total) * 1000)
     if fmt == "srt":
         return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
     if h > 0:
@@ -2144,6 +2147,10 @@ class TranscriptWorker:
 
         # Multi-video participants form one timeline: transcribe each part, merge with shifted times.
         timeline = video_mod.timeline_or_none(video_paths)
+        # None here is a failed probe; part one alone is not the transcript.
+        if timeline is None and len(video_paths) >= 2:
+            self._fail(task, "Could not read every video part.")
+            return
 
         # Probe the first part for the audio guard; the timeline gives the progress denominator.
         props = video_mod.probe_video_properties(video_paths[0])

@@ -9,17 +9,6 @@ def test_parse_timestamps_parses_single_and_range():
     assert range_only == [("1:23", "1:45")]
 
 
-def test_parse_timestamps_adds_the_default_to_a_clock_time_in_clock_seconds():
-    # 09:13 on the clock ends a minute later, not at "10:13" an hour on.
-    assert utils.parse_timestamps("09:13", clock=True) == [("09:13", "9:14:00")]
-    assert utils.parse_timestamps("09:13:30", clock=True) == [("09:13:30", "9:14:30")]
-    # The end wraps at midnight; the baseline conversion unwraps it.
-    assert utils.parse_timestamps("23:59:30", clock=True) == [("23:59:30", "0:00:30")]
-    # Ranges and relative columns are untouched.
-    assert utils.parse_timestamps("09:13-09:14", clock=True) == [("09:13", "09:14")]
-    assert utils.parse_timestamps("09:13") == [("09:13", "10:13")]
-
-
 def test_parse_timestamps_rejects_half_garbage_dash_ranges():
     # A dash range must have a valid timestamp on BOTH sides; half-garbage
     # ranges are skipped like any other unparseable token instead of flowing
@@ -301,3 +290,26 @@ def test_normalize_track_language_covers_every_whisper_language():
         if utils.normalize_track_language(code) == "und"
     ]
     assert not unmapped, f"Whisper languages missing from ISO639_1_TO_2: {unmapped}"
+
+
+def test_single_clock_timestamp_gets_the_default_duration():
+    # A baseline column's "22:15" is HH:MM: 60 s long, not 60 min.
+    pairs = utils.parse_timestamps("22:15", clock=True)
+    end = 15 * 60 + utils.config.DEFAULT_DURATION_SECONDS
+    assert utils.convert_clock_pairs_to_relative(pairs, "22:00") == [
+        ("0:15:00", utils.seconds_to_timestamp(end, force_hours=True))
+    ]
+
+
+def test_single_clock_timestamp_wraps_past_midnight():
+    pairs = utils.parse_timestamps("23:59:30", clock=True)
+    relative = utils.convert_clock_pairs_to_relative(pairs, "23:00")
+    start = 59 * 60 + 30
+    assert relative == [
+        (
+            utils.seconds_to_timestamp(start, force_hours=True),
+            utils.seconds_to_timestamp(
+                start + utils.config.DEFAULT_DURATION_SECONDS, force_hours=True
+            ),
+        )
+    ]

@@ -1746,3 +1746,19 @@ def test_regenerate_artifact_keeps_fractional_local_times(monkeypatch, tmp_path)
     _, kwargs = run_ffmpeg.call_args
     assert kwargs["start_pos"] == "0:00:10.600"
     assert kwargs["end_pos"] == "0:00:20.400"
+
+
+def test_empty_reel_releases_its_reserved_output(tmp_path):
+    # The CLI reserves the reel name first; no clips must not leave a 0-byte file.
+    reserved = tmp_path / "P09_chronologic.mp4"
+    reserved.touch()
+    assert pipeline.process_reel([], output_file=str(reserved)) == (0, [])
+    assert not reserved.exists()
+
+
+def test_manifest_entry_without_segments_is_not_a_transcript():
+    # A speakers or redaction choice creates the entry before any transcription.
+    entries = {"P01": {"speakers": {"enabled": True}}, "P02": {"segments": []}}
+    assert pipeline._has_manifest_transcript(entries, "P01") is False
+    assert pipeline._has_manifest_transcript(entries, "P02") is True
+    assert pipeline._has_manifest_transcript(entries, "P03") is False

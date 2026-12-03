@@ -1770,8 +1770,13 @@ def _adapt_video_to_scalar(value: dict[str, Any]) -> float:
     paths = value.get("video_paths") or []
     if not paths:
         return 0.0
-    props = video.probe_video_properties(paths[0]) or {}
-    return float(props.get("duration", 0.0) or 0.0)
+    # A multi-part participant's duration is the sum of its parts.
+    return float(
+        sum(
+            (video.probe_video_properties(path) or {}).get("duration", 0.0) or 0.0
+            for path in paths
+        )
+    )
 
 
 ADAPTERS: dict[tuple[str, str], Callable[[Any], Any]] = {

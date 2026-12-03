@@ -1,0 +1,49 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Studio with ...
+        2. Click ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: clipgen version
+      description: Start overlay → About, or `clipgen --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run clipgen?
+      options:
+        - macOS app
+        - Windows installer
+        - Windows portable zip
+        - From source (uv run)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and browser
+      placeholder: macOS 15.2, Safari 18
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs
+      description: Terminal output with `-v`, or the browser console. Remove participant names first.
+      render: text

@@ -434,9 +434,10 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
         clip["segment_annotations"] = {
             key: sorted(indexes) for key, indexes in segment_annotations.items()
         }
-        timestamp_baseline = clip.get("timestamp_baseline")
         clip["times"] = utils.parse_timestamps(
-            cleaned_cell_value, cell_ref=cell_ref, clock=bool(timestamp_baseline)
+            cleaned_cell_value,
+            cell_ref=cell_ref,
+            clock=bool(clip.get("timestamp_baseline")),
         )
         # Select before the baseline conversion: it drops pairs and shifts indexes.
         selected_segment_indexes = clip.get("selected_segment_indexes")
@@ -447,6 +448,7 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
                 for index, pair in enumerate(clip["times"])
                 if index in selected_set
             ]
+        timestamp_baseline = clip.get("timestamp_baseline")
         if timestamp_baseline:
             clip["times"] = utils.convert_clock_pairs_to_relative(
                 clip["times"], timestamp_baseline, cell_ref=cell_ref
@@ -470,10 +472,7 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
 
     # Strip bracketed prefix, sanitize for filename. `.get`: desc/category may be absent.
     raw_desc = clip.get("desc") or ""
-    bracket_pos = raw_desc.rfind("]")
-    cleaned_desc = (
-        raw_desc[bracket_pos + 1 :].strip() if bracket_pos >= 0 else raw_desc.strip()
-    )
+    cleaned_desc = re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", raw_desc).strip()
     clip["desc"] = utils.sanitize_filename(cleaned_desc)
     if config.DEBUGGING:
         config.debug_ic(clip["desc"])

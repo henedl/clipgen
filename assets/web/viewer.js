@@ -512,11 +512,6 @@
       var dur = video.duration;
       if (!dur || !isFinite(dur)) { markerEl.classList.remove("filmstrip-loading"); finish(); return; }
 
-      var clipStart = artifact.start || 0;
-      var clipEnd = artifact.end || artifact.start || dur;
-      var clipDur = clipEnd - clipStart;
-      if (clipDur <= 0) clipDur = dur;
-
       var aspect = (video.videoWidth / video.videoHeight) || (16 / 9);
       var thumbW = Math.round(STRIP_HEIGHT * aspect);
       var markerH = markerEl.offsetHeight || STRIP_HEIGHT;
@@ -531,7 +526,8 @@
 
       var seekTimes = [];
       for (var i = 0; i < numFrames; i++) {
-        var t = clipStart + (clipDur * (i + 0.5)) / numFrames;
+        // The clip file runs 0..dur; artifact.start is a source-video time.
+        var t = (dur * (i + 0.5)) / numFrames;
         seekTimes.push(Math.min(Math.max(0, t), dur - 0.01));
       }
 

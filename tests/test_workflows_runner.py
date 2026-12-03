@@ -1077,3 +1077,17 @@ def test_unwired_executors_fail_loudly(tmp_path, monkeypatch):
     runner = _runner(tmp_path, [], [])
     with pytest.raises(RuntimeError, match="import workflows"):
         runner.run()
+
+
+def test_adapter_skips_a_dead_optional_producer(tmp_path):
+    # A muted or gated producer leaves None; converting it must not degrade the run.
+    nodes = [
+        {"id": "a", "type": "ss_color", "params": {}},
+        {"id": "b", "type": "make_clips", "params": {}},
+    ]
+    edges = [{"from": "a", "fromPort": "events", "to": "b", "toPort": "clips"}]
+    runner = _runner(tmp_path, nodes, edges)
+    inputs, notes, degraded = runner._gather_inputs(nodes[1])
+    assert inputs["clips"] is None
+    assert notes == []
+    assert degraded is False

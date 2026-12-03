@@ -346,6 +346,7 @@ def test_probe_video_properties_parses_output(monkeypatch, tmp_path):
                     "width": 1920,
                     "height": 1080,
                     "pix_fmt": "yuv420p",
+                    "time_base": "1/15360",
                 },
                 {
                     "codec_type": "audio",
@@ -383,6 +384,7 @@ def test_probe_video_properties_parses_output(monkeypatch, tmp_path):
         "duration": 0.0,
         "nb_frames": 0,
         "start_time": 0.0,
+        "video_timescale": 15360,
     }
 
 

@@ -792,6 +792,11 @@
       updatePlayerButtons();
     });
     video.addEventListener("ended", function () {
+      // Part durations are rounded, so the timeupdate hand-off can miss the end.
+      if (state.videoTimeline && state.videoActivePart < state.videoTimeline.length - 1) {
+        _switchToPart(state.videoActivePart + 1, 0.001, true);
+        return;
+      }
       state.videoPlaying = false;
       updatePlayerButtons();
     });

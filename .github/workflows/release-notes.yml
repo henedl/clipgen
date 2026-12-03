@@ -1,31 +1,37 @@
-# Publishes the GitHub Release body for a version tag v*: curated Highlights from
+# Writes the GitHub Release body for a version tag v*: curated Highlights from
 # CHANGELOG.md plus a git-derived What's Changed, rendered by build/release_notes.py.
 #
-# Trigger: push of a tag v*, or Actions → Run workflow with an existing tag.
+# Trigger: called by build-binaries.yml on a tag push, or Actions → Run workflow
+# with an existing tag to re-render its notes.
 #
-# Checks out the DEFAULT BRANCH, never the tag. Two reasons, both load-bearing:
+# A new release starts as a DRAFT. build-binaries.yml publishes it once every
+# asset is attached, so releases/latest never names a release without downloads.
+# An existing release keeps its state; only the title and body change here.
+#
+# Checks out the DEFAULT BRANCH, never the tag, for two reasons.
 # build/release_notes.py does not exist at v0.15.1 or v0.16.0, so a tag checkout
-# would have no script to run and neither release could ever be backfilled; and
-# CHANGELOG.md is rewritten in place — at v0.15.1 it is still in the obsolete
+# would have no script to run and neither release could be backfilled. And
+# CHANGELOG.md is rewritten in place: at v0.15.1 it is still in the obsolete
 # three-part heading format and stops at v0.14.74, so the tag's copy would yield
-# empty Highlights *and* mis-parse every heading it did find. Everything
+# empty Highlights and mis-parse every heading it did find. Everything
 # tag-specific is read through git plumbing instead.
 #
 # fetch-depth: 0 is mandatory. A shallow checkout silently renders an empty
 # What's Changed rather than failing.
-#
-# Runs in parallel with build-binaries.yml on the same tag; safe in either order.
-# This job creates-or-updates the body only and never touches assets, and
-# softprops/action-gh-release passes no `body` input, so it keeps whatever body
-# is already there. .github/release.yml was deleted with this change: it only
-# shaped `gh --generate-notes`, which is no longer used, and its label categories
-# matched no PR in this repo.
 name: release-notes
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      tag:
+        description: "The v* tag to write notes for."
+        required: true
+        type: string
+      prev_tag:
+        description: "Range start. Blank auto-detects the previous tag."
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       tag:
@@ -37,34 +43,37 @@ on:
         required: false
         type: string
 
+# A caller must grant this too: a called workflow cannot exceed its caller.
 permissions:
   contents: write
 
-# Two runs against one tag (a force-repush, or a dispatch racing a push) would
-# otherwise interleave view/create/edit on the same release.
+# Two runs against one tag (a dispatch racing a tag push) would otherwise
+# interleave view/create/edit on the same release.
 concurrency:
-  group: release-notes-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  group: release-notes-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
   release-notes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-      PREV_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.prev_tag || '' }}
+      TAG: ${{ inputs.tag }}
+      PREV_TAG: ${{ inputs.prev_tag }}
     steps:
       # On a dispatch, use the branch the run was launched from, so the renderer
-      # can be exercised from a PR branch before it reaches master.
+      # can be exercised from a PR branch before it reaches master. A call from
+      # build-binaries.yml carries its push event, so it takes the default branch.
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || github.event.repository.default_branch }}
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -99,19 +108,20 @@ jobs:
           set -euo pipefail
           NOTES="$RUNNER_TEMP/notes.md"
 
-          # Only the highest v* tag may hold "Latest" — a backfill of an older tag
-          # must not steal the badge from the current release.
-          NEWEST=$(git tag --list 'v*' --sort=-v:refname | head -n1)
-          if [[ "$NEWEST" == "$TAG" ]]; then LATEST=(--latest); else LATEST=(--latest=false); fi
-
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+          if ! DRAFT=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null); then
+            # --draft: build-binaries.yml publishes it once the assets are attached.
+            gh release create "$TAG" --repo "$REPO" --verify-tag --draft \
+              --title "$TAG" --notes-file "$NOTES"
+            echo "::notice::Created $TAG as a draft. The tag build publishes it; after a manual run, publish it by hand."
+          elif [[ "$DRAFT" == "true" ]]; then
+            # A draft cannot hold "Latest"; the publish step sets it.
             gh release edit "$TAG" --repo "$REPO" --verify-tag \
-              --title "$TAG" --notes-file "$NOTES" "${LATEST[@]}"
-          elif ! gh release create "$TAG" --repo "$REPO" --verify-tag \
-                 --title "$TAG" --notes-file "$NOTES" "${LATEST[@]}"; then
-            # build-binaries.yml can create the release in the window between the
-            # view above and this create. Edit rather than fail the run.
-            echo "create failed — the release appeared mid-flight; editing instead"
+              --title "$TAG" --notes-file "$NOTES"
+          else
+            # Only the highest v* tag may hold "Latest" — a backfill of an older tag
+            # must not steal the badge from the current release.
+            NEWEST=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+            if [[ "$NEWEST" == "$TAG" ]]; then LATEST=(--latest); else LATEST=(--latest=false); fi
             gh release edit "$TAG" --repo "$REPO" --verify-tag \
               --title "$TAG" --notes-file "$NOTES" "${LATEST[@]}"
           fi

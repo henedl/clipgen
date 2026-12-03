@@ -2161,6 +2161,21 @@ def test_task_results_since_cursor(client):
     assert tail["total"] == 3
 
 
+def test_task_results_timelapse_path_is_not_sliced(client):
+    """A timelapse result is one path; slicing it sent a list of characters."""
+    worker = screenspace_server._worker
+    assert worker is not None
+    task = screenspace.create_task(
+        "timelapse", "P01", "s.mp4", ["/v.mp4"], "r", {"x": 0, "y": 0, "w": 1, "h": 1}
+    )
+    worker.enqueue(task)
+    with worker._lock:
+        worker._tasks[task["id"]]["result"] = "/out/timelapse.mp4"
+    body = client.get(f"/screenspace/api/tasks/{task['id']}/results").get_json()
+    assert body["results"] == "/out/timelapse.mp4"
+    assert body["total"] == 1
+
+
 def test_scrub_strings_rewrites_worker_tasks(client, monkeypatch):
     """A permanent redaction reaches live tasks, so a persist cannot restore it."""
     saved: list[list] = []

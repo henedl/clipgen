@@ -329,6 +329,7 @@ _COPY_SAFE_PROBE = {
     "fps": 30.0,
     "duration": 12.0,
     "nb_frames": 360,
+    "video_timescale": 15360,
 }
 
 
@@ -412,6 +413,9 @@ def test_wrap_clip_with_cards_copy_path_no_audio(monkeypatch, make_clip):
     assert not any("-c:a" in j for j in joined)
     concat_cmds = [j for j in joined if "-f concat" in j]
     assert len(concat_cmds) == 1 and "-c copy" in concat_cmds[0]
+    # Cards take the body's time base; the concat demuxer never rescales.
+    card_cmds = [j for j in joined if "-video_track_timescale" in j]
+    assert card_cmds and all("-video_track_timescale 15360" in j for j in card_cmds)
     titlecards.clear_endcard_cache()
 
 
@@ -988,3 +992,8 @@ def test_pooled_wrap_of_large_frames_caps_encoder_threads(monkeypatch):
         assert titlecards._x264_video_args(3840 * 2160)[-2:] == ["-threads", "5"]
         assert "-threads" not in titlecards._x264_video_args(1920 * 1080)
         assert "-threads" not in titlecards._x264_video_args()
+
+
+def test_drawtext_escapes_an_apostrophe_for_both_parsers():
+    # The filtergraph and drawtext each unquote once; a single escape ate the options.
+    assert titlecards._escape_drawtext("Can't") == "Can'\\\\\\''t"

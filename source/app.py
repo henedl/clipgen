@@ -302,31 +302,31 @@ def _handle_spreadsheet_command(
     if input_name.startswith(config.COMMAND_HTTP_PREFIX):
         return open_spreadsheet_by_url(gspread_client, input_name, use_spinner=True)
     # Handle 'all' command
-    if input_name.startswith(config.COMMAND_LIST_ALL):
+    if input_name == config.COMMAND_LIST_ALL:
         utils.info_print("Available documents:")
         for i, doc in enumerate(doc_list):
             utils.info_print(f"{i + 1}. {doc.strip()}")
         return None
     # Handle 'new' command
-    if input_name.startswith(config.COMMAND_LIST_NEW):
+    if input_name == config.COMMAND_LIST_NEW:
         utils.info_print("Newest documents: (modified or opened most recently)")
         for i in range(min(config.NUM_NEWEST_DOCS_TO_SHOW, len(doc_list))):
             utils.info_print(f"{i + 1}. {doc_list[i].strip()}")
         return None
     # Handle 'last' command
-    if input_name.startswith(config.COMMAND_OPEN_LAST):
+    if input_name == config.COMMAND_OPEN_LAST:
         # doc_list is already newest-first from get_all_spreadsheets(); skip another rate-limited call.
         latest_spreadsheet_name = doc_list[0]
         return open_spreadsheet_by_name(
             gspread_client, doc_list, latest_spreadsheet_name, use_spinner=True
         )
-    # Handle numeric index
-    if input_name[0].isdigit():
+    # Handle numeric index; a name may also start with a digit.
+    if input_name.isdigit():
         return open_spreadsheet_by_index(
             gspread_client, doc_list, int(input_name), use_spinner=True
         )
     # Handle 'settings' command
-    if input_name.startswith(config.COMMAND_SETTINGS):
+    if input_name == config.COMMAND_SETTINGS:
         interactive.set_program_settings()
         return None
     # Handle name search
@@ -839,8 +839,12 @@ def _run_format_mode_interactive(worksheet: Any, output_format: str) -> None:
             suggestion = utils.suggest_close_match(selection.strip(), full_names)
             if suggestion is not None:
                 mode = FORMAT_MODE_ALIASES[suggestion]
-        if mode:
+        if mode in ("batch", "keyword"):
             clips_list = spreadsheet.generate_list(worksheet, mode)
+            break
+        if mode:
+            # These modes need a selection; generate_list never prompts.
+            clips_list = _run_standard_mode(mode, worksheet) or []
             break
 
         clips_list = _resolve_unrecognized_input(

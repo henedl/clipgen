@@ -1082,7 +1082,9 @@ def _exec_interval_captures(
         for s, e in ((inputs.get("timeRange") or {}).get("ranges") or [])
     ]
     if not ranges:
-        duration = video_mod.get_file_duration(paths[0]) or 0
+        # A multi-part participant's timeline spans every part.
+        part_durations = [video_mod.get_file_duration(path) or 0 for path in paths]
+        duration = sum(part_durations) if min(part_durations) > 0 else 0
         if duration <= 0:
             return _artifacts_out(
                 study, __degraded__="Couldn't read the video duration"
@@ -1293,6 +1295,16 @@ def _infer_heatmap_style(results: list[Any]) -> str:
         if r.get("matches"):
             return "template"
     return ""
+
+
+def _clip_times(rec: dict[str, Any]) -> list[Any]:
+    """A clip record's ``times``; sheet records resolve them from their cell."""
+    import files
+
+    if rec.get("times") or rec.get("cell") is None:
+        return list(rec.get("times") or [])
+    prepared = files.prepare_clip(cast(utils.ClipRecord, dict(rec)))
+    return list(prepared.get("times") or [])
 
 
 def _reel_start_seconds(rec: Any) -> float:
@@ -1896,7 +1908,7 @@ def _collection_field(kind: str, item: Any, field: str) -> float | str | None:
             return float(item.get("time_in", 0.0) or 0.0)
     elif kind == "clips":
         if field == "duration":
-            spans = utils.times_to_spans(item.get("times") or [])
+            spans = utils.times_to_spans(_clip_times(item))
             return float(sum(end - start for start, end in spans))
         if field in ("category", "severity", "desc"):
             return str(item.get(field, "") or "")
@@ -2097,37 +2109,26 @@ def _dedup_events(items: list[dict[str, Any]], gap: float) -> list[dict[str, Any
 
 
 def _dedup_clips(records: list[dict[str, Any]], gap: float) -> list[dict[str, Any]]:
-    """Drop clip records whose overall time-span overlaps (within ``gap``) a
-    record already kept; keeps the first, extending the covered span."""
-
-    def _span(rec: dict[str, Any]) -> tuple[float, float] | None:
-        starts: list[float] = []
-        ends: list[float] = []
-        for start_str, end_str in rec.get("times") or []:
-            start = utils.timestamp_to_seconds(start_str)
-            end = utils.timestamp_to_seconds(end_str)
-            if start is not None:
-                starts.append(start)
-            if end is not None:
-                ends.append(end)
-        if not starts or not ends:
-            return None
-        return (min(starts), max(ends))
-
-    indexed = sorted(
-        ((_span(rec), rec) for rec in records),
-        key=lambda pair: pair[0][0] if pair[0] else 0.0,
-    )
+    """Drop clip records whose footage an earlier record of the same participant
+    already covers (within ``gap``); keeps the first, extending the cover."""
+    timed = [(utils.times_to_spans(_clip_times(rec)), rec) for rec in records]
+    timed.sort(key=lambda pair: min((start for start, _end in pair[0]), default=0.0))
+    covered: dict[str, list[tuple[float, float]]] = {}
     out: list[dict[str, Any]] = []
-    last_span: tuple[float, float] | None = None
-    for span, rec in indexed:
-        if span and last_span and span[0] <= last_span[1] + gap:
-            last_span = (last_span[0], max(last_span[1], span[1]))
-            continue
-        out.append(rec)
-        # An untimed record must not reset last_span, or later duplicates leak.
-        if span is not None:
-            last_span = span
+    for spans, rec in timed:
+        cover = covered.setdefault(str(rec.get("participant", "") or ""), [])
+        # A cell may hold several ranges; every one must touch kept footage.
+        duplicate = bool(spans) and all(
+            any(
+                start <= c_end + gap and end >= c_start - gap
+                for c_start, c_end in cover
+            )
+            for start, end in spans
+        )
+        if not duplicate:
+            out.append(rec)
+        # An untimed record adds no cover, so later duplicates still drop.
+        cover.extend(spans)
     return out
 
 

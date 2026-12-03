@@ -47,6 +47,10 @@
     return String(ref).toLowerCase();
   }
 
+  function cardSegIdx(card) {
+    return parseInt(card.getAttribute("data-seg-idx"), 10);
+  }
+
   function buildGenerateCardIndex(listEl) {
     var map = {};
     var cards = listEl.querySelectorAll(".queue-card");
@@ -270,10 +274,14 @@
         // The server omits `error` when a clean run simply produced nothing.
         var reason = data.error || (data.generated > 0 ? "Segment not generated" : "No artifact produced");
         var failedCards = 0;
+        // An override list is compacted, so its flags follow card rank.
+        var ranked = overriddenCells[cellKey]
+          ? cards.slice().sort(function (x, y) { return cardSegIdx(x) - cardSegIdx(y); })
+          : null;
         for (var ci = 0; ci < cards.length; ci++) {
           // Per-segment flags when present; a partial cell must not go all green.
           var segOk = data.segments
-            ? !!data.segments[parseInt(cards[ci].getAttribute("data-seg-idx"), 10)]
+            ? !!data.segments[ranked ? ranked.indexOf(cards[ci]) : cardSegIdx(cards[ci])]
             : !!data.ok;
           setCardResult(cards[ci], segOk, segOk ? undefined : reason);
           if (!segOk) failedCards++;
@@ -287,6 +295,10 @@
       var genBody = { cells: cells, format: format };
       var genOverrides = buildCellOverrides(sheetItems);
       if (Object.keys(genOverrides).length > 0) genBody.overrides = genOverrides;
+      var overriddenCells = {};
+      Object.keys(genOverrides).forEach(function (key) {
+        overriddenCells[generateCellKey(key)] = true;
+      });
       if (format === "clip") Object.assign(genBody, readTitlecardControls());
 
       apiPostNDJSON("api/generate", genBody, {
@@ -313,6 +325,7 @@
           // MindNode notes name their own study and question branch.
           category: itm.category || "",
           study: itm.study || "",
+          annotations: itm.annotations || [],
         };
       });
 

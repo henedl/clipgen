@@ -688,7 +688,8 @@ class WorkflowRunner:
             value = (self._results.get(src_id) or {}).get(from_port)
             if out_type is not None and in_type is not None and out_type != in_type:
                 adapter = ADAPTERS.get((out_type, in_type))
-                if adapter is not None:
+                # None is a dead optional producer; there is nothing to convert.
+                if adapter is not None and value is not None:
                     try:
                         value = adapter(value)
                     except Exception as exc:  # adapter failure → empty input + note

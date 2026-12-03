@@ -537,3 +537,35 @@ def test_safe_truncate_counts_utf8_bytes():
     assert cjk
     assert len(cjk.encode("utf-8")) <= 255
     assert len(files.safe_truncate("a" * 300, 255)) == 255
+
+
+def test_prepare_clip_strips_only_a_leading_bracket_tag():
+    # A bracket later in the sentence used to erase everything before it.
+    clip: ClipRecord = {
+        "cell": SimpleNamespace(value="", row=-1, col=1),
+        "study": "study",
+        "participant": "P01",
+        "category": "cat",
+        "desc": "[Nav] User clicks [Next] twice",
+        "times": [("0:00:10", "0:00:20")],
+    }
+    assert files.prepare_clip(clip)["desc"] == "User clicks [Next] twice"
+
+
+def test_prepare_clip_single_clock_cell_is_one_default_duration():
+    clip: ClipRecord = {
+        "cell": SimpleNamespace(value="22:15", row=5, col=2),
+        "study": "study",
+        "participant": "P01",
+        "category": "cat",
+        "desc": "obs",
+        "timestamp_baseline": "22:00",
+    }
+    assert files.prepare_clip(clip)["times"] == [
+        (
+            "0:15:00",
+            utils.seconds_to_timestamp(
+                15 * 60 + config.DEFAULT_DURATION_SECONDS, force_hours=True
+            ),
+        )
+    ]

@@ -1045,6 +1045,16 @@
       .catch(function () {});
   }
 
+  // A blank number field falls back to the default; min and max bound the rest.
+  function _clampToSetting(name, n) {
+    var setting = _findSetting(name);
+    if (!setting) return n;
+    if (isNaN(n)) n = setting.default;
+    if (setting.min !== undefined && setting.min !== null && n < setting.min) n = setting.min;
+    if (setting.max !== undefined && setting.max !== null && n > setting.max) n = setting.max;
+    return n;
+  }
+
   function _buildRow(s) {
     var row = el("div", "settings-row");
     if (_isChanged(s)) row.classList.add("settings-changed");
@@ -1120,14 +1130,8 @@
       fInput.value = s.value;
       fInput.placeholder = String(s.default);
       fInput.addEventListener("change", function () {
-        var setting = _findSetting(settingName);
-        var n = parseFloat(this.value);
-        if (setting) {
-          if (isNaN(n)) n = setting.default;
-          if (setting.min !== undefined && setting.min !== null && n < setting.min) n = setting.min;
-          if (setting.max !== undefined && setting.max !== null && n > setting.max) n = setting.max;
-          this.value = n;
-        }
+        var n = _clampToSetting(settingName, parseFloat(this.value));
+        if (!isNaN(n)) this.value = n;
         commit(n);
       });
       controlDiv.appendChild(fInput);
@@ -1184,7 +1188,12 @@
       if (s.step !== undefined && s.step !== null) input.step = s.step;
       input.value = s.value;
       input.placeholder = String(s.default);
-      input.addEventListener("change", function () { commit(parseInt(this.value, 10) || 0); });
+      // Same fallback and clamp as the float row; a cleared field saved 0.
+      input.addEventListener("change", function () {
+        var n = _clampToSetting(settingName, parseInt(this.value, 10));
+        if (!isNaN(n)) this.value = n;
+        commit(isNaN(n) ? 0 : n);
+      });
       controlDiv.appendChild(input);
     }
 

@@ -55,6 +55,9 @@ def _empty_result() -> TranscriptResult:
         ("vtt", 0.0, "00:00.000"),
         ("vtt", 12.5, "00:12.500"),
         ("vtt", 3661.5, "01:01:01.500"),
+        # Float error must round, not truncate to ,339; and roll over cleanly.
+        ("srt", 12.34, "00:00:12,340"),
+        ("vtt", 59.9996, "01:00.000"),
     ],
 )
 def test_format_timestamp(fmt, seconds, expected):

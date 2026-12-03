@@ -1306,6 +1306,17 @@ def _init_workflows_state(
     _sheet_context = sheet_context
     _worksheet = worksheet
     _manifest = workflows.load_workflows_manifest()
+    # A run still open on disk died with its process; nothing else closes it.
+    open_statuses = (workflows.RUN_STATUS_QUEUED, workflows.RUN_STATUS_RUNNING)
+    with _runs_lock:
+        live_ids = set(_runs)
+    for run in _manifest.get("runs", []):
+        if run.get("id") in live_ids or run.get("status") not in open_statuses:
+            continue
+        run["status"] = workflows.RUN_STATUS_CANCELLED
+        for node_state in (run.get("nodeStates") or {}).values():
+            if node_state.get("status") in open_statuses:
+                node_state["status"] = workflows.NODE_STATUS_SKIPPED
     # Reclaim a stale empty manifest from a prior session (the save deletes empty files).
     with _manifest_lock:
         _persist_locked()
