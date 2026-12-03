@@ -95,6 +95,11 @@ SETTINGS_LOCK = threading.RLock()
 AI_ENABLED: bool = True
 # Off blocks Whisper transcription and Whisper downloads.
 AI_TRANSCRIPTION_ENABLED: bool = True
+# Import-time values: the CLI loads the saved switches before server.py snapshots defaults.
+AI_SWITCH_DEFAULTS: dict[str, bool] = {
+    "AI_ENABLED": AI_ENABLED,
+    "AI_TRANSCRIPTION_ENABLED": AI_TRANSCRIPTION_ENABLED,
+}
 # Set once the Start overlay's first-run question is answered.
 AI_CHOICE_MADE: bool = False
 # Shown wherever a switch refuses work; keyed by switch kind.
