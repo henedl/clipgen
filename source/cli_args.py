@@ -873,6 +873,9 @@ Examples:
 
 Note: Non-interactive mode (using -b, -l, -r, -C, -c, -p, -k, -S, -M, -R, or -T) is silent by default,
       only showing errors and the final summary. Use -v for full output.
+
+Exit status: 0 when a selection run created at least one output, 1 when it created none
+      (missing source videos, an aborted reel, or a selection that matched nothing).
 """,
     )
     _add_selection_args(parser)
