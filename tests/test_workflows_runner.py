@@ -547,6 +547,20 @@ def test_sample_window_bounds_unwired_detector_timerange(tmp_path, monkeypatch):
     assert runner.snapshot()["sampleWindow"] == 30
 
 
+def test_no_sample_window_leaves_detector_timerange_unset(tmp_path, monkeypatch):
+    """A full run must not hand detectors a zero-length scan window."""
+    seen: dict[str, dict] = {}
+
+    def _exec(ctx, inputs, params):
+        seen["d"] = inputs
+        return {"events": {"events": [], "source": {}, "raw_results": []}}
+
+    monkeypatch.setitem(workflows.NODE_TYPES["detect"], "execute", _exec)
+    runner = _runner(tmp_path, [{"id": "d", "type": "detect", "params": {}}], [])
+    runner.run()
+    assert "timeRange" not in seen["d"]
+
+
 def test_executor_note_surfaces_and_is_stripped(tmp_path, monkeypatch):
     # A node that completes with the reserved __note__ key surfaces it as the
     # node's `note` (a non-fatal degraded outcome, not a FAILED error) and never

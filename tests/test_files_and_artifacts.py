@@ -376,6 +376,30 @@ def test_build_artifact_record_raises_when_cell_missing():
         )
 
 
+def test_line_timestamps_reports_a_row_one_past_the_end(monkeypatch):
+    sheet_data = [
+        ["study", "", "", ""],
+        ["ID", "P01", "Observation", "Category"],
+        ["1", "00:10", "Observation one", "CatA"],
+    ]
+    ctx = spreadsheet.SheetContext(
+        sheet_data=sheet_data,
+        id_cell=SimpleNamespace(row=2, col=1),
+        observation_cell=SimpleNamespace(row=2, col=3),
+        category_cell=SimpleNamespace(row=2, col=4),
+        num_participants=1,
+        study_name="study",
+    )
+    errors: list[str] = []
+    monkeypatch.setattr(
+        spreadsheet.utils, "error_print", lambda msg, *_a, **_k: errors.append(msg)
+    )
+
+    assert spreadsheet.get_line_timestamps(ctx, len(sheet_data)) == []
+    assert errors == ["Line index 3 (row 4) is out of bounds."]
+    assert len(spreadsheet.get_line_timestamps(ctx, len(sheet_data) - 1)) == 1
+
+
 def test_baseline_row_detection_and_relative_conversion():
     # Sheet layout:
     # Row 0: study name

@@ -1141,6 +1141,14 @@ def test_calculate_target_bitrate_typical_and_min_floor():
     assert zero_duration == 100
 
 
+def test_calculate_target_bitrate_counts_binary_megabytes():
+    """100 MiB over 100 s is 8388 kbps total; audio comes off the top."""
+    kbps = video.calculate_target_bitrate(
+        target_size_mb=100, duration_seconds=100, audio_bitrate_kbps=128
+    )
+    assert kbps == 8260
+
+
 def test_get_file_duration_returns_rounded_probe_duration(monkeypatch, tmp_path):
     """After probe_video_properties, duration must not depend on a prior cache hit."""
     video_f = tmp_path / "video.mp4"
@@ -1908,6 +1916,26 @@ def test_compress_to_size_forwards_cancel_flag_to_both_passes(monkeypatch, tmp_p
     # Target tiny size so compression runs both passes.
     video.compress_to_size(str(big), 0.0001, cancel_flag=sentinel)
     assert captured == [sentinel, sentinel]
+
+
+def test_compress_to_size_reports_one_monotonic_fill(monkeypatch, tmp_path):
+    """Each pass owns half the bar: pass 1 fills 0-0.5, pass 2 fills 0.5-1."""
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"x" * 1024)
+    monkeypatch.setattr(video, "get_file_duration", lambda *_a: 10)
+    monkeypatch.setattr(video, "verify_output_file", lambda *_a, **_kw: True)
+    monkeypatch.setattr(video.os, "replace", lambda *_a, **_kw: None)
+
+    def fake_run(_cmd, **kwargs):
+        kwargs["on_progress"](0.5)
+        kwargs["on_progress"](1.0)
+        return subprocess.CompletedProcess(args=["ffmpeg"], returncode=0, stderr="")
+
+    monkeypatch.setattr(video, "run_ffmpeg_process", fake_run)
+
+    seen: list[float] = []
+    video.compress_to_size(str(big), 0.0001, on_progress=seen.append)
+    assert seen == [0.25, 0.5, 0.75, 1.0]
 
 
 def test_compress_to_size_stays_on_libx264_with_hardware_available(

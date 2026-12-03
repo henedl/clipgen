@@ -314,6 +314,23 @@ def _reset_thinking_agents_getters():
 
 
 @pytest.fixture(autouse=True)
+def _clear_corrected_segments_cache():
+    """Empty transcripts_server's corrected-segments memo before every test.
+
+    The memo is keyed by participant and corrections version, not by the
+    segments. A test that swaps ``_manifest`` wholesale without bumping the
+    version (the Studio intake tests do) was served another test's cached
+    ``P01`` segments, and the route's strict ``zip`` failed with "argument 2 is
+    shorter than argument 1": roughly one shuffled ``-n 8`` run in ninety.
+    """
+    import transcripts_server
+
+    with transcripts_server._corrected_cache_lock:
+        transcripts_server._corrected_cache.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_real_llama_server(monkeypatch):
     """Never spawn a real ``llama-server`` from the suite.
 

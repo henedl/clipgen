@@ -1,3 +1,4 @@
+import threading
 from unittest.mock import Mock
 
 import pytest
@@ -145,6 +146,31 @@ def test_prepare_clip_converts_clock_timestamps_to_relative(monkeypatch, make_cl
     assert prepared["times"] == [("0:03:00", "0:04:30")]
 
 
+@pytest.mark.parametrize(
+    ("cell", "baseline", "expected"),
+    [
+        ("09:13", "09:12", [("0:01:00", "0:02:00")]),
+        ("09:13:30", "09:12:00", [("0:01:30", "0:02:30")]),
+        (
+            "09:13, 09:20-09:21",
+            "09:12",
+            [("0:01:00", "0:02:00"), ("0:08:00", "0:09:00")],
+        ),
+        # A single time whose default duration crosses midnight.
+        ("23:59:30", "22:00", [("1:59:30", "2:00:30")]),
+        # A single time after midnight, recording started the evening before.
+        ("01:30", "22:00", [("3:30:00", "3:31:00")]),
+    ],
+)
+def test_prepare_clip_gives_a_single_clock_time_the_default_duration(
+    make_clip, cell, baseline, expected
+):
+    raw_clip = make_clip(row=3, col=2, value=cell)
+    raw_clip["timestamp_baseline"] = baseline
+
+    assert pipeline.files.prepare_clip(raw_clip)["times"] == expected
+
+
 def test_process_clips_skips_when_source_video_missing(monkeypatch, make_clip):
     raw_clip = make_clip()
     monkeypatch.setattr(
@@ -158,8 +184,15 @@ def test_process_clips_skips_when_source_video_missing(monkeypatch, make_clip):
     run_ffmpeg = Mock(return_value=True)
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
 
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        pipeline.utils, "warning_print", lambda msg, *_a, **_k: warnings.append(msg)
+    )
+
     assert pipeline.process_clips([raw_clip], output_format="clip")[0] == 0
     run_ffmpeg.assert_not_called()
+    # Timestamps were found; the message must not claim otherwise.
+    assert warnings == ["No clips to process. Their source videos are missing."]
 
 
 def test_process_reel_concatenates_and_cleans_temp_parts(monkeypatch, make_clip):
@@ -498,6 +531,108 @@ def test_large_input_videos_cached(tmp_path, monkeypatch):
     assert first == second
     assert len(first) == 1
     assert first[0][1].name == "study_P01.mp4"
+
+
+def _fuzzy_setup(monkeypatch, tmp_path, candidates, answer="y"):
+    """Missing ``study_P01.mp4`` with *candidates* on offer; returns the prompts."""
+    monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path), raising=False)
+    monkeypatch.setattr(pipeline, "_large_input_videos", lambda _d: candidates)
+    monkeypatch.setattr(pipeline.utils, "NO_INPUT_MODE", False)
+    monkeypatch.setattr(pipeline.utils, "info_print", lambda *_a, **_k: None)
+    monkeypatch.setattr(pipeline.utils, "error_print", lambda *_a, **_k: None)
+    prompts: list[str] = []
+    monkeypatch.setattr(
+        pipeline.utils, "read_user_input", lambda p: prompts.append(p) or answer
+    )
+    return prompts
+
+
+def test_resolve_one_source_offers_the_larger_file_on_a_tie(monkeypatch, tmp_path):
+    small = tmp_path / "study_P01b.mp4"
+    large = tmp_path / "study_P01a.mp4"
+    _fuzzy_setup(monkeypatch, tmp_path, [(10, small), (20, large)])
+
+    resolved = pipeline._resolve_one_source("study_P01.mp4", set(), "", {})
+
+    assert resolved == str(large)
+
+
+def test_resolve_one_source_judges_only_the_closest_candidate(monkeypatch, tmp_path):
+    close = tmp_path / "study_P1.mp4"
+    far = tmp_path / "zzzzzzzzzzzz.mp4"
+    prompts = _fuzzy_setup(monkeypatch, tmp_path, [(10, far), (10, close)])
+    cache: dict[str, str | None] = {}
+
+    resolved = pipeline._resolve_one_source("study_P01.mp4", set(), "", cache)
+
+    assert resolved == str(close)
+    assert len(prompts) == 1
+    assert cache == {str(tmp_path / "study_P01.mp4"): str(close)}
+
+
+def test_resolve_one_source_remembers_a_rejected_match(monkeypatch, tmp_path):
+    close = tmp_path / "study_P1.mp4"
+    prompts = _fuzzy_setup(monkeypatch, tmp_path, [(10, close)], answer="n")
+    cache: dict[str, str | None] = {}
+    missing: set[str] = set()
+
+    assert pipeline._resolve_one_source("study_P01.mp4", missing, "", cache) is None
+    assert pipeline._resolve_one_source("study_P01.mp4", missing, "", cache) is None
+
+    assert len(prompts) == 1
+    assert missing == {str(tmp_path / "study_P01.mp4")}
+
+
+def test_resolve_one_source_never_prompts_without_input(monkeypatch, tmp_path):
+    close = tmp_path / "study_P1.mp4"
+    prompts = _fuzzy_setup(monkeypatch, tmp_path, [(10, close)])
+    monkeypatch.setattr(pipeline.utils, "NO_INPUT_MODE", True)
+
+    assert pipeline._resolve_one_source("study_P01.mp4", set(), "", {}) is None
+    assert prompts == []
+
+
+def _two_part_reel(monkeypatch, tmp_path):
+    """A two-component reel whose cuts record the thread they ran on."""
+    input_dir = tmp_path / "in"
+    output_dir = tmp_path / "out"
+    input_dir.mkdir()
+    output_dir.mkdir()
+    (input_dir / "study_P01.mp4").write_bytes(b"\x00")
+    monkeypatch.setattr(config, "INPUT_DIR", str(input_dir), raising=False)
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 4)
+    monkeypatch.setattr(pipeline.video, "concatenate_clips", lambda *_a, **_k: True)
+    threads: list[int] = []
+    monkeypatch.setattr(
+        pipeline.video,
+        "run_ffmpeg",
+        lambda **_k: threads.append(threading.get_ident()) or True,
+    )
+    reel = {
+        "file": "reel.mp4",
+        "components": [
+            {"sourceVideo": "study_P01.mp4", "start": 0, "end": 10},
+            {"sourceVideo": "study_P01.mp4", "start": 20, "end": 30},
+        ],
+    }
+    return reel, threads
+
+
+def test_regenerate_reel_cuts_inline_by_default(monkeypatch, tmp_path):
+    """Callers that fan out across reels rely on each reel staying on its thread."""
+    reel, threads = _two_part_reel(monkeypatch, tmp_path)
+
+    assert pipeline._regenerate_reel(reel, set()) is True
+    assert threads == [threading.get_ident()] * 2
+
+
+def test_regenerate_reel_parallel_cuts_run_on_pool_threads(monkeypatch, tmp_path):
+    reel, threads = _two_part_reel(monkeypatch, tmp_path)
+
+    assert pipeline._regenerate_reel(reel, set(), parallel=True) is True
+    assert len(threads) == 2
+    assert threading.get_ident() not in threads
 
 
 def test_process_clips_forwards_titlecard_options_to_wrap(monkeypatch, make_clip):
@@ -1503,6 +1638,25 @@ def test_completion_message_reports_aborted_reel(monkeypatch, capsys):
 
     app._print_completion_message(1, "clip", is_reel=True)
     assert "created 1 reel" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("output_format", "noun"),
+    [("clip", "videos"), ("screen", "screenshots"), ("gif", "GIFs")],
+)
+def test_completion_message_never_celebrates_zero_outputs(
+    monkeypatch, capsys, output_format, noun
+):
+    import app
+
+    monkeypatch.setattr(app.utils, "get_effective_output_dir", lambda: "/tmp/out")
+    app._print_completion_message(0, output_format, is_reel=False)
+    empty = capsys.readouterr().out
+    assert f"No {noun} were created." in empty
+    assert "All done" not in empty
+
+    app._print_completion_message(2, output_format, is_reel=False)
+    assert f"All done, created 2 {noun}!" in capsys.readouterr().out
 
 
 def test_process_clips_parallel_survives_one_failing_clip(monkeypatch, make_clip):

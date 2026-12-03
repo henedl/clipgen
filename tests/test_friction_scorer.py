@@ -35,6 +35,11 @@ class TestScoreSegments:
         assert "um" in scored[0]["markers"]
         assert scored[0]["counts"]["hesitation"] == 1
 
+    def test_repeated_marker_is_listed_once_but_counted_twice(self):
+        scored = friction.score_segments([{"id": "P01:0", "text": "um yes um no"}])
+        assert scored[0]["markers"] == ["um"]
+        assert scored[0]["counts"]["hesitation"] == 2
+
     def test_confusion_phrase_matches(self):
         scored = friction.score_segments(
             [{"id": "P01:0", "text": "where is the save button"}]
