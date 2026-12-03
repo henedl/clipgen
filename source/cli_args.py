@@ -111,7 +111,7 @@ def _add_selection_args(parser: argparse.ArgumentParser) -> None:
         "--severity",
         type=str,
         metavar="SEVERITIES",
-        help='Severity mode: filter by severity levels (e.g., "Critical,High" or "-4,-3")',
+        help='Severity mode: filter by severity levels (e.g., "Critical,High" or -S=-4,-3)',
     )
     mode_group.add_argument(
         "-M",
@@ -848,7 +848,7 @@ Examples:
   python clipgen.py -p "P01,P03"           Participant mode - all clips for P01 and P03
   python clipgen.py -k                     Keyword mode - only key-marked clips/timestamps
   python clipgen.py -S "Critical,High"     Severity mode - Critical and High severity clips
-  python clipgen.py -S "-4,-3"             Severity mode - using numeric values
+  python clipgen.py -S=-4,-3               Severity mode - numeric values (needs the =)
   python clipgen.py -M "5, P01.11, 13-16"  Mixed mode - combine selectors for individual outputs
   python clipgen.py -b -s "Study Name"     Batch mode with specific spreadsheet
   python clipgen.py -s excel               Use the only .xlsx in cwd (fails if 0 or many)

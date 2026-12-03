@@ -464,3 +464,24 @@ def test_reellate_failure_releases_output(monkeypatch, tmp_path):
     assert ok is False
     assert output_file is None
     assert not (tmp_path / "failed-reel.mp4").exists()
+
+
+def test_browse_search_word_starting_with_p_is_not_a_participant(monkeypatch):
+    """ "password" parses as a participant selector; with no such column it searches."""
+    _browse_env(monkeypatch)
+    data = _sheet_data()
+    data[2][3] = "Password reset fails"
+
+    class _Sheet:
+        def get_all_values(self):
+            return data
+
+        spreadsheet = SimpleNamespace(title="study", url=None)
+
+    messages = []
+    monkeypatch.setattr(
+        utils, "info_print", lambda msg="", *a, **k: messages.append(msg)
+    )
+    _scripted(monkeypatch, ["password", "quit"])
+    interactive.browse_spreadsheet(_Sheet(), process_fn=lambda clips, fmt: (0, []))
+    assert any("Found 1 matching row" in str(m) for m in messages)
