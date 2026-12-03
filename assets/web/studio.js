@@ -2174,6 +2174,8 @@
       segIdx: item.segIdx,
       start: item.start,
       end: item.end,
+      // Without this the destination queue sends no override for a trim.
+      edited: item.edited,
       segTotal: item.segTotal,
       source: source,
     };
@@ -3155,10 +3157,10 @@
       var a = items[k];
       var row = el("div", "log-entry");
 
-      // Manifest reels carry no "type": detect via components or "reel:" id.
+      // Manifest reels carry no "type": detect via components or "reel_" id.
       var badgeType;
       if (a.type === "viewer") badgeType = "viewer";
-      else if (a.components || (a.id || "").indexOf("reel:") === 0) badgeType = "reel";
+      else if (a.components || (a.id || "").indexOf("reel_") === 0) badgeType = "reel";
       else badgeType = a.type || "clip";
 
       var badge = el("span", "log-type-badge", badgeType);
