@@ -116,6 +116,9 @@
   function selectTaskResults(task) {
     if (task.participant && task.participant !== state.selectedParticipant) {
       selectParticipant(task.participant);
+      // Keep the Run target on the participant now in view.
+      state.runParticipants = [task.participant];
+      renderRunParticipantPicker();
     }
     state.selectedTaskId = task.id;
     setRightPaneTab("results");
@@ -1091,6 +1094,8 @@
     if (!Array.isArray(state.tasks)) return;
     state.tasks.forEach(function (t) {
       if (t.status === "cancelled") return;
+      // A timelapse result is one file path, loaded when the task is selected.
+      if (t.type === "timelapse") return;
       if (t.participant && t.participant !== state.selectedParticipant) return;
       var count = t.result_count || 0;
       var cached = state.taskResults[t.id];
