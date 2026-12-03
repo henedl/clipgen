@@ -82,6 +82,8 @@ jobs:
             | shasum -a 256 -c
           tar -xzf /tmp/opencv-sdist.tar.gz -C /tmp
           mkdir -p build/opencv-wheel
+          # The sdist takes any scikit-build; 1.0 dropped the API its setup.py calls.
+          echo "scikit-build==0.19.1" > /tmp/opencv-build-constraints.txt
           # MACOSX_DEPLOYMENT_TARGET matches the official wheel's macosx_13_0
           # floor. The CXXFLAGS -isystem works around CommandLineTools installs
           # that ship no toolchain libc++ headers (harmless under full Xcode,
@@ -92,6 +94,7 @@ jobs:
               CMAKE_BUILD_PARALLEL_LEVEL="$(sysctl -n hw.ncpu)" \
               CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1" \
             uv build --wheel --python 3.12 \
+              --build-constraints /tmp/opencv-build-constraints.txt \
               --out-dir build/opencv-wheel /tmp/opencv_python_headless-4.14.0.94
           ls -la build/opencv-wheel
 

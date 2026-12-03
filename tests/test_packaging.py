@@ -218,6 +218,16 @@ def test_opencv_pin_agrees_across_pyproject_and_ci() -> None:
     assert other == {version}, other
 
 
+def test_opencv_wheel_build_pins_scikit_build() -> None:
+    """The sdist requires ``scikit-build>=0.14.0`` with no ceiling, and 1.0
+    removed ``cmaker.CMaker``: one upstream release broke every cold build."""
+    workflow = (_ROOT / ".github" / "workflows" / "build-binaries.yml").read_text(
+        encoding="utf-8"
+    )
+    assert re.search(r'echo "scikit-build==[\d.]+" > (\S+)', workflow)
+    assert "--build-constraints /tmp/opencv-build-constraints.txt" in workflow
+
+
 def test_lint_tools_are_pinned_once() -> None:
     """The ``lint`` group is the one pin: local ``uv run ruff`` and CI both read
     it from ``uv.lock``, so a workflow that names a version would fork it."""

@@ -78,7 +78,9 @@ re-run step 3.
 - PyInstaller: edit the `build` extra in `pyproject.toml`, `uv lock`. Nothing else names
   the version; the test fails if something starts to.
 - opencv: the `>=` floor in `pyproject.toml` must equal the sdist URL, cache key, and
-  extracted-dir name in `build-binaries.yml` — four places, one test.
+  extracted-dir name in `build-binaries.yml` — four places, one test. The wheel build also pins
+  `scikit-build` through a constraints file: the sdist takes any version, and 1.0 removed the
+  API its `setup.py` calls. Recheck that pin when the opencv version moves.
 - ruff / ty: edit the `lint` dependency group in `pyproject.toml`, `uv lock`. Local `uv run`
   and CI both read that pin. For ruff, move the `required-version` floor to match.
 
