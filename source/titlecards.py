@@ -93,6 +93,9 @@ def _body_is_copy_safe(probed: dict | None) -> bool:
     fps = probed.get("fps") or 0.0
     if not (isinstance(fps, (int, float)) and fps > 0):
         return False
+    # Cards must share the body's time base; unknown means re-encode.
+    if not (probed.get("video_timescale") or 0) > 0:
+        return False
     track = video.first_audio_track(probed)
     if track is not None:
         if track.get("codec") != "aac":
@@ -117,7 +120,8 @@ _CARD_FONT_PATHS = (
 
 def _escape_drawtext(value: str) -> str:
     """Escape drawtext metacharacters for a single-quoted option value."""
-    return value.replace("\\", "\\\\").replace(":", "\\:").replace("'", "'\\''")
+    # The apostrophe is parsed twice (filtergraph, then drawtext), so escape twice.
+    return value.replace("\\", "\\\\").replace(":", "\\:").replace("'", "'\\\\\\''")
 
 
 @functools.cache
@@ -165,6 +169,7 @@ def _build_card_frame(
     card_duration_seconds: int | None = None,
     match_fps: float | None = None,
     audio_match: dict | None = None,
+    match_timescale: int | None = None,
 ) -> str | None:
     """Generate a short title/end card video segment.
 
@@ -264,12 +269,12 @@ def _build_card_frame(
 
     video_out_args = list(_x264_video_args())
     if match_fps:
-        # Fixed fps and timebase for concat
+        # Body's fps and time base: the concat demuxer never rescales packets.
         video_out_args += [
             "-r",
             f"{match_fps:g}",
             "-video_track_timescale",
-            "90000",
+            str(match_timescale or 90000),
         ]
 
     ffmpeg_command = video.ffmpeg_cmd(
@@ -365,6 +370,7 @@ def build_titlecard_frame(
     card_duration_seconds: int | None = None,
     match_fps: float | None = None,
     audio_match: dict | None = None,
+    match_timescale: int | None = None,
 ) -> str | None:
     """Generate a short titlecard video segment for a clip."""
     background_path, allow_color, _skip, fill_color = resolve_card_background("title")
@@ -379,6 +385,7 @@ def build_titlecard_frame(
         card_duration_seconds=card_duration_seconds,
         match_fps=match_fps,
         audio_match=audio_match,
+        match_timescale=match_timescale,
     )
 
 
@@ -389,6 +396,7 @@ def build_endcard_frame(
     card_duration_seconds: int | None = None,
     match_fps: float | None = None,
     audio_match: dict | None = None,
+    match_timescale: int | None = None,
 ) -> str | None:
     """Generate a short endcard video segment for the configured background."""
     background_path, allow_color, skip, fill_color = resolve_card_background("end")
@@ -404,6 +412,7 @@ def build_endcard_frame(
         card_duration_seconds=card_duration_seconds,
         match_fps=match_fps,
         audio_match=audio_match,
+        match_timescale=match_timescale,
     )
 
 
@@ -414,6 +423,7 @@ def get_or_build_endcard(
     card_duration_seconds: int | None = None,
     match_fps: float | None = None,
     audio_match: dict | None = None,
+    match_timescale: int | None = None,
 ) -> str | None:
     """Return a cached endcard path for the given resolution, building if needed."""
     duration = (
@@ -430,7 +440,7 @@ def get_or_build_endcard(
         if audio_match
         else "noaudio"
     )
-    fps_sig = f"{match_fps:g}" if match_fps else "nofps"
+    fps_sig = f"{match_fps:g}@{match_timescale}" if match_fps else "nofps"
     cache_key = f"{resolution}:{duration}:{endcard_id}:{fps_sig}:{audio_sig}"
     with _endcard_lock:
         cached = _endcard_cache.get(cache_key)
@@ -449,6 +459,7 @@ def get_or_build_endcard(
             card_duration_seconds=duration,
             match_fps=match_fps,
             audio_match=audio_match,
+            match_timescale=match_timescale,
         )
         if path:
             with _endcard_lock:
@@ -638,9 +649,11 @@ def wrap_clip_with_cards(
     # Copy-safe body: encode only the cards and concat-copy, skipping a full re-encode
     copy_safe = _body_is_copy_safe(probed)
     match_fps: float | None = None
+    match_timescale: int | None = None
     audio_match: dict | None = None
     if copy_safe and probed:
         match_fps = float(probed["fps"])
+        match_timescale = int(probed["video_timescale"])
         if clip_track is not None:
             audio_match = {
                 "sample_rate": clip_track["sample_rate"],
@@ -661,6 +674,7 @@ def wrap_clip_with_cards(
             card_duration_seconds=card_duration,
             match_fps=match_fps,
             audio_match=audio_match,
+            match_timescale=match_timescale if match_fps else None,
         )
         if title:
             titlecard_temps.append(title)
@@ -670,6 +684,7 @@ def wrap_clip_with_cards(
             card_duration_seconds=card_duration,
             match_fps=match_fps,
             audio_match=audio_match,
+            match_timescale=match_timescale if match_fps else None,
         )
         return (title, end)
 
@@ -680,8 +695,12 @@ def wrap_clip_with_cards(
                 return (True, False)  # No cards built, keep clip
 
             segments = [p for p in (titlecard_path, clip_path, endcard_path) if p]
+            # Beside the clip: os.replace cannot cross filesystems.
             with tempfile.NamedTemporaryFile(
-                suffix=config.FILEFORMAT, delete=False
+                prefix=config.TEMP_ARTIFACT_PREFIX,
+                suffix=config.FILEFORMAT,
+                dir=str(clip_file.parent),
+                delete=False,
             ) as out_tmp:
                 output_temp_path = out_tmp.name
             if video.concat_copy(
@@ -720,7 +739,10 @@ def wrap_clip_with_cards(
         )
 
         with tempfile.NamedTemporaryFile(
-            suffix=config.FILEFORMAT, delete=False
+            prefix=config.TEMP_ARTIFACT_PREFIX,
+            suffix=config.FILEFORMAT,
+            dir=str(clip_file.parent),
+            delete=False,
         ) as out_tmp:
             output_temp_path = out_tmp.name
 

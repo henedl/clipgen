@@ -792,7 +792,11 @@ def _build_overlay_command(
         prev = "[vout]"
     cmd += ["-filter_complex", ";".join(chain), "-map", prev]
     if gif:
-        cmd += ["-t", f"{duration:.3f}", out_path]
+        cmd += ["-t", f"{duration:.3f}"]
+        # The WebP muxer plays once by default; extract_gif loops forever.
+        if out_path.lower().endswith(".webp"):
+            cmd += ["-loop", "0"]
+        cmd.append(out_path)
     else:
         cmd += ["-map", "0:a?"]
         # veryfast: spans are short and encoded once; not worth a config knob.
