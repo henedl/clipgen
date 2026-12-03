@@ -831,11 +831,16 @@ def api_mindnode() -> FlaskResponse:
 
 @studio_bp.route("/api/sheet/baseline")
 def api_sheet_baseline() -> FlaskResponse:
-    """Return per-participant baseline offsets in seconds for convergence.
+    """Return each participant's baseline, in the three states prepare_clip sees.
 
-    Response: {"ok": true, "baselines": {"P01": 33120, "P02": 0, ...}}
-    Values are integers (seconds) parsed via _clock_to_seconds which
-    correctly treats "22:00" as HH:MM (22 hours) rather than MM:SS.
+    Response: {"ok": true, "baselines": {"P01": 33120, "P02": null, "P03": false}}
+
+    - seconds (``0`` is a midnight baseline): the column holds clock times,
+      parsed via _clock_to_seconds so "22:00" is 22 hours, not 22 minutes.
+    - ``null``: the baseline cell is blank, so the column's times are relative.
+    - ``false``: the cell has text that is not a clock time. Python drops every
+      segment in such a column, and the browser must too.
+
     Empty baselines dict when no baseline row exists.
     """
     if _sheet_context is None:
@@ -848,7 +853,7 @@ def api_sheet_baseline() -> FlaskResponse:
     participants = spreadsheet.get_participant_list(
         ctx.header_row, ctx.id_cell, ctx.num_participants
     )
-    baselines: dict[str, int] = {}
+    baselines: dict[str, int | bool | None] = {}
     for p_idx, pid in enumerate(participants):
         col_idx = ctx.id_cell.col + p_idx
         value = ""
@@ -856,7 +861,8 @@ def api_sheet_baseline() -> FlaskResponse:
             ctx.sheet_data[ctx.baseline_row_idx]
         ):
             value = ctx.sheet_data[ctx.baseline_row_idx][col_idx].strip()
-        baselines[pid] = utils._clock_to_seconds(value) or 0
+        seconds = utils._clock_to_seconds(value)
+        baselines[pid] = None if not value else False if seconds is None else seconds
 
     return ok(baselines=baselines)
 

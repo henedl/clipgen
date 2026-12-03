@@ -9,6 +9,17 @@ def test_parse_timestamps_parses_single_and_range():
     assert range_only == [("1:23", "1:45")]
 
 
+def test_parse_timestamps_adds_the_default_to_a_clock_time_in_clock_seconds():
+    # 09:13 on the clock ends a minute later, not at "10:13" an hour on.
+    assert utils.parse_timestamps("09:13", clock=True) == [("09:13", "9:14:00")]
+    assert utils.parse_timestamps("09:13:30", clock=True) == [("09:13:30", "9:14:30")]
+    # The end wraps at midnight; the baseline conversion unwraps it.
+    assert utils.parse_timestamps("23:59:30", clock=True) == [("23:59:30", "0:00:30")]
+    # Ranges and relative columns are untouched.
+    assert utils.parse_timestamps("09:13-09:14", clock=True) == [("09:13", "09:14")]
+    assert utils.parse_timestamps("09:13") == [("09:13", "10:13")]
+
+
 def test_parse_timestamps_rejects_half_garbage_dash_ranges():
     # A dash range must have a valid timestamp on BOTH sides; half-garbage
     # ranges are skipped like any other unparseable token instead of flowing
@@ -160,6 +171,11 @@ def test_cluster_spans_splits_on_max_duration():
         (10.0, 20.0, [0]),
         (20.0, 30.0, [0]),
     ]
+
+
+def test_cluster_spans_splits_on_a_sub_second_cap():
+    out = utils.cluster_spans([(0.0, 1.0)], gap_seconds=0.0, max_duration=0.5)
+    assert out == [(0.0, 0.5, [0]), (0.5, 1.0, [0])]
 
 
 def test_cluster_spans_preserves_member_indices_for_unsorted_input():

@@ -434,7 +434,10 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
         clip["segment_annotations"] = {
             key: sorted(indexes) for key, indexes in segment_annotations.items()
         }
-        clip["times"] = utils.parse_timestamps(cleaned_cell_value, cell_ref=cell_ref)
+        timestamp_baseline = clip.get("timestamp_baseline")
+        clip["times"] = utils.parse_timestamps(
+            cleaned_cell_value, cell_ref=cell_ref, clock=bool(timestamp_baseline)
+        )
         # Select before the baseline conversion: it drops pairs and shifts indexes.
         selected_segment_indexes = clip.get("selected_segment_indexes")
         if selected_segment_indexes is not None:
@@ -444,7 +447,6 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
                 for index, pair in enumerate(clip["times"])
                 if index in selected_set
             ]
-        timestamp_baseline = clip.get("timestamp_baseline")
         if timestamp_baseline:
             clip["times"] = utils.convert_clock_pairs_to_relative(
                 clip["times"], timestamp_baseline, cell_ref=cell_ref

@@ -23,41 +23,13 @@ import subprocess
 
 import pytest
 
-from _frontend_source import WEB
+from _frontend_source import VM_BROWSER_STUB, WEB
 
 NODE = shutil.which("node")
 
-# Minimal browser surface: enough for utils.js to reach its own bottom.
-_HARNESS = """
-const fs = require("fs"), vm = require("vm");
-const el = () => ({
-  style: {}, dataset: {},
-  classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
-  appendChild() {}, setAttribute() {}, getAttribute: () => null,
-  addEventListener() {}, removeEventListener() {},
-  querySelector: () => null, querySelectorAll: () => [],
-});
-const ctx = { console };
-ctx.window = ctx;
-ctx.globalThis = ctx;
-ctx.addEventListener = () => {};
-ctx.removeEventListener = () => {};
-ctx.document = Object.assign(el(), {
-  documentElement: el(), body: el(), head: el(),
-  createElement: el, readyState: "complete",
-});
-ctx.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-ctx.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-ctx.navigator = { userAgent: "node", platform: "node" };
-ctx.location = { href: "http://x/", search: "", hash: "", pathname: "/" };
-ctx.matchMedia = () => ({ matches: false, addEventListener() {}, addListener() {} });
-ctx.getComputedStyle = () => ({ getPropertyValue: () => "" });
-ctx.setTimeout = setTimeout;
-ctx.clearTimeout = clearTimeout;
-ctx.requestAnimationFrame = (f) => setTimeout(f, 0);
-ctx.fetch = () => Promise.resolve({ json: () => Promise.resolve({}) });
-vm.createContext(ctx);
-
+_HARNESS = (
+    VM_BROWSER_STUB
+    + """
 for (const f of ["utils.js", "intake-cluster.js"]) {
   vm.runInContext(fs.readFileSync(WEB + "/" + f, "utf8"), ctx, { filename: f });
 }
@@ -70,6 +42,7 @@ for (const [name, spec] of Object.entries(cases)) {
 }
 process.stdout.write(JSON.stringify(out));
 """
+)
 
 
 def _event(participant, time_in, time_out, **kw):

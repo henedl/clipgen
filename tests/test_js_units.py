@@ -212,6 +212,75 @@ def test_extract_corrections_keeps_insertions_and_deletions():
     assert _diff("same text", "same  text") == []
 
 
+# ---- Sheet cross-reference load (transcripts.js) ----
+
+_XREF_LOAD = slice_between(
+    _TRANSCRIPTS, "  function loadCrossRefData() {", "  function parseSheetTimestamps("
+)
+
+# A fake server: the sheet answers "unchanged" to a version cursor.
+_XREF_STUBS = """
+var state = { ssEventsVersion: null, sheetVersion: null, sheetRows: [],
+              sheetBaselines: {}, sheetLoaded: false };
+var _sheetXrefIdle = false, baselineDown = true, urls = [];
+var _markXrefSource = function () {};
+var _buildEventsIndex = function () {};
+var _buildSheetIndex = function () {};
+var _sheetParseConfigKey = function () { return ""; };
+var clipgenApplyConfig = function () {};
+var apiGet = function (url) {
+  if (url.indexOf("screenspace") >= 0) return Promise.resolve({ ok: false });
+  urls.push(url);
+  if (url.indexOf("sheet/baseline") >= 0) {
+    return baselineDown
+      ? Promise.reject(new Error("server restarting"))
+      : Promise.resolve({ ok: true, baselines: { P01: 33120 } });
+  }
+  if (url.indexOf("sheet_version=") >= 0) {
+    return Promise.resolve({ ok: true, sheet_version: 7, sheet_unchanged: true });
+  }
+  return Promise.resolve({ ok: true, sheet_version: 7, rows: [{ cells: {} }] });
+};
+var settled = function () {
+  return new Promise(function (resolve) { setTimeout(resolve, 0); });
+};
+"""
+
+
+def test_sheet_xref_retries_a_failed_baseline_fetch():
+    """A dropped baseline request must not leave clock columns read as relative.
+
+    The sheet poll sends its version cursor and gets ``sheet_unchanged`` back,
+    which skips the baseline fetch; a failure therefore has to drop the cursor.
+    """
+    out = node_eval_async(
+        _XREF_LOAD,
+        """(function () {
+          loadCrossRefData();
+          return settled().then(function () {
+            var failed = { baselines: state.sheetBaselines, loaded: state.sheetLoaded };
+            baselineDown = false;
+            loadCrossRefData();
+            return settled().then(function () {
+              return { failed: failed, urls: urls, baselines: state.sheetBaselines,
+                       version: state.sheetVersion };
+            });
+          });
+        })()""",
+        prelude=_XREF_STUBS,
+    )
+    # The page still loads the sheet while the baseline is unavailable.
+    assert out["failed"] == {"baselines": {}, "loaded": True}
+    assert out["urls"] == [
+        "../studio/api/sheet",
+        "../studio/api/sheet/baseline",
+        "../studio/api/sheet",
+        "../studio/api/sheet/baseline",
+    ]
+    assert out["baselines"] == {"P01": 33120}
+    assert out["version"] == 7
+
+
 _TASK_PICK = slice_between(
     _TRANSCRIPTS,
     "  function _taskForSelectedParticipant(",

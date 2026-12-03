@@ -1349,7 +1349,25 @@ def add_duration(start_time: str) -> str | None:
     )
 
 
-def _parse_single_timestamp_token(token: str) -> tuple[str, str] | None:
+def add_clock_duration(start_time: str) -> str | None:
+    """End of a single clock time: start plus the default duration, as H:MM:SS.
+
+    A clock "09:13" is hours and minutes; ``add_duration`` reads it as MM:SS and
+    lands an hour late. Wraps at midnight, which the baseline conversion unwraps.
+    """
+    start_seconds = _clock_to_seconds(start_time)
+    if start_seconds is None:
+        return None
+    seconds_per_day = 24 * config.SECONDS_PER_HOUR
+    return seconds_to_timestamp(
+        (start_seconds + config.DEFAULT_DURATION_SECONDS) % seconds_per_day,
+        force_hours=True,
+    )
+
+
+def _parse_single_timestamp_token(
+    token: str, clock: bool = False
+) -> tuple[str, str] | None:
     """Parse one token into a (start_time, end_time) pair, or None if invalid/skip.
 
     Handles: dash range (start-end), single timestamp with colon (add default
@@ -1357,6 +1375,8 @@ def _parse_single_timestamp_token(token: str) -> tuple[str, str] | None:
 
     Args:
         token: A single timestamp token, e.g. "1:23-1:45", "2:30", or "".
+        clock: The token is a clock time (its column has a baseline), so a
+            single time's default duration is added in clock seconds.
 
     Returns:
         (start_time, end_time) tuple if parseable, else None (caller skips).
@@ -1384,7 +1404,10 @@ def _parse_single_timestamp_token(token: str) -> tuple[str, str] | None:
     if ":" in token:
         colon_pos = token.find(":")
         if colon_pos > 0 and token[colon_pos - 1].isdigit():
-            end_time = add_duration(token)
+            # An unreadable clock time keeps its old path: the conversion warns.
+            end_time = (add_clock_duration(token) if clock else None) or add_duration(
+                token
+            )
             if end_time is not None:
                 return (token, end_time)
         return None
@@ -1492,7 +1515,7 @@ def times_to_spans(pairs: Any) -> list[tuple[float, float]]:
 
 
 def parse_timestamps(
-    cell_value: str, cell_ref: str | None = None
+    cell_value: str, cell_ref: str | None = None, *, clock: bool = False
 ) -> list[tuple[str, str]]:
     """Parse timestamp pairs from a cell value string.
 
@@ -1501,7 +1524,15 @@ def parse_timestamps(
     pairs may be separated by space, comma, semicolon or plus.
 
     *cell_ref* (e.g. 'B5') only labels error messages. Invalid tokens are skipped
-    and reported via warning_print rather than raising.
+    and reported via warning_print rather than raising. Pass *clock* for a column
+    with a baseline: a single "09:13" is then 09:13 on the clock, and its end is
+    one default duration later rather than "10:13".
+
+    The browser parses the same cells in ``parseClipSegmentsForCell``
+    (``assets/web/utils.js``). This function, with
+    ``convert_clock_pairs_to_relative``, is the reference: port any change here
+    to the JS in the same commit and add the cell to the parity tables in
+    ``tests/test_js_helpers.py``.
     """
     if config.DEBUGGING:
         config.debug_ic(cell_value, cell_ref)
@@ -1519,7 +1550,7 @@ def parse_timestamps(
     for token in raw_times:
         if config.DEBUGGING:
             debug_print(f"Cleaning timestamp {token}")
-        pair = _parse_single_timestamp_token(token)
+        pair = _parse_single_timestamp_token(token, clock)
         if pair is not None:
             if config.DEBUGGING and len(pair) == 2:
                 config.debug_ic(pair)

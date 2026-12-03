@@ -72,7 +72,7 @@
         commitLane(pid, version, "sheet", []);
         return;
       }
-      var baselineOffset = baselines[pid] || 0;
+      var baselineOffset = baselines[pid];
       // Applies the Convergence sheet offset, unlike Studio's grid; saved trims
       // bake it in deliberately.
       var markers = [];
