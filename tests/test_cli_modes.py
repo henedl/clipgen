@@ -109,6 +109,38 @@ def test_run_cli_mode_rejects_chronologic_in_mixed_mode(monkeypatch):
     assert exc.value.code == 1
 
 
+@pytest.mark.parametrize(
+    ("flags", "process_attr"),
+    [({"batch": True}, "process_clips"), ({"reel": "P01"}, "process_reel")],
+)
+def test_run_cli_mode_exits_1_when_nothing_was_created(
+    monkeypatch, flags, process_attr
+):
+    """Scripts and agents read the status; the summary alone is not enough."""
+    monkeypatch.setattr(cli, "_generate_cli_clips", lambda _ws, _a, _p: [])
+    monkeypatch.setattr(cli, "_resolve_reel_output_file", lambda _a, _c: "reel.mp4")
+    monkeypatch.setattr(app, "_print_completion_message", lambda *_a, **_k: None)
+    parsed = cli.CliModeArgs(None, None, None, None)
+
+    monkeypatch.setattr(app, process_attr, Mock(return_value=(0, [])))
+    with pytest.raises(SystemExit) as exc:
+        cli.run_cli_mode(None, _args(**flags), parsed)
+    assert exc.value.code == 1
+
+    monkeypatch.setattr(app, process_attr, Mock(return_value=(1, [])))
+    cli.run_cli_mode(None, _args(**flags), parsed)
+
+
+def test_timeline_viewer_mode_exits_1_when_nothing_was_created(monkeypatch):
+    monkeypatch.setattr(cli.spreadsheet, "generate_list", lambda _ws, _mode: [])
+    monkeypatch.setattr(app, "process_clips", Mock(return_value=(0, [])))
+    monkeypatch.setattr(app, "_print_completion_message", lambda *_a, **_k: None)
+
+    with pytest.raises(SystemExit) as exc:
+        cli._run_timeline_viewer_mode(None, _args())
+    assert exc.value.code == 1
+
+
 def test_generate_cli_clips_prefers_mixed_over_batch(monkeypatch):
     worksheet = object()
     args = _args(mixed="11, P01.5")

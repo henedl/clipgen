@@ -92,6 +92,29 @@ def client(app):
     return app.test_client()
 
 
+# ---------- /api/export/status, /api/licenses -------------------------------
+
+
+def test_export_status_reports_only_exportable_sections(client, monkeypatch):
+    def status_for(sections):
+        monkeypatch.setattr(server.manifest, "manifest_sections", lambda: sections)
+        body = client.get("/api/export/status").get_json()
+        return body["screenspace"], body["transcripts"], body["any"]
+
+    assert status_for(set()) == (False, False, False)
+    assert status_for({"clips", "composer"}) == (False, False, False)
+    assert status_for({"transcripts"}) == (False, True, True)
+    assert status_for({"screenspace", "transcripts"}) == (True, True, True)
+
+
+def test_licenses_lists_the_notice_summary(client, monkeypatch):
+    import licenses
+
+    rows = [{"component": "ffmpeg", "version": "8", "license": "LGPL"}]
+    monkeypatch.setattr(licenses, "load_components", lambda: rows)
+    assert client.get("/api/licenses").get_json() == {"ok": True, "components": rows}
+
+
 # ---------- /api/changelog --------------------------------------------------
 
 

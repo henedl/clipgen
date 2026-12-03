@@ -205,7 +205,7 @@
           var pid = participants[p];
           var cell = row.cells[pid];
           if (!cell || !cell.valid) continue;
-          var baselineOffset = (cvState.baselines && cvState.baselines[pid]) || 0;
+          var baselineOffset = cvState.baselines ? cvState.baselines[pid] : null;
           var segs = parseClipSegmentsForCell(cell.value, baselineOffset, CLIPGEN_CONFIG.defaultDuration);
           for (var s = 0; s < segs.length; s++) {
             var rawStartSh = segs[s].startSeconds;

@@ -851,7 +851,7 @@ def _run_timeline_viewer_mode(worksheet: Any, args: Any) -> None:
 
     if not artifacts:
         utils.warning_print("No artifacts were generated; skipping timeline viewer.")
-        return
+        sys.exit(1)
 
     app._build_timeline_viewer(worksheet, artifacts)
 
@@ -966,6 +966,10 @@ def run_cli_mode(worksheet: Any, args: Any, cli_mode_args: CliModeArgs) -> None:
             )
             if manifest_path:
                 utils.info_print(f"Manifest updated: {manifest_path}")
+
+    # Nothing produced is a failed run, so scripts and agents can tell.
+    if outputs_generated == 0:
+        sys.exit(1)
 
 
 # ---- Main entry point ----

@@ -1513,6 +1513,12 @@ def parse_timestamps(
 
     *cell_ref* (e.g. 'B5') only labels error messages. Invalid tokens are skipped
     and reported via warning_print rather than raising.
+
+    The browser parses the same cells in ``parseClipSegmentsForCell``
+    (``assets/web/utils.js``). This function, with
+    ``convert_clock_pairs_to_relative``, is the reference: port any change here
+    to the JS in the same commit and add the cell to the parity tables in
+    ``tests/test_js_helpers.py``.
     """
     if config.DEBUGGING:
         config.debug_ic(cell_value, cell_ref)

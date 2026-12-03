@@ -669,9 +669,9 @@ var formatTime = function (sec, options) {
 var createSheetXrefHelpers = function (getState) {
   function parseClipTimestamps(raw, participantId) {
     var state = getState();
-    var baselineSeconds = 0;
+    var baselineSeconds = null;
     if (participantId && state.convergenceBaselines) {
-      baselineSeconds = state.convergenceBaselines[participantId] || 0;
+      baselineSeconds = state.convergenceBaselines[participantId];
     }
     return parseClipSegmentsForCell(raw, baselineSeconds, CLIPGEN_CONFIG.defaultDuration);
   }
@@ -905,19 +905,38 @@ var parseTimestamp = function (str) {
   return isNaN(n) ? null : n;
 };
 
-// Clock semantics: 2-part is HH:MM. Mirrors Python utils._clock_to_seconds.
+// Mirrors Python utils._clock_to_seconds: HH:MM:SS, or two parts as HH:MM, else MM:SS.
 var parseClockTimestamp = function (str) {
-  str = (str == null ? "" : String(str)).trim();
-  var n = str.split(":").length;
-  if (n === 2) str += ":00";
-  else if (n !== 3) return null;
-  return parseTimestamp(str);
+  var m = /^([0-9]{1,2}):([0-9]{1,2})(?::([0-9]{1,2}))?$/.exec((str == null ? "" : String(str)).trim());
+  if (!m) return null;
+  var a = Number(m[1]), b = Number(m[2]);
+  if (m[3] !== undefined) {
+    var c = Number(m[3]);
+    return a < 24 && b < 60 && c < 60 ? a * 3600 + b * 60 + c : null;
+  }
+  if (a < 24 && b < 60) return a * 3600 + b * 60;
+  return a < 60 && b < 60 ? a * 60 + b : null;
 };
 
-// Mirrors files.prepare_clip + utils.convert_clock_pairs_to_relative. A baseline makes tokens clock times; defaultDuration is required.
+// Mirrors Python utils.timestamp_to_seconds: two or three all-digit parts, seconds and HH:MM:SS minutes under 60.
+var isStrictTimestamp = function (str) {
+  var parts = String(str).split(":");
+  if (parts.length !== 2 && parts.length !== 3) return false;
+  for (var i = 0; i < parts.length; i++) {
+    if (!/^[0-9]+$/.test(parts[i])) return false;
+  }
+  if (Number(parts[parts.length - 1]) >= 60) return false;
+  return parts.length === 2 || Number(parts[1]) < 60;
+};
+
+// Mirrors Python files.prepare_clip, the reference; tests/test_js_helpers.py pins parity. A baseline means clock times.
 var parseClipSegmentsForCell = function (raw, baselineSeconds, defaultDuration) {
   var DEFAULT_DUR = defaultDuration;
-  var hasBaseline = baselineSeconds && baselineSeconds > 0;
+  // The baseline route's three states: seconds, null (none: relative times), false (unreadable).
+  if (baselineSeconds === false) return [];
+  var hasBaseline = typeof baselineSeconds === "number";
+  // Overnight: a start up to 12 h before the baseline is the next day.
+  var DAY = 86400, WRAP = 43200;
   var tsParse = hasBaseline ? parseClockTimestamp : parseTimestamp;
   var cleaned = String(raw || "").toLowerCase();
   for (var ki = 0; ki < CLIPGEN_CONFIG.annotationKeyphrases.length; ki++) {
@@ -931,26 +950,34 @@ var parseClipSegmentsForCell = function (raw, baselineSeconds, defaultDuration) 
   });
   var segments = [];
   for (var i = 0; i < tokens.length; i++) {
-    var tok = tokens[i].replace(/\.$/, "").replace(/\./g, ":");
-    var dashIdx = -1;
-    for (var d = 1; d < tok.length; d++) {
-      if (tok[d] === "-" && tok[d - 1] >= "0" && tok[d - 1] <= "9") { dashIdx = d; break; }
-    }
-    if (dashIdx > 0) {
-      var s = tsParse(tok.substring(0, dashIdx));
-      var e = tsParse(tok.substring(dashIdx + 1));
+    var tok = tokens[i].replace(/-+$/, "").replace(/\./g, ":");
+    var dashIdx = tok.indexOf("-");
+    if (dashIdx >= 0) {
+      var startTok = tok.substring(0, dashIdx);
+      var endTok = tok.substring(dashIdx + 1);
+      // Like Python, a bad half rejects the token; no fallback to a single time.
+      if (!isStrictTimestamp(startTok) || !isStrictTimestamp(endTok)) continue;
+      var s = tsParse(startTok);
+      var e = tsParse(endTok);
       if (s === null || e === null) continue;
       if (hasBaseline) {
         s -= baselineSeconds;
         e -= baselineSeconds;
+        if (s < 0) {
+          if (s + DAY <= WRAP) { s += DAY; e += DAY; }
+        } else if (e < s) {
+          // The span crosses midnight.
+          e += DAY;
+        }
         if (s < 0 || e <= 0 || e <= s) continue;
       }
       segments.push({ startSeconds: Math.floor(s), duration: Math.max(0, e - s) });
-    } else if (tok.indexOf(":") > 0) {
+    } else if (isStrictTimestamp(tok)) {
       var sec = tsParse(tok);
       if (sec === null) continue;
       if (hasBaseline) {
         sec -= baselineSeconds;
+        if (sec < 0 && sec + DAY <= WRAP) sec += DAY;
         if (sec < 0) continue;
       }
       segments.push({ startSeconds: Math.floor(sec), duration: DEFAULT_DUR });

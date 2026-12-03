@@ -31,6 +31,11 @@ def _fresh_jobs(seeded: dict | None = None):
     return registry
 
 
+def _box(kind: bytes, body: bytes = b"") -> bytes:
+    """One MP4 box: 32-bit size, four-character type, body."""
+    return struct.pack(">I", 8 + len(body)) + kind + body
+
+
 def _have_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 
@@ -617,6 +622,19 @@ def test_unknown_container_leaves_the_flag_unset(tmp_path, monkeypatch) -> None:
 
 
 # ---- mvhd parsing ----
+
+
+def test_an_empty_box_does_not_end_the_moov_scan(tmp_path):
+    """An 8-byte box is legal; the fragmentation marker after it still counts."""
+    children = _box(b"free") + _box(b"mvex", b"\x00" * 8)
+    path = tmp_path / "empty-box.mp4"
+    path.write_bytes(_box(b"ftyp", b"isom" + b"\x00" * 4) + _box(b"moov", children))
+
+    probed = video.probe_container_seekability(str(path))
+
+    assert probed is not None
+    assert probed["fragmented"] is True
+    assert probed["browser_seekable"] is False
 
 
 class TestReadMvhdDuration:

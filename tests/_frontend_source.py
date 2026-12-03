@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 WEB = Path(__file__).resolve().parent.parent / "assets" / "web"
 
@@ -101,3 +102,79 @@ def node_eval_async(snippet: str, expr: str, prelude: str = ""):
     lines = node_eval(snippet, _ASYNC_PROBE % expr, prelude)
     assert lines, "async probe printed nothing"
     return json.loads(lines[-1])
+
+
+# Minimal browser surface: enough for utils.js to reach its own bottom.
+VM_BROWSER_STUB = """
+const fs = require("fs"), vm = require("vm");
+const el = () => ({
+  style: {}, dataset: {},
+  classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+  appendChild() {}, setAttribute() {}, getAttribute: () => null,
+  addEventListener() {}, removeEventListener() {},
+  querySelector: () => null, querySelectorAll: () => [],
+});
+const ctx = { console };
+ctx.window = ctx;
+ctx.globalThis = ctx;
+ctx.addEventListener = () => {};
+ctx.removeEventListener = () => {};
+ctx.document = Object.assign(el(), {
+  documentElement: el(), body: el(), head: el(),
+  createElement: el, readyState: "complete",
+});
+ctx.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+ctx.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+ctx.navigator = { userAgent: "node", platform: "node" };
+ctx.location = { href: "http://x/", search: "", hash: "", pathname: "/" };
+ctx.matchMedia = () => ({ matches: false, addEventListener() {}, addListener() {} });
+ctx.getComputedStyle = () => ({ getPropertyValue: () => "" });
+ctx.setTimeout = setTimeout;
+ctx.clearTimeout = clearTimeout;
+ctx.requestAnimationFrame = (f) => setTimeout(f, 0);
+ctx.fetch = () => Promise.resolve({ json: () => Promise.resolve({}) });
+vm.createContext(ctx);
+"""
+
+_TABLE_RUNNER = """
+const out = {};
+for (const [name, expr] of Object.entries(CASES)) {
+  try {
+    out[name] = { value: vm.runInContext("(" + expr + ")", ctx) };
+  } catch (e) {
+    out[name] = { error: String((e && e.stack) || e) };
+  }
+}
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def node_table(sources: list[str], cases: dict[str, str]) -> dict[str, Any]:
+    """Evaluate every JS expression in *cases* in one node process.
+
+    *sources* run first, in order, in one ``vm`` context behind
+    ``VM_BROWSER_STUB``; top-level ``var``/``function`` names become globals the
+    expressions can call. One spawn per table keeps each case near free.
+    ``undefined`` and ``NaN`` both come back as ``None``. A case that throws
+    comes back as ``{"__threw__": stack}``, so it fails alone, with its stack.
+    """
+    assert NODE is not None, "node missing; guard the test with skipif"
+    loads = "".join(f"vm.runInContext({json.dumps(src)}, ctx);\n" for src in sources)
+    program = (
+        f"{VM_BROWSER_STUB}{loads}const CASES = {json.dumps(cases)};{_TABLE_RUNNER}"
+    )
+    result = subprocess.run(
+        [NODE, "-"],
+        input=program,
+        capture_output=True,
+        text=True,
+        timeout=NODE_TIMEOUT,
+        check=False,
+    )
+    assert result.returncode == 0, f"node exited {result.returncode}:\n{result.stderr}"
+    return {
+        name: {"__threw__": outcome["error"]}
+        if "error" in outcome
+        else outcome.get("value")
+        for name, outcome in json.loads(result.stdout).items()
+    }

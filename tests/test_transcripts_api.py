@@ -34,6 +34,35 @@ def tr_app():
     return app
 
 
+@pytest.fixture(autouse=True)
+def _agent_threads_end_with_their_test(monkeypatch):
+    """Wait for every agent thread a test started before the next test begins.
+
+    Agent tests return once their stub has fired, which is before the thread
+    clears its in-flight entry and deregisters. One still winding down made a
+    later test's permanent redaction answer 409 "busy": an intermittent failure
+    under shuffled xdist runs. A chain may start a successor, hence the loop.
+
+    Depends on ``monkeypatch`` so it tears down first: the thread finishes
+    against the test's stubs, not the restored real agents.
+    """
+    yield
+    orchestrator = transcripts_server._orchestrator
+    deadline = time.monotonic() + 5
+    while True:
+        with orchestrator._lock:
+            agents = [t for group in orchestrator._threads.values() for t in group]
+        if not agents:
+            return
+        names = [t.name for t in agents]
+        assert time.monotonic() < deadline, f"agent threads outlived the test: {names}"
+        if agents[0].is_alive():
+            agents[0].join(0.5)
+        else:
+            # Registered but not yet started, or finished and about to deregister.
+            time.sleep(0.001)
+
+
 @pytest.fixture
 def tr_client(tr_app, tmp_path, monkeypatch):
     # Seed module globals via monkeypatch so they auto-restore on teardown —
@@ -257,6 +286,29 @@ def test_participants_video_version_combines_all_parts(tr_client, tmp_path):
     resp = tr_client.get("/transcripts/api/participants")
     p = resp.get_json()["participants"][0]
     assert p["video_version"] == a.stat().st_mtime_ns + b.stat().st_mtime_ns
+
+
+def test_participants_undated_transcript_is_never_stale(tr_client, monkeypatch):
+    """No ``transcribed_at`` means nothing to compare an artifact against."""
+    transcripts_server._participants = [
+        {"id": "P01", "video_paths": ["study_P01.mp4"], "has_video": True},
+    ]
+    transcripts_server._manifest = {
+        "source_transcripts": {
+            "P01": {"segments": [{"start": 0.0, "end": 1.0, "text": "hi"}]},
+        },
+        "corrections": [],
+        "marks": [],
+    }
+    artifacts = [
+        {"participant": "P01", "transcript": "clip_P01.srt", "transcript_version": ""}
+    ]
+    monkeypatch.setattr(viewer, "load_manifest_artifacts", lambda: artifacts)
+
+    resp = tr_client.get("/transcripts/api/participants")
+    participant = resp.get_json()["participants"][0]
+    assert participant["has_transcript"] is True
+    assert participant["has_stale_artifacts"] is False
 
 
 def test_participants_stale_artifact_detection(tr_client, monkeypatch):

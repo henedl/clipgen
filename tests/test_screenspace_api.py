@@ -186,6 +186,45 @@ def test_audio_track_streams(client, monkeypatch, tmp_path):
     assert client.get("/screenspace/api/video/audio-track/ZZ/0").status_code == 404
 
 
+def test_video_stream_serves_ranges_and_revalidates(client, monkeypatch, tmp_path):
+    source = tmp_path / "test_P01.mp4"
+    source.write_bytes(bytes(range(100)))
+    monkeypatch.setattr(
+        screenspace_server,
+        "_participant_video_paths",
+        lambda pid: [str(source)] if pid == "P01" else [],
+    )
+
+    whole = client.get("/screenspace/api/video/stream/P01")
+    assert whole.status_code == 200
+    assert whole.mimetype == "video/mp4"
+    assert whole.headers["Cache-Control"] == "no-cache"
+    assert whole.data == bytes(range(100))
+
+    part = client.get(
+        "/screenspace/api/video/stream/P01", headers={"Range": "bytes=10-19"}
+    )
+    assert part.status_code == 206
+    assert part.data == bytes(range(10, 20))
+
+    assert client.get("/screenspace/api/video/stream/ZZ").status_code == 404
+
+
+def test_tasks_stream_opens_with_the_task_state(client):
+    resp = client.get("/screenspace/api/tasks/stream")
+    assert resp.mimetype == "text/event-stream"
+    # Only the immediate first payload; the loop then blocks on keepalive.
+    first = next(iter(resp.response))
+    text = first.decode() if isinstance(first, bytes) else first
+    resp.close()
+
+    assert text.startswith("data: ") and text.endswith("\n\n")
+    state = json.loads(text[len("data: ") :])
+    assert state["ok"] is True
+    assert state["tasks"] == client.get("/screenspace/api/tasks").get_json()["tasks"]
+    assert screenspace_server._sse_clients == []
+
+
 def test_participant_notes_default_empty(client):
     resp = client.get("/screenspace/api/participants/P01/notes")
     assert resp.status_code == 200

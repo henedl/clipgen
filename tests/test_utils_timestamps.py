@@ -162,6 +162,11 @@ def test_cluster_spans_splits_on_max_duration():
     ]
 
 
+def test_cluster_spans_splits_on_a_sub_second_cap():
+    out = utils.cluster_spans([(0.0, 1.0)], gap_seconds=0.0, max_duration=0.5)
+    assert out == [(0.0, 0.5, [0]), (0.5, 1.0, [0])]
+
+
 def test_cluster_spans_preserves_member_indices_for_unsorted_input():
     # Index 1 is the earliest by start; should appear first in the cluster.
     spans = [(5.0, 6.0), (0.0, 1.0)]

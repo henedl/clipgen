@@ -1120,9 +1120,12 @@ def process_clips(
     _active_progress = None
 
     if not prepared:
-        utils.warning_print(
-            "No clips to process. No timestamps were found or selected."
-        )
+        if skipped_no_video:
+            utils.warning_print("No clips to process. Their source videos are missing.")
+        else:
+            utils.warning_print(
+                "No clips to process. No timestamps were found or selected."
+            )
         if missing_videos:
             utils.standard_print(f"* Missing source video files: {len(missing_videos)}")
         return (0, [])

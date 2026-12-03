@@ -536,6 +536,9 @@ def _print_completion_message(
             _print_run_summary("No reel was created.")
         return
     noun = {"screen": "screenshots", "gif": "GIFs"}.get(output_format, "videos")
+    if outputs_generated == 0:
+        _print_run_summary(f"No {noun} were created.")
+        return
     _print_run_summary(
         f"All done, created {outputs_generated} {noun}!\nFiles are in {output_dir}"
     )

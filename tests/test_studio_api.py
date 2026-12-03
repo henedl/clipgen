@@ -96,6 +96,42 @@ def test_api_sheet_returns_empty_placeholder_when_no_sheet(client):
 # ── Titlecard / endcard background picker endpoints ──────────────────────
 
 
+@pytest.mark.parametrize(("kind", "status"), [("title", 200), ("end", 200), ("x", 400)])
+def test_api_titlecard_default_serves_the_bundled_cards(client, kind, status):
+    resp = client.get(f"/api/titlecards/default/{kind}")
+    assert resp.status_code == status
+    if status == 200:
+        assert resp.mimetype == "image/png"
+        assert resp.data.startswith(b"\x89PNG")
+
+
+def test_api_open_viewer_opens_only_html_inside_the_output_dir(
+    client, tmp_path, monkeypatch
+):
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    viewer_page = out_dir / "viewer.html"
+    viewer_page.write_text("<html></html>", encoding="utf-8")
+    (out_dir / "clip.mp4").write_bytes(b"x")
+    outside = tmp_path / "elsewhere.html"
+    outside.write_text("<html></html>", encoding="utf-8")
+    monkeypatch.setattr(server.config, "OUTPUT_DIR", str(out_dir))
+    opened: list[str] = []
+    monkeypatch.setattr(server.webbrowser, "open", opened.append)
+
+    def post(path):
+        return client.post("/studio/api/open-viewer", json={"file": str(path)})
+
+    assert post("").status_code == 400
+    assert post(outside).status_code == 403
+    assert post(out_dir / "clip.mp4").status_code == 403
+    assert post(out_dir / "missing.html").status_code == 404
+    assert opened == []
+
+    assert post(viewer_page).get_json() == {"ok": True}
+    assert opened == [viewer_page.resolve().as_uri()]
+
+
 def test_api_titlecards_list_synthetic_items(client, tmp_path, monkeypatch):
     monkeypatch.setattr(server.config, "OUTPUT_DIR", str(tmp_path))
     data = client.get("/api/titlecards").get_json()
@@ -807,9 +843,37 @@ def test_api_sheet_baseline_partial(client, monkeypatch):
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["ok"] is True
-    assert data["baselines"]["P01"] == 33120
-    assert data["baselines"]["P02"] == 0
-    assert data["baselines"]["P03"] == 33600
+    assert data["baselines"] == {"P01": 33120, "P02": None, "P03": 33600}
+
+
+def test_api_sheet_baseline_tells_midnight_blank_and_unreadable_apart(
+    client, monkeypatch
+):
+    """Three states prepare_clip treats differently must not collapse to 0."""
+    import types
+
+    ctx = types.SimpleNamespace(
+        header_row=["ID", "P01", "P02", "P03", "P04"],
+        id_cell=types.SimpleNamespace(col=1),
+        num_participants=4,
+        baseline_row_idx=2,
+        sheet_data=[
+            ["study"],
+            ["ID", "P01", "P02", "P03", "P04"],
+            ["Baseline time", "00:00:00", " ", "soon", "25:99"],
+        ],
+    )
+    monkeypatch.setattr(server, "_sheet_context", ctx)
+
+    raw = client.get("/studio/api/sheet/baseline").get_data(as_text=True)
+    baselines = json.loads(raw)["baselines"]
+    # 0 == False in Python, so compare the JSON text of each value.
+    assert {pid: json.dumps(value) for pid, value in baselines.items()} == {
+        "P01": "0",
+        "P02": "null",
+        "P03": "false",
+        "P04": "false",
+    }
 
 
 def test_api_reel_highlights_duration_override(client, monkeypatch):
@@ -5087,7 +5151,7 @@ def test_api_generate_intake_resolves_mark_ids_to_segment_text(client, monkeypat
     )
     assert resp.status_code == 200
     line = json.loads(resp.data.decode().strip().split("\n")[0])
-    assert line["ok"] is True
+    assert line["ok"] is True, resp.data.decode()
     assert line["artifact"]["transcriptText"] == "hello there"
 
 

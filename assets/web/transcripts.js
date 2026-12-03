@@ -47,6 +47,7 @@
     ssEventsVersion: null, // events_version cursor; unchanged ticks skip the payload
     sheetVersion: null, // sheet_version cursor, same idea for ../studio/api/sheet
     sheetRows: [],
+    sheetBaselines: {}, // ../studio/api/sheet/baseline values by participant
     sheetLoaded: false,
     // Whether a spreadsheet is loaded at all — gates the per-pill off-sheet badge.
     hasSheet: false,
@@ -204,15 +205,21 @@
           return;
         }
         state.sheetRows = data.rows || [];
-        state.sheetLoaded = true;
-        _buildSheetIndex();
+        // A baseline column holds clock times; without it the index is misplaced.
+        return apiGet("../studio/api/sheet/baseline")
+          .then(function (b) { state.sheetBaselines = (b && b.baselines) || {}; })
+          // Forget the cursor too, or sheet_unchanged skips this fetch for good.
+          .catch(function () { state.sheetBaselines = {}; state.sheetVersion = null; })
+          .then(function () {
+            state.sheetLoaded = true;
+            _buildSheetIndex();
+          });
       })
       .catch(function () { _markXrefSource("studio", true); });
   }
 
-  function parseSheetTimestamps(raw) {
-    // No baseline applied; timestamps stay relative (MM:SS for 2-part).
-    var segs = parseClipSegmentsForCell(raw, 0, CLIPGEN_CONFIG.defaultDuration);
+  function parseSheetTimestamps(raw, pid) {
+    var segs = parseClipSegmentsForCell(raw, state.sheetBaselines[pid], CLIPGEN_CONFIG.defaultDuration);
     return segs.map(function (s) {
       return { start: s.startSeconds, duration: s.duration };
     });
@@ -242,7 +249,7 @@
       for (var p in row.cells) {
         var cell = row.cells[p];
         if (!cell || !cell.valid) continue;
-        var segs = parseSheetTimestamps(cell.value);
+        var segs = parseSheetTimestamps(cell.value, p);
         if (segs.length === 0) continue;
         if (!byP[p]) byP[p] = [];
         for (var k = 0; k < segs.length; k++) {

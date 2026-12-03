@@ -7,6 +7,7 @@ blueprint tests assert on, and ``parse_number_arg`` must raise a uniform
 """
 
 import math
+from pathlib import Path
 
 import pytest
 
@@ -288,3 +289,22 @@ def test_job_registry_claims_once_and_drops_stale_publishes():
     assert registry.snapshot()["a"]["state"] == "running"
     registry.pop("a")
     assert registry.get("a") is None
+
+
+def test_mtime_or_zero_is_zero_for_a_missing_file(tmp_path):
+    present = tmp_path / "here.txt"
+    present.write_text("x", encoding="utf-8")
+    assert server_utils.mtime_or_zero(present) == present.stat().st_mtime_ns
+    assert server_utils.mtime_or_zero(tmp_path / "gone.txt") == 0
+
+
+def test_render_index_html_reads_an_unchanged_page_once(tmp_path, monkeypatch):
+    page = tmp_path / "plain.html"
+    page.write_text("<html>one</html>", encoding="utf-8")
+    first = server_utils.render_index_html(tmp_path, "plain.html")
+
+    def _no_reread(self, *args, **kwargs):
+        raise AssertionError(f"re-read {self.name} despite an unchanged mtime")
+
+    monkeypatch.setattr(Path, "read_text", _no_reread)
+    assert server_utils.render_index_html(tmp_path, "plain.html") == first

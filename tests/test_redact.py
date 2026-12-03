@@ -374,6 +374,14 @@ def test_sharp_s_term_matches_its_own_spelling():
     assert redact.scrub_text("Ask Weiß.", placeholders) == "Ask [SURNAME_1]."
 
 
+def test_scrub_text_hides_two_letter_name_parts_but_not_initials():
+    seg = _seg("Bo Ek met A. Li", ("GIVEN_NAME", 0, 5), ("GIVEN_NAME", 10, 15))
+    placeholders = redact.surface_placeholders(redact.entry_spans([seg], [seg["text"]]))
+    assert redact.scrub_text("Bo and Li had a plan", placeholders) == (
+        "[GIVEN_NAME_1] and [GIVEN_NAME_2] had a plan"
+    )
+
+
 def test_scrub_text_keeps_restored_surfaces():
     seg = _seg("Anna met Anna Berg", ("GIVEN_NAME", 0, 4), ("GIVEN_NAME", 9, 18))
     excluded = [{"label": "GIVEN_NAME", "key": redact.surface_key("Anna")}]

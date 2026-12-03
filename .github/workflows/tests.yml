@@ -6,6 +6,10 @@ on:
     branches:
       - master
   pull_request:
+  # Weekly run in a fresh shuffled order; PR and push runs keep one fixed seed.
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -74,14 +78,7 @@ jobs:
           || { rm -rf "$REDACT_DIR"; echo "::warning::Redact model fetch failed; its reference tests skip"; }
 
       - name: Run tests with coverage gate
-        # Always run the full suite. It finishes in well under a minute, and a
-        # scoped subset risks false-green PRs when a change breaks an untested
-        # sibling test file. The coverage floor lives in pyproject.toml
-        # ([tool.coverage.report] fail_under) and fails the run if breached.
-        # -n auto parallelizes across cores (each xdist worker is a separate
-        # process, so module-level server globals stay isolated). The fixed
-        # --randomly-seed keeps the shuffled order reproducible run-to-run.
-        # -ra lists every skip reason, so an unexpected skip shows in the log.
+        # Always the full suite, in parallel; pyproject.toml holds the coverage floor.
         env:
           # Measure coverage through PEP 669 sys.monitoring instead of the
           # sys.settrace-based C tracer. Same numbers (verified identical: 20377
@@ -93,11 +90,17 @@ jobs:
           COVERAGE_CORE: sysmon
           # Lets test_redact.py replay the LiteRT-verified reference on the real model.
           CLIPGEN_REDACT_MODEL_DIR: ${{ runner.temp }}/redact-model
-        run: >-
-          uv run --no-sync pytest -c tests/pytest.ini
-          -n auto --randomly-seed=20240601 --cov=. --cov-report=term -ra
+          # One fixed seed on PRs and pushes; scheduled and manual runs take a fresh one.
+          RANDOMLY_SEED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_number || 20240601 }}
+        run: |
+          # -q hides pytest-randomly's own seed line.
+          echo "pytest-randomly seed: $RANDOMLY_SEED"
+          uv run --no-sync pytest -c tests/pytest.ini \
+            -n auto --randomly-seed="$RANDOMLY_SEED" --cov=. --cov-report=term -ra
 
   lint:
+    # The weekly run exists for test order only.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -118,6 +121,7 @@ jobs:
         run: uv run --locked --only-group lint ruff format --check
 
   typecheck:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

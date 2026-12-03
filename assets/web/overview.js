@@ -26,7 +26,7 @@
 
   var state = {
     sheetData: null,          // ../studio/api/sheet payload (null until loaded)
-    convergenceBaselines: {}, // participant -> baseline seconds
+    convergenceBaselines: {}, // participant -> baseline seconds, null (none) or false (unreadable)
     metadataClusterScreenspace: true,
     intakeEvents: [],         // all screenspace events (incl. navigational)
     intakeClusters: [],       // clustered, non-navigational
