@@ -5,6 +5,9 @@ on:
   push:
     tags:
       - "v*"
+  # Caches idle 7 days get evicted; this keeps the OpenCV wheel warm on master.
+  schedule:
+    - cron: "41 5 * * 1,4"
 
 permissions:
   # write (not read) so the tagged-build step can publish Release assets.
@@ -12,7 +15,65 @@ permissions:
   actions: write
 
 jobs:
+  # Rebuilds OpenCV without GPL FFmpeg; see plans/archive/OPENCV-SELF-COMPILE-PLAN.md.
+  # A separate job, so scheduled runs touch the cache without building clipgen.
+  opencv-wheel:
+    runs-on: macos-latest
+    steps:
+      - name: Restore no-FFmpeg OpenCV wheel
+        id: opencv-wheel
+        uses: actions/cache@v6
+        with:
+          path: build/opencv-wheel
+          # Bump the trailing -v1 to force a rebuild without a version change.
+          key: opencv-noffmpeg-4.14.0.94-cp312-macos13-arm64-v1
+
+      - name: Setup uv (cache miss)
+        if: steps.opencv-wheel.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Build OpenCV without FFmpeg (cache miss)
+        if: steps.opencv-wheel.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          # ~2 min on 12 cores locally; expect ~10 min on the 3-vCPU runner.
+          # The sdist's PEP 517 backend fetches cmake itself; no brew needed.
+          curl -fsSL -o /tmp/opencv-sdist.tar.gz \
+            "https://files.pythonhosted.org/packages/67/8a/51ff1c6287be0b6cd3070cf095875da4ff7d6eda38507e6ada5608786a78/opencv_python_headless-4.14.0.94.tar.gz"
+          echo "4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577  /tmp/opencv-sdist.tar.gz" \
+            | shasum -a 256 -c
+          tar -xzf /tmp/opencv-sdist.tar.gz -C /tmp
+          mkdir -p build/opencv-wheel
+          # MACOSX_DEPLOYMENT_TARGET matches the official wheel's macosx_13_0
+          # floor. The CXXFLAGS -isystem works around CommandLineTools installs
+          # that ship no toolchain libc++ headers (harmless under full Xcode,
+          # where the SDK copy matches the toolchain).
+          env ENABLE_HEADLESS=1 \
+              CMAKE_ARGS="-DWITH_FFMPEG=OFF -DPYTHON3_LIMITED_API=ON" \
+              MACOSX_DEPLOYMENT_TARGET=13.0 \
+              CMAKE_BUILD_PARALLEL_LEVEL="$(sysctl -n hw.ncpu)" \
+              CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1" \
+            uv build --wheel --python 3.12 \
+              --out-dir build/opencv-wheel /tmp/opencv_python_headless-4.14.0.94
+          ls -la build/opencv-wheel
+
+      # An artifact, not the cache: a cache save can fail with only a warning.
+      - name: Hand the wheel to the build job
+        if: github.event_name != 'schedule'
+        uses: actions/upload-artifact@v6
+        with:
+          name: opencv-wheel
+          path: build/opencv-wheel
+          if-no-files-found: error
+          retention-days: 7
+
   build:
+    # !cancelled(): a failed wheel job must not skip the Windows leg.
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    needs: opencv-wheel
     strategy:
       fail-fast: false
       matrix:
@@ -64,47 +125,12 @@ jobs:
         # --extra build: PyInstaller, pinned once in pyproject.toml.
         run: uv sync --locked --extra build
 
-      # The official opencv-python-headless macOS arm64 wheels bundle a
-      # GPL-3-configured Homebrew FFmpeg (upstream bug opencv/opencv-python#1260,
-      # open as of 2026-08-16), which would force the whole DMG to be conveyed
-      # GPL-3.0-or-later. The dylibs cannot be stripped post-hoc, so the macOS
-      # leg rebuilds the same version from its published sdist with FFmpeg off:
-      # zero bundled dylibs (Apple system frameworks only), all image codecs
-      # static in-tree, and −76 MB unpacked. clipgen never uses cv2's video I/O.
-      # Research + local repro recipe: plans/archive/OPENCV-SELF-COMPILE-PLAN.md.
-      - name: Restore no-FFmpeg OpenCV wheel (macOS)
+      - name: Download the no-FFmpeg OpenCV wheel (macOS)
         if: matrix.os == 'macos-latest'
-        id: opencv-wheel
-        uses: actions/cache@v6
+        uses: actions/download-artifact@v8
         with:
+          name: opencv-wheel
           path: build/opencv-wheel
-          # Bump the trailing -v1 to force a rebuild without a version change.
-          key: opencv-noffmpeg-4.14.0.94-cp312-macos13-arm64-v1
-
-      - name: Build OpenCV without FFmpeg (macOS, cache miss)
-        if: matrix.os == 'macos-latest' && steps.opencv-wheel.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          # ~2 min on 12 cores locally; expect ~10 min on the 3-vCPU runner.
-          # The sdist's PEP 517 backend fetches cmake itself; no brew needed.
-          curl -fsSL -o /tmp/opencv-sdist.tar.gz \
-            "https://files.pythonhosted.org/packages/67/8a/51ff1c6287be0b6cd3070cf095875da4ff7d6eda38507e6ada5608786a78/opencv_python_headless-4.14.0.94.tar.gz"
-          echo "4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577  /tmp/opencv-sdist.tar.gz" \
-            | shasum -a 256 -c
-          tar -xzf /tmp/opencv-sdist.tar.gz -C /tmp
-          mkdir -p build/opencv-wheel
-          # MACOSX_DEPLOYMENT_TARGET matches the official wheel's macosx_13_0
-          # floor. The CXXFLAGS -isystem works around CommandLineTools installs
-          # that ship no toolchain libc++ headers (harmless under full Xcode,
-          # where the SDK copy matches the toolchain).
-          env ENABLE_HEADLESS=1 \
-              CMAKE_ARGS="-DWITH_FFMPEG=OFF -DPYTHON3_LIMITED_API=ON" \
-              MACOSX_DEPLOYMENT_TARGET=13.0 \
-              CMAKE_BUILD_PARALLEL_LEVEL="$(sysctl -n hw.ncpu)" \
-              CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1" \
-            uv build --wheel --python 3.12 \
-              --out-dir build/opencv-wheel /tmp/opencv_python_headless-4.14.0.94
-          ls -la build/opencv-wheel
 
       - name: Install the no-FFmpeg OpenCV wheel (macOS)
         if: matrix.os == 'macos-latest'
