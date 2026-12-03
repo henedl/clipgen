@@ -59,6 +59,7 @@ Source video filenames follow `{study}_{participant}.mp4` (e.g. `mystudy_P01.mp4
 - **uv** – Always use `uv run` instead of `python` to run scripts (e.g. `uv run clipgen.py`). This ensures the correct venv is used, including in worktrees that don't yet have a `.venv`. Use `uv add` to add dependencies.
 - **Ruff** – Linting and formatting: `uv run ruff check --fix` and `uv run ruff format`. A per-file `PostToolUse` hook runs both on every edited `.py`. It lives in `.claude/settings.json`, which `.gitignore` excludes, so it reaches worktrees only by being copied — [.worktreeinclude](.worktreeinclude) lists it for exactly that reason. Still run the commands yourself before committing: the hook is per-file and absent from any checkout that did not get the copy, and unformatted Python is the most common CI failure.
 - **ty** – Use `uv run ty check` for type checking.
+- **Pinned lint tools** – the `lint` dependency group in `pyproject.toml` pins ruff and ty, and `uv run` installs it by default, so `uv run ruff` and `uv run ty` match CI. A bare `ruff` on `PATH` may not.
 
 ## SVG icons
 

@@ -1,0 +1,57 @@
+name: pr-title
+
+# The squash commit takes the PR title. Rules: agents/CONTRIBUTING.md.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # Read through env, never inlined: a PR title is untrusted text.
+      TITLE: ${{ github.event.pull_request.title }}
+      PR: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check the title format
+        run: |
+          set -euo pipefail
+          types='feat|fix|refactor|perf|docs|test|chore|ci|build|style'
+          if [[ ! "$TITLE" =~ ^($types)(\([^()]+\))?!?:\ [^[:space:]] ]]; then
+            echo "::error::Title must read 'type(scope): description'; type is one of ${types//|/, }"
+            exit 1
+          fi
+          if [[ "$TITLE" =~ \(#[0-9]+\)$ ]]; then
+            echo "::error::Drop the trailing (#NNN); GitHub adds it on squash-merge"
+            exit 1
+          fi
+          if [[ "$TITLE" == *. ]]; then
+            echo "::error::Drop the trailing period"
+            exit 1
+          fi
+          echo "Title OK: $TITLE"
+
+      - name: Check that a feat PR bumps build/VERSION
+        run: |
+          set -euo pipefail
+          if [[ ! "$TITLE" =~ ^feat(\(|!|:) ]]; then
+            echo "Not a feat PR; no version bump needed"
+            exit 0
+          fi
+          files=$(gh api "repos/${GH_REPO}/pulls/${PR}/files" --paginate --jq '.[].filename')
+          if ! grep -qx 'build/VERSION' <<<"$files"; then
+            echo "::error::feat PRs bump the patch in build/VERSION (agents/skills/bump/SKILL.md)"
+            exit 1
+          fi
+          echo "build/VERSION is bumped"

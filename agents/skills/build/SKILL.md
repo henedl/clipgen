@@ -195,25 +195,29 @@ stay the **first statement** of the launcher's `__main__` block, before any clip
   which strips the exec bit and invalidates the code signature. A directly-uploaded `.app` will
   not launch after download. macOS therefore ships a **`.dmg`** (verified to preserve exec bit,
   symlinks, and signature through the round trip); Windows ships a **`.zip`**.
-- **Actions artifacts need a login and expire after 90 days.** Tagged builds publish to **GitHub
-  Releases**; that step needs `permissions: contents: write`.
-- **Two workflows publish to one release, in parallel.** `release-notes.yml` owns the body,
-  `build-binaries.yml` owns the assets, both on the tag push. Either order is safe *because*
-  `release-notes.yml` does create-or-update rather than skip-if-exists, and
-  `softprops/action-gh-release` keeps the existing body when its `body` input is empty. Never add
-  a `body:` to the publish step — it would clobber the generated notes. `release-notes.yml` checks
-  out the default branch, not the tag: the renderer does not exist at the older tags it backfills.
-- **`upload-artifact` always zips, with no opt-out** (Actions has stored artifacts as zips since
-  v4), so an artifact download is always one wrapper deeper than the Release asset: a zip *around*
-  the `.dmg` / `.zip`. It costs nothing in size — the outer zip is a wash or a small win — but on a
-  tag it would be a redundant ~800 MB copy of what the Release already carries, so the upload steps
-  are gated on `github.ref_type != 'tag'`. Dev (`workflow_dispatch`) builds keep their artifacts.
-- **`fail_on_unmatched_files: true` needs a per-leg glob.** Each matrix leg lists exactly the
-  files it produces in `matrix.release_glob` (`dist/*.dmg` on macOS; `dist/*.zip` plus
-  `dist/*-setup.exe` on Windows), so every pattern is held to account; a shared cross-platform
-  list would fail whichever leg didn't produce the other platform's file. This is the only guard
-  on a tag that packaging produced anything, since the `if-no-files-found: error` uploads are
-  skipped there.
+- **Actions artifacts need a login and expire.** Tagged builds publish to **GitHub Releases**.
+  Only the `publish` job holds `contents: write`; the build legs run with a read token.
+- **A release is a draft until its assets exist.** On a tag, `build-binaries.yml` calls
+  `release-notes.yml` (the `notes` job), which writes the body and creates the release as a
+  draft. The `publish` job runs after both build legs, attaches the three files, then publishes.
+  The updater caches `releases/latest` for six hours, so a release published before its downloads
+  exist would strand every app that checked in between. A failed leg leaves a draft nobody sees.
+  `release-notes.yml` checks out the default branch, not the tag: the renderer does not exist at
+  the older tags it backfills.
+- **A published version is final.** The `preflight` job fails a tag that already has a published
+  release, and the repo's immutable-releases setting locks assets and tag at publish. The updater
+  only offers a higher version, so replacing assets under a shipped tag leaves its first
+  downloaders on the old build. A tag whose build failed can be moved and pushed again; a shipped
+  one needs a new patch version.
+- **Each release file is its own artifact.** The upload steps pass `archive: false`, so the file
+  goes up as-is and the artifact takes the file's name (`clipgen-dev-macos.dmg` on a dispatch
+  build). That mode allows one file per step, which is why Windows has two. Artifacts are kept 14
+  days. `publish` checks the three names `updater.asset_name()` looks up before it uploads.
+- **Tagged files carry a provenance attestation** (`actions/attest`, signing the files in
+  `matrix.asset_glob`). Check one with `gh attestation verify <file> --repo henedl/clipgen`.
+- **Actions are pinned by commit SHA** with the version in a trailing comment; Dependabot
+  (`.github/dependabot.yml`) bumps both weekly. `astral-sh/setup-uv` no longer publishes major
+  tags at all. `tests/test_packaging.py` rejects a bare tag.
 - **The Windows installer is a wrapper, not a rebuild.** `build/clipgen.iss` (Inno Setup) packages
   `dist/clipgen/*` after the zip step into `dist/clipgen-<ver>-setup.exe` — per-user
   (`PrivilegesRequired=lowest`, `{localappdata}\Programs\clipgen`, no UAC), Start Menu shortcut,

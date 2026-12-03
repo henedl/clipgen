@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # Workflows pin actions by commit SHA; this keeps the SHAs and their version
+  # comments current. One grouped PR a week.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+
+  # Security updates only: the zero limit turns version updates off. The entry
+  # exists so security PRs get a title the pr-title check accepts.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: build
+      include: scope

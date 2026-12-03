@@ -10,6 +10,7 @@ All of it runs against pure functions. No network, no ``gh``, no git.
 """
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -351,3 +352,15 @@ def test_the_shipped_changelog_parses_and_yields_highlights() -> None:
     out = rn.render_highlights(picked)
     assert "## Highlights" in out and "### Core" in out
     assert "- New: " in out and "- Fixed: " in out
+
+
+def test_pr_title_check_accepts_the_types_the_renderer_groups() -> None:
+    """The squash commit takes the PR title, so the title check and the release
+    body must agree on what a type is."""
+    workflow = (_ROOT / ".github" / "workflows" / "pr-title.yml").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r"types='([a-z|]+)'", workflow)
+    assert match, "pr-title.yml must list the accepted types"
+    grouped = {t for _, types in rn.SECTIONS for t in types}
+    assert set(match.group(1).split("|")) == grouped | set(rn.OMITTED_TYPES)

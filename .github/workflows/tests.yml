@@ -1,71 +1,43 @@
 name: checks
 
+# No path filters: tests also read docs, the changelog and the workflows.
 on:
   push:
     branches:
       - master
-    paths:
-      - "**.py"
-      - "assets/web/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".github/workflows/tests.yml"
   pull_request:
-    paths:
-      - "**.py"
-      - "assets/web/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".github/workflows/tests.yml"
+
+permissions:
+  contents: read
+
+# A PR push cancels its older run. Each master commit keeps its own.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gate:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    outputs:
-      skip: ${{ steps.check.outputs.skip }}
-    steps:
-      - name: Check if commit is from a merged PR
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          REPO="${{ github.repository }}"
-          SHA="${{ github.sha }}"
-          MERGED=$(gh api "repos/${REPO}/pulls?state=closed&sort=updated&direction=desc&per_page=5" \
-            --jq "[.[] | select(.merge_commit_sha == \"${SHA}\")] | length")
-          if [[ "$MERGED" -gt 0 ]]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Commit $SHA is from a merged PR — skipping redundant checks"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "Commit $SHA is a direct push — running checks"
-          fi
-
   tests:
-    needs: [gate]
-    if: always() && (needs.gate.outputs.skip != 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
 
       - name: Install dependencies
+        # --locked: test the versions the release build ships.
         # pytest-cov and pytest-xdist are installed CI-only: kept out of
         # pyproject.toml and uv.lock so end-user installs and local `uv run`
         # stay unaffected. (pytest-randomly lives in the dev extra so local
         # runs shuffle too.)
         run: |
-          uv venv
-          uv pip install ".[dev]" pytest-cov pytest-xdist
+          uv sync --locked --extra dev
+          uv pip install pytest-cov pytest-xdist
 
       - name: Install ffmpeg
         # The runner image has no ffmpeg; without it the real-media tests skipped silently.
@@ -87,7 +59,7 @@ jobs:
       - name: Cache Redact model
         # Keyed on the LiteRT-verified fixture, whose hashes test_redact.py pins to redact.ASSETS.
         id: redact-model
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/redact-model
           key: redact-model-${{ hashFiles('tests/fixtures/redact_reference.json') }}
@@ -126,42 +98,41 @@ jobs:
           -n auto --randomly-seed=20240601 --cov=. --cov-report=term -ra
 
   lint:
-    needs: [gate]
-    if: always() && (needs.gate.outputs.skip != 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
+          enable-cache: false
 
+      # --only-group lint: the pinned ruff from uv.lock, without installing the project.
       - name: Ruff check
-        run: uvx ruff@0.16.0 check
+        run: uv run --locked --only-group lint ruff check
 
       - name: Ruff format check
-        run: uvx ruff@0.16.0 format --check
+        run: uv run --locked --only-group lint ruff format --check
 
   typecheck:
-    needs: [gate]
-    if: always() && (needs.gate.outputs.skip != 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
 
       - name: Install dependencies
-        run: |
-          uv venv
-          uv pip install ".[dev]"
+        # ty resolves imports against the installed project; the sync brings ty too.
+        run: uv sync --locked --extra dev
 
       - name: Type check
-        run: uvx ty@0.0.63 check
+        run: uv run --no-sync ty check
