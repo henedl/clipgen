@@ -671,6 +671,11 @@ def _process_single_clip_segments(
                     src_path = None
                 else:
                     src_path, cut_ts, remaining = point
+            else:
+                # ffmpeg rejects minutes over 59 ("75:30"); clip cuts normalize too.
+                start_seconds = utils.timestamp_to_seconds(start_time)
+                if start_seconds is not None:
+                    cut_ts = _local_timestamp(start_seconds)
             if src_path is None:
                 ok = False
             elif output_format == "screen":
@@ -871,6 +876,13 @@ def _run_clip_pipeline(
     return (results, missing_videos)
 
 
+def _has_manifest_transcript(
+    source_transcripts: dict[str, Any], participant: str
+) -> bool:
+    """A speakers or redaction choice can create an entry with no transcript yet."""
+    return bool(participant) and "segments" in source_transcripts.get(participant, {})
+
+
 def _manifest_transcript(
     manifest: dict[str, Any], participant: str, fallback_source: str
 ) -> transcripts.TranscriptResult:
@@ -915,7 +927,7 @@ def _embed_transcript_on_artifacts(
 
     full_transcript = None
     transcript_version = ""
-    if participant and participant in source_transcripts:
+    if _has_manifest_transcript(source_transcripts, participant):
         full_transcript = _manifest_transcript(manifest, participant, str(base_video))
         transcript_version = source_transcripts[participant].get("transcribed_at", "")
     elif transcript_cache.get(base_video):
@@ -967,7 +979,7 @@ def _transcribe_segments(
         source_transcripts = manifest.get("source_transcripts", {})
         corrections = manifest.get("corrections", [])
 
-        if participant and participant in source_transcripts:
+        if _has_manifest_transcript(source_transcripts, participant):
             transcript_cache[base_video] = _manifest_transcript(
                 manifest, participant, str(base_video)
             )
@@ -1309,7 +1321,7 @@ def _build_reel_transcript(
         title_offset = titlecard_duration if carded else 0
         end_offset = endcard_duration if carded else 0
 
-        if participant and participant in source_transcripts:
+        if _has_manifest_transcript(source_transcripts, participant):
             full_transcript = _manifest_transcript(manifest, participant, "")
             clipped = transcripts.filter_segments(
                 full_transcript, comp_start, comp_end, offset_to_zero=True
@@ -1394,6 +1406,7 @@ def _process_reel(
         utils.warning_print(
             "No clips to process for reel. No timestamps were found or selected."
         )
+        files.release_reservation(output_file)
         return (0, [])
 
     def _emit(event: dict[str, Any]) -> None:

@@ -499,9 +499,11 @@ def write_export_bundle() -> list[Path]:
         json_path = base / f"clipgen_export_{output_basename}.json"
         csv_path = base / f"clipgen_export_{output_basename}.csv"
         json_path.write_text(to_json(records), encoding="utf-8")
+        # csv already writes \r\n; text mode would double it on Windows.
         csv_path.write_text(
             to_csv(records, preferred_column_order=preferred_cols),
             encoding="utf-8",
+            newline="",
         )
         written.extend([json_path, csv_path])
         summaries.append(

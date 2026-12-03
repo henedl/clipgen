@@ -242,8 +242,8 @@
         // Shifted , / . produce layout-dependent characters; map by the layout-stable e.code.
         name = e.code === "Comma" ? "," : ".";
         shift = true;
-      } else if (e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
-        // Shifted digits produce layout symbols ("!" on US, "&" on French); map by layout-stable e.code.
+      } else if (e.shiftKey && !e.altKey && /^Digit[0-9]$/.test(e.code)) {
+        // Shift+digit maps by e.code. Nordic Macs type { } with Option; skip those.
         name = e.code.charAt(5);
         shift = true;
       } else if (key.toUpperCase() !== key.toLowerCase()) {

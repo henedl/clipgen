@@ -2069,3 +2069,31 @@ def test_crashed_batch_child_frees_the_batch_slot(wf_client, monkeypatch):
     with pytest.raises(OSError):
         workflows_server._run_batch("batch_x", {"nodes": [], "edges": []})
     assert workflows_server.run_active() is False
+
+
+def test_startup_closes_runs_a_dead_process_left_open(wf_client, monkeypatch):
+    """A run still queued/running on disk has no runner; it must not lock its blueprint."""
+    stored = workflows.empty_workflows_manifest()
+    stored["runs"] = [
+        {
+            "id": "run_dead",
+            "blueprintId": "bp",
+            "status": "running",
+            "nodeStates": {
+                "done": {"status": "completed"},
+                "busy": {"status": "running"},
+                "waiting": {"status": "queued"},
+            },
+        },
+        {"id": "run_ok", "blueprintId": "bp", "status": "completed", "nodeStates": {}},
+    ]
+    monkeypatch.setattr(workflows, "load_workflows_manifest", lambda: stored)
+    workflows_server._init_workflows_state()
+    dead, finished = workflows_server._manifest["runs"]
+    assert dead["status"] == "cancelled"
+    assert {k: v["status"] for k, v in dead["nodeStates"].items()} == {
+        "done": "completed",
+        "busy": "skipped",
+        "waiting": "skipped",
+    }
+    assert finished["status"] == "completed"

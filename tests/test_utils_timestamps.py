@@ -285,3 +285,26 @@ def test_normalize_track_language_covers_every_whisper_language():
         if utils.normalize_track_language(code) == "und"
     ]
     assert not unmapped, f"Whisper languages missing from ISO639_1_TO_2: {unmapped}"
+
+
+def test_single_clock_timestamp_gets_the_default_duration():
+    # A baseline column's "22:15" is HH:MM: 60 s long, not 60 min.
+    pairs = utils.parse_timestamps("22:15", clock=True)
+    end = 15 * 60 + utils.config.DEFAULT_DURATION_SECONDS
+    assert utils.convert_clock_pairs_to_relative(pairs, "22:00") == [
+        ("0:15:00", utils.seconds_to_timestamp(end, force_hours=True))
+    ]
+
+
+def test_single_clock_timestamp_wraps_past_midnight():
+    pairs = utils.parse_timestamps("23:59:30", clock=True)
+    relative = utils.convert_clock_pairs_to_relative(pairs, "23:00")
+    start = 59 * 60 + 30
+    assert relative == [
+        (
+            utils.seconds_to_timestamp(start, force_hours=True),
+            utils.seconds_to_timestamp(
+                start + utils.config.DEFAULT_DURATION_SECONDS, force_hours=True
+            ),
+        )
+    ]

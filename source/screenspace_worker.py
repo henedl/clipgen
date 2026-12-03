@@ -419,7 +419,7 @@ class ScreenspaceWorker:
 
     def get_task_result_tail(
         self, task_id: str, since: int = 0
-    ) -> tuple[list[dict[str, Any]], int] | None:
+    ) -> tuple[Any, int] | None:
         """Thread-safe copy of a task's result tail from index ``since``.
 
         Results are appended in scan order during a run (see ``_on_result``), so a
@@ -432,6 +432,9 @@ class ScreenspaceWorker:
             if task is None:
                 return None
             res = task.get("result") or []
+            # A timelapse result is one path string; slicing it yields characters.
+            if not isinstance(res, list):
+                return res, 1
             total = len(res)
             start = max(since, 0)
             tail = res[start:] if start < total else []

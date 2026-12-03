@@ -220,6 +220,8 @@ _settings_defaults: dict[str, Any] = {
     name: copy.deepcopy(getattr(config, name))
     for name in getattr(config, "STUDIO_SETTINGS", {})
 }
+# A saved "off" is already applied here; without this the next save drops it.
+_settings_defaults.update(config.AI_SWITCH_DEFAULTS)
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _MARK_KEY_RE = re.compile(r"^[a-z0-9_]+$")
@@ -874,6 +876,19 @@ def api_sheet_refresh() -> FlaskResponse:
     if new_context is None:
         return err("Failed to refresh sheet data", 500)
     _set_sheet_context(new_context)
+    # Each sibling pins its own context; without this they keep the old sheet.
+    import composer_server
+    import screenspace_server
+    import transcripts_server
+    import workflows_server
+
+    workflows_server.repin_sheet_state(sheet_context=new_context, worksheet=_worksheet)
+    composer_server.repin_sheet_state(sheet_context=new_context)
+    for module in (screenspace_server, transcripts_server):
+        source = module._participant_source
+        if source is not None:
+            source["sheet_context"] = new_context
+    _invalidate_participant_caches()
     return ok()
 
 
@@ -2051,7 +2066,9 @@ def api_timeline_viewer() -> FlaskResponse:
         intake_artifacts: list[dict[str, Any]] = []
         if include_intake and intake_items:
             raw = _generate_intake_clips(
-                intake_items, cancel_flag=_timeline_viewer_cancel_event.is_set
+                intake_items,
+                study=_effective_study(),
+                cancel_flag=_timeline_viewer_cancel_event.is_set,
             )
             for r in raw:
                 if r.pop("_ok", False):
@@ -2963,7 +2980,17 @@ def api_reel_direct() -> FlaskResponse:
                 emit_event({"ok": True, "generated": 1, "reels": [reel_record]})
             else:
                 files.release_reservation(reel_name)
-                emit_event({"ok": False, "error": "Reel concatenation failed"})
+                # A cancel mid-concat also returns False; report it as a cancel.
+                if _reel_cancel_event.is_set():
+                    emit_event(
+                        {
+                            "ok": False,
+                            "error": "Reel generation cancelled",
+                            "cancelled": True,
+                        }
+                    )
+                else:
+                    emit_event({"ok": False, "error": "Reel concatenation failed"})
 
         def cleanup() -> None:
             # Endcard temp files are cached per process; purge so builds don't leak
@@ -3711,7 +3738,12 @@ def api_export_status() -> Response:
 def api_export() -> FlaskResponse:
     """Write the same JSON+CSV bundle the ``--export`` CLI flag produces."""
     import data_export
+    import screenspace_server
+    import transcripts_server
 
+    # The export reads clipgen.json; write out edits still in the debounce.
+    screenspace_server._flush_pending_persist()
+    transcripts_server._flush_pending_persist()
     output_dir = Path(utils.get_effective_output_dir())
     try:
         written = data_export.write_export_bundle()
@@ -3767,9 +3799,13 @@ def api_dirs_post() -> FlaskResponse:
         if not p.is_dir():
             errors["input"] = f"Input directory does not exist: {p}"
         else:
+            input_moved = str(utils.get_effective_input_dir()) != str(p)
             with config.SETTINGS_LOCK:
                 config.INPUT_DIR = str(p)
             start_settings.record_recent_input(str(p))
+            # The new-video trigger's baseline belongs to the old folder.
+            if input_moved:
+                workflows_server._seed_watch_seen("new_video")
 
     if new_output is not None:
         p = Path(str(new_output)).expanduser()

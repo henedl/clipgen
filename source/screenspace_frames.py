@@ -164,8 +164,9 @@ def _pipe_frames_command(
 
     if max_dim > 0 and (out_w > max_dim or out_h > max_dim):
         scale = max_dim / max(out_w, out_h)
-        out_w = int(out_w * scale)
-        out_h = int(out_h * scale)
+        # Floor at 2: a thin strip would otherwise scale to zero height.
+        out_w = max(2, int(out_w * scale))
+        out_h = max(2, int(out_h * scale))
         # Ensure even dimensions for rawvideo
         out_w += out_w % 2
         out_h += out_h % 2

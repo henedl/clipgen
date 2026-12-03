@@ -118,6 +118,9 @@
       var task = state.selectedTaskId ? findTask(state.selectedTaskId) : null;
       if (task && task.participant && task.participant !== state.selectedParticipant) {
         selectParticipant(task.participant, ts);
+        // Keep the Run target on the participant now in view.
+        state.runParticipants = [task.participant];
+        SS.renderRunParticipantPicker();
         return;
       }
       // Set result overlay for spatial visualization

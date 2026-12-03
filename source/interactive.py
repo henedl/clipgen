@@ -829,7 +829,15 @@ def browse_spreadsheet(sheet: Any, *, process_fn=None) -> None:
         """
         if process_fn is not None:
             parsed = spreadsheet.parse_reel_input(raw)
-            if spreadsheet.clip_selector_names(parsed):
+            selectors = spreadsheet.clip_selector_names(parsed)
+            # "password" parses as a participant; no such column means search.
+            if selectors == ["participants"] and not any(
+                spreadsheet.find_participant_column(header_row, id_cell, pid)
+                is not None
+                for pid in parsed["participants"]
+            ):
+                selectors = []
+            if selectors:
                 if parsed.get("chronologic"):
                     utils.info_print(
                         "Chronologic selector is not supported in browse mode."

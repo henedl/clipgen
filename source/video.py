@@ -1874,6 +1874,7 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
         'audio_track_count' (int),
         'fps' (float, 0.0 if unknown), 'duration' (float seconds, 0.0 if unknown),
         'nb_frames' (int, 0 if unknown),
+        'video_timescale' (int ticks per second of the video track, 0 if unknown),
         or None if probe fails.
     """
     if config.DEBUGGING:
@@ -1900,6 +1901,7 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
             "duration": 300.0,
             "nb_frames": 9000,
             "start_time": 0.0,
+            "video_timescale": 90000,
         }
         # DEBUGGING files may not exist; a synthetic key keeps the cache working.
         key = _resolved_path_and_mtime(filepath) or (str(Path(filepath).resolve()), 0)
@@ -1943,7 +1945,7 @@ def _probe_video_properties_uncached(
         "-show_entries",
         (
             "stream=width,height,codec_name,codec_type,r_frame_rate,nb_frames,"
-            "pix_fmt,sample_rate,channels,channel_layout"
+            "pix_fmt,sample_rate,channels,channel_layout,time_base"
         ),
         "-show_entries",
         "stream_tags=title,language,handler_name",
@@ -1970,6 +1972,7 @@ def _probe_video_properties_uncached(
     audio_tracks: list[dict[str, Any]] = []
     fps = 0.0
     nb_frames = 0
+    video_timescale = 0
     for stream in streams:
         codec_type = stream.get("codec_type", "")
         if codec_type == "video" and video_codec is None:
@@ -1990,6 +1993,10 @@ def _probe_video_properties_uncached(
                 nb_frames = int(stream.get("nb_frames") or 0)
             except (ValueError, TypeError):
                 nb_frames = 0
+            # "1/15360" -> 15360; concat-copy needs every input to share it.
+            tb_num, _, tb_den = str(stream.get("time_base") or "").partition("/")
+            if tb_num == "1" and tb_den.isdigit():
+                video_timescale = int(tb_den)
         elif codec_type == "audio":
             try:
                 track_channels = int(stream.get("channels") or 0)
@@ -2069,6 +2076,7 @@ def _probe_video_properties_uncached(
         "duration": fmt_duration,
         "nb_frames": nb_frames,
         "start_time": fmt_start,
+        "video_timescale": video_timescale,
     }
     _video_properties_cache[key] = result
     if fmt_duration > 0:
@@ -3268,6 +3276,8 @@ def _detect_clip_mismatches(
             p["video_codec"],
             p.get("pix_fmt"),
             round(p.get("fps") or 0.0, 3),
+            # The concat demuxer keeps the first file's time base without rescaling.
+            p.get("video_timescale"),
             audio.get("codec"),
             audio.get("sample_rate"),
             audio.get("channels"),
@@ -3626,7 +3636,8 @@ def _batch_extract_screenshots(
             "-i",
             input_file,
             "-vf",
-            f"fps=1/{interval_seconds}",
+            # round=up: the default picks the frame half an interval after the label.
+            f"fps=1/{interval_seconds}:round=up",
             "-q:v",
             config.FFMPEG_SCREENSHOT_QUALITY,
             "-f",

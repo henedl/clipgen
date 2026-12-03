@@ -1349,7 +1349,9 @@ def add_duration(start_time: str) -> str | None:
     )
 
 
-def _parse_single_timestamp_token(token: str) -> tuple[str, str] | None:
+def _parse_single_timestamp_token(
+    token: str, clock: bool = False
+) -> tuple[str, str] | None:
     """Parse one token into a (start_time, end_time) pair, or None if invalid/skip.
 
     Handles: dash range (start-end), single timestamp with colon (add default
@@ -1357,6 +1359,7 @@ def _parse_single_timestamp_token(token: str) -> tuple[str, str] | None:
 
     Args:
         token: A single timestamp token, e.g. "1:23-1:45", "2:30", or "".
+        clock: Token is a wall-clock time (baseline column), so "22:15" is HH:MM.
 
     Returns:
         (start_time, end_time) tuple if parseable, else None (caller skips).
@@ -1384,6 +1387,13 @@ def _parse_single_timestamp_token(token: str) -> tuple[str, str] | None:
     if ":" in token:
         colon_pos = token.find(":")
         if colon_pos > 0 and token[colon_pos - 1].isdigit():
+            # add_duration reads "22:15" as MM:SS; a clock end needs clock math.
+            clock_start = _clock_to_seconds(token) if clock else None
+            if clock_start is not None:
+                clock_end = (clock_start + config.DEFAULT_DURATION_SECONDS) % (
+                    24 * config.SECONDS_PER_HOUR
+                )
+                return (token, seconds_to_timestamp(clock_end, force_hours=True))
             end_time = add_duration(token)
             if end_time is not None:
                 return (token, end_time)
@@ -1492,13 +1502,14 @@ def times_to_spans(pairs: Any) -> list[tuple[float, float]]:
 
 
 def parse_timestamps(
-    cell_value: str, cell_ref: str | None = None
+    cell_value: str, cell_ref: str | None = None, clock: bool = False
 ) -> list[tuple[str, str]]:
     """Parse timestamp pairs from a cell value string.
 
     Supported formats: "MM:SS-MM:SS", "HH:MM:SS-HH:MM:SS", or a single
     "MM:SS"/"HH:MM:SS" whose end becomes start + the default duration. Multiple
-    pairs may be separated by space, comma, semicolon or plus.
+    pairs may be separated by space, comma, semicolon or plus. *clock* marks a
+    baseline column, where a single "22:15" is HH:MM.
 
     *cell_ref* (e.g. 'B5') only labels error messages. Invalid tokens are skipped
     and reported via warning_print rather than raising.
@@ -1519,7 +1530,7 @@ def parse_timestamps(
     for token in raw_times:
         if config.DEBUGGING:
             debug_print(f"Cleaning timestamp {token}")
-        pair = _parse_single_timestamp_token(token)
+        pair = _parse_single_timestamp_token(token, clock=clock)
         if pair is not None:
             if config.DEBUGGING and len(pair) == 2:
                 config.debug_ic(pair)

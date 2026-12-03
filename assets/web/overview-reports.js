@@ -760,6 +760,8 @@
     rpState.clipsTotal = cells.length;
     var ctrl = new AbortController();
     rpState.clipsAbort = ctrl;
+    var failedCells = 0;
+    var firstError = "";
     renderClips();
     apiPostNDJSON(
       "../studio/api/generate",
@@ -767,7 +769,14 @@
       {
         signal: ctrl.signal,
         onLine: function (line) {
-          if (!line || line.cancelled) return;
+          // onLine hands over raw text; a failed cell arrives inside a 200 stream.
+          var data;
+          try { data = JSON.parse(line); } catch (_) { return; }
+          if (!data || data.cancelled) return;
+          if (data.cell && data.ok === false) {
+            failedCells++;
+            firstError = firstError || data.error || "";
+          }
           rpState.clipsDone++;
           renderClipsProgress();
         },
@@ -776,6 +785,12 @@
       .then(function () {
         resetClipsGeneration();
         if (g !== rpState.gen || !rpState.active) return;
+        if (failedCells) {
+          showNotice(
+            "Could not cut " + clipgenPluralUnit(failedCells, "cell", "cells") + (firstError ? ": " + firstError : "."),
+            null, null, null
+          );
+        }
         loadClips(pid, g);
       })
       .catch(function (err) {
@@ -1040,6 +1055,9 @@
         checkStaleness();
         // Re-activation keeps the selection, so selectParticipant never reloads clips; refresh here.
         if (rpState.selected) loadClips(rpState.selected, rpState.gen);
+        // deactivate() stopped both polls; a run still in flight needs them back.
+        if (rpState.selected && rpState.reportGenerating) fetchReport(rpState.selected, rpState.gen);
+        if (anyUpstreamRunning()) startTaskPoll();
       });
     });
     loadModels();
