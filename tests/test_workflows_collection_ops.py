@@ -7,6 +7,7 @@ surface is covered in tests/test_workflows_api.py.
 """
 
 import workflows
+from types import SimpleNamespace
 
 
 def _exec(node_id, inputs, params=None):
@@ -217,6 +218,59 @@ def test_dedup_clips_drops_overlapping_records_keeping_first():
     out = _exec("dedup_clips", {"in": env}, {"gap": 0})["out"]
     assert [r["category"] for r in out["records"]] == ["keep", "keep2"]
     assert out["study"] == "s"
+
+
+def test_dedup_clips_compares_within_one_participant():
+    # Two participants' overlapping times are different footage.
+    env = {
+        "records": [
+            {"participant": "P01", "category": "a", "times": [("1:00", "1:30")]},
+            {"participant": "P02", "category": "b", "times": [("1:10", "1:40")]},
+            {"participant": "P01", "category": "dup", "times": [("1:20", "1:50")]},
+        ],
+        "study": "s",
+    }
+    out = _exec("dedup_clips", {"in": env}, {"gap": 0})["out"]
+    assert [r["category"] for r in out["records"]] == ["a", "b"]
+
+
+def test_dedup_clips_multi_range_cell_does_not_swallow_the_gap():
+    # A cell with two far-apart ranges covers only those ranges, not the span between.
+    env = {
+        "records": [
+            {"category": "ends", "times": [("1:00", "1:10"), ("40:00", "40:10")]},
+            {"category": "middle", "times": [("20:00", "20:30")]},
+            {"category": "half", "times": [("1:05", "1:15"), ("30:00", "30:10")]},
+            {"category": "dup", "times": [("1:02", "1:08"), ("40:05", "40:20")]},
+        ],
+        "study": "s",
+    }
+    out = _exec("dedup_clips", {"in": env}, {"gap": 0})["out"]
+    # "half" keeps new footage (30:00); "dup" has none.
+    assert [r["category"] for r in out["records"]] == ["ends", "half", "middle"]
+
+
+def test_dedup_clips_resolves_sheet_records_from_their_cell():
+    # Sheet records carry no `times` until prepare_clip; dedup must still see them.
+    def sheet_record(participant, row, value):
+        return {
+            "cell": SimpleNamespace(value=value, row=row, col=2),
+            "participant": participant,
+            "study": "s",
+            "category": f"{participant}.{row}",
+            "desc": "obs",
+        }
+
+    env = {
+        "records": [
+            sheet_record("P01", 3, "1:00-1:30"),
+            sheet_record("P01", 4, "1:10-1:40"),
+            sheet_record("P02", 3, "1:10-1:40"),
+        ],
+        "study": "s",
+    }
+    out = _exec("dedup_clips", {"in": env}, {"gap": 0})["out"]
+    assert [r["category"] for r in out["records"]] == ["P01.3", "P02.3"]
 
 
 # ---- timeRange family (tuple items) ----
