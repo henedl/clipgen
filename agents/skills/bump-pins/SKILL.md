@@ -17,7 +17,7 @@ URL has vanished.
 | Pin | Bump when | Not when |
 |---|---|---|
 | llama.cpp (`b…` release, both platforms) | a feature or fix needs a newer build, or ~quarterly alongside a release; re-run the router-mode gate validation | upstream cut a new build (it does, several times a day) |
-| ffmpeg (macOS: Martin Riedl; Windows: gyan.dev) | an upstream point release (8.1.x → 8.2) or a feature gap | — never pin a moving alias (`release-essentials`, `latest`) |
+| ffmpeg (macOS: Martin Riedl; Windows: Gyan Doshi, via his GitHub mirror) | an upstream point release (8.1.x → 8.2) or a feature gap | — never pin a moving alias (`release-essentials`, `latest`) |
 | RapidOCR models | only together with a `rapidocr` bump in `pyproject.toml`; re-derive URLs + hashes from the new wheel's `default_models.yaml` | on their own |
 | Speaker model (`SPEAKER_MODEL_PINS`) | only if `speakers.py`'s feature contract changes (any 16 kHz wespeaker/3d-speaker sherpa-onnx export fits) | on its own |
 | PyInstaller | with the regular dependency refresh, as its own PR | — |
@@ -27,12 +27,13 @@ One pin per `build(deps):` PR. No `build/VERSION` bump.
 
 ## Procedure (ffmpeg / llama.cpp)
 
-1. Pick the new asset URL on the provider. Permanent URLs only: gyan.dev
-   `/builds/packages/ffmpeg-<ver>-essentials_build.zip` (the `full_build` is `.7z`, which
-   the stdlib-only fetch script cannot extract), Martin Riedl's per-build paths, llama.cpp
-   GitHub release assets. llama.cpp needs both platforms' URLs.
+1. Pick the new asset URL on the provider. Permanent URLs only: Gyan's GitHub mirror
+   `github.com/GyanD/codexffmpeg/releases/download/<ver>/ffmpeg-<ver>-essentials_build.zip`
+   (a version tag, never a dated git build; gyan.dev itself prunes old versions and has
+   failed a tag build with a 503), Martin Riedl's per-build paths, llama.cpp GitHub
+   release assets. llama.cpp needs both platforms' URLs.
 2. `uv run build/fetch_binaries.py --repin <url> [<url> ...]` — finds the entry each URL
-   replaces (same host; platform token in the filename), checks the archive against the
+   replaces (same host, or same repo on GitHub; platform token in the filename), checks the archive against the
    provider's `<url>.sha256` when one is published, re-hashes every member the old entry
    pinned, and rewrites the entry in place. A member missing from the new archive aborts
    with the list — the provider's closure changed, edit by hand.

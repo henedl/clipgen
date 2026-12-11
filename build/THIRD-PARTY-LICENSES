@@ -1847,6 +1847,8 @@ this provenance):
   Windows x64:  FFmpeg 9.1 release, package ffmpeg-9.1-essentials_build
                 from Gyan Doshi's build site. Binaries, checksums, and the
                 full build configuration: https://www.gyan.dev/ffmpeg/builds/
+                (downloaded from his mirror,
+                https://github.com/GyanD/codexffmpeg/releases)
 
 FFmpeg source code: https://ffmpeg.org/download.html (releases) and
 https://git.ffmpeg.org/ffmpeg.git. Sources and build configuration for the
