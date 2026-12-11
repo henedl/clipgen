@@ -596,6 +596,19 @@ body[data-frontend="composer"] {
   display: none;
 }
 
+/* composer.js pins it to the picture's corner; the frame is wider than the video. */
+#coVideoFrame .preview-resize-handle {
+  display: none;
+}
+
+#coVideoFrame.has-video .preview-resize-handle {
+  display: block;
+}
+
+#coVideoFrame:hover .preview-resize-handle {
+  opacity: 1;
+}
+
 .co-video-empty {
   text-align: center;
   color: var(--fg-muted);

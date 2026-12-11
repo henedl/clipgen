@@ -210,6 +210,57 @@
     elInfo.textContent = parts.join(" · ");
   }
 
+  // Corner grip that shrinks the video, like the Screenspace preview. Double-click resets.
+  function initVideoResize() {
+    var video = qs("#coVideo");
+    var frame = qs("#coVideoFrame");
+    var handle = qs("#coVideoResizeHandle");
+    var MIN_SCALE = 0.3;
+    var startWidth = 0;
+    var fitWidth = 0;
+
+    // Pin the grip to the picture's bottom-right corner.
+    function placeHandle() {
+      var frameRect = frame.getBoundingClientRect();
+      var rect = video.getBoundingClientRect();
+      handle.style.right = Math.round(frameRect.right - rect.right) + "px";
+      handle.style.bottom = Math.round(frameRect.bottom - rect.bottom) + "px";
+    }
+
+    initDragHandle(handle, "x", {
+      cursor: "nwse-resize",
+      stopPropagation: true,
+      onStart: function () {
+        if (!video.videoWidth || !video.videoHeight) return false;
+        startWidth = video.getBoundingClientRect().width;
+        // Full size: the frame's fit, capped at the video's own pixels.
+        fitWidth = Math.min(
+          frame.clientWidth,
+          frame.clientHeight * video.videoWidth / video.videoHeight,
+          video.videoWidth
+        );
+        return true;
+      },
+      onDelta: function (delta) {
+        // The video is centered, so its corner moves half the width change.
+        var width = clamp(startWidth + 2 * delta, fitWidth * MIN_SCALE, fitWidth);
+        video.style.maxWidth = width >= fitWidth ? "" : (width / frame.clientWidth) * 100 + "%";
+      },
+      onToggle: function () {
+        video.style.maxWidth = "";
+      },
+    });
+
+    if (typeof ResizeObserver === "function") {
+      var obs = new ResizeObserver(placeHandle);
+      obs.observe(video);
+      obs.observe(frame);
+      window.addEventListener("pagehide", function () { obs.disconnect(); });
+    } else {
+      window.addEventListener("resize", placeHandle);
+    }
+  }
+
   function initVideo() {
     var video = qs("#coVideo");
     video.addEventListener("play", function () {
@@ -1597,6 +1648,7 @@
     initCommandPalette();
     initParticipantSelect();
     initVideo();
+    initVideoResize();
     initKeyboard();
     initTimeline();
     initMarkerToggles();

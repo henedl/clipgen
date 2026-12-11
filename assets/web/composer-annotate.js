@@ -858,6 +858,8 @@
     if (typeof ResizeObserver === "function") {
       var obs = new ResizeObserver(syncCanvasToVideo);
       obs.observe(qs("#coVideoFrame"));
+      // The resize grip changes the video's box while the frame stays put.
+      obs.observe(video);
       window.addEventListener("pagehide", function () { obs.disconnect(); });
     } else {
       window.addEventListener("resize", syncCanvasToVideo);

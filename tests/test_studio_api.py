@@ -1011,6 +1011,51 @@ def test_api_manifest_get_returns_artifacts(client, monkeypatch):
     assert data["reels"] == []
 
 
+def test_manifest_dismiss_flags_disk_and_memory(client, tmp_path, monkeypatch):
+    """A dismissed cell is flagged on disk and in memory, and can be restored."""
+    import manifest
+    import viewer
+
+    monkeypatch.setattr(server.config, "OUTPUT_DIR", str(tmp_path))
+    records = [
+        {"id": "a5c2s0", "type": "clip", "participant": "P01", "cellRow": 5},
+        {"id": "a6c2s0", "type": "clip", "participant": "P01", "cellRow": 6},
+    ]
+    manifest.save_manifest_section("clips", {"artifacts": records, "reels": []})
+    _set_artifacts(monkeypatch, [dict(r) for r in records])
+
+    cells = [{"participant": "P01", "row": 5}]
+    resp = client.post("/studio/api/manifest/dismiss", json={"cells": cells})
+    assert resp.get_json() == {"ok": True, "changed": 1}
+    on_disk = {a["id"]: a for a in viewer.load_manifest_artifacts()}
+    assert on_disk["a5c2s0"]["dismissed"] is True
+    assert "dismissed" not in on_disk["a6c2s0"]
+    # A later save rewrites the in-memory records over the file.
+    assert server._generated_artifacts[0]["dismissed"] is True
+
+    resp = client.post(
+        "/studio/api/manifest/dismiss", json={"cells": cells, "dismissed": False}
+    )
+    assert resp.get_json()["changed"] == 1
+    assert "dismissed" not in viewer.load_manifest_artifacts()[0]
+    assert "dismissed" not in server._generated_artifacts[0]
+
+
+def test_manifest_dismiss_rejects_malformed_cells(client):
+    resp = client.post("/studio/api/manifest/dismiss", json={"cells": [{"row": "5"}]})
+    assert resp.status_code == 400
+
+
+def test_api_sheet_counts_off_sheet_participants(client, tmp_path, monkeypatch):
+    """The subheader count covers videos on disk, with or without a sheet."""
+    monkeypatch.setattr(server.config, "INPUT_DIR", str(tmp_path))
+    assert client.get("/studio/api/sheet").get_json()["participantCount"] == 0
+
+    (tmp_path / "study_P01.mp4").write_bytes(b"")
+    (tmp_path / "study_P07.mp4").write_bytes(b"")
+    assert client.get("/studio/api/sheet").get_json()["participantCount"] == 2
+
+
 def test_api_manifest_get_empty(client, monkeypatch):
     import viewer
 

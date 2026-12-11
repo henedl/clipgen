@@ -678,7 +678,7 @@ def test_sheet_route_carries_the_map_study_when_no_sheet(mn_client):
 
     empty = client.get("/studio/api/sheet").get_json()
     assert empty["study"] == ""
-    assert empty["mindnodeParticipants"] == []
+    assert empty["participantCount"] == 0
 
     client.post(
         "/api/spreadsheets/open", json={"type": "mindnode", "id_or_path": str(bundle)}
@@ -686,7 +686,7 @@ def test_sheet_route_carries_the_map_study_when_no_sheet(mn_client):
     loaded = client.get("/studio/api/sheet").get_json()
     assert loaded["sheet_loaded"] is False
     assert loaded["study"] == "my_study"
-    assert loaded["mindnodeParticipants"] == ["P01"]
+    assert loaded["participantCount"] == 1
     # `participants`/`rows` mean *sheet columns and rows* to Studio's grid and
     # every Overview tab — a mind map must not invent a cohort there.
     assert loaded["participants"] == []
