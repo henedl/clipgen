@@ -184,6 +184,12 @@ body[data-frontend="workflows"] {
 .wf-run-split {
   position: relative;
   display: inline-flex;
+  margin-left: var(--space-2);
+}
+
+/* A default button margin would open a gap between the two halves. */
+.wf-run-split > .btn {
+  margin: 0;
 }
 
 .wf-run-split #wfRunBtn {
@@ -1479,12 +1485,6 @@ body[data-frontend="workflows"] {
   --wf-port-color: var(--wf-domain-control);
   border-style: dashed;
   border-color: var(--wf-domain-control);
-}
-
-/* ---- Run toolbar buttons ---- */
-
-#wfRunBtn {
-  margin-left: var(--space-2);
 }
 
 /* ---- Per-node run status (canvas tinting + progress) ---- */

@@ -99,8 +99,8 @@
  * passing behind it. The blur keeps the separation even mid-scroll. */
 .start-overlay .panel-close {
   position: absolute;
-  /* Centers on the tab labels and stays above the strip's hairline. */
-  top: 17px;
+  /* Sits between the label line and the strip's center; lower crowds the hairline. */
+  top: 14px;
   right: 18px;
   width: 28px;
   height: 28px;

@@ -633,6 +633,40 @@
     } catch (_) { /* ignore quota errors */ }
   }
 
+  // Artifact-queue cells at the last sync, keyed by cellKey.
+  var _syncedCells = {};
+  var _dismissChain = Promise.resolve();
+
+  // Flag generated cells that left the queue as dismissed, and unflag returning ones.
+  function syncDismissed() {
+    var now = {};
+    state.artifactQueue.forEach(function (item) {
+      if (!item.row || isIntakeSource(item.source)) return;
+      now[cellKey(item.participant, item.row)] = { participant: item.participant, row: item.row };
+    });
+    var flag = function (from, other, dismissed) {
+      var cells = {};
+      // Only cells with a generated artifact matter; the flag lives on its record.
+      state.generatedArtifacts.forEach(function (a) {
+        if (!a.participant || !a.cellRow || !!a.dismissed === dismissed) return;
+        var key = cellKey(a.participant, a.cellRow);
+        if (!from[key] || other[key]) return;
+        a.dismissed = dismissed;
+        cells[key] = from[key];
+      });
+      var list = Object.keys(cells).map(function (key) { return cells[key]; });
+      if (!list.length) return;
+      // Chained: a quick remove-then-add must reach the server in order.
+      _dismissChain = _dismissChain.then(function () {
+        return apiPost("api/manifest/dismiss", { cells: list, dismissed: dismissed })
+          .catch(function () {});
+      });
+    };
+    flag(_syncedCells, now, true);
+    flag(now, _syncedCells, false);
+    _syncedCells = now;
+  }
+
   function restoreQueues() {
     try {
       var raw = sessionStorage.getItem(QUEUE_STORAGE_KEY);
@@ -684,8 +718,7 @@
           clipgenApplyConfig(data.config);
           updateArtifactFormatLabels();
           state.sheetData = data;
-          // Mind-map-only sessions have a study; guard keeps empty sessions' subheader blank.
-          if (data.study) renderHeader();
+          renderHeader();
           return;
         }
         state.sheetData = data;
@@ -811,7 +844,7 @@
     });
   }
 
-  // Mark generated cells green; seedQueue (first load only) also re-queues them.
+  // Badge generated cells; seedQueue (first load only) also re-queues them, minus dismissed ones.
   function loadManifestState(seedQueue) {
     apiGet("api/manifest")
       .then(function (data) {
@@ -824,6 +857,8 @@
         for (var i = 0; i < artifacts.length; i++) {
           var a = artifacts[i];
           if (!a.participant || !a.cellRow || a.type === "transcript") continue;
+          // The user took this cell out of the queue; see syncDismissed.
+          if (a.dismissed) continue;
           var key = cellKey(a.participant, a.cellRow);
           if (seen[key]) continue;
           seen[key] = true;
@@ -973,12 +1008,11 @@
 
   function renderHeader() {
     var d = state.sheetData;
-    // Without a sheet the cohort is the mind map's; `participants` means sheet columns.
-    var people = (d.participants && d.participants.length)
-      ? d.participants
-      : (d.mindnodeParticipants || []);
-    qs("#studyName").textContent = d.study || "Unknown study";
-    qs("#versionInfo").textContent = people.length + " participants";
+    // Sheetless sessions name no study; their count covers the videos on disk.
+    qs("#studyName").textContent = d.study || (d.sheet_loaded === false ? "" : "Unknown study");
+    qs("#versionInfo").textContent = d.participantCount
+      ? clipgenPluralUnit(d.participantCount, "participant", "participants")
+      : "";
   }
 
   // ---- Grid rendering ----
@@ -2479,6 +2513,7 @@
     );
     list.innerHTML = "";
     saveQueues();
+    if (cfg === ARTIFACT_QUEUE) syncDismissed();
     refreshIntakeCardStates();
 
     if (n === 0) {

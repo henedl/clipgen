@@ -215,6 +215,16 @@ def test_load_manifest_state_hydrates_reels_without_artifacts():
     assert "if (artifacts.length === 0) return;" not in body
 
 
+def test_manifest_seeding_skips_dismissed_artifacts():
+    """A cell the user removed from the queue must not be re-queued on load."""
+    src = _studio_js()
+    start = src.index("function loadManifestState(seedQueue)")
+    body = src[start : src.index("function applyJobStatus(", start)]
+    assert body.index("if (a.dismissed) continue;") < body.index("seen[key] = true;")
+    render = src[src.index("function renderQueueImpl(cfg)") :]
+    assert "if (cfg === ARTIFACT_QUEUE) syncDismissed();" in render
+
+
 def test_job_status_poll_includes_intake():
     """Re-attach polling must keep running while intake generation is active, and
     sheet + intake (one Generate action) share a single combined progress state

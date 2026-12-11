@@ -31,6 +31,7 @@ Studio API endpoints (studio_bp, mounted under /studio/):
          POST /api/gallery             – generate gallery from a video file
          POST /api/gallery/cancel      – cancel a gallery build
   State  GET  /api/manifest            – read the cumulative artifact manifest
+         POST /api/manifest/dismiss    – set or clear the dismissed flag on a cell's artifacts
          GET/POST /api/stashes         – reel stash CRUD
          GET/POST /api/artifact-stashes – artifact stash CRUD
   Config GET/PUT /api/settings         – read or update config settings
@@ -117,6 +118,7 @@ from server_utils import (
     ok,
     parse_number_arg,
     remove_by_id,
+    require_json_body,
 )
 from datetime import UTC, datetime
 
@@ -738,10 +740,19 @@ def _sheet_observation_rows() -> list[dict[str, Any]]:
     return records
 
 
+def _participant_count() -> int:
+    """Count participants across the sheet, the mind map and the videos on disk."""
+    ids = {p["id"] for p in files.resolve_participant_videos(_sheet_context)}
+    ids.update((_current_mindnode_doc() or {}).get("participants", []))
+    return len(ids)
+
+
 def _sheet_common_fields() -> dict[str, Any]:
     """Payload fields shared by both branches of :func:`api_sheet`."""
     return {
         "version": utils.get_version(),
+        # The subheader's cohort size; `participants` lists sheet columns only.
+        "participantCount": _participant_count(),
         "highlightsDuration": config.HIGHLIGHTS_REEL_DURATION_SECONDS,
         "titlecardsEnabled": config.TITLECARDS_ENABLED,
         "titlecardDuration": config.TITLECARD_DURATION_SECONDS,
@@ -768,7 +779,6 @@ def api_sheet() -> FlaskResponse:
         return ok(
             sheet_loaded=False,
             study=str(mn.get("study", "")),
-            mindnodeParticipants=list(mn.get("participants", [])),
             **_sheet_common_fields(),
             participants=[],
             rows=[],
@@ -2264,6 +2274,32 @@ def api_reveal_artifact() -> FlaskResponse:
 def api_manifest() -> FlaskResponse:
     artifacts, reels = viewer.load_manifest_both()
     return ok(artifacts=artifacts, reels=reels)
+
+
+@studio_bp.route("/api/manifest/dismiss", methods=["POST"])
+@json_endpoint
+def api_manifest_dismiss() -> FlaskResponse:
+    """Mark the artifacts of ``cells`` (``[{participant, row}]``) dismissed.
+
+    The page posts cells as they leave the artifact queue, and again with
+    ``dismissed: false`` as they return, so a reload re-queues only what was
+    left there. The in-memory records are flagged too: every later manifest
+    save rewrites them over the file.
+    """
+    data = require_json_body()
+    cells: set[tuple[str, int]] = set()
+    for cell in data.get("cells") or []:
+        if not isinstance(cell, dict):
+            continue
+        participant, row = cell.get("participant"), cell.get("row")
+        if isinstance(participant, str) and isinstance(row, int):
+            cells.add((participant, row))
+    if not cells:
+        return err("No cells given")
+    dismissed = bool(data.get("dismissed", True))
+    with _generated_output_lock:
+        viewer.flag_dismissed(_generated_artifacts, cells, dismissed)
+    return ok(changed=viewer.dismiss_artifacts(cells, dismissed))
 
 
 def _handle_stash_crud(load_fn: Any, save_fn: Any, id_prefix: str) -> FlaskResponse:

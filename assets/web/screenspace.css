@@ -476,35 +476,9 @@ body {
   border-radius: var(--radius-md);
 }
 
-/* Preview resize handle */
+/* Preview resize handle: shared rules live in tokens.css. */
 
-.preview-resize-handle {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 20px;
-  height: 20px;
-  cursor: nwse-resize;
-  z-index: var(--z-float);
-  opacity: 0;
-  transition: opacity var(--duration-fast);
-}
-
-.preview-resize-handle::before {
-  content: "";
-  position: absolute;
-  bottom: 4px;
-  right: 4px;
-  width: 10px;
-  height: 10px;
-  background:
-    radial-gradient(circle, var(--color-text-dim) 1.5px, transparent 1.5px) 6px 6px / 4px 4px no-repeat,
-    radial-gradient(circle, var(--color-text-dim) 1.5px, transparent 1.5px) 6px 2px / 4px 4px no-repeat,
-    radial-gradient(circle, var(--color-text-dim) 1.5px, transparent 1.5px) 2px 6px / 4px 4px no-repeat;
-}
-
-#frameContainer:hover .preview-resize-handle,
-.preview-resize-handle.active {
+#frameContainer:hover .preview-resize-handle {
   opacity: 1;
 }
 

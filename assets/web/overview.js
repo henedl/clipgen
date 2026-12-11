@@ -156,8 +156,8 @@
     elName.textContent = study || "";
     var elMeta = qs("#ovStudyMeta");
     if (elMeta) {
-      var participants = state.sheetData && state.sheetData.participants;
-      elMeta.textContent = participants ? participants.length + " participants" : "";
+      var count = state.sheetData && state.sheetData.participantCount;
+      elMeta.textContent = count ? clipgenPluralUnit(count, "participant", "participants") : "";
     }
   }
 

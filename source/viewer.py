@@ -651,6 +651,45 @@ def load_manifest_artifacts() -> list[dict[str, Any]]:
     return artifacts
 
 
+def flag_dismissed(
+    artifacts: list[dict[str, Any]],
+    cells: set[tuple[str, int]],
+    dismissed: bool = True,
+) -> int:
+    """Set or drop ``dismissed`` on the artifacts of *cells* (participant, row).
+
+    Returns how many records changed.
+    """
+    changed = 0
+    for a in artifacts:
+        if bool(a.get("dismissed")) == dismissed:
+            continue
+        if (a.get("participant"), a.get("cellRow")) in cells:
+            if dismissed:
+                a["dismissed"] = True
+            else:
+                del a["dismissed"]
+            changed += 1
+    return changed
+
+
+def dismiss_artifacts(cells: set[tuple[str, int]], dismissed: bool = True) -> int:
+    """Flag the manifest artifacts of *cells* ``dismissed``, or clear the flag.
+
+    Studio re-queues generated cells on load and skips dismissed ones, so a
+    cell removed from the queue stays out. A regenerated artifact replaces its
+    record, which drops the flag. Returns how many records changed.
+    """
+    with _MANIFEST_WRITE_LOCK:
+        data = manifest_io.load_manifest_section("clips", default={})
+        if not isinstance(data, dict):
+            return 0
+        changed = flag_dismissed(data.get("artifacts", []), cells, dismissed)
+        if changed:
+            manifest_io.save_manifest_section("clips", data)
+    return changed
+
+
 def save_manifest(
     new_artifacts: list[dict[str, Any]],
     *,
