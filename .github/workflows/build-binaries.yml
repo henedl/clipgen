@@ -578,6 +578,8 @@ jobs:
           pattern: clipgen-${{ github.ref_name }}-*
           path: assets
           merge-multiple: true
+          # The Windows zip is a release file; the default unpacks it.
+          skip-decompress: true
 
       - name: Attach the files and publish the release
         run: |
