@@ -24,11 +24,11 @@ Provenance (THIRD-PARTY-LICENSES cites this block):
   windows-x64: Gyan Doshi's builds, https://www.gyan.dev/ffmpeg/builds/
     Package ffmpeg-9.1-essentials_build.zip — FFmpeg 9.1 release, GPLv3
     build (--enable-gpl --enable-version3, with libx264/libvpx/libwebp/
-    libfreetype). Versioned packages under /builds/packages/ keep only the
-    two newest releases (8.1.2 vanished when 9.1 shipped), so pin-health
-    flags a forced bump. The archive hash matches the provider's published
-    .sha256 file. Never pin the "release-essentials" / "git-essentials"
-    aliases: those move. (The
+    libfreetype). Fetched from his GitHub mirror,
+    https://github.com/GyanD/codexffmpeg/releases, which carries the same
+    archive (identical SHA256) and keeps every release. gyan.dev itself
+    keeps only the two newest and was down (HTTP 503) for the v0.19.1 tag
+    build. Pin a version tag there, never a dated git build. (The
     earlier BtbN autobuild pin was dropped because BtbN prunes dated tags
     after ~2 weeks and any edit here rotates the CI cache key.)
 
@@ -150,7 +150,7 @@ PINS: dict[str, list[dict]] = {
     ],
     "windows-x64": [
         {
-            "url": "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip",
+            "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
             "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
             "members": {
                 "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe": {
@@ -486,15 +486,23 @@ def published_sha256(url: str) -> str | None:
 _PLATFORM_TOKEN = {"macos-arm64": "macos", "windows-x64": "win"}
 
 
+def _origin(url: str) -> str:
+    """Host, plus owner/repo on GitHub, which several providers share."""
+    parts = urlsplit(url)
+    if parts.netloc != "github.com":
+        return parts.netloc
+    return "/".join([parts.netloc, *parts.path.split("/")[1:3]])
+
+
 def _entry_for(url: str) -> dict:
-    """The PINS / OCR entry *url* replaces: same host, then platform or family."""
+    """The PINS / OCR entry *url* replaces: same origin, then platform or family."""
     host = urlsplit(url).netloc
     name = Path(urlsplit(url).path).name.lower()
     archives = [
         (plat, a)
         for plat, entries in PINS.items()
         for a in entries
-        if urlsplit(a["url"]).netloc == host
+        if _origin(a["url"]) == _origin(url)
     ]
     if len(archives) > 1:
         archives = [(p, a) for p, a in archives if _PLATFORM_TOKEN[p] in name]
@@ -513,7 +521,7 @@ def _entry_for(url: str) -> dict:
     if len(candidates) != 1:
         raise SystemExit(
             f"fetch_binaries: {url} matches {len(candidates)} pinned entries; "
-            "expected exactly one (same host, platform token in the filename)."
+            "expected exactly one (same origin, platform token in the filename)."
         )
     return candidates[0][1]
 
