@@ -1805,7 +1805,6 @@
   function showTooltipForArtifact(a, ev) {
     var tip = qs("#tooltip");
     if (!tip) return;
-    tip.style.borderLeft = "";
 
     var html = "<strong>" + escapeHtml(a.description || "(no description)") + "</strong><br>";
     html += '<span class="tooltip-time">' + formatTime(a.start);
@@ -1837,18 +1836,20 @@
     var avgConf = c.count > 0 ? (c.confSum / c.count) : 0;
 
     tip.innerHTML = "";
-    tip.style.borderLeft = "3px solid " + color;
 
     var header = el("div", "ss-tooltip-header");
     var icon = buildDetectorIconSvg(c.type);
     if (icon) {
-      icon.style.color = color;
-      icon.style.flexShrink = "0";
-      header.appendChild(icon);
+      var tile = el("span", "cg-tile");
+      tile.style.color = color;
+      tile.appendChild(icon);
+      header.appendChild(tile);
     }
+    var titles = el("div", "ss-tooltip-titles");
     var title = document.createElement("strong");
     title.textContent = c.eventType + " (" + c.type + ")";
-    header.appendChild(title);
+    titles.appendChild(title);
+    header.appendChild(titles);
     tip.appendChild(header);
 
     var time = el("span", "tooltip-time");
@@ -1858,7 +1859,7 @@
     } else {
       time.textContent = formatTime(c.start) + " \u2013 " + formatTime(c.end);
     }
-    tip.appendChild(time);
+    titles.appendChild(time);
 
     var details = el("div", "ss-tooltip-details");
     details.appendChild(el("span", "", "Region: " + c.region));
@@ -2145,11 +2146,7 @@
         return function (ev) { showTooltipForScreenspaceCluster(cluster, ev); };
       }(c));
       marker.addEventListener("mousemove", moveTooltip);
-      marker.addEventListener("mouseleave", function () {
-        var tip = qs("#tooltip");
-        if (tip) tip.style.borderLeft = "";
-        hideTooltip();
-      });
+      marker.addEventListener("mouseleave", hideTooltip);
       trackEl.appendChild(marker);
       detectorsSeen[c.type] = true;
     });

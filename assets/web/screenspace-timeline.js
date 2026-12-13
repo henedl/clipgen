@@ -738,17 +738,19 @@
     if (!tip) return;
     var color = taskTypeColor(hit.task.type);
     tip.innerHTML = "";
-    tip.style.borderLeft = "3px solid " + color;
 
     var header = el("div", "ss-tooltip-header");
     var icon = buildTypeIcon(hit.task.type);
     if (icon) {
-      icon.style.color = color;
-      icon.style.flexShrink = "0";
-      header.appendChild(icon);
+      var tile = el("span", "cg-tile");
+      tile.style.color = color;
+      tile.appendChild(icon);
+      header.appendChild(tile);
     }
     var label = (hit.task.parameters || {}).event_label || hit.task.name || toolLabel(hit.task.type);
-    header.appendChild(el("strong", "", label));
+    var titles = el("div", "ss-tooltip-titles");
+    titles.appendChild(el("strong", "", label));
+    header.appendChild(titles);
     tip.appendChild(header);
 
     var r = hit.result;
@@ -759,7 +761,7 @@
       var ts = resultTime(r);
       timeStr = formatTime(ts, { decimals: 1 });
     }
-    tip.appendChild(el("span", "ss-tooltip-time", timeStr));
+    titles.appendChild(el("span", "ss-tooltip-time", timeStr));
 
     var details = el("div", "ss-tooltip-details");
     details.appendChild(el("span", "", hit.task.participant + " \u00b7 " + (hit.task.region || "")));

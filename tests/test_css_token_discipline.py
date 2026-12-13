@@ -25,7 +25,7 @@ _BASELINE = {
     "overview-reports.css": (0, 0, 2, 1),
     "overview.css": (0, 0, 1, 0),
     "primitives.css": (36, 3, 0, 0),
-    "screenspace.css": (50, 0, 1, 13),
+    "screenspace.css": (49, 0, 1, 8),
     "settings-modal.css": (10, 0, 1, 4),
     "start-overlay.css": (165, 9, 34, 10),
     "studio.css": (48, 5, 9, 24),

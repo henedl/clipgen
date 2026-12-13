@@ -829,6 +829,15 @@
     if (failedBtn) failedBtn.classList.toggle("active", state.taskFilter === "failed");
   }
 
+  // Running has no glyph; its spinner and shimmer already say so.
+  var TASK_STATE_ICONS = {
+    completed: "check-circle",
+    failed: "x-circle",
+    paused: "pause-circle",
+    queued: "clock",
+    cancelled: "minus-circle"
+  };
+
   function renderTaskList() {
     sortTasks();
     var container = qs("#taskList");
@@ -870,8 +879,8 @@
         card.appendChild(pauseIcon);
       }
 
-      // Type badge
-      var badge = el("span", "task-card-type");
+      // Tool tile; the inline color tints it.
+      var badge = el("span", "cg-tile");
       badge.style.color = taskTypeColor(task.type);
       badge.title = task.type;
       var iconFile = SS.TOOL_ICON_NAMES[task.type] || "squares-2x2";
@@ -941,7 +950,12 @@
           });
         })(task.error);
       }
-      card.appendChild(statusSpan);
+      // Glyph sits outside statusSpan: ticks rewrite that span's text.
+      var stateEl = el("span", "task-card-state");
+      var glyph = TASK_STATE_ICONS[task.status];
+      if (glyph) stateEl.appendChild(iconMaskSpan(glyph, { className: "task-card-state-icon" }));
+      stateEl.appendChild(statusSpan);
+      card.appendChild(stateEl);
 
       // Edit button
       var editBtn = el("button", "task-card-edit");
