@@ -459,6 +459,57 @@ body {
   cursor: crosshair;
 }
 
+/* Readout boxes: percent-positioned over the frame, so they track its size. */
+.ro-boxes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  line-height: 1.3;
+}
+
+/* Boxes belong to a paused frame. */
+#frameCanvas.video-active ~ .ro-boxes {
+  display: none;
+}
+
+/* Fixed light-on-dark: the box sits on video, not on a themed surface. */
+.ro-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px dashed color-mix(in srgb, white 75%, transparent);
+  border-radius: var(--radius-xs);
+}
+
+.ro-box.is-hit {
+  border: 2px solid var(--color-pin-positive);
+}
+
+.ro-tag {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+  color: white;
+  background: color-mix(in srgb, black 70%, transparent);
+}
+
+.ro-box.is-hit .ro-tag {
+  color: black;
+  font-weight: 600;
+  background: var(--color-pin-positive);
+}
+
+.ro-box--side .ro-tag {
+  left: 100%;
+  bottom: auto;
+  top: 0;
+  margin-left: var(--space-1);
+}
+
 #frameEmpty {
   position: absolute;
   inset: 0;

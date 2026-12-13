@@ -7,6 +7,8 @@
  *
  * The same score feeds the calibration strip's current-frame marker
  * (state.readoutLive), and readoutPairs words both the table and the pin tooltips.
+ * "Boxes on frame" draws each OCR line or match where it sits, as DOM boxes in
+ * #readoutBoxes over the frame (percent-positioned, so they track any resize).
  *
  * Reads the hub's shared `state` and the model-view satellite's region helpers
  * through window.ClipgenScreenspace (SS). The parameter gatherers live in
@@ -227,9 +229,95 @@
 
   function _showNote(box, text, loading) {
     _setVerdict([]);
+    _setBoxes([], null);
     box.innerHTML = "";
     box.appendChild(el("div", "mv-readout-note" + (loading ? " cg-shimmer" : ""), text));
     box.classList.remove("hidden");
+  }
+
+  // ---- Boxes on the frame: where each reading or match sits ----
+
+  var BOX_TOOLS = { text: true, numbers: true, template: true, shape: true };
+
+  function _textBox(row) {
+    var searched = row.state !== "unsearched";
+    var tag = row.state === "confidence" ? "low OCR conf" : _fixed(searched ? row.ratio : row.confidence, 2);
+    return { box: row.box, hit: row.state === "match", tag: tag, side: true };
+  }
+
+  // One line can hold several numbers; they share its box and its tag.
+  function _numberBoxes(rows, params) {
+    var byBox = {};
+    var specs = [];
+    rows.forEach(function (row) {
+      var status = _numberStatus(row, params);
+      var hit = row.state === "counts";
+      var value = row.value == null ? "" : String(row.value) + " · ";
+      var tag = hit ? value + _fixed(row.confidence, 2) : value + status[0];
+      var key = row.box.join(",");
+      if (byBox[key]) {
+        byBox[key].tag += ", " + tag;
+        byBox[key].hit = byBox[key].hit || hit;
+        return;
+      }
+      byBox[key] = { box: row.box, hit: hit, tag: tag, side: true };
+      specs.push(byBox[key]);
+    });
+    return specs;
+  }
+
+  function _boxSpecs(tool, readout, params) {
+    var facts = readout.facts || {};
+    if (tool === "numbers") return _numberBoxes(facts.readings || [], params);
+    if (tool === "text") {
+      return (facts.readings || []).map(function (row) { return _textBox(row); });
+    }
+    return (facts.boxes || []).map(function (match) {
+      return { box: match.box, hit: match.hit, tag: _fixed(match.score, 2), side: false };
+    });
+  }
+
+  function renderBoxes() {
+    var layer = qs("#readoutBoxes");
+    if (!layer) return;
+    layer.innerHTML = "";
+    if (!state.boxesEnabled) return;
+    (state.readoutBoxes || []).forEach(function (spec) {
+      var box = el("div", "ro-box" + (spec.hit ? " is-hit" : "") + (spec.side ? " ro-box--side" : ""));
+      box.style.left = spec.box[0] * 100 + "%";
+      box.style.top = spec.box[1] * 100 + "%";
+      box.style.width = (spec.box[2] - spec.box[0]) * 100 + "%";
+      box.style.height = (spec.box[3] - spec.box[1]) * 100 + "%";
+      box.appendChild(el("span", "ro-tag", spec.tag));
+      layer.appendChild(box);
+    });
+  }
+
+  function _setBoxes(specs, ts) {
+    state.readoutBoxes = specs;
+    state.readoutBoxesTs = ts;
+    renderBoxes();
+  }
+
+  function _updateBoxesToggle(tool) {
+    var toggle = qs("#readoutBoxesToggle");
+    if (!toggle) return;
+    toggle.disabled = !BOX_TOOLS[tool];
+    toggle.parentElement.classList.toggle("disabled", toggle.disabled);
+  }
+
+  function initBoxesToggle() {
+    try { state.boxesEnabled = sessionStorage.getItem("ss_boxesEnabled") === "1"; } catch (_) { /* ignore */ }
+    var toggle = qs("#readoutBoxesToggle");
+    if (!toggle) return;
+    toggle.checked = !!state.boxesEnabled;
+    toggle.addEventListener("change", function () {
+      // A focused checkbox swallows the page hotkeys.
+      toggle.blur();
+      state.boxesEnabled = !!toggle.checked;
+      try { sessionStorage.setItem("ss_boxesEnabled", state.boxesEnabled ? "1" : "0"); } catch (_) { /* ignore */ }
+      renderBoxes();
+    });
   }
 
   // The calibration strip plots the live score beside the pins.
@@ -242,6 +330,7 @@
     _readoutGen += 1;
     _setLive(null);
     _setVerdict([]);
+    _setBoxes([], null);
     var box = qs("#modelViewReadout");
     if (!box) return;
     box.innerHTML = "";
@@ -305,6 +394,7 @@
     var box = qs("#modelViewReadout");
     var target = state.selectedParticipant ? _readoutTarget() : null;
     var spec = target ? READOUT[target.tool] : null;
+    _updateBoxesToggle(target ? target.tool : "");
     if (!box || !spec) { clearReadout(); return; }
     if (spec.ai && clipgenAiOff("ai")) {
       _readoutGen += 1;
@@ -321,12 +411,15 @@
     // Cold OCR takes seconds; later reads keep the old table until the new one lands.
     if (spec.ai && !state.calibrationOcrWarmed) _showNote(box, "Preparing OCR… (first run only)", true);
     var ts = Number(state.currentTimestamp || 0).toFixed(3);
+    // Boxes belong to one frame; a seek drops them until the new ones land.
+    if (state.readoutBoxesTs !== ts) _setBoxes([], null);
     apiPost("api/readout/" + encodeURIComponent(pid) + "/" + ts, _readoutBody(target, params))
       .then(function (data) {
         if (gen !== _readoutGen || pid !== state.selectedParticipant) return;
         if (!data || !data.ok || !data.readout) { clearReadout(); return; }
         if (spec.ai) state.calibrationOcrWarmed = true;
         _renderReadout(box, target, data.readout, params);
+        _setBoxes(BOX_TOOLS[target.tool] ? _boxSpecs(target.tool, data.readout, params) : [], ts);
         _setLive({ tool: target.tool, stepIdx: target.stepIdx, readout: data.readout, timestamp: Number(ts) });
         if (target.stepIdx >= 0) _refreshChainVerdict(gen, pid, ts);
       })
@@ -335,10 +428,10 @@
       });
   }
 
-  // Follows the preview's triggers; the table only shows on the Preview tab.
+  // Follows the preview's triggers; off the Preview tab only the boxes need it.
   function refreshReadout(opts) {
     if (_readoutTimer) { clearTimeout(_readoutTimer); _readoutTimer = 0; }
-    if (state.rightPaneTab !== "preview") return;
+    if (state.rightPaneTab !== "preview" && !state.boxesEnabled) return;
     if (opts && opts.debounce) {
       _readoutTimer = setTimeout(_doRefreshReadout, 150);
     } else {
@@ -347,6 +440,8 @@
   }
 
   // ---- Published to the hub and the model-view satellite ----
+  initBoxesToggle();
+
   SS.refreshReadout = refreshReadout;
   SS.clearReadout = clearReadout;
   SS.readoutPairs = readoutPairs;

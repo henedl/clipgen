@@ -87,6 +87,7 @@
         <video id="videoPlayer" preload="metadata" playsinline></video>
         <canvas id="frameCanvas"></canvas>
         <canvas id="overlayCanvas"></canvas>
+        <div id="readoutBoxes" class="ro-boxes" aria-hidden="true"></div>
         <div id="frameEmpty"><div class="skeleton skeleton-frame"></div></div>
         <div id="previewResizeHandle" class="preview-resize-handle"></div>
       </div>
@@ -312,8 +313,12 @@
               <div class="model-view-head">
                 <div id="modelViewVerdict" class="model-view-verdict" aria-live="polite"></div>
                 <label class="model-view-overlay-toggle" data-hotkey="screenspace.blink">
-                  <input id="modelViewOverlayToggle" type="checkbox" />
+                  <input id="modelViewOverlayToggle" type="checkbox" tabindex="-1" />
                   <span>Overlay on frame</span>
+                </label>
+                <label class="model-view-overlay-toggle">
+                  <input id="readoutBoxesToggle" type="checkbox" tabindex="-1" />
+                  <span>Boxes on frame</span>
                 </label>
               </div>
               <div id="modelViewMeta" class="model-view-meta">Select a region to preview.</div>

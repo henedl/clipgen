@@ -51,6 +51,8 @@
     if (toggle) {
       toggle.checked = !!state.overlayEnabled;
       toggle.addEventListener("change", function () {
+        // A focused checkbox swallows the page hotkeys.
+        toggle.blur();
         state.overlayEnabled = !!toggle.checked;
         try { sessionStorage.setItem("ss_overlayEnabled", state.overlayEnabled ? "1" : "0"); } catch (_) { /* ignore */ }
         if (state.overlayEnabled && overlayImageStale()) refreshModelView();

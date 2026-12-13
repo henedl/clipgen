@@ -3979,6 +3979,70 @@ def test_readout_multitool_returns_the_chain_verdict(calib_client, monkeypatch):
     assert [step["type"] for step in readout["steps"]] == ["color", "color"]
 
 
+def test_readout_template_boxes_mark_hits_and_near_misses(calib_client, monkeypatch):
+    import base64
+
+    import cv2
+    import numpy as np
+    import video
+
+    tile = np.zeros((20, 20, 3), dtype=np.uint8)
+    tile[2:9, 2:9] = 255
+    tile[11:18, 4:16] = (0, 200, 255)
+    tile[4:8, 12:18] = (255, 60, 0)
+    frame = np.full((100, 100, 3), 30, dtype=np.uint8)
+    frame[10:30, 10:30] = tile
+    # A copy missing one feature correlates, but under the threshold.
+    weak = tile.copy()
+    weak[11:18, 4:16] = 30
+    frame[60:80, 60:80] = weak
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    ok, buf = cv2.imencode(".png", tile)
+    assert ok
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "template",
+            "parameters": {
+                "template_image_data": base64.b64encode(buf.tobytes()).decode(),
+                "threshold": 0.9,
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.get_json()
+    assert readout["passed"] is True
+    hit, near = readout["facts"]["boxes"]
+    assert (hit["box"], hit["hit"]) == ([0.1, 0.1, 0.3, 0.3], True)
+    assert hit["score"] == readout["score"]
+    assert readout["detail"]["match_count"] == 1
+    assert (near["box"], near["hit"]) == ([0.6, 0.6, 0.8, 0.8], False)
+    assert 0.9 * 0.75 <= near["score"] < 0.9
+
+
+def test_readout_text_boxes_are_frame_fractions(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    box = [(10, 10), (40, 10), (40, 20), (10, 20)]
+    monkeypatch.setattr(
+        screenspace, "run_calibration_ocr", lambda f, r, p: [(box, "hello", 0.9)]
+    )
+    _resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "text",
+            "rect": "0.5,0.5,0.5,0.5",
+            "parameters": {"search_string": "hello"},
+        },
+    )
+    # The crop starts at (50, 50) in a 100 px frame.
+    assert readout["facts"]["readings"][0]["box"] == [0.6, 0.6, 0.9, 0.7]
+
+
 def test_readout_rejects_scan_only_tools(calib_client):
     for tool in ("boundary", "attention", "timelapse"):
         resp, _readout_body = _readout(

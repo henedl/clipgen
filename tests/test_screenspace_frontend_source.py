@@ -491,3 +491,25 @@ def test_preview_panel_classes_have_css_rules():
         assert f".{cls}" in SCREENSPACE_CSS, cls
     for cls in ("model-view-head", "model-view-verdict", "mv-panels"):
         assert f".{cls} " in SCREENSPACE_CSS or f".{cls}:" in SCREENSPACE_CSS, cls
+
+
+def test_readout_boxes_layer_is_wired():
+    """The box layer is plain DOM over the frame; a rename would hide it silently."""
+    html = read("screenspace.html")
+    frame = html[html.index('id="frameContainer"') : html.index('id="regionBar"')]
+    # After the canvases, so the sibling rule can hide it during playback.
+    assert frame.index('id="frameCanvas"') < frame.index('id="readoutBoxes"')
+    assert 'qs("#readoutBoxes")' in READOUT_JS
+    assert "#frameCanvas.video-active ~ .ro-boxes" in SCREENSPACE_CSS
+    for cls in set(re.findall(r'"(ro-[a-z-]+)', READOUT_JS)):
+        cls = cls.rstrip("-")
+        assert f".{cls}" in SCREENSPACE_CSS, cls
+
+
+def test_preview_checkboxes_do_not_swallow_hotkeys():
+    """A focused checkbox is a typing target for hotkeys.js."""
+    html = read("screenspace.html")
+    for toggle_id in ("modelViewOverlayToggle", "readoutBoxesToggle"):
+        assert f'id="{toggle_id}" type="checkbox" tabindex="-1"' in html
+    assert "toggle.blur();" in READOUT_JS
+    assert "toggle.blur();" in MODEL_VIEW_JS
