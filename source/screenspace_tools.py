@@ -392,6 +392,15 @@ def readout_frame_for_tool(
     return {**result, "facts": facts} if facts else result
 
 
+def _region_pixel_count(frame: np.ndarray, region: dict[str, Any]) -> int:
+    """Pixels a masked tool measures: the polygon's, else the whole rect's."""
+    mask = _cached_mask(None, frame, region)
+    if mask is not None and np.any(mask):
+        return int(np.count_nonzero(mask))
+    h, w = extract_region(frame, region).shape[:2]
+    return h * w
+
+
 def _explain_ocr_frame(
     explain: Callable[..., list[dict[str, Any]]],
     tool_type: str,
@@ -589,14 +598,8 @@ class ColorTool(AnalysisTool):
         defaults = self.scan_defaults
         target = params.get("target_color", defaults["target_color"])
         tol = params.get("tolerance", defaults["tolerance"])
-        pixels = extract_region(frame, region)
-        mask = _cached_mask(None, frame, region)
         if params.get("color_mode") == "presence":
-            # Same denominator as color_present: polygon pixels, else the rect.
-            if mask is not None and np.any(mask):
-                total = int(np.count_nonzero(mask))
-            else:
-                total = pixels.shape[0] * pixels.shape[1]
+            total = _region_pixel_count(frame, region)
             coverage = float(score.get("score") or 0.0)
             return {
                 "mode": "presence",
@@ -605,7 +608,9 @@ class ColorTool(AnalysisTool):
                 "region_px": total,
                 "min_coverage": params.get("min_coverage", defaults["min_coverage"]),
             }
-        mean = average_color_hsv(pixels, mask=mask)
+        mean = average_color_hsv(
+            extract_region(frame, region), mask=_cached_mask(None, frame, region)
+        )
         return {
             "mode": "average",
             "mean": mean,
@@ -656,6 +661,12 @@ class ChangeTool(AnalysisTool):
             mask=_cached_mask(cache, frame, region),
         )
         return mag >= threshold, {"magnitude": round(mag, 4)}
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        if score.get("status") != "ok":
+            return {}
+        total = _region_pixel_count(frame, region)
+        return {"changed_px": round(score["score"] * total), "region_px": total}
 
 
 class SimilarityTool(AnalysisTool):
@@ -1078,6 +1089,30 @@ class SceneTool(AnalysisTool):
         return best_score >= threshold, {
             "scene_name": best_name,
             "score": round(best_score, 4),
+        }
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        # check_frame ran first, so every reference carries its fingerprint.
+        refs = [
+            ref
+            for ref in params.get("reference_scenes") or []
+            if ref.get("_cached_fingerprint") is not None
+        ]
+        if not refs:
+            return {}
+        fp = compute_scene_fingerprint(
+            extract_region(frame, region), mask=_cached_mask(None, frame, region)
+        )
+        return {
+            "scenes": [
+                {
+                    "name": ref["name"],
+                    "score": round(
+                        compare_scene_fingerprints(fp, ref["_cached_fingerprint"]), 4
+                    ),
+                }
+                for ref in refs
+            ]
         }
 
     def _prepare_scan(self, params, fast_opts):

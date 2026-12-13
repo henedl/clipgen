@@ -5,6 +5,9 @@
  * posts the Run path's parameters to api/readout, which scores the frame the
  * way a scan would, so the numbers shown are the numbers a scan acts on.
  *
+ * The same score feeds the calibration strip's current-frame marker
+ * (state.readoutLive), and readoutPairs words both the table and the pin tooltips.
+ *
  * Reads the hub's shared `state` and the model-view satellite's region helpers
  * through window.ClipgenScreenspace (SS). The parameter gatherers live in
  * screenspace-run.js, which loads last, so they are reached late-bound.
@@ -67,7 +70,8 @@
     return ["", ""];
   }
 
-  function renderText(facts, params) {
+  function renderText(readout, params) {
+    var facts = readout.facts || {};
     var searched = !!(params.search_string || "").trim();
     var grid = _grid(searched ? "ocr" : "pairs", searched ? ["Read", "OCR conf", "Fuzzy", ""] : ["Read", "OCR conf"]);
     var counted = function (row) { return row.state === "match" || row.state === "fuzzy" || row.state === "unsearched"; };
@@ -96,7 +100,8 @@
     return ["no number", ""];
   }
 
-  function renderNumbers(facts, params) {
+  function renderNumbers(readout, params) {
+    var facts = readout.facts || {};
     var grid = _grid("ocr", ["Read", "Value", "OCR conf", ""]);
     var counted = function (row) { return row.state === "counts"; };
     _byRelevance(facts.readings || [], counted, function (row) { return row.confidence || 0; }).forEach(function (row) {
@@ -135,15 +140,81 @@
     return grid;
   }
 
-  function renderColor(facts) {
+  function renderColor(readout) {
+    var facts = readout.facts || {};
     return facts.mode === "presence" ? _renderColorPresence(facts) : _renderColorAverage(facts);
   }
 
-  // Tools with a readout table; `ai` marks the ones the AI switch blocks.
+  // What one scored frame measured, as [label, value]; pin tooltips share it.
+  function readoutPairs(tool, sc, scoreScale) {
+    var d = sc.detail || {};
+    var s = Number(sc.score);
+    var pairs;
+    if (tool === "color") {
+      return scoreScale && scoreScale !== 1 ? [["Coverage", _fixed(s * scoreScale, 1) + "%"]] : [["Score", _fixed(s, 3)]];
+    }
+    if (tool === "text") {
+      pairs = [["Fuzzy", _fixed(s, 2)]];
+      if (d.text_found) pairs.push(["Read", "“" + d.text_found + "”"]);
+    } else if (tool === "numbers") {
+      pairs = [["OCR conf", _fixed(s, 2)]];
+      if (d.number_found != null) pairs.push(["Read", String(d.number_found)]);
+    } else if (tool === "scene") {
+      pairs = [["Similarity", _fixed(s, 2)]];
+      if (d.scene_name) pairs.push(["Scene", d.scene_name]);
+    } else if (tool === "flow") {
+      pairs = [["Magnitude", _fixed(s, 2)]];
+      if (d.angle != null) pairs.push(["Direction", Math.round(d.angle) + "°"]);
+    } else if (tool === "template" || tool === "shape") {
+      pairs = [["Best score", _fixed(s, 3)], ["Matches", String(d.match_count || 0)]];
+    } else if (tool === "inactivity") {
+      pairs = [["Distance", String(Math.round(s))]];
+    } else if (tool === "change") {
+      pairs = [["Changed", _fixed(s * 100, 1) + "%"]];
+    } else {
+      pairs = [[tool === "similarity" ? "SSIM" : "Score", _fixed(s, 3)]];
+    }
+    return pairs;
+  }
+
+  function renderPairs(readout, params, tool) {
+    var grid = _grid("pairs", ["", ""]);
+    var facts = readout.facts || {};
+    readoutPairs(tool, readout, 1).forEach(function (pair, i) {
+      var value = pair[1];
+      if (i === 0 && facts.region_px) {
+        value += " · " + Number(facts.changed_px).toLocaleString() + " of " + Number(facts.region_px).toLocaleString() + " px";
+      }
+      _cell(grid, pair[0], "mv-cell-text", "is-out");
+      _cell(grid, value, "mv-cell-num");
+    });
+    return grid;
+  }
+
+  function renderScene(readout) {
+    var grid = _grid("pairs", ["Scene", "Similarity"]);
+    var best = (readout.detail || {}).scene_name;
+    var scenes = ((readout.facts || {}).scenes || []).slice().sort(function (a, b) { return b.score - a.score; });
+    scenes.forEach(function (scene) {
+      var tone = scene.name === best ? "is-best" : "";
+      _cell(grid, scene.name, "mv-cell-text", tone);
+      _cell(grid, _fixed(scene.score, 2), "mv-cell-num", tone);
+    });
+    return grid;
+  }
+
+  // Tools with a readout; `ai` marks the ones the AI switch blocks.
   var READOUT = {
     text: { render: renderText, ai: true },
     numbers: { render: renderNumbers, ai: true },
     color: { render: renderColor },
+    scene: { render: renderScene },
+    change: { render: renderPairs },
+    similarity: { render: renderPairs },
+    template: { render: renderPairs },
+    shape: { render: renderPairs },
+    flow: { render: renderPairs },
+    inactivity: { render: renderPairs },
   };
 
   function _showNote(box, text, loading) {
@@ -152,24 +223,55 @@
     box.classList.remove("hidden");
   }
 
+  // The calibration strip plots the live score beside the pins.
+  function _setLive(live) {
+    state.readoutLive = live;
+    if (SS.calUpdateLive) SS.calUpdateLive();
+  }
+
   function clearReadout() {
     _readoutGen += 1;
+    _setLive(null);
     var box = qs("#modelViewReadout");
     if (!box) return;
     box.innerHTML = "";
     box.classList.add("hidden");
   }
 
-  function _renderReadout(box, spec, readout, params) {
+  function _verdictChip(passed, prefix) {
+    return el("span", "cal-chip" + (passed ? " cal-chip--pass" : ""),
+      prefix + (passed ? "✓ Match" : "No match"));
+  }
+
+  function _renderReadout(box, target, readout, params) {
     box.innerHTML = "";
-    if (readout.status === "ok") {
+    var scored = readout.status === "ok";
+    if (scored) {
       var head = el("div", "mv-readout-head");
-      head.appendChild(el("span", "cal-chip" + (readout.passed ? " cal-chip--pass" : ""),
-        readout.passed ? "✓ Match" : "No match"));
+      head.id = "modelViewVerdict";
+      head.appendChild(_verdictChip(readout.passed, ""));
       box.appendChild(head);
     }
-    if (readout.facts) box.appendChild(spec.render(readout.facts, params));
-    box.classList.toggle("hidden", !box.firstChild);
+    if (scored || readout.facts) {
+      box.appendChild(READOUT[target.tool].render(readout, params, target.tool));
+    } else {
+      box.appendChild(el("div", "mv-readout-note", "No score for this frame."));
+    }
+    box.classList.remove("hidden");
+  }
+
+  // Multitool: the focused step reads out above; this adds the whole chain's verdict.
+  function _refreshChainVerdict(gen, pid, ts) {
+    var params = SS.gatherWorkflowParams("multitool", { silent: true });
+    if (params === null) return;
+    var body = { tool: "multitool", parameters: params, region: (params.steps[0] || {}).region || "" };
+    apiPost("api/readout/" + encodeURIComponent(pid) + "/" + ts, body)
+      .then(function (data) {
+        var head = qs("#modelViewVerdict");
+        if (gen !== _readoutGen || !head || !data || !data.ok || data.readout.passed == null) return;
+        head.appendChild(_verdictChip(data.readout.passed, "Chain: "));
+      })
+      .catch(function () { /* the step's own readout stays */ });
   }
 
   // The active tool as a plain tool: a multitool's focused step stands in for it.
@@ -218,7 +320,9 @@
         if (gen !== _readoutGen || pid !== state.selectedParticipant) return;
         if (!data || !data.ok || !data.readout) { clearReadout(); return; }
         if (spec.ai) state.calibrationOcrWarmed = true;
-        _renderReadout(box, spec, data.readout, params);
+        _renderReadout(box, target, data.readout, params);
+        _setLive({ tool: target.tool, stepIdx: target.stepIdx, readout: data.readout, timestamp: Number(ts) });
+        if (target.stepIdx >= 0) _refreshChainVerdict(gen, pid, ts);
       })
       .catch(function () {
         if (gen === _readoutGen) clearReadout();
@@ -239,4 +343,5 @@
   // ---- Published to the hub and the model-view satellite ----
   SS.refreshReadout = refreshReadout;
   SS.clearReadout = clearReadout;
+  SS.readoutPairs = readoutPairs;
 })();

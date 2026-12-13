@@ -454,3 +454,16 @@ def test_readout_never_prompts_for_missing_parameters():
     """It refreshes unprompted, so its parameter probe must stay silent."""
     assert "{ silent: true, partial: true }" in READOUT_JS
     assert 'clipgenAiOff("ai")' in READOUT_JS
+
+
+def test_live_marker_is_wired_between_readout_and_calibration():
+    """A renamed hook or class would drop the marker with no error."""
+    assert "SS.calUpdateLive = updateCalibrationLive;" in CALIBRATION_JS
+    assert "if (SS.calUpdateLive) SS.calUpdateLive();" in READOUT_JS
+    assert 'el("div", "cal-live")' in CALIBRATION_JS
+    assert ".cal-live {" in SCREENSPACE_CSS
+
+
+def test_pin_tooltips_and_readout_share_one_wording():
+    assert "SS.readoutPairs = readoutPairs;" in READOUT_JS
+    assert "readoutPairs(tool, sc, scoreScale)" in CALIBRATION_JS

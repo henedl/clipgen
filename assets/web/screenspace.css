@@ -2107,6 +2107,27 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   pointer-events: none;
 }
 
+/* The current frame's score: a stem with a diamond head, clear of the pins. */
+.cal-live {
+  position: absolute;
+  top: var(--space-4);
+  bottom: 0;
+  width: 1px;
+  background: var(--color-text);
+}
+
+.cal-live::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--space-2);
+  height: var(--space-2);
+  background: var(--color-text);
+  border: 2px solid var(--color-surface-alt);
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
 /* Suggested-cutoff marker: dashed, behind the dots, distinct from the solid
    accent threshold line. Sits at the midpoint of a clean positive/negative gap.
    Non-interactive — the value/gap live on the .cal-suggest-apply badge's

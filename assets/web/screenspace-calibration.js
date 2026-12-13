@@ -15,6 +15,7 @@
   var _previewRegionRef = SS._previewRegionRef,
     loadFrame = SS.loadFrame,
     regionRefPayload = SS.regionRefPayload,
+    readoutPairs = SS.readoutPairs,
     setInputValue = SS.setInputValue,
     syncValueDisplays = SS.syncValueDisplays,
     updateRunButton = SS.updateRunButton;
@@ -108,26 +109,9 @@
       return lines.join("\n");
     }
     var d = sc.detail || {};
-    var s = Number(sc.score);
-    if (tool === "color" && scoreScale && scoreScale !== 1) {
-      lines.push("coverage " + (s * scoreScale).toFixed(1) + "%");
-    } else if (tool === "text") {
-      lines.push("fuzzy " + s.toFixed(2));
-      if (d.text_found) lines.push("“" + d.text_found + "”");
-    } else if (tool === "numbers") {
-      lines.push("OCR conf " + s.toFixed(2));
-      if (d.number_found != null) lines.push("read " + d.number_found);
-    } else if (tool === "scene") {
-      lines.push("similarity " + s.toFixed(2));
-      if (d.scene_name) lines.push(d.scene_name);
-    } else if (tool === "inactivity") {
-      lines.push("distance " + Math.round(s));
-    } else if (tool === "flow") {
-      lines.push("magnitude " + s.toFixed(2));
-    } else {
-      lines.push("score " + s.toFixed(3));
-      if (d.match_count) lines.push(d.match_count + (d.match_count === 1 ? " match" : " matches"));
-    }
+    readoutPairs(tool, sc, scoreScale).forEach(function (pair) {
+      lines.push(pair[0] + " " + pair[1]);
+    });
     // A failed template/shape pin that still counted matches fell outside the match range.
     lines.push(sc.passed ? "✓ matches" : (d.match_count ? "✗ match count out of range" : "✗ no match"));
     return lines.join("\n");
@@ -164,13 +148,14 @@
   }
 
   // One track (axis, dots, threshold line). rows: [{polarity, timestamp, sc, stale}].
-  function _calBuildTrack(rows, tool, axis, sliderId, label, suggest) {
+  function _calBuildTrack(rows, tool, axis, sliderId, label, suggest, stepIdx) {
     var track = el("div", "cal-track");
     if (label) track.appendChild(label);
     // Backend score → slider units (100 for color presence coverage).
     var scoreScale = axis.scoreScale || 1;
     var range = _calAxisRange(axis, sliderId);
     var ax = el("div", "cal-axis");
+    ax._calLive = { tool: tool, stepIdx: stepIdx, range: range, invert: axis.invert, scale: scoreScale };
     _calBuildGrid(ax, range, axis.invert);
     if (axis.drawLine && range.value != null) {
       var line = el("div", "cal-threshold");
@@ -433,7 +418,7 @@
           if (k > 0 && logic) {
             label.appendChild(el("span", "cal-track-logic" + (logic === "NOT" ? " is-not" : ""), logic));
           }
-          var built = _calBuildTrack(rows, stepType, axis, sliderId, label, !!sliderId);
+          var built = _calBuildTrack(rows, stepType, axis, sliderId, label, !!sliderId, k);
           if (k === focusIdx) built.track.classList.add("is-focus");
           frag.appendChild(built.track);
           if (built.note) notes.push((k + 1) + ". " + built.note);
@@ -445,7 +430,7 @@
         var rows2 = result.pins.map(function (e) {
           return { polarity: e.polarity, timestamp: e.timestamp, sc: e, stale: staleById[e.pin_id] };
         });
-        var built2 = _calBuildTrack(rows2, tool, axis2, axis2.sliderId || null, null, true);
+        var built2 = _calBuildTrack(rows2, tool, axis2, axis2.sliderId || null, null, true, -1);
         frag.appendChild(built2.track);
         if (built2.note) notes.push(built2.note);
       }
@@ -455,7 +440,25 @@
     if (cov) notes.push(cov);
     _calSetNote(notes);
     updateCalibrationSliderMarks();
+    updateCalibrationLive();
     updateRunButton();
+  }
+
+  // The current frame's score on its own track, beside the pins.
+  function updateCalibrationLive() {
+    qsa("#calibrationStrips .cal-live").forEach(function (node) { node.remove(); });
+    var live = state.readoutLive;
+    var sc = live && live.readout;
+    if (!sc || sc.status !== "ok" || sc.score == null || !isFinite(sc.score)) return;
+    qsa("#calibrationStrips .cal-axis").forEach(function (ax) {
+      var info = ax._calLive;
+      if (!info || info.tool !== live.tool || info.stepIdx !== live.stepIdx) return;
+      var marker = el("div", "cal-live");
+      marker.style.left = _calPos(sc.score * info.scale, info.range, info.invert) + "%";
+      var tip = "This frame\n" + _calDotTooltip(live.tool, sc, live.timestamp, info.scale);
+      marker.setAttribute("data-tooltip", tip);
+      ax.appendChild(marker);
+    });
   }
 
   // Glide threshold lines with the slider, no refetch; only while Preview shows them.
@@ -637,6 +640,7 @@
   SS.calRefresh = refreshCalibration;
   SS.calUpdateThresholdLine = updateCalibrationThresholdLine;
   SS.calRender = renderCalibration;
+  SS.calUpdateLive = updateCalibrationLive;
   SS.calVisibility = updateCalibrationVisibility;
   SS.calInit = initCalibration;
   // The hub's selectParticipant bumps this to invalidate in-flight responses.

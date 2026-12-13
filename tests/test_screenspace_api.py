@@ -3883,6 +3883,91 @@ def test_readout_numbers_says_why_each_number_counts(calib_client, monkeypatch):
     assert [r["value"] for r in best] == [readout["detail"]["number_found"]] == [34.0]
 
 
+def test_readout_change_reports_changed_pixels(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    before = np.zeros((100, 100, 3), dtype=np.uint8)
+    after = before.copy()
+    after[:, :20] = 255
+    monkeypatch.setattr(
+        video,
+        "extract_frame_at_timestamp",
+        lambda p, ts: before if ts < 1.5 else after,
+    )
+    body = {
+        "tool": "change",
+        "region_ref": {"source": "full_frame"},
+        "parameters": {"threshold": 0.05, "noise_threshold": 30, "interval": 1.0},
+    }
+    _resp, readout = _readout(calib_client, 2.0, body)
+    assert readout["passed"] is True
+    facts = readout["facts"]
+    assert facts["region_px"] == 10000
+    assert facts["changed_px"] == round(readout["score"] * 10000)
+    assert 1500 <= facts["changed_px"] <= 2500
+
+    # No earlier frame to compare against.
+    _resp, first = _readout(calib_client, 0.5, body)
+    assert first == {"status": "not_evaluable"}
+
+
+def test_readout_scene_scores_every_reference(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    rng = np.random.default_rng(7)
+    noisy = rng.integers(0, 255, (100, 100, 3), dtype=np.uint8)
+    flat = np.full((100, 100, 3), [255, 0, 0], dtype=np.uint8)
+    monkeypatch.setattr(
+        video, "extract_frame_at_timestamp", lambda p, ts: noisy if ts < 1.5 else flat
+    )
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "scene",
+            "region_ref": {"source": "full_frame"},
+            "parameters": {
+                "scene_references": [
+                    {"name": "noisy", "timestamp": 1.0},
+                    {"name": "flat", "timestamp": 2.0},
+                ],
+                "threshold": 0.8,
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.get_json()
+    scenes = {s["name"]: s["score"] for s in readout["facts"]["scenes"]}
+    assert set(scenes) == {"noisy", "flat"}
+    assert readout["detail"]["scene_name"] == "noisy"
+    assert scenes["noisy"] == readout["score"] > scenes["flat"]
+
+
+def test_readout_multitool_returns_the_chain_verdict(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    red = np.full((100, 100, 3), [0, 0, 255], dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: red)
+    _create_region(calib_client, "full", 0, 0, 1920, 1080)
+    target = screenspace.average_color_hsv(red)
+    color_step = {
+        "type": "color",
+        "region": "full",
+        "target_color": target,
+        "tolerance": {"h": 10, "s": 50, "v": 50},
+    }
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {"tool": "multitool", "parameters": {"steps": [color_step, dict(color_step)]}},
+    )
+    assert resp.status_code == 200, resp.get_json()
+    assert readout["passed"] is True
+    assert [step["type"] for step in readout["steps"]] == ["color", "color"]
+
+
 def test_readout_rejects_scan_only_tools(calib_client):
     for tool in ("boundary", "attention", "timelapse"):
         resp, _readout_body = _readout(
