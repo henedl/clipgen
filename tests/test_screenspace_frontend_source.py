@@ -169,8 +169,7 @@ def test_frame_preload_drops_results_for_a_replaced_source_file():
     )
 
 
-def test_shape_model_view_has_meta_and_sends_capture_mask():
-    assert "shape:" in MODEL_VIEW_JS[MODEL_VIEW_JS.index("var MODEL_VIEW_META") :]
+def test_shape_model_view_sends_capture_mask():
     assert "ref_mask=" in MODEL_VIEW_JS
     assert "function _encodeMaskContours(" in MODEL_VIEW_JS
 
@@ -467,3 +466,28 @@ def test_live_marker_is_wired_between_readout_and_calibration():
 def test_pin_tooltips_and_readout_share_one_wording():
     assert "SS.readoutPairs = readoutPairs;" in READOUT_JS
     assert "readoutPairs(tool, sc, scoreScale)" in CALIBRATION_JS
+
+
+def test_a_panel_click_turns_the_overlay_on_and_picks_its_layer():
+    """The checkbox stays; a panel click sets the layer and checks it."""
+    html = read("screenspace.html")
+    assert 'id="modelViewOverlayToggle"' in html
+    assert 'id="modelViewOverlayLayer"' not in html
+    start = MODEL_VIEW_JS.index('panelsEl.addEventListener("click"')
+    handler = MODEL_VIEW_JS[start : MODEL_VIEW_JS.index("});", start)]
+    assert "setOverlayLayer(fig.dataset.layer)" in handler
+    assert "toggle.click()" in handler
+
+
+def test_layer_cycling_does_not_need_a_panel():
+    """Some layers have no panel, so the hotkey walks the catalog itself."""
+    start = MODEL_VIEW_JS.index("function cycleOverlayLayer()")
+    body = MODEL_VIEW_JS[start : MODEL_VIEW_JS.index("\n  }", start)]
+    assert "_activeOverlayLayers()" in body and "setOverlayLayer(next.id)" in body
+
+
+def test_preview_panel_classes_have_css_rules():
+    for cls in set(re.findall(r'"(mv-panel[a-z-]*)', MODEL_VIEW_JS)):
+        assert f".{cls}" in SCREENSPACE_CSS, cls
+    for cls in ("model-view-head", "model-view-verdict", "mv-panels"):
+        assert f".{cls} " in SCREENSPACE_CSS or f".{cls}:" in SCREENSPACE_CSS, cls

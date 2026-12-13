@@ -1350,11 +1350,20 @@ def test_create_template_task_no_region_with_upload(client):
     assert "video" in data["error"].lower()
 
 
+def _panel_image(panel):
+    """Decode one preview panel's PNG data URL to a BGR array."""
+    import base64
+
+    import cv2
+
+    raw = base64.b64decode(panel["image"].split(",", 1)[1])
+    return cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+
+
 def test_api_preview_template_capture_includes_template_panel(
     client, monkeypatch
 ) -> None:
-    """GET template preview with ref+region yields a wider composite than without ref."""
-    import cv2
+    """GET template preview with ref+region swaps the note for the template."""
     import numpy as np
     import video
 
@@ -1374,10 +1383,13 @@ def test_api_preview_template_capture_includes_template_panel(
     )
     assert r_noref.status_code == 200
     assert r_with.status_code == 200
-    a = cv2.imdecode(np.frombuffer(r_noref.data, np.uint8), cv2.IMREAD_COLOR)
-    b = cv2.imdecode(np.frombuffer(r_with.data, np.uint8), cv2.IMREAD_COLOR)
-    assert a is not None and b is not None
-    assert b.shape[1] > a.shape[1]
+    a = r_noref.get_json()["panels"]
+    b = r_with.get_json()["panels"]
+    assert [p["label"] for p in a] == ["frame gray-blur", "template"]
+    assert a[1]["note"] == "no template"
+    # A flat capture has no variance to correlate, so no heatmap panel.
+    assert [p["label"] for p in b] == ["frame gray-blur", "template"]
+    assert _panel_image(b[1]) is not None
 
 
 def test_api_preview_template_post_upload(client, monkeypatch) -> None:
@@ -1405,10 +1417,9 @@ def test_api_preview_template_post_upload(client, monkeypatch) -> None:
         json={"template_image_data": b64},
     )
     assert resp.status_code == 200
-    assert resp.mimetype == "image/png"
-    out = cv2.imdecode(np.frombuffer(resp.data, np.uint8), cv2.IMREAD_COLOR)
-    assert out is not None
-    assert out.shape[1] > 400
+    panels = resp.get_json()["panels"]
+    assert [p["label"] for p in panels] == ["frame gray-blur", "template"]
+    assert _panel_image(panels[1]).shape[:2] == (panels[1]["height"], 120)
 
 
 def test_api_preview_template_post_invalid_image(client, monkeypatch) -> None:
@@ -1429,7 +1440,6 @@ def test_api_preview_template_post_invalid_image(client, monkeypatch) -> None:
 
 
 def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> None:
-    import cv2
     import numpy as np
     import video
 
@@ -1451,10 +1461,12 @@ def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> N
     )
     assert raw.status_code == 200
     assert enhanced.status_code == 200
-    raw_img = cv2.imdecode(np.frombuffer(raw.data, np.uint8), cv2.IMREAD_COLOR)
-    enhanced_img = cv2.imdecode(
-        np.frombuffer(enhanced.data, np.uint8), cv2.IMREAD_COLOR
-    )
+    raw_panel = raw.get_json()["panels"][0]
+    enhanced_panel = enhanced.get_json()["panels"][0]
+    assert raw_panel["label"] == "OCR input"
+    assert enhanced_panel["label"] == "OCR input (enhanced)"
+    raw_img = _panel_image(raw_panel)
+    enhanced_img = _panel_image(enhanced_panel)
     assert raw_img is not None and enhanced_img is not None
     assert float(enhanced_img.mean()) > float(raw_img.mean())
 
@@ -1735,10 +1747,11 @@ def test_api_preview_shape_ref_region(client, monkeypatch) -> None:
     )
     assert r_noref.status_code == 200
     assert r_with.status_code == 200
-    a = cv2.imdecode(np.frombuffer(r_noref.data, np.uint8), cv2.IMREAD_COLOR)
-    b = cv2.imdecode(np.frombuffer(r_with.data, np.uint8), cv2.IMREAD_COLOR)
-    assert a is not None and b is not None
-    assert b.shape[1] > a.shape[1]
+    a = r_noref.get_json()["panels"]
+    b = r_with.get_json()["panels"]
+    assert a[1]["note"] == "no reference"
+    assert len(b) == 3 and b[1]["label"].startswith("reference ×")
+    assert b[2]["layer"] == "match_heatmap"
 
 
 def test_create_shape_task_no_region_with_upload(client):
@@ -2445,10 +2458,9 @@ def test_preview_change_cache_reuses_decoded_frames_until_mtime_changes(
     )
     monkeypatch.setattr(
         screenspace_preview,
-        "build_preview",
-        lambda frame, prev_frame, region, tool, params: frame,
+        "build_panels",
+        lambda frame, prev_frame, region, tool, params: [],
     )
-    monkeypatch.setattr(screenspace_preview, "encode_png", lambda *a, **kw: b"png")
 
     base_url = "/screenspace/api/preview/P06/1.0?tool=change&prev=0.0&region=0,0,1,1"
     first = client.get(f"{base_url}&noise=5")
@@ -2477,7 +2489,7 @@ def test_preview_attention_extracts_prev_frame_and_weights(
 ):
     """The attention preview must feed the motion channel: a prev frame is
     decoded at the attention sampling interval and weight overrides reach
-    build_preview as floats."""
+    build_panels as floats."""
     video_file = tmp_path / "study_P06.mp4"
     video_file.write_bytes(b"\x00original")
     monkeypatch.setattr(
@@ -2502,10 +2514,9 @@ def test_preview_attention_extracts_prev_frame_and_weights(
     def fake_build(frame, prev_frame, region, tool, params):
         seen["prev_is_none"] = prev_frame is None
         seen["params"] = params
-        return frame
+        return []
 
-    monkeypatch.setattr(screenspace_preview, "build_preview", fake_build)
-    monkeypatch.setattr(screenspace_preview, "encode_png", lambda *a, **kw: b"png")
+    monkeypatch.setattr(screenspace_preview, "build_panels", fake_build)
 
     resp = client.get(
         "/screenspace/api/preview/P06/1.0?tool=attention"

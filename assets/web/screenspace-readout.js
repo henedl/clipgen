@@ -217,7 +217,16 @@
     inactivity: { render: renderPairs },
   };
 
+  // Verdict chips sit in the card's head row, beside the overlay toggle.
+  function _setVerdict(chips) {
+    var head = qs("#modelViewVerdict");
+    if (!head) return;
+    head.innerHTML = "";
+    chips.forEach(function (chip) { head.appendChild(chip); });
+  }
+
   function _showNote(box, text, loading) {
+    _setVerdict([]);
     box.innerHTML = "";
     box.appendChild(el("div", "mv-readout-note" + (loading ? " cg-shimmer" : ""), text));
     box.classList.remove("hidden");
@@ -232,6 +241,7 @@
   function clearReadout() {
     _readoutGen += 1;
     _setLive(null);
+    _setVerdict([]);
     var box = qs("#modelViewReadout");
     if (!box) return;
     box.innerHTML = "";
@@ -246,12 +256,7 @@
   function _renderReadout(box, target, readout, params) {
     box.innerHTML = "";
     var scored = readout.status === "ok";
-    if (scored) {
-      var head = el("div", "mv-readout-head");
-      head.id = "modelViewVerdict";
-      head.appendChild(_verdictChip(readout.passed, ""));
-      box.appendChild(head);
-    }
+    _setVerdict(scored ? [_verdictChip(readout.passed, "")] : []);
     if (scored || readout.facts) {
       box.appendChild(READOUT[target.tool].render(readout, params, target.tool));
     } else {
@@ -268,7 +273,8 @@
     apiPost("api/readout/" + encodeURIComponent(pid) + "/" + ts, body)
       .then(function (data) {
         var head = qs("#modelViewVerdict");
-        if (gen !== _readoutGen || !head || !data || !data.ok || data.readout.passed == null) return;
+        if (gen !== _readoutGen || !head || !head.firstChild) return;
+        if (!data || !data.ok || data.readout.passed == null) return;
         head.appendChild(_verdictChip(data.readout.passed, "Chain: "));
       })
       .catch(function () { /* the step's own readout stays */ });

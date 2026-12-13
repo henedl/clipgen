@@ -22,7 +22,7 @@ API endpoints (all under /screenspace/):
   POST /api/readout/<participant>/<ts>     – score one frame and explain it (Preview readout)
   GET  /api/video/frame/<participant>/<ts>  – extract a JPEG frame at timestamp
   GET  /api/heatmap-sprite/<gif>            – hover-scrub sprite sheet tiled from a heatmap GIF
-  GET|POST /api/preview/<participant>/<ts>   – PNG of the active tool's preprocessed view (?layer=<id> for single-layer overlay)
+  GET|POST /api/preview/<participant>/<ts>   – the active tool's pipeline panels as JSON (?layer=<id> for one overlay layer as PNG)
   GET  /api/preview/layers                   – JSON catalog of overlay-eligible layers per tool
   GET  /api/video/info/<participant>        – video metadata (duration, resolution, fps)
   GET  /api/video/stream/<participant>     – stream source video (mp4, range-aware)
@@ -1152,9 +1152,10 @@ def _preview_reference_params(
 def api_preview(participant: str, timestamp: str) -> FlaskResponse:
     """Render what the selected tool's CV pipeline sees at ``timestamp``.
 
-    Returns a PNG composite image (grayscale crop, diff mask, edge map, flow
-    vectors, pHash bit grid, etc.) tailored to the active tool.  Optional query
-    params:
+    Returns ``panels``: the tool's pipeline stages (grayscale crop, diff mask,
+    edge map, flow vectors, pHash bit grid, etc.), each ``{label, image, width,
+    height, layer?}`` with a PNG data URL, or ``{label, note}`` when there is
+    nothing to draw. Optional query params:
 
       tool=<name>          one of the screenspace tool types
       region=x,y,w,h       normalized 0–1 region coordinates (required for most tools)
@@ -1165,9 +1166,9 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
       h,s,v=<int>          color tool's target HSV override
       magnitude=<float>    flow tool's magnitude threshold override
       ocr_preprocess=<bool> text/numbers ROI enhancement override
-      layer=<id>           if set, return that single overlay layer at native
-                           region/frame resolution instead of the labeled
-                           composite. See ``screenspace_preview.OVERLAY_LAYERS``
+      layer=<id>           if set, return that single overlay layer as a PNG
+                           at native region/frame resolution instead of the
+                           panels. See ``screenspace_preview.OVERLAY_LAYERS``
                            for valid (tool, layer) pairs.
 
     For **template** / **shape** with an **uploaded** PNG, send ``POST`` with a
@@ -1270,21 +1271,21 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
         layer_img = screenspace_preview.build_overlay_layer(
             frame, prev_frame, region_coords, tool, layer, params
         )
-        return _png_response(layer_img, "overlay layer", cap_width=False)
+        return _png_response(layer_img, "overlay layer")
 
-    img = screenspace_preview.build_preview(
+    panels = screenspace_preview.build_panels(
         frame, prev_frame, region_coords, tool, params
     )
-    return _png_response(img, "preview")
+    return ok(panels=screenspace_preview.encode_panels(panels))
 
 
-def _png_response(img: Any, label: str, cap_width: bool = True) -> FlaskResponse:
+def _png_response(img: Any, label: str) -> FlaskResponse:
     """Uncached PNG response for *img*, or a 500 naming *label*."""
     import screenspace_preview
 
     if img is None or getattr(img, "size", 0) == 0:
         return err(f"Could not build {label}", 500)
-    png_bytes = screenspace_preview.encode_png(img, cap_width=cap_width)
+    png_bytes = screenspace_preview.encode_png(img)
     if not png_bytes:
         return err(f"Could not encode {label}", 500)
     return Response(

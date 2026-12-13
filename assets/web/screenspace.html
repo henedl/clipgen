@@ -307,20 +307,18 @@
               <span class="preview-section-icon preview-icon-model"></span>
               Model view
               <span id="modelViewFocus" class="preview-section-focus"></span>
-              <span class="preview-section-hint">what the CV model sees</span>
             </h3>
             <div id="modelViewBody" class="model-view-body">
-              <div id="modelViewMeta" class="model-view-meta">Select a region to preview.</div>
-              <div id="modelViewOverlayRow" class="model-view-overlay-row">
-                <label class="model-view-overlay-toggle">
+              <div class="model-view-head">
+                <div id="modelViewVerdict" class="model-view-verdict" aria-live="polite"></div>
+                <label class="model-view-overlay-toggle" data-hotkey="screenspace.blink">
                   <input id="modelViewOverlayToggle" type="checkbox" />
                   <span>Overlay on frame</span>
                 </label>
-                <select id="modelViewOverlayLayer" class="model-view-overlay-layer hidden" aria-label="Overlay layer"></select>
-                <span class="model-view-overlay-hint"><kbd>B</kbd> peek / toggle · <kbd>N</kbd> next layer</span>
               </div>
+              <div id="modelViewMeta" class="model-view-meta">Select a region to preview.</div>
               <div class="model-view-cols">
-                <img id="modelViewImage" alt="Preprocessed preview" />
+                <div id="modelViewPanels" class="mv-panels"></div>
                 <div id="modelViewReadout" class="mv-readout hidden" aria-live="polite"></div>
               </div>
             </div>
@@ -329,12 +327,11 @@
             <h3 class="preview-section-header">
               <span class="preview-section-icon preview-icon-cal"></span>
               Calibration
-              <span class="preview-section-hint">score against pinned frames</span>
             </h3>
-            <div id="calibrationEmpty" class="preview-empty">Pin frames above the video to score thresholds.</div>
-            <div id="calibrationBody" class="cal-body hidden">
+            <div id="calibrationBody" class="cal-body">
               <div id="calibrationSummary" class="cal-summary" aria-live="polite"></div>
               <div id="calibrationStrips" class="cal-strips"></div>
+              <div id="calibrationEmpty" class="cal-note">Pin frames to compare them here.</div>
               <div id="calibrationNote" class="cal-note hidden"></div>
               <div id="calibrationStatus" class="cal-status hidden"></div>
             </div>

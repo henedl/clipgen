@@ -315,16 +315,10 @@
       try { URL.revokeObjectURL(_preloadedFrames[pid]); } catch (_) {}
       delete _preloadedFrames[pid];
     });
-    // Model-view blob URLs (state + <img> expando) are revoked on replacement; release
-    // here too.
+    // The overlay blob URL is revoked on replacement; release it here too.
     if (state.overlayImageObjectUrl) {
       try { URL.revokeObjectURL(state.overlayImageObjectUrl); } catch (_) {}
       state.overlayImageObjectUrl = null;
-    }
-    var mvImg = qs("#modelViewImage");
-    if (mvImg && mvImg._modelViewObjectUrl) {
-      try { URL.revokeObjectURL(mvImg._modelViewObjectUrl); } catch (_) {}
-      mvImg._modelViewObjectUrl = null;
     }
   });
   var _participantRequestVersion = 0;

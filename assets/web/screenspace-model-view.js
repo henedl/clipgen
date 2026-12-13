@@ -2,8 +2,8 @@
  *
  * Carved out of screenspace.js (the hub) following the hub+satellite convention
  * (see screenspace-overlay/timeline/...). Owns the "Model view" section of the
- * right pane's Preview tab: the live preprocessed-frame preview (api/preview),
- * the overlay-layer catalog + toggle/dropdown UI, the preview-region resolvers,
+ * right pane's Preview tab: the pipeline panels (api/preview), the overlay-layer
+ * catalog + toggle (a panel is its layer's picker), the preview-region resolvers,
  * and the color "Min area %" readout. Every preview refresh also refreshes the
  * per-frame readout (screenspace-readout.js, loaded later, reached late-bound).
  *
@@ -36,23 +36,6 @@
   var _modelViewGen = 0;
   var _modelViewTimer = 0;
 
-  var MODEL_VIEW_META = {
-    color: "Downscaled region (≤64 px) with mean HSV vs. target swatch.",
-    change: "Gray-blur, colorized abs-diff, and changed pixels tinted on the frame (prev = 1 s earlier).",
-    similarity: "Gray-blurred region (≤256 px); reference and SSIM difference map appear once captured.",
-    text: "Grayscale region fed to OCR.",
-    numbers: "Grayscale region fed to OCR.",
-    timelapse: "Region crop. FFmpeg encodes this unmodified.",
-    template: "Gray-blurred frame, template, and normalized match heatmap.",
-    shape: "Edge ridges and scale-swept match heatmap.",
-    flow: "Prev + current gray frames with dense optical-flow vectors.",
-    scene: "Region (≤128 px), Canny edges, and 8-bin hue histogram.",
-    inactivity: "Region and pHash bit grid (white = 1, black = 0).",
-    boundary: "Full frame; Auto/Scene/Hybrid use a content fingerprint vs. the current period, pHash compares consecutive samples.",
-    attention: "Full frame (\u2264256 px): spectral residual, Lab contrast, frame-diff motion, and the combined center-weighted saliency map.",
-    multitool: "Preview of the focused tool step.",
-  };
-
   function initModelView() {
     // Restore persisted overlay preferences (sessionStorage, per-tab).
     try {
@@ -71,19 +54,21 @@
         state.overlayEnabled = !!toggle.checked;
         try { sessionStorage.setItem("ss_overlayEnabled", state.overlayEnabled ? "1" : "0"); } catch (_) { /* ignore */ }
         if (state.overlayEnabled && overlayImageStale()) refreshModelView();
+        _markActivePanel();
         SS.renderOverlay();
       });
     }
 
-    var sel = qs("#modelViewOverlayLayer");
-    if (sel) {
-      sel.addEventListener("change", function () {
-        state.overlayLayer = sel.value || null;
-        try { sessionStorage.setItem("ss_overlayLayer", state.overlayLayer || ""); } catch (_) { /* ignore */ }
-        // Force a refetch of the overlay image at the new layer.
-        _clearOverlayImage();
-        refreshModelView();
-        SS.renderOverlay();
+    // A panel is its layer's picker: click shows it on the frame.
+    var panelsEl = qs("#modelViewPanels");
+    if (panelsEl && toggle) {
+      panelsEl.addEventListener("click", function (e) {
+        var fig = e.target.closest(".mv-panel.is-layer");
+        if (!fig) return;
+        var resolved = _resolveOverlayLayer();
+        var showing = state.overlayEnabled && resolved && resolved.id === fig.dataset.layer;
+        if (!showing) setOverlayLayer(fig.dataset.layer);
+        if (showing || !state.overlayEnabled) toggle.click();
       });
     }
 
@@ -183,14 +168,26 @@
     return _activeOverlayLayers().length > 0;
   }
 
-  // Drive the <select> so its change handler stays the one persist + refetch path.
+  // The one persist + refetch path for a layer change.
+  function setOverlayLayer(id) {
+    state.overlayLayer = id || null;
+    try { sessionStorage.setItem("ss_overlayLayer", state.overlayLayer || ""); } catch (_) { /* ignore */ }
+    _clearOverlayImage();
+    _markActivePanel();
+    refreshModelView();
+    SS.renderOverlay();
+  }
+
   function cycleOverlayLayer() {
-    var sel = qs("#modelViewOverlayLayer");
-    if (!sel || sel.options.length < 2) return;
-    sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
-    sel.dispatchEvent(new Event("change", { bubbles: true }));
-    // The picker lives in the Preview tab; name the layer for everyone else.
-    showToast(sel.options[sel.selectedIndex].textContent);
+    var layers = _activeOverlayLayers();
+    var resolved = _resolveOverlayLayer();
+    if (layers.length < 2 || !resolved) return;
+    var idx = 0;
+    layers.forEach(function (layer, i) { if (layer.id === resolved.id) idx = i; });
+    var next = layers[(idx + 1) % layers.length];
+    setOverlayLayer(next.id);
+    // Not every layer has a panel; name the layer for everyone.
+    showToast(next.label);
   }
 
   function _resolveOverlayLayer() {
@@ -204,47 +201,53 @@
     return layers[0];
   }
 
+  // Outline the panel whose layer is on the frame.
+  function _markActivePanel() {
+    var resolved = state.overlayEnabled ? _resolveOverlayLayer() : null;
+    qsa("#modelViewPanels .mv-panel.is-layer").forEach(function (fig) {
+      fig.classList.toggle("is-on", !!resolved && fig.dataset.layer === resolved.id);
+    });
+  }
+
   function _updateOverlayUi() {
     var toggle = qs("#modelViewOverlayToggle");
-    var sel = qs("#modelViewOverlayLayer");
     var label = toggle && toggle.parentElement;
-    var layers = _activeOverlayLayers();
-    var eligible = layers.length > 0;
-
+    var eligible = _activeOverlayLayers().length > 0;
     if (toggle) {
       toggle.disabled = !eligible;
       if (label) {
-        if (eligible) {
-          label.classList.remove("disabled");
-          label.removeAttribute("title");
-        } else {
-          label.classList.add("disabled");
-          label.setAttribute("title", "This tool's preview isn't pixel-aligned to the frame");
-        }
+        label.classList.toggle("disabled", !eligible);
+        if (eligible) label.removeAttribute("title");
+        else label.setAttribute("title", "This tool's preview isn't pixel-aligned to the frame");
       }
-      if (!eligible && toggle.checked) {
-        toggle.checked = false;
-        // Don't persist away the user's preference; just disable for this tool.
-      }
+      // Don't persist away the user's preference; just disable for this tool.
+      if (!eligible && toggle.checked) toggle.checked = false;
     }
+    _markActivePanel();
+  }
 
-    if (sel) {
-      if (layers.length > 1) {
-        sel.classList.remove("hidden");
-        sel.innerHTML = "";
-        var resolved = _resolveOverlayLayer();
-        layers.forEach(function (layer) {
-          var opt = document.createElement("option");
-          opt.value = layer.id;
-          opt.textContent = layer.label;
-          if (resolved && layer.id === resolved.id) opt.selected = true;
-          sel.appendChild(opt);
-        });
+  function _renderPanels(container, panels) {
+    container.innerHTML = "";
+    panels.forEach(function (panel) {
+      var fig = el("figure", "mv-panel");
+      if (panel.label) fig.appendChild(el("figcaption", "mv-panel-label", panel.label));
+      if (panel.image) {
+        var img = el("img", "mv-panel-image");
+        img.src = panel.image;
+        img.width = panel.width;
+        img.height = panel.height;
+        img.alt = panel.label || "";
+        fig.appendChild(img);
       } else {
-        sel.classList.add("hidden");
-        sel.innerHTML = "";
+        fig.appendChild(el("div", "mv-panel-note", panel.note || ""));
       }
-    }
+      if (panel.layer) {
+        fig.classList.add("is-layer");
+        fig.dataset.layer = panel.layer;
+      }
+      container.appendChild(fig);
+    });
+    _markActivePanel();
   }
 
   // Inactive Preview tab hides the image; overlay and B-blink draw on the video instead.
@@ -460,15 +463,15 @@
   function _doRefreshModelView() {
     var gen = ++_modelViewGen;
     var meta = qs("#modelViewMeta");
-    var img = qs("#modelViewImage");
-    if (!meta || !img) return;
+    var panelsEl = qs("#modelViewPanels");
+    if (!meta || !panelsEl) return;
     _updateFocusLabel();
     // Clear the shimmer first so every early return starts flat; the fetch branch re-adds it.
     meta.classList.remove("cg-shimmer");
 
     if (!state.selectedParticipant) {
       meta.textContent = "Select a participant to preview.";
-      img.removeAttribute("src");
+      panelsEl.innerHTML = "";
       return;
     }
 
@@ -484,7 +487,7 @@
       var focus = _focusStep();
       if (!focus || !focus.step.type) {
         meta.textContent = "Add a step to see its preview.";
-        img.removeAttribute("src");
+        panelsEl.innerHTML = "";
         return;
       }
       tool = focus.step.type;
@@ -516,12 +519,12 @@
         // Shape's sample rides its capture region, so a Full-frame run target still previews.
         if (!hasRegion && !snapRegion) {
           meta.textContent = "Select or draw a region to preview the captured reference.";
-          img.removeAttribute("src");
+          panelsEl.innerHTML = "";
           return;
         }
       } else {
         meta.textContent = "Capture a reference region or upload a PNG to preview.";
-        img.removeAttribute("src");
+        panelsEl.innerHTML = "";
         return;
       }
     }
@@ -568,43 +571,33 @@
     var url = "api/preview/" + encodeURIComponent(state.selectedParticipant)
       + "/" + ts + "?" + qsParts.join("&");
 
-    meta.classList.add("cg-shimmer");
-    meta.textContent = "Loading preview…";
-
-    function revokeImgUrl() {
-      if (img._modelViewObjectUrl) {
-        URL.revokeObjectURL(img._modelViewObjectUrl);
-        img._modelViewObjectUrl = null;
-      }
+    // Later refreshes keep the old panels up until the new ones land.
+    if (!panelsEl.firstChild) {
+      meta.classList.add("cg-shimmer");
+      meta.textContent = "Loading preview…";
     }
 
     function applyPreviewError() {
       if (gen !== _modelViewGen) return;
       meta.classList.remove("cg-shimmer");
       meta.textContent = "Preview unavailable.";
-      img.removeAttribute("src");
+      panelsEl.innerHTML = "";
     }
 
-    function applyPreviewOkFromBlob(blob) {
+    function applyPanels(data) {
       if (gen !== _modelViewGen) return;
-      revokeImgUrl();
-      var u = URL.createObjectURL(blob);
-      img._modelViewObjectUrl = u;
-      img.src = u;
+      if (!data || !data.ok) { applyPreviewError(); return; }
       meta.classList.remove("cg-shimmer");
-      meta.textContent = previewMetaText();
+      meta.textContent = previewNote();
+      _renderPanels(panelsEl, data.panels || []);
+      _refetchOverlayLayer();
     }
 
-    function previewMetaText() {
-      var metaText = MODEL_VIEW_META[tool] || "";
-      if (sfx) metaText = "Step " + (stepIdx + 1) + " · " + toolLabel(tool) + ". " + metaText;
-      if (!hasRegion) {
-        metaText = (metaText ? metaText + " " : "") + "(Full frame — no region selected.)";
-      } else if (_maskFallbackActive()) {
-        metaText = (metaText ? metaText + " " : "")
-          + "(Shaped region: this tool analyzes the bounding box.)";
-      }
-      return metaText;
+    // Only what changes how the pictures should be read; empty hides the line.
+    function previewNote() {
+      if (!hasRegion) return "Full frame: no region selected.";
+      if (_maskFallbackActive()) return "Shaped region: this tool analyzes the bounding box.";
+      return "";
     }
 
     function _refetchOverlayLayer() {
@@ -656,37 +649,15 @@
       body[tool === "shape" ? "shape_image_data" : "template_image_data"] = upload.data;
       return body;
     }
-    if (useTemplatePost) {
-      apiPostBlob(url, uploadPostBody())
-        .then(function (blob) {
-          if (gen !== _modelViewGen) return;
-          applyPreviewOkFromBlob(blob);
-          _refetchOverlayLayer();
-        })
-        .catch(function () {
-          applyPreviewError();
-        });
-      return;
-    }
-
-    var tmp = new Image();
-    tmp.onload = function () {
-      if (gen !== _modelViewGen) return;
-      revokeImgUrl();
-      img.src = tmp.src;
-      meta.classList.remove("cg-shimmer");
-      meta.textContent = previewMetaText();
-      _refetchOverlayLayer();
-    };
-    tmp.onerror = function () {
-      applyPreviewError();
-    };
-    tmp.src = url;
+    (useTemplatePost ? apiPost(url, uploadPostBody()) : apiGet(url))
+      .then(applyPanels)
+      .catch(applyPreviewError);
   }
 
   // ---- Published to the hub; later satellites destructure the helpers at load ----
   SS.initModelView = initModelView;
   SS.cycleOverlayLayer = cycleOverlayLayer;
+  SS.setOverlayLayer = setOverlayLayer;
   SS.refreshModelView = refreshModelView;
   SS.setMultitoolFocus = setMultitoolFocus;
   SS._previewToolKey = _previewToolKey;

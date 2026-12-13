@@ -1774,28 +1774,6 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   display: none;
 }
 
-.preview-section-hint {
-  font-weight: 400;
-  opacity: 0.7;
-  font-style: italic;
-  text-wrap: pretty;
-}
-
-.preview-section-focus:empty + .preview-section-hint {
-  margin-left: auto;
-}
-
-/* Shown in place of the strips when the participant has no pinned frames. */
-.preview-empty {
-  padding: var(--space-2);
-  background: var(--color-surface-alt);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-  color: var(--color-text-dim);
-  text-wrap: balance;
-}
-
 .model-view-body {
   padding: var(--space-2);
   background: var(--color-surface-alt);
@@ -1812,22 +1790,6 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   color: var(--color-text-dim);
 }
 
-/* Native resolution, left-aligned. The old 220 px cap was for the narrow left
-   column; upscaling to the tab's full width instead pushes Calibration off the
-   fold, which is the thing this tab exists to surface. */
-#modelViewImage {
-  max-width: 100%;
-  align-self: flex-start;
-  image-rendering: pixelated;
-  background: var(--color-bg);
-  border-radius: var(--radius-sm);
-}
-
-#modelViewImage:not([src]),
-#modelViewImage[src=""] {
-  display: none;
-}
-
 /* Pictures left, measurements right; the readout wraps under on a narrow pane. */
 .model-view-cols {
   display: flex;
@@ -1836,9 +1798,89 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   gap: var(--space-2) var(--space-3);
 }
 
-.model-view-cols > #modelViewImage {
+/* Verdict left, on-frame toggles right. */
+.model-view-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.model-view-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-right: auto;
+}
+
+.model-view-meta:empty {
+  display: none;
+}
+
+.mv-panels {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.mv-panels:empty {
+  display: none;
+}
+
+.mv-panel {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mv-panel-label {
+  font-size: var(--text-2xs);
+  color: var(--color-text-dim);
+  white-space: nowrap;
+}
+
+/* Native resolution: upscaling pushes Calibration off the fold. */
+.mv-panel-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--color-border);
+  outline-offset: -1px;
+}
+
+.mv-panel-note {
+  padding: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+/* A panel that is also an overlay layer: click shows it on the frame. */
+.mv-panel.is-layer {
+  cursor: pointer;
+}
+
+.mv-panel.is-layer:hover .mv-panel-label {
+  color: var(--color-text);
+}
+
+.mv-panel.is-on .mv-panel-label {
+  color: var(--color-accent);
+}
+
+.mv-panel.is-on .mv-panel-image {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 0;
 }
 
 .mv-readout {
@@ -1848,12 +1890,6 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   flex-direction: column;
   gap: var(--space-2);
   font-size: var(--text-xs);
-}
-
-.mv-readout-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .mv-readout-note {
@@ -1922,15 +1958,6 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   color: var(--color-pin-negative);
 }
 
-.model-view-overlay-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  font-size: var(--text-xs);
-  color: var(--color-text-dim);
-}
-
 .model-view-overlay-toggle {
   display: inline-flex;
   align-items: center;
@@ -1952,34 +1979,7 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   cursor: not-allowed;
 }
 
-/* Tighter than the shared `select` base in tokens.css — it sits in the dense
-   overlay bar — so the caret is pulled in to match. */
-.model-view-overlay-layer {
-  --select-caret-inset: var(--space-1);
-  font-size: var(--text-xs);
-  padding-block: 2px;
-  padding-inline-start: var(--space-1);
-}
-
-.model-view-overlay-hint {
-  margin-left: auto;
-  opacity: 0.8;
-}
-
-.model-view-overlay-hint kbd {
-  display: inline-block;
-  padding: 0 var(--space-1);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  line-height: 1.4;
-}
-
-/* Calibration card (per-pin scores vs. threshold) — the strip is a normalized
-   0–1 "matchiness" axis. Hidden by the no-pins gate, which swaps in
-   .preview-empty. */
+/* Calibration card: per-pin scores against the threshold, on the slider's axis. */
 
 .cal-body {
   padding: var(--space-2);

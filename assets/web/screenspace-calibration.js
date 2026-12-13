@@ -368,8 +368,8 @@
     stripsEl.innerHTML = "";
     // Cleared first so stale slider marks vanish when pins or participant change.
     _calBands = {};
-    if (!result || !result.pins || !result.pins.length) {
-      if (summaryEl) summaryEl.textContent = "";
+    if (summaryEl) summaryEl.innerHTML = "";
+    if (!result || !result.pins) {
       _calSetNote([]);
       state.calibrationGreen = false;
       updateCalibrationSliderMarks();
@@ -381,17 +381,17 @@
     var staleById = {};
     (state.pins || []).forEach(function (p) { staleById[p.id] = !!p.stale; });
 
-    var sum = _calSummary(result);
-    state.calibrationGreen = sum.pass;
-    if (summaryEl) {
-      summaryEl.innerHTML = "";
+    // No pins: the axis still draws, for the threshold and the current frame.
+    var sum = result.pins.length ? _calSummary(result) : null;
+    state.calibrationGreen = !!sum && sum.pass;
+    if (summaryEl && sum) {
       summaryEl.appendChild(el("span", "cal-chip" + (sum.pass ? " cal-chip--pass" : ""), sum.text));
     }
 
     var frag = document.createDocumentFragment();
     stripsEl.classList.toggle("has-focus", tool === "multitool");
     if (tool === "multitool") {
-      var stepCount = 0;
+      var stepCount = result.pins.length ? 0 : state.multitoolSteps.length;
       result.pins.forEach(function (e) {
         if (e.steps && e.steps.length > stepCount) stepCount = e.steps.length;
       });
@@ -556,13 +556,20 @@
   function _doRefreshCalibration() {
     var gen = ++_calibrationGen;
     var pid = state.selectedParticipant;
-    if (!pid || !state.pins || !state.pins.length) {
+    if (!pid) {
       _calClear("");
       return;
     }
     var built = _calBuildBody();
     if (built.skip) {
       _calClear(built.skip);
+      return;
+    }
+    if (!state.pins || !state.pins.length) {
+      // Nothing to score; an empty result still draws the axis.
+      state.calibrationResult = { tool: built.body.tool, pins: [] };
+      renderCalibration();
+      _calStatus("");
       return;
     }
     var tool = built.body.tool;
@@ -611,13 +618,10 @@
     }
   }
 
-  // No pins: show the "pin some frames" prompt; the section header stays.
+  // No pins: the axis stays, with one line saying what pins would add.
   function updateCalibrationVisibility() {
-    var body = qs("#calibrationBody");
     var empty = qs("#calibrationEmpty");
-    var hasPins = !!(state.pins && state.pins.length);
-    if (body) body.classList.toggle("hidden", !hasPins);
-    if (empty) empty.classList.toggle("hidden", hasPins);
+    if (empty) empty.classList.toggle("hidden", !!(state.pins && state.pins.length));
   }
 
   function initCalibration() {
