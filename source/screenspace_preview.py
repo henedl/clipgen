@@ -3,15 +3,16 @@
 Renders what a tool's CV pipeline actually operates on — grayscale crops, diff
 masks, edge maps, flow vectors, pHash bit grids — from a frame (plus optional
 prev_frame / reference_frame / template_image), a region, and the tool's params.
-Output is always a (H, W, 3) BGR uint8 ndarray, ready for ``cv2.imencode``.
+Every image is a (H, W, 3) BGR uint8 ndarray, ready for ``cv2.imencode``.
 
 Entry points:
 
-- :func:`build_preview` — labeled multi-panel composite for the side panel.
+- :func:`build_panels` — captioned pipeline stages for the side panel.
 - :func:`build_overlay_layer` — one layer at native region/frame resolution, for
   painting over the live frame canvas. Per-tool catalog: :data:`OVERLAY_LAYERS`.
 """
 
+import base64
 from typing import Any
 
 import cv2
@@ -22,23 +23,23 @@ import screenspace_ocr
 import screenspace_primitives
 
 
-# Composite preview width cap; the UI pane is small.
-_MAX_WIDTH = 512
-_PANEL_GAP = 6
-_LABEL_HEIGHT = 16
-
 # Diff/magnitude colormap; JET matches screenspace_heatmap's _colorize_accumulator.
 _DIFF_COLORMAP = cv2.COLORMAP_JET
 
 
-def build_preview(
+def build_panels(
     frame: "np.ndarray",
     prev_frame: "np.ndarray | None",
     region: dict[str, Any] | None,
     tool: str,
     params: dict[str, Any],
-) -> "np.ndarray":
-    """Build a BGR preview image for the given tool and frame."""
+) -> list[dict[str, Any]]:
+    """The tool's pipeline stages for one frame, as captioned panels.
+
+    Each panel is ``{label, image}`` (BGR uint8), plus ``layer`` when the same
+    picture exists as an overlay layer, or ``{label, note}`` when there is
+    nothing to draw yet.
+    """
     if tool == "color":
         return _preview_color(frame, region, params)
     if tool == "change":
@@ -54,7 +55,7 @@ def build_preview(
     if tool == "shape":
         return _preview_shape(frame, region, params)
     if tool == "flow":
-        return _preview_flow(frame, prev_frame, region, params)
+        return _preview_flow(frame, prev_frame, region)
     if tool == "scene":
         return _preview_scene(frame, region)
     if tool in ("inactivity", "boundary"):
@@ -66,15 +67,15 @@ def build_preview(
         steps = params.get("steps") or []
         if steps:
             step = steps[0]
-            return build_preview(
+            return build_panels(
                 frame,
                 prev_frame,
                 region,
                 step.get("type", ""),
                 step.get("parameters") or {},
             )
-        return _placeholder("Add a step to see its preview")
-    return _placeholder(f"Unknown tool: {tool}")
+        return [_note("Add a step to see its preview")]
+    return [_note(f"Unknown tool: {tool}")]
 
 
 # ---------------------------------------------------------------------------
@@ -444,20 +445,9 @@ def _overlay_shape_heatmap(
 # ---------------------------------------------------------------------------
 
 
-def _placeholder(message: str, w: int = 320, h: int = 120) -> "np.ndarray":
-    """Return a dark panel with a centered message — used for empty states."""
-    img = np.full((h, w, 3), 32, dtype=np.uint8)
-    cv2.putText(
-        img,
-        message,
-        (12, h // 2),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.5,
-        (200, 200, 200),
-        1,
-        cv2.LINE_AA,
-    )
-    return img
+def _note(message: str, label: str = "") -> dict[str, Any]:
+    """A text-only panel: why there is no picture here."""
+    return {"label": label, "note": message}
 
 
 def _corr_heat(result: "np.ndarray") -> "np.ndarray":
@@ -581,46 +571,12 @@ def _fit_width(img: "np.ndarray", target_w: int) -> "np.ndarray":
     return cv2.resize(img, (target_w, new_h), interpolation=interp)
 
 
-def _label_panel(img: "np.ndarray", label: str) -> "np.ndarray":
-    """Stack a small label strip above an image."""
-    img = _gray_to_bgr(img)
-    _h, w = img.shape[:2]
-    strip = np.full((_LABEL_HEIGHT, w, 3), 24, dtype=np.uint8)
-    cv2.putText(
-        strip,
-        label,
-        (4, 12),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.38,
-        (210, 210, 210),
-        1,
-        cv2.LINE_AA,
-    )
-    return np.vstack([strip, img])
-
-
-def _hstack_panels(panels: list["np.ndarray"]) -> "np.ndarray":
-    """Horizontally stack equal-height panels with a small gap between them."""
-    if not panels:
-        return _placeholder("No preview")
-    target_h = max(p.shape[0] for p in panels)
-    resized = []
-    for p in panels:
-        h, w = p.shape[:2]
-        if h != target_h:
-            scale = target_h / float(h)
-            new_w = max(1, round(w * scale))
-            p = cv2.resize(
-                _gray_to_bgr(p), (new_w, target_h), interpolation=cv2.INTER_AREA
-            )
-        else:
-            p = _gray_to_bgr(p)
-        resized.append(p)
-    gap = np.full((target_h, _PANEL_GAP, 3), 16, dtype=np.uint8)
-    out = resized[0]
-    for p in resized[1:]:
-        out = np.hstack([out, gap, p])
-    return out
+def _panel(img: "np.ndarray", label: str, layer: str = "") -> dict[str, Any]:
+    """One captioned picture; ``layer`` names the overlay layer it can show."""
+    panel: dict[str, Any] = {"label": label, "image": _gray_to_bgr(img)}
+    if layer:
+        panel["layer"] = layer
+    return panel
 
 
 def _clip_region_pixels(
@@ -662,10 +618,10 @@ def _preview_color(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
     params: dict[str, Any],
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
+        return [_note("Select a region to preview")]
 
     # Downscale for display only; average_color_hsv uses the full-resolution crop.
     h, w = pixels.shape[:2]
@@ -703,15 +659,10 @@ def _preview_color(
     mean_swatch = np.full((swatch_h, 80, 3), mean_bgr, dtype=np.uint8)
     target_swatch = np.full((swatch_h, 80, 3), tgt_bgr, dtype=np.uint8)
 
-    crop_panel = _label_panel(_fit_width(down, 120), "region (≤64 px)")
-    mean_panel = _label_panel(
-        mean_swatch,
-        f"mean HSV {int(mean_hsv['h'])},{int(mean_hsv['s'])},{int(mean_hsv['v'])}",
-    )
-    target_panel = _label_panel(
-        target_swatch, f"target {int(tgt_h)},{int(tgt_s)},{int(tgt_v)}"
-    )
-    return _hstack_panels([crop_panel, mean_panel, target_panel])
+    crop_panel = _panel(_fit_width(down, 120), "region (≤64 px)", "region")
+    mean_panel = _panel(mean_swatch, "mean")
+    target_panel = _panel(target_swatch, "target")
+    return [crop_panel, mean_panel, target_panel]
 
 
 def _preview_change(
@@ -719,54 +670,45 @@ def _preview_change(
     prev_frame: "np.ndarray | None",
     region: dict[str, Any] | None,
     params: dict[str, Any],
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
+        return [_note("Select a region to preview")]
     curr_gray = screenspace_primitives.blur_gray(pixels)
     prev_pixels = _prev_region_pixels(prev_frame, region, pixels)
     if prev_pixels is None:
-        return _label_panel(_fit_width(curr_gray, 200), "gray-blur (no prev)")
+        return [_panel(_fit_width(curr_gray, 200), "gray-blur", "gray_blur")]
 
-    diff, mask_clean, region_mask = _change_layers(
+    diff, mask_clean, _region_mask = _change_layers(
         curr_gray, prev_pixels, region, params
     )
-    # Shaped region: normalize inside the polygon only, like scan_changes.
-    if region_mask is not None:
-        denom = float(np.count_nonzero(region_mask))
-    else:
-        denom = float(mask_clean.size)
-    ratio = float(np.count_nonzero(mask_clean)) / denom if denom else 0.0
-
     # Tint the region where the cleaned mask fired, colorized by magnitude.
     changes = _tint_changes(pixels, diff, mask_clean)
 
-    return _hstack_panels(
-        [
-            _label_panel(_fit_width(curr_gray, 160), "gray-blur"),
-            _label_panel(_fit_width(_colorize_diff(diff), 160), "abs-diff"),
-            _label_panel(_fit_width(changes, 160), f"changes (ratio {ratio:.3f})"),
-        ]
-    )
+    return [
+        _panel(_fit_width(curr_gray, 160), "gray-blur", "gray_blur"),
+        _panel(_fit_width(_colorize_diff(diff), 160), "abs-diff", "abs_diff"),
+        _panel(_fit_width(changes, 160), "changes", "changes"),
+    ]
 
 
 def _preview_similarity(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
     params: dict[str, Any],
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
+        return [_note("Select a region to preview")]
 
     fit_within = screenspace_primitives.fit_within
     curr_gray = screenspace_primitives.blur_gray(fit_within(pixels, 256))
 
     ref_frame = params.get("reference_frame")
-    panels = [_label_panel(_fit_width(curr_gray, 200), "current gray (≤256)")]
+    panels = [_panel(_fit_width(curr_gray, 200), "current gray (≤256)", "gray")]
     if isinstance(ref_frame, np.ndarray) and ref_frame.size > 0:
         ref_gray = screenspace_primitives.blur_gray(fit_within(ref_frame, 256))
-        panels.append(_label_panel(_fit_width(ref_gray, 200), "reference gray"))
+        panels.append(_panel(_fit_width(ref_gray, 200), "reference gray"))
 
         # SSIM difference map, warm = dissimilar; reuses the scan's preprocessing.
         ref_for_ssim = ref_frame
@@ -776,46 +718,46 @@ def _preview_similarity(
                 (pixels.shape[1], pixels.shape[0]),
                 interpolation=cv2.INTER_AREA,
             )
-        score, smap = screenspace_primitives.ssim_diff_map(pixels, ref_for_ssim)
+        _score, smap = screenspace_primitives.ssim_diff_map(pixels, ref_for_ssim)
         dis = np.clip((1.0 - smap) * 0.5, 0.0, 1.0)
         heat = _colorize_diff((dis * 255).astype(np.uint8))
-        panels.append(_label_panel(_fit_width(heat, 200), f"SSIM diff ({score:.3f})"))
-    return _hstack_panels(panels)
+        panels.append(_panel(_fit_width(heat, 200), "SSIM diff", "ssim_diff"))
+    return panels
 
 
 def _preview_text_numbers(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
     params: dict[str, Any],
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
-    label = "OCR input (gray)"
+        return [_note("Select a region to preview")]
+    label = "OCR input"
     if params.get("ocr_preprocess"):
         pixels = screenspace_ocr._preprocess_for_ocr(pixels)
         label = "OCR input (enhanced)"
     gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
-    return _label_panel(_fit_width(gray, 300), label)
+    return [_panel(_fit_width(gray, 300), label, "gray")]
 
 
 def _preview_timelapse(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
-    return _label_panel(_fit_width(pixels, 300), "region crop (no preprocessing)")
+        return [_note("Select a region to preview")]
+    return [_panel(_fit_width(pixels, 300), "region crop (no preprocessing)")]
 
 
 def _preview_template(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
     params: dict[str, Any],
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     frame_gray = screenspace_primitives.blur_gray(frame)
-    panels = [_label_panel(_fit_width(frame_gray, 240), "frame gray-blur")]
+    panels = [_panel(_fit_width(frame_gray, 240), "frame gray-blur")]
 
     template = params.get("template_image")
     if isinstance(template, np.ndarray) and template.size > 0:
@@ -824,7 +766,7 @@ def _preview_template(
         if not (isinstance(mask, np.ndarray) and mask.size > 0):
             mask = None
         prepared = _preview_template_prep(template, mask, params)
-        panels.append(_label_panel(_fit_width(prepared[0], 120), "template"))
+        panels.append(_panel(_fit_width(prepared[0], 120), "template"))
         result = screenspace_primitives._template_correlation_map(frame, prepared)
         window = screenspace_primitives.region_search_window(region or {})
         if result is not None and window is not None:
@@ -834,70 +776,62 @@ def _preview_template(
             )
         if result is not None:
             heat = _corr_heat(result)
-            panels.append(_label_panel(_fit_width(heat, 240), "match heatmap"))
+            panels.append(
+                _panel(_fit_width(heat, 240), "match heatmap", "match_heatmap")
+            )
     else:
-        panels.append(_label_panel(_placeholder("no template", 120, 80), "template"))
-    return _hstack_panels(panels)
+        panels.append(_note("no template", "template"))
+    return panels
 
 
 def _preview_shape(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
     params: dict[str, Any],
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     # Built only from the scan's own helpers so panels match the real model.
     frame_edges = screenspace_primitives._frame_edge_map(frame)
     edges_u8 = np.clip(frame_edges, 0, 255).astype(np.uint8)
-    panels = [_label_panel(_fit_width(edges_u8, 240), "frame edges")]
+    panels = [_panel(_fit_width(edges_u8, 240), "frame edges", "edges")]
 
     prepared = _shape_prepared(params)
     if prepared is None:
-        panels.append(_label_panel(_placeholder("no reference", 120, 80), "reference"))
-        return _hstack_panels(panels)
+        panels.append(_note("no reference", "reference"))
+        return panels
     if not prepared:
-        panels.append(
-            _label_panel(_placeholder("no usable edges", 140, 80), "reference")
-        )
-        return _hstack_panels(panels)
+        panels.append(_note("no usable edges", "reference"))
+        return panels
     window = screenspace_primitives.region_search_window(region or {})
     best = _shape_best_corr(frame_edges, prepared, window)
     if best is None:
-        panels.append(
-            _label_panel(
-                _placeholder("reference larger than frame", 180, 80), "reference"
-            )
-        )
-        return _hstack_panels(panels)
+        panels.append(_note("reference larger than frame", "reference"))
+        return panels
     _peak, result, entry = best
     ref_u8 = np.clip(entry["edges"], 0, 255).astype(np.uint8)
-    # ASCII only: cv2.putText renders non-ASCII glyphs (a multiply sign) as ??.
-    scale_label = f"reference x{entry['scale']:.2f}"
+    scale_label = f"reference ×{entry['scale']:.2f}"
     if entry.get("scale_y") not in (None, entry["scale"]):
-        scale_label = f"reference x{entry['scale']:.2f}/{entry['scale_y']:.2f}"
-    panels.append(_label_panel(_fit_width(ref_u8, 120), scale_label))
+        scale_label = f"reference ×{entry['scale']:.2f}/{entry['scale_y']:.2f}"
+    panels.append(_panel(_fit_width(ref_u8, 120), scale_label))
     heat = _corr_heat(result)
-    panels.append(_label_panel(_fit_width(heat, 240), "match heatmap"))
-    return _hstack_panels(panels)
+    panels.append(_panel(_fit_width(heat, 240), "match heatmap", "match_heatmap"))
+    return panels
 
 
 def _preview_flow(
     frame: "np.ndarray",
     prev_frame: "np.ndarray | None",
     region: dict[str, Any] | None,
-    params: dict[str, Any],
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
+        return [_note("Select a region to preview")]
     curr_gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
     prev_pixels = _prev_region_pixels(prev_frame, region, pixels)
     if prev_pixels is None:
-        return _label_panel(_fit_width(curr_gray, 200), "current gray (no prev)")
+        return [_panel(_fit_width(curr_gray, 200), "current gray (no prev)")]
     prev_gray = cv2.cvtColor(prev_pixels, cv2.COLOR_BGR2GRAY)
 
     curr_r, flow = _flow_field(prev_gray, curr_gray)
-    mag, _ = cv2.cartToPolar(flow[..., 0], flow[..., 1], angleInDegrees=True)
-
     vis = cv2.cvtColor(curr_r, cv2.COLOR_GRAY2BGR)
     _draw_flow_arrows(
         vis,
@@ -906,37 +840,19 @@ def _preview_flow(
         config.SCREENSPACE_FLOW_GRID_MIN_MAG,
     )
 
-    # Shaped region: flow runs on the full rect, stats on polygon pixels only.
-    region_mask = (
-        screenspace_primitives.region_mask_for(region, *mag.shape[:2])
-        if region is not None
-        else None
-    )
-    if region_mask is not None and np.any(region_mask):
-        mean_mag = float(np.mean(mag[region_mask > 0]))
-    else:
-        mean_mag = float(np.mean(mag))
-    thresh = float(
-        params.get("magnitude_threshold", config.SCREENSPACE_FLOW_MAGNITUDE_THRESHOLD)
-    )
-    return _hstack_panels(
-        [
-            _label_panel(_fit_width(prev_gray, 160), "prev gray"),
-            _label_panel(
-                _fit_width(vis, 160),
-                f"flow vectors (mean {mean_mag:.2f}, thr {thresh:.2f})",
-            ),
-        ]
-    )
+    return [
+        _panel(_fit_width(prev_gray, 160), "prev gray"),
+        _panel(_fit_width(vis, 160), "flow vectors", "flow_vectors"),
+    ]
 
 
 def _preview_scene(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
+        return [_note("Select a region to preview")]
 
     pixels_small = screenspace_primitives.fit_within(pixels, 128)
 
@@ -990,22 +906,20 @@ def _preview_scene(
             -1,
         )
 
-    return _hstack_panels(
-        [
-            _label_panel(_fit_width(pixels_small, 160), "region (≤128)"),
-            _label_panel(_fit_width(edges, 160), f"Canny edges ({edge_density:.2%})"),
-            _label_panel(_fit_width(strip, 160), "hue histogram (8 bins)"),
-        ]
-    )
+    return [
+        _panel(_fit_width(pixels_small, 160), "region (≤128)"),
+        _panel(_fit_width(edges, 160), f"Canny edges ({edge_density:.2%})", "edges"),
+        _panel(_fit_width(strip, 160), "hue histogram (8 bins)"),
+    ]
 
 
 def _preview_inactivity(
     frame: "np.ndarray",
     region: dict[str, Any] | None,
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     pixels = _clip_region_pixels(frame, region)
     if pixels is None:
-        return _placeholder("Select a region to preview")
+        return [_note("Select a region to preview")]
 
     ph = screenspace_primitives.compute_phash(pixels)
     # PHash exposes .hash as a 2D bool ndarray (typically 8×8 for phash)
@@ -1020,12 +934,10 @@ def _preview_inactivity(
         cv2.line(grid_bgr, (i * cell, 0), (i * cell, n * cell), (60, 60, 60), 1)
         cv2.line(grid_bgr, (0, i * cell), (n * cell, i * cell), (60, 60, 60), 1)
 
-    return _hstack_panels(
-        [
-            _label_panel(_fit_width(pixels, 160), "region"),
-            _label_panel(_fit_width(grid_bgr, 160), f"pHash bits ({n}×{n})"),
-        ]
-    )
+    return [
+        _panel(_fit_width(pixels, 160), "region"),
+        _panel(_fit_width(grid_bgr, 160), f"pHash bits ({n}×{n})"),
+    ]
 
 
 def _attention_working_frames(
@@ -1056,7 +968,7 @@ def _preview_attention(
     frame: "np.ndarray",
     prev_frame: "np.ndarray | None",
     params: dict[str, Any] | None = None,
-) -> "np.ndarray":
+) -> list[dict[str, Any]]:
     small, prev_gray = _attention_working_frames(frame, prev_frame)
     curr_gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
 
@@ -1071,24 +983,21 @@ def _preview_attention(
 
     if prev_gray is not None:
         motion = screenspace_primitives.compute_motion_saliency(prev_gray, curr_gray)
-        motion_panel = _label_panel(_fit_width(_saliency_to_bgr(motion), 160), "motion")
+        motion_panel = _panel(_fit_width(_saliency_to_bgr(motion), 160), "motion")
     else:
-        motion_panel = _label_panel(
-            _placeholder("no prev frame", w=160, h=90), "motion"
-        )
+        motion_panel = _note("no prev frame", "motion")
 
-    return _hstack_panels(
-        [
-            _label_panel(_fit_width(small, 160), "input (≤256 px)"),
-            _label_panel(_fit_width(_saliency_to_bgr(spectral), 160), "spectral"),
-            _label_panel(_fit_width(_saliency_to_bgr(contrast), 160), "contrast"),
-            motion_panel,
-            _label_panel(
-                _fit_width(_saliency_to_bgr(combined, colorize=True), 160),
-                f"saliency (peak {peak_value:.2f})",
-            ),
-        ]
-    )
+    return [
+        _panel(_fit_width(small, 160), "input (≤256 px)"),
+        _panel(_fit_width(_saliency_to_bgr(spectral), 160), "spectral"),
+        _panel(_fit_width(_saliency_to_bgr(contrast), 160), "contrast"),
+        motion_panel,
+        _panel(
+            _fit_width(_saliency_to_bgr(combined, colorize=True), 160),
+            f"saliency (peak {peak_value:.2f})",
+            "saliency_map",
+        ),
+    ]
 
 
 def _overlay_attention_saliency(
@@ -1110,16 +1019,23 @@ def _overlay_attention_saliency(
     return heat
 
 
-def encode_png(img: "np.ndarray", *, cap_width: bool = True) -> bytes:
-    """Encode a BGR image as PNG bytes — convenience for the Flask route.
-
-    By default caps width at :data:`_MAX_WIDTH` for the side-panel composite.
-    Pass ``cap_width=False`` for overlay layers, which need native resolution
-    so they paint pixel-true on top of the frame canvas.
-    """
-    if cap_width and img.shape[1] > _MAX_WIDTH:
-        img = _fit_width(img, _MAX_WIDTH)
+def encode_png(img: "np.ndarray") -> bytes:
+    """Encode a BGR image as PNG bytes, at the size given."""
     ok, buf = cv2.imencode(".png", img)
     if not ok:
         return b""
     return buf.tobytes()
+
+
+def encode_panels(panels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """JSON-ready panels: each ``image`` becomes a PNG data URL plus its size."""
+    out: list[dict[str, Any]] = []
+    for panel in panels:
+        entry = {k: v for k, v in panel.items() if k != "image"}
+        image = panel.get("image")
+        if image is not None:
+            data = base64.b64encode(encode_png(image)).decode("ascii")
+            entry["image"] = "data:image/png;base64," + data
+            entry["height"], entry["width"] = image.shape[:2]
+        out.append(entry)
+    return out

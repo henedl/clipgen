@@ -169,8 +169,7 @@ def test_frame_preload_drops_results_for_a_replaced_source_file():
     )
 
 
-def test_shape_model_view_has_meta_and_sends_capture_mask():
-    assert "shape:" in MODEL_VIEW_JS[MODEL_VIEW_JS.index("var MODEL_VIEW_META") :]
+def test_shape_model_view_sends_capture_mask():
     assert "ref_mask=" in MODEL_VIEW_JS
     assert "function _encodeMaskContours(" in MODEL_VIEW_JS
 
@@ -428,3 +427,89 @@ def test_slider_numerals_accept_typed_values():
     assert 'slider.getAttribute("data-step") || slider.step' in CALIBRATION_JS
     for cls in (".range-readout {", ".range-readout-input,"):
         assert cls in SCREENSPACE_CSS, f"{cls} is set in JS but never styled"
+
+
+READOUT_JS = read("screenspace-readout.js")
+
+
+def test_readout_satellite_loads_after_the_model_view():
+    """It destructures the model-view region helpers at load."""
+    html = read("screenspace.html")
+    assert html.index("screenspace-model-view.js") < html.index(
+        "screenspace-readout.js"
+    )
+    for name in ("_focusStep", "_normalizedRegionString", "_regionMaskString"):
+        assert f"SS.{name} = {name};" in MODEL_VIEW_JS
+        assert f"{name} = SS.{name}" in READOUT_JS
+
+
+def test_readout_classes_have_css_rules():
+    for cls in set(re.findall(r'"(mv-[a-z-]+)', READOUT_JS)):
+        cls = cls.rstrip("-")
+        assert f".{cls}" in SCREENSPACE_CSS, cls
+
+
+def test_readout_never_prompts_for_missing_parameters():
+    """It refreshes unprompted, so its parameter probe must stay silent."""
+    assert "{ silent: true, partial: true }" in READOUT_JS
+    assert 'clipgenAiOff("ai")' in READOUT_JS
+
+
+def test_live_marker_is_wired_between_readout_and_calibration():
+    """A renamed hook or class would drop the marker with no error."""
+    assert "SS.calUpdateLive = updateCalibrationLive;" in CALIBRATION_JS
+    assert "if (SS.calUpdateLive) SS.calUpdateLive();" in READOUT_JS
+    assert 'el("div", "cal-live")' in CALIBRATION_JS
+    assert ".cal-live {" in SCREENSPACE_CSS
+
+
+def test_pin_tooltips_and_readout_share_one_wording():
+    assert "SS.readoutPairs = readoutPairs;" in READOUT_JS
+    assert "readoutPairs(tool, sc, scoreScale)" in CALIBRATION_JS
+
+
+def test_a_panel_click_turns_the_overlay_on_and_picks_its_layer():
+    """The checkbox stays; a panel click sets the layer and checks it."""
+    html = read("screenspace.html")
+    assert 'id="modelViewOverlayToggle"' in html
+    assert 'id="modelViewOverlayLayer"' not in html
+    start = MODEL_VIEW_JS.index('panelsEl.addEventListener("click"')
+    handler = MODEL_VIEW_JS[start : MODEL_VIEW_JS.index("});", start)]
+    assert "setOverlayLayer(fig.dataset.layer)" in handler
+    assert "toggle.click()" in handler
+
+
+def test_layer_cycling_does_not_need_a_panel():
+    """Some layers have no panel, so the hotkey walks the catalog itself."""
+    start = MODEL_VIEW_JS.index("function cycleOverlayLayer()")
+    body = MODEL_VIEW_JS[start : MODEL_VIEW_JS.index("\n  }", start)]
+    assert "_activeOverlayLayers()" in body and "setOverlayLayer(next.id)" in body
+
+
+def test_preview_panel_classes_have_css_rules():
+    for cls in set(re.findall(r'"(mv-panel[a-z-]*)', MODEL_VIEW_JS)):
+        assert f".{cls}" in SCREENSPACE_CSS, cls
+    for cls in ("model-view-head", "model-view-verdict", "mv-panels"):
+        assert f".{cls} " in SCREENSPACE_CSS or f".{cls}:" in SCREENSPACE_CSS, cls
+
+
+def test_readout_boxes_layer_is_wired():
+    """The box layer is plain DOM over the frame; a rename would hide it silently."""
+    html = read("screenspace.html")
+    frame = html[html.index('id="frameContainer"') : html.index('id="regionBar"')]
+    # After the canvases, so the sibling rule can hide it during playback.
+    assert frame.index('id="frameCanvas"') < frame.index('id="readoutBoxes"')
+    assert 'qs("#readoutBoxes")' in READOUT_JS
+    assert "#frameCanvas.video-active ~ .ro-boxes" in SCREENSPACE_CSS
+    for cls in set(re.findall(r'"(ro-[a-z-]+)', READOUT_JS)):
+        cls = cls.rstrip("-")
+        assert f".{cls}" in SCREENSPACE_CSS, cls
+
+
+def test_preview_checkboxes_do_not_swallow_hotkeys():
+    """A focused checkbox is a typing target for hotkeys.js."""
+    html = read("screenspace.html")
+    for toggle_id in ("modelViewOverlayToggle", "readoutBoxesToggle"):
+        assert f'id="{toggle_id}" type="checkbox" tabindex="-1"' in html
+    assert "toggle.blur();" in READOUT_JS
+    assert "toggle.blur();" in MODEL_VIEW_JS

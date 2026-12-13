@@ -1350,11 +1350,20 @@ def test_create_template_task_no_region_with_upload(client):
     assert "video" in data["error"].lower()
 
 
+def _panel_image(panel):
+    """Decode one preview panel's PNG data URL to a BGR array."""
+    import base64
+
+    import cv2
+
+    raw = base64.b64decode(panel["image"].split(",", 1)[1])
+    return cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+
+
 def test_api_preview_template_capture_includes_template_panel(
     client, monkeypatch
 ) -> None:
-    """GET template preview with ref+region yields a wider composite than without ref."""
-    import cv2
+    """GET template preview with ref+region swaps the note for the template."""
     import numpy as np
     import video
 
@@ -1374,10 +1383,13 @@ def test_api_preview_template_capture_includes_template_panel(
     )
     assert r_noref.status_code == 200
     assert r_with.status_code == 200
-    a = cv2.imdecode(np.frombuffer(r_noref.data, np.uint8), cv2.IMREAD_COLOR)
-    b = cv2.imdecode(np.frombuffer(r_with.data, np.uint8), cv2.IMREAD_COLOR)
-    assert a is not None and b is not None
-    assert b.shape[1] > a.shape[1]
+    a = r_noref.get_json()["panels"]
+    b = r_with.get_json()["panels"]
+    assert [p["label"] for p in a] == ["frame gray-blur", "template"]
+    assert a[1]["note"] == "no template"
+    # A flat capture has no variance to correlate, so no heatmap panel.
+    assert [p["label"] for p in b] == ["frame gray-blur", "template"]
+    assert _panel_image(b[1]) is not None
 
 
 def test_api_preview_template_post_upload(client, monkeypatch) -> None:
@@ -1405,10 +1417,9 @@ def test_api_preview_template_post_upload(client, monkeypatch) -> None:
         json={"template_image_data": b64},
     )
     assert resp.status_code == 200
-    assert resp.mimetype == "image/png"
-    out = cv2.imdecode(np.frombuffer(resp.data, np.uint8), cv2.IMREAD_COLOR)
-    assert out is not None
-    assert out.shape[1] > 400
+    panels = resp.get_json()["panels"]
+    assert [p["label"] for p in panels] == ["frame gray-blur", "template"]
+    assert _panel_image(panels[1]).shape[:2] == (panels[1]["height"], 120)
 
 
 def test_api_preview_template_post_invalid_image(client, monkeypatch) -> None:
@@ -1429,7 +1440,6 @@ def test_api_preview_template_post_invalid_image(client, monkeypatch) -> None:
 
 
 def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> None:
-    import cv2
     import numpy as np
     import video
 
@@ -1451,10 +1461,12 @@ def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> N
     )
     assert raw.status_code == 200
     assert enhanced.status_code == 200
-    raw_img = cv2.imdecode(np.frombuffer(raw.data, np.uint8), cv2.IMREAD_COLOR)
-    enhanced_img = cv2.imdecode(
-        np.frombuffer(enhanced.data, np.uint8), cv2.IMREAD_COLOR
-    )
+    raw_panel = raw.get_json()["panels"][0]
+    enhanced_panel = enhanced.get_json()["panels"][0]
+    assert raw_panel["label"] == "OCR input"
+    assert enhanced_panel["label"] == "OCR input (enhanced)"
+    raw_img = _panel_image(raw_panel)
+    enhanced_img = _panel_image(enhanced_panel)
     assert raw_img is not None and enhanced_img is not None
     assert float(enhanced_img.mean()) > float(raw_img.mean())
 
@@ -1735,10 +1747,11 @@ def test_api_preview_shape_ref_region(client, monkeypatch) -> None:
     )
     assert r_noref.status_code == 200
     assert r_with.status_code == 200
-    a = cv2.imdecode(np.frombuffer(r_noref.data, np.uint8), cv2.IMREAD_COLOR)
-    b = cv2.imdecode(np.frombuffer(r_with.data, np.uint8), cv2.IMREAD_COLOR)
-    assert a is not None and b is not None
-    assert b.shape[1] > a.shape[1]
+    a = r_noref.get_json()["panels"]
+    b = r_with.get_json()["panels"]
+    assert a[1]["note"] == "no reference"
+    assert len(b) == 3 and b[1]["label"].startswith("reference ×")
+    assert b[2]["layer"] == "match_heatmap"
 
 
 def test_create_shape_task_no_region_with_upload(client):
@@ -2445,10 +2458,9 @@ def test_preview_change_cache_reuses_decoded_frames_until_mtime_changes(
     )
     monkeypatch.setattr(
         screenspace_preview,
-        "build_preview",
-        lambda frame, prev_frame, region, tool, params: frame,
+        "build_panels",
+        lambda frame, prev_frame, region, tool, params: [],
     )
-    monkeypatch.setattr(screenspace_preview, "encode_png", lambda *a, **kw: b"png")
 
     base_url = "/screenspace/api/preview/P06/1.0?tool=change&prev=0.0&region=0,0,1,1"
     first = client.get(f"{base_url}&noise=5")
@@ -2477,7 +2489,7 @@ def test_preview_attention_extracts_prev_frame_and_weights(
 ):
     """The attention preview must feed the motion channel: a prev frame is
     decoded at the attention sampling interval and weight overrides reach
-    build_preview as floats."""
+    build_panels as floats."""
     video_file = tmp_path / "study_P06.mp4"
     video_file.write_bytes(b"\x00original")
     monkeypatch.setattr(
@@ -2502,10 +2514,9 @@ def test_preview_attention_extracts_prev_frame_and_weights(
     def fake_build(frame, prev_frame, region, tool, params):
         seen["prev_is_none"] = prev_frame is None
         seen["params"] = params
-        return frame
+        return []
 
-    monkeypatch.setattr(screenspace_preview, "build_preview", fake_build)
-    monkeypatch.setattr(screenspace_preview, "encode_png", lambda *a, **kw: b"png")
+    monkeypatch.setattr(screenspace_preview, "build_panels", fake_build)
 
     resp = client.get(
         "/screenspace/api/preview/P06/1.0?tool=attention"
@@ -3691,6 +3702,368 @@ def test_calibrate_text_ocr_cache_rescores_threshold(calib_client, monkeypatch):
     assert second.status_code == 200
     assert second.get_json()["pins"][0]["passed"] is False
     assert calls == [0.7]
+
+
+# ---- Preview readout ----
+
+
+def _readout(client, ts, body):
+    resp = client.post(f"/screenspace/api/readout/P01/{ts}", json=body)
+    return resp, (resp.get_json() or {}).get("readout")
+
+
+def test_readout_color_average_reports_channel_distance(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    red = np.full((100, 100, 3), [0, 0, 255], dtype=np.uint8)
+    blue = np.full((100, 100, 3), [255, 0, 0], dtype=np.uint8)
+    monkeypatch.setattr(
+        video, "extract_frame_at_timestamp", lambda p, ts: red if ts < 1.5 else blue
+    )
+    target = screenspace.average_color_hsv(red)
+    body = {
+        "tool": "color",
+        "region_ref": {"source": "full_frame"},
+        "parameters": {
+            "target_color": target,
+            "tolerance": {"h": 10, "s": 50, "v": 50},
+        },
+    }
+    resp, hit = _readout(calib_client, 1.0, body)
+    assert resp.status_code == 200
+    assert hit["passed"] is True
+    assert hit["facts"]["mode"] == "average"
+    assert hit["facts"]["distance"] == {"h": 0, "s": 0, "v": 0}
+
+    _resp, miss = _readout(calib_client, 2.0, body)
+    assert miss["passed"] is False
+    facts = miss["facts"]
+    blue_hsv = screenspace.average_color_hsv(blue)
+    assert facts["mean"] == blue_hsv
+    assert facts["distance"]["h"] == pytest.approx(60.0)
+    assert facts["tolerance"] == {"h": 10, "s": 50, "v": 50}
+
+
+def test_readout_color_presence_reports_pixels(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    frame[:, :25] = [0, 0, 255]
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    target = screenspace.average_color_hsv(frame[:, :25])
+    _resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "color",
+            "region_ref": {"source": "full_frame"},
+            "parameters": {
+                "target_color": target,
+                "tolerance": {"h": 10, "s": 50, "v": 50},
+                "color_mode": "presence",
+                "min_coverage": 0.2,
+            },
+        },
+    )
+    assert readout["passed"] is True
+    facts = readout["facts"]
+    assert facts["mode"] == "presence"
+    assert (facts["matched_px"], facts["region_px"]) == (2500, 10000)
+    assert facts["coverage"] == pytest.approx(0.25)
+
+
+def test_readout_rect_overrides_the_named_region(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    frame[:, :50] = [0, 0, 255]
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    target = screenspace.average_color_hsv(frame[:, :50])
+    body = {
+        "tool": "color",
+        "rect": "0,0,0.5,1",
+        "parameters": {
+            "target_color": target,
+            "tolerance": {"h": 10, "s": 50, "v": 50},
+        },
+    }
+    resp, left = _readout(calib_client, 1.0, body)
+    assert resp.status_code == 200
+    assert left["passed"] is True
+    body["rect"] = "0.5,0,0.5,1"
+    _resp, right = _readout(calib_client, 1.0, body)
+    assert right["passed"] is False
+
+
+def test_readout_text_lists_every_line(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    box = [(10, 10), (60, 10), (60, 30), (10, 30)]
+    readings = [(box, "hellx world", 0.9), (None, "other", 0.95), (None, "hello", 0.2)]
+    monkeypatch.setattr(screenspace, "run_calibration_ocr", lambda f, r, p: readings)
+    body = {
+        "tool": "text",
+        "region_ref": {"source": "full_frame"},
+        "parameters": {
+            "search_string": "hello",
+            "fuzzy_threshold": 0.7,
+            "ocr_confidence_threshold": 0.5,
+        },
+    }
+    resp, readout = _readout(calib_client, 1.0, body)
+    assert resp.status_code == 200
+    rows = readout["facts"]["readings"]
+    assert [r["state"] for r in rows] == ["match", "fuzzy", "confidence"]
+    assert [r["best"] for r in rows] == [True, False, False]
+    assert rows[0]["box"] == [0.1, 0.1, 0.6, 0.3]
+    # The best row is the line the scorer reports.
+    assert readout["detail"]["text_found"] == rows[0]["text"]
+    assert readout["detail"]["fuzzy_ratio"] == rows[0]["ratio"]
+
+
+def test_readout_text_reads_without_a_search_string(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    monkeypatch.setattr(
+        screenspace, "run_calibration_ocr", lambda f, r, p: [(None, "Health 34", 0.9)]
+    )
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "text",
+            "region_ref": {"source": "full_frame"},
+            "parameters": {"search_string": ""},
+        },
+    )
+    assert resp.status_code == 200
+    assert readout["status"] == "not_evaluable"
+    assert readout["facts"]["readings"][0]["text"] == "Health 34"
+    assert readout["facts"]["readings"][0]["state"] == "unsearched"
+
+
+def test_readout_numbers_says_why_each_number_counts(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    readings = [
+        (None, "Aldric", 0.99),
+        (None, "Level 17", 0.98),
+        (None, "Health 34", 0.99),
+        (None, "Mana 120", 0.97),
+        (None, "3.5", 0.9),
+        (None, "8", 0.3),
+    ]
+    monkeypatch.setattr(screenspace, "run_calibration_ocr", lambda f, r, p: readings)
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "numbers",
+            "region_ref": {"source": "full_frame"},
+            "parameters": {
+                "operator": "lt",
+                "target_value": 50,
+                "integers_only": True,
+                "ocr_confidence_threshold": 0.5,
+            },
+        },
+    )
+    assert resp.status_code == 200
+    rows = readout["facts"]["readings"]
+    assert [(r["value"], r["state"]) for r in rows] == [
+        (None, "none"),
+        (17.0, "counts"),
+        (34.0, "counts"),
+        (120.0, "operator"),
+        (3.5, "integer"),
+        (8.0, "confidence"),
+    ]
+    best = [r for r in rows if r["best"]]
+    assert [r["value"] for r in best] == [readout["detail"]["number_found"]] == [34.0]
+
+
+def test_readout_change_reports_changed_pixels(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    before = np.zeros((100, 100, 3), dtype=np.uint8)
+    after = before.copy()
+    after[:, :20] = 255
+    monkeypatch.setattr(
+        video,
+        "extract_frame_at_timestamp",
+        lambda p, ts: before if ts < 1.5 else after,
+    )
+    body = {
+        "tool": "change",
+        "region_ref": {"source": "full_frame"},
+        "parameters": {"threshold": 0.05, "noise_threshold": 30, "interval": 1.0},
+    }
+    _resp, readout = _readout(calib_client, 2.0, body)
+    assert readout["passed"] is True
+    facts = readout["facts"]
+    assert facts["region_px"] == 10000
+    assert facts["changed_px"] == round(readout["score"] * 10000)
+    assert 1500 <= facts["changed_px"] <= 2500
+
+    # No earlier frame to compare against.
+    _resp, first = _readout(calib_client, 0.5, body)
+    assert first == {"status": "not_evaluable"}
+
+
+def test_readout_scene_scores_every_reference(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    rng = np.random.default_rng(7)
+    noisy = rng.integers(0, 255, (100, 100, 3), dtype=np.uint8)
+    flat = np.full((100, 100, 3), [255, 0, 0], dtype=np.uint8)
+    monkeypatch.setattr(
+        video, "extract_frame_at_timestamp", lambda p, ts: noisy if ts < 1.5 else flat
+    )
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "scene",
+            "region_ref": {"source": "full_frame"},
+            "parameters": {
+                "scene_references": [
+                    {"name": "noisy", "timestamp": 1.0},
+                    {"name": "flat", "timestamp": 2.0},
+                ],
+                "threshold": 0.8,
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.get_json()
+    scenes = {s["name"]: s["score"] for s in readout["facts"]["scenes"]}
+    assert set(scenes) == {"noisy", "flat"}
+    assert readout["detail"]["scene_name"] == "noisy"
+    assert scenes["noisy"] == readout["score"] > scenes["flat"]
+
+
+def test_readout_multitool_returns_the_chain_verdict(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    red = np.full((100, 100, 3), [0, 0, 255], dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: red)
+    _create_region(calib_client, "full", 0, 0, 1920, 1080)
+    target = screenspace.average_color_hsv(red)
+    color_step = {
+        "type": "color",
+        "region": "full",
+        "target_color": target,
+        "tolerance": {"h": 10, "s": 50, "v": 50},
+    }
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {"tool": "multitool", "parameters": {"steps": [color_step, dict(color_step)]}},
+    )
+    assert resp.status_code == 200, resp.get_json()
+    assert readout["passed"] is True
+    assert [step["type"] for step in readout["steps"]] == ["color", "color"]
+
+
+def test_readout_template_boxes_mark_hits_and_near_misses(calib_client, monkeypatch):
+    import base64
+
+    import cv2
+    import numpy as np
+    import video
+
+    tile = np.zeros((20, 20, 3), dtype=np.uint8)
+    tile[2:9, 2:9] = 255
+    tile[11:18, 4:16] = (0, 200, 255)
+    tile[4:8, 12:18] = (255, 60, 0)
+    frame = np.full((100, 100, 3), 30, dtype=np.uint8)
+    frame[10:30, 10:30] = tile
+    # A copy missing one feature correlates, but under the threshold.
+    weak = tile.copy()
+    weak[11:18, 4:16] = 30
+    frame[60:80, 60:80] = weak
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    ok, buf = cv2.imencode(".png", tile)
+    assert ok
+    resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "template",
+            "parameters": {
+                "template_image_data": base64.b64encode(buf.tobytes()).decode(),
+                "threshold": 0.9,
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.get_json()
+    assert readout["passed"] is True
+    hit, near = readout["facts"]["boxes"]
+    assert (hit["box"], hit["hit"]) == ([0.1, 0.1, 0.3, 0.3], True)
+    assert hit["score"] == readout["score"]
+    assert readout["detail"]["match_count"] == 1
+    assert (near["box"], near["hit"]) == ([0.6, 0.6, 0.8, 0.8], False)
+    assert 0.9 * 0.75 <= near["score"] < 0.9
+
+
+def test_readout_text_boxes_are_frame_fractions(calib_client, monkeypatch):
+    import numpy as np
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    box = [(10, 10), (40, 10), (40, 20), (10, 20)]
+    monkeypatch.setattr(
+        screenspace, "run_calibration_ocr", lambda f, r, p: [(box, "hello", 0.9)]
+    )
+    _resp, readout = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "text",
+            "rect": "0.5,0.5,0.5,0.5",
+            "parameters": {"search_string": "hello"},
+        },
+    )
+    # The crop starts at (50, 50) in a 100 px frame.
+    assert readout["facts"]["readings"][0]["box"] == [0.6, 0.6, 0.9, 0.7]
+
+
+def test_readout_rejects_scan_only_tools(calib_client):
+    for tool in ("boundary", "attention", "timelapse"):
+        resp, _readout_body = _readout(
+            calib_client, 1.0, {"tool": tool, "region_ref": {"source": "full_frame"}}
+        )
+        assert resp.status_code == 400
+
+
+def test_readout_refuses_ocr_when_ai_is_off(calib_client, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    resp, _readout_body = _readout(
+        calib_client,
+        1.0,
+        {
+            "tool": "numbers",
+            "region_ref": {"source": "full_frame"},
+            "parameters": {"operator": "lt", "target_value": 50},
+        },
+    )
+    assert resp.status_code == 403
+    assert resp.get_json()["ai_disabled"] == "ai"
 
 
 def test_sanitize_floats_handles_numpy_scalars():

@@ -95,6 +95,8 @@
   function _paramReader(sfx, opts) {
     // opts.silent mutes missing-input toasts for the calibration strip's probes.
     var silent = !!(opts && opts.silent);
+    // opts.partial lets the readout list OCR lines before a search string exists.
+    var partial = !!(opts && opts.partial);
     function input(id) { return qs("#" + id + sfx) || {}; }
     return {
       num: function (id, d) { return numberOrDefault(input(id).value, d); },
@@ -103,6 +105,7 @@
       str: function (id, d) { return input(id).value || d; },
       rawNum: function (id) { return parseFloat(input(id).value); },
       toast: function (msg) { if (!silent) showToast(msg); },
+      partial: partial,
     };
   }
 
@@ -151,7 +154,7 @@
       p.threshold = num("paramSimThresh", 0.90);
     } else if (stepType === "text") {
       p.search_string = str("paramTextSearch", "");
-      if (!p.search_string.trim()) {
+      if (!p.search_string.trim() && !rd.partial) {
         toast("Step " + (idx + 1) + ": enter a search string");
         return null;
       }
@@ -251,7 +254,7 @@
       params.interval = num("paramSimInterval", 1.0);
     } else if (type === "text") {
       params.search_string = str("paramTextSearch", "");
-      if (!params.search_string.trim()) {
+      if (!params.search_string.trim() && !rd.partial) {
         toast("Enter a search string");
         return null;
       }
@@ -380,4 +383,5 @@
 
   SS.initRunButton = initRunButton;
   SS.gatherWorkflowParams = gatherWorkflowParams;
+  SS.gatherMultitoolStepParams = gatherMultitoolStepParams;
 })();

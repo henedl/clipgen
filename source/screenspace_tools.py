@@ -31,6 +31,7 @@ from screenspace_primitives import (
     _template_corr_window,
     _template_correlation_map,
     _template_is_evaluable,
+    average_color_hsv,
     blur_gray,
     color_matches,
     color_present,
@@ -41,6 +42,7 @@ from screenspace_primitives import (
     compute_scene_fingerprint,
     extract_region,
     filter_matches_by_region_mask,
+    hsv_distance,
     match_count_ok,
     mask_points_key,
     match_shape,
@@ -50,9 +52,12 @@ from screenspace_primitives import (
     saliency_kwargs_from_params,
 )
 from screenspace_ocr import (
+    _ocr_input_size,
     _ocr_region_readings,
     _score_numbers_readings,
     _score_text_readings,
+    explain_numbers_readings,
+    explain_text_readings,
 )
 from screenspace_scans import (
     generate_timelapse,
@@ -362,6 +367,109 @@ def score_frame_for_tool(
     return _score_result(tool.score_key, passed, detail)
 
 
+def readout_frame_for_tool(
+    tool_type: str,
+    frame: np.ndarray,
+    prev_frame: np.ndarray | None,
+    region: dict[str, int],
+    params: dict[str, Any],
+    *,
+    ocr_reader: "Callable[[str, dict[str, int], dict[str, Any]], list[Any]] | None" = None,
+) -> dict[str, Any]:
+    """Score one frame and attach the measured ``facts`` behind the score.
+
+    Backs the Preview readout: :func:`score_frame_for_tool`'s result, plus
+    whatever the tool's ``explain_frame`` measured (every OCR line, the mean
+    color). Kept off the scan path so results and manifests do not grow.
+    """
+    result = score_frame_for_tool(
+        tool_type, frame, prev_frame, region, params, ocr_reader=ocr_reader
+    )
+    tool = TOOLS.get(tool_type)
+    # Template and shape search the whole frame; every other tool needs a crop.
+    degenerate = tool_type not in ("template", "shape") and (
+        region.get("w", 0) <= 0 or region.get("h", 0) <= 0
+    )
+    if tool is None or degenerate:
+        return result
+    facts = tool.explain_frame(frame, region, params, result, ocr_reader)
+    return {**result, "facts": facts} if facts else result
+
+
+def _region_pixel_count(frame: np.ndarray, region: dict[str, Any]) -> int:
+    """Pixels a masked tool measures: the polygon's, else the whole rect's."""
+    mask = _cached_mask(None, frame, region)
+    if mask is not None and np.any(mask):
+        return int(np.count_nonzero(mask))
+    h, w = extract_region(frame, region).shape[:2]
+    return h * w
+
+
+def _explain_ocr_frame(
+    explain: Callable[..., list[dict[str, Any]]],
+    tool_type: str,
+    frame: np.ndarray,
+    region: dict[str, Any],
+    params: dict[str, Any],
+    ocr_reader: "Callable[..., list[Any]] | None",
+) -> dict[str, Any]:
+    """Explain every OCR reading in the region, from cached or live readings."""
+    preprocess = bool(params.get("ocr_preprocess", False))
+    if ocr_reader is not None:
+        readings = ocr_reader(tool_type, region, params)
+    else:
+        readings = _cached_ocr(
+            None,
+            frame,
+            region,
+            languages=params.get("languages") or ["en"],
+            preprocess=preprocess,
+        )
+    h, w = extract_region(frame, region).shape[:2]
+    size = _ocr_input_size(w, h) if preprocess else (w, h)
+    rows = explain(readings, params, size)
+    # Boxes arrive as fractions of the crop; the frame overlay wants frame fractions.
+    fh, fw = frame.shape[:2]
+    ox, oy = max(int(region.get("x", 0)), 0), max(int(region.get("y", 0)), 0)
+    for row in rows:
+        x0, y0, x1, y1 = row["box"]
+        row["box"] = [
+            round((ox + x0 * w) / fw, 4),
+            round((oy + y0 * h) / fh, 4),
+            round((ox + x1 * w) / fw, 4),
+            round((oy + y1 * h) / fh, 4),
+        ]
+    return {"readings": rows}
+
+
+# Near-miss boxes: matches down to this share of the threshold, best few only.
+_NEAR_MISS_RATIO = 0.75
+_NEAR_MISS_LIMIT = 5
+
+
+def _match_boxes(
+    matches: list[dict[str, Any]], threshold: float, frame: np.ndarray
+) -> list[dict[str, Any]]:
+    """Match rects as frame fractions; ``hit`` marks scores at or over *threshold*."""
+    fh, fw = frame.shape[:2]
+    ranked = sorted(matches, key=lambda m: m["score"], reverse=True)
+    hits = [m for m in ranked if m["score"] >= threshold]
+    near = [m for m in ranked if m["score"] < threshold][:_NEAR_MISS_LIMIT]
+    return [
+        {
+            "box": [
+                round(m["x"] / fw, 4),
+                round(m["y"] / fh, 4),
+                round((m["x"] + m["w"]) / fw, 4),
+                round((m["y"] + m["h"]) / fh, 4),
+            ],
+            "score": round(m["score"], 4),
+            "hit": m["score"] >= threshold,
+        }
+        for m in hits + near
+    ]
+
+
 class AnalysisTool:
     """Base class for screenspace analysis tools.
 
@@ -422,6 +530,21 @@ class AnalysisTool:
         Default: tool not supported as a multitool step.
         """
         return False, None
+
+    def explain_frame(
+        self,
+        frame: np.ndarray,
+        region: dict[str, Any],
+        params: dict[str, Any],
+        score: dict[str, Any],
+        ocr_reader: "Callable[..., list[Any]] | None" = None,
+    ) -> dict[str, Any]:
+        """Measured facts behind one frame's score, for the Preview readout.
+
+        Default: none. *score* is :func:`score_frame_for_tool`'s result, so a
+        tool can reuse a scalar it already computed.
+        """
+        return {}
 
     def _scan_kwargs(self, params: dict[str, Any]) -> dict[str, Any]:
         """Tool-specific kwargs for the scan function, from ``scan_defaults``.
@@ -515,6 +638,31 @@ class ColorTool(AnalysisTool):
             matched, conf = color_matches(pixels, target, tol, mask=mask)
         return matched, {"_confidence": conf}
 
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        defaults = self.scan_defaults
+        target = params.get("target_color", defaults["target_color"])
+        tol = params.get("tolerance", defaults["tolerance"])
+        if params.get("color_mode") == "presence":
+            total = _region_pixel_count(frame, region)
+            coverage = float(score.get("score") or 0.0)
+            return {
+                "mode": "presence",
+                "coverage": coverage,
+                "matched_px": round(coverage * total),
+                "region_px": total,
+                "min_coverage": params.get("min_coverage", defaults["min_coverage"]),
+            }
+        mean = average_color_hsv(
+            extract_region(frame, region), mask=_cached_mask(None, frame, region)
+        )
+        return {
+            "mode": "average",
+            "mean": mean,
+            "target": target,
+            "distance": hsv_distance(mean, target),
+            "tolerance": tol,
+        }
+
     def skips_static(self, params):
         # A held color state spans unchanged frames; dropping them zeroes its duration.
         return False
@@ -557,6 +705,12 @@ class ChangeTool(AnalysisTool):
             mask=_cached_mask(cache, frame, region),
         )
         return mag >= threshold, {"magnitude": round(mag, 4)}
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        if score.get("status") != "ok":
+            return {}
+        total = _region_pixel_count(frame, region)
+        return {"changed_px": round(score["score"] * total), "region_px": total}
 
 
 class SimilarityTool(AnalysisTool):
@@ -630,6 +784,11 @@ class TextTool(AnalysisTool):
         )
         return _score_text_readings(readings, params)
 
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        return _explain_ocr_frame(
+            explain_text_readings, "text", frame, region, params, ocr_reader
+        )
+
     def skips_static(self, params):
         # A consecutive run over static text needs the unchanged frames.
         return params.get("require_consecutive", 1) <= 1
@@ -668,6 +827,11 @@ class NumbersTool(AnalysisTool):
         )
         return _score_numbers_readings(readings, params)
 
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        return _explain_ocr_frame(
+            explain_numbers_readings, "numbers", frame, region, params, ocr_reader
+        )
+
     def skips_static(self, params):
         # A consecutive run over static numbers needs the unchanged frames.
         return params.get("require_consecutive", 1) <= 1
@@ -687,14 +851,14 @@ class TemplateTool(AnalysisTool):
     fast_scan_extra_opts: ClassVar[dict[str, Any]] = {"template_downscale": True}
     score_key = "best_score"
 
-    def check_frame(
-        self, frame, prev_frame, region, params, cache=None, prev_cache=None
-    ):
-        # Nothing region-scoped to memoize: template searches the whole frame and caches its prep on params.
+    def _find_matches(self, frame, region, params, threshold):
+        """``(peak, matches at or over threshold)``; None when unevaluable.
+
+        ``(-1.0, [])`` is a scored miss: the run window admits no match position.
+        """
         template_img = params.get("template_image")
         if template_img is None:
-            return False, None
-        threshold = params.get("threshold", config.SCREENSPACE_TEMPLATE_MATCH_THRESHOLD)
+            return None
         # Cache the scaled prep on params so multitool reuses it across frames.
         prepared = params.get("_prepared_template")
         if prepared is None:
@@ -712,26 +876,26 @@ class TemplateTool(AnalysisTool):
         origin = (0, 0)
         # A template that cannot be correlated at all is unevaluable, whichever path runs.
         if not _template_is_evaluable(frame, prepared):
-            return False, None
+            return None
         if window is not None and prepared[1] is None:
             packed = _template_corr_window(frame, prepared, window)
             # None here means the window admits no match position: a scored miss.
             if packed is None:
-                return False, {"best_score": -1.0, "match_count": 0}
+                return -1.0, []
             corr, x_offset, y_offset = packed
             origin = (x_offset, y_offset)
         else:
             corr = _template_correlation_map(frame, prepared)
             if corr is None:
-                return False, None
+                return None
         if window is not None and prepared[1] is not None:
             tpl_h, tpl_w = prepared[0].shape[:2]
             corr = _mask_corr_outside_window(corr, tpl_w, tpl_h, window)
             if corr is None:
-                return False, {"best_score": -1.0, "match_count": 0}
+                return -1.0, []
         peak = float(corr.max())
         if peak < threshold:
-            return False, {"best_score": round(peak, 4), "match_count": 0}
+            return peak, []
         matches = _match_template_prepared(
             frame,
             prepared,
@@ -741,9 +905,28 @@ class TemplateTool(AnalysisTool):
             origin=origin,
         )
         # The region polygon filters detections; best_score stays the window peak.
-        matches = filter_matches_by_region_mask(matches, region)
-        passed = match_count_ok(len(matches), *_match_range(params))
+        return peak, filter_matches_by_region_mask(matches, region)
+
+    def check_frame(
+        self, frame, prev_frame, region, params, cache=None, prev_cache=None
+    ):
+        # Nothing region-scoped to memoize: template searches the whole frame.
+        threshold = params.get("threshold", config.SCREENSPACE_TEMPLATE_MATCH_THRESHOLD)
+        found = self._find_matches(frame, region, params, threshold)
+        if found is None:
+            return False, None
+        peak, matches = found
+        passed = peak >= threshold and match_count_ok(
+            len(matches), *_match_range(params)
+        )
         return passed, {"best_score": round(peak, 4), "match_count": len(matches)}
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        threshold = params.get("threshold", config.SCREENSPACE_TEMPLATE_MATCH_THRESHOLD)
+        found = self._find_matches(frame, region, params, threshold * _NEAR_MISS_RATIO)
+        if found is None:
+            return {}
+        return {"boxes": _match_boxes(found[1], threshold, frame)}
 
     def scan(
         self,
@@ -840,6 +1023,21 @@ class ShapeTool(AnalysisTool):
         matches = filter_matches_by_region_mask(matches, region)
         passed = match_count_ok(len(matches), *_match_range(params))
         return passed, {"best_score": round(peak, 4), "match_count": len(matches)}
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        # check_frame ran first and cached the per-scale reference on params.
+        prepared = params.get("_prepared_shape")
+        if not prepared:
+            return {}
+        threshold = params.get("threshold", config.SCREENSPACE_SHAPE_MATCH_THRESHOLD)
+        matches, _peak = match_shape(
+            _frame_edge_map(frame),
+            prepared,
+            threshold * _NEAR_MISS_RATIO,
+            window=region_search_window(region),
+        )
+        matches = filter_matches_by_region_mask(matches, region)
+        return {"boxes": _match_boxes(matches, threshold, frame)}
 
     def scan(
         self,
@@ -969,6 +1167,30 @@ class SceneTool(AnalysisTool):
         return best_score >= threshold, {
             "scene_name": best_name,
             "score": round(best_score, 4),
+        }
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        # check_frame ran first, so every reference carries its fingerprint.
+        refs = [
+            ref
+            for ref in params.get("reference_scenes") or []
+            if ref.get("_cached_fingerprint") is not None
+        ]
+        if not refs:
+            return {}
+        fp = compute_scene_fingerprint(
+            extract_region(frame, region), mask=_cached_mask(None, frame, region)
+        )
+        return {
+            "scenes": [
+                {
+                    "name": ref["name"],
+                    "score": round(
+                        compare_scene_fingerprints(fp, ref["_cached_fingerprint"]), 4
+                    ),
+                }
+                for ref in refs
+            ]
         }
 
     def _prepare_scan(self, params, fast_opts):

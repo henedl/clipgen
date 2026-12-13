@@ -1,9 +1,11 @@
 """Smoke tests for the Screenspace Model View preview builder.
 
-Verifies that :func:`screenspace_preview.build_preview` returns a
+Verifies that :func:`screenspace_preview.build_panels` returns a
 PNG-encodable BGR array for every supported tool type, given a synthetic
 frame and region.
 """
+
+import base64
 
 import cv2
 import numpy as np
@@ -58,38 +60,60 @@ ALL_TOOLS = [
 
 
 @pytest.mark.parametrize("tool", ALL_TOOLS)
-def test_build_preview_returns_encodable_image(
+def test_build_panels_returns_encodable_images(
     synthetic_frame: np.ndarray,
     prev_frame: np.ndarray,
     region: dict[str, int],
     tool: str,
 ) -> None:
-    """Every tool produces a non-empty BGR image that PNG-encodes successfully."""
+    """Every tool yields captioned BGR panels that PNG-encode successfully."""
     params: dict = {}
     if tool == "template":
         params["template_image"] = synthetic_frame[50:110, 80:180].copy()
 
-    img = screenspace_preview.build_preview(
+    panels = screenspace_preview.build_panels(
         synthetic_frame, prev_frame, region, tool, params
     )
-    assert isinstance(img, np.ndarray)
-    assert img.ndim == 3 and img.shape[2] == 3
-    assert img.dtype == np.uint8
-    assert img.size > 0
+    images = [p["image"] for p in panels if "image" in p]
+    assert images and all(p["label"] for p in panels)
+    for img in images:
+        assert img.ndim == 3 and img.shape[2] == 3
+        assert img.dtype == np.uint8
+        assert img.size > 0
 
-    png_bytes = screenspace_preview.encode_png(img)
-    assert png_bytes and len(png_bytes) > 50
-    # Re-decode round-trip to confirm well-formed PNG.
-    decoded = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
-    assert decoded is not None
-    assert decoded.shape[2] == 3
+    for entry in screenspace_preview.encode_panels(panels):
+        if "image" not in entry:
+            continue
+        assert entry["image"].startswith("data:image/png;base64,")
+        png_bytes = base64.b64decode(entry["image"].split(",", 1)[1])
+        # Re-decode round-trip to confirm well-formed PNG.
+        decoded = cv2.imdecode(np.frombuffer(png_bytes, np.uint8), cv2.IMREAD_COLOR)
+        assert decoded is not None
+        assert decoded.shape[:2] == (entry["height"], entry["width"])
 
 
-def test_missing_region_returns_placeholder(synthetic_frame: np.ndarray) -> None:
-    """Tools that need a region degrade gracefully when none is supplied."""
-    img = screenspace_preview.build_preview(synthetic_frame, None, None, "change", {})
-    assert isinstance(img, np.ndarray)
-    assert img.size > 0
+@pytest.mark.parametrize("tool", ALL_TOOLS)
+def test_panel_layers_exist_in_the_overlay_catalog(
+    synthetic_frame: np.ndarray,
+    prev_frame: np.ndarray,
+    region: dict[str, int],
+    tool: str,
+) -> None:
+    """A clickable panel must name a layer the overlay route can build."""
+    params: dict = {}
+    if tool == "template":
+        params["template_image"] = synthetic_frame[50:110, 80:180].copy()
+    panels = screenspace_preview.build_panels(
+        synthetic_frame, prev_frame, region, tool, params
+    )
+    catalog = {lid for lid, _l, _s in screenspace_preview.OVERLAY_LAYERS.get(tool, [])}
+    assert {p["layer"] for p in panels if "layer" in p} <= catalog
+
+
+def test_missing_region_returns_a_note(synthetic_frame: np.ndarray) -> None:
+    """Tools that need a region say so instead of drawing."""
+    panels = screenspace_preview.build_panels(synthetic_frame, None, None, "change", {})
+    assert [set(p) for p in panels] == [{"label", "note"}]
 
 
 def test_multitool_previews_first_step(
@@ -97,15 +121,15 @@ def test_multitool_previews_first_step(
 ) -> None:
     """Multitool forwards to its first step's preview."""
     params = {"steps": [{"type": "scene", "parameters": {}}]}
-    img = screenspace_preview.build_preview(
+    panels = screenspace_preview.build_panels(
         synthetic_frame, None, region, "multitool", params
     )
-    assert img.size > 0
+    assert panels[0]["label"].startswith("region")
 
 
-def test_unknown_tool_returns_placeholder(synthetic_frame: np.ndarray) -> None:
-    img = screenspace_preview.build_preview(synthetic_frame, None, None, "bogus", {})
-    assert img.size > 0
+def test_unknown_tool_returns_a_note(synthetic_frame: np.ndarray) -> None:
+    panels = screenspace_preview.build_panels(synthetic_frame, None, None, "bogus", {})
+    assert panels[0]["note"] == "Unknown tool: bogus"
 
 
 # ---- Overlay layers ----
@@ -162,13 +186,13 @@ def test_build_overlay_layer_shape_matches_scope(
 def test_attention_preview_without_prev_still_encodes(
     synthetic_frame: np.ndarray,
 ) -> None:
-    """The motion panel degrades to a placeholder when no prev frame exists."""
-    img = screenspace_preview.build_preview(
+    """The motion panel degrades to a note when no prev frame exists."""
+    panels = screenspace_preview.build_panels(
         synthetic_frame, None, None, "attention", {}
     )
-    assert isinstance(img, np.ndarray)
-    assert img.size > 0
-    assert screenspace_preview.encode_png(img)
+    motion = next(p for p in panels if p["label"] == "motion")
+    assert motion["note"] == "no prev frame"
+    assert sum("image" in p for p in panels) == 4
 
 
 def test_clip_region_pixels_dims_outside_shaped_mask(
@@ -274,20 +298,19 @@ def test_ssim_diff_map_returns_score_and_map(
 def test_similarity_preview_with_reference_shows_ssim(
     synthetic_frame: np.ndarray, prev_frame: np.ndarray, region: dict[str, int]
 ) -> None:
-    """The similarity composite adds an SSIM-diff panel when a reference exists."""
+    """Similarity adds reference and SSIM-diff panels when a reference exists."""
     ref = prev_frame[
         region["y"] : region["y"] + region["h"],
         region["x"] : region["x"] + region["w"],
     ].copy()
-    img = screenspace_preview.build_preview(
+    panels = screenspace_preview.build_panels(
         synthetic_frame, None, region, "similarity", {"reference_frame": ref}
     )
-    assert img.ndim == 3 and img.shape[2] == 3 and img.size > 0
-    # Reference + SSIM panels widen the composite well beyond the single-panel case.
-    single = screenspace_preview.build_preview(
+    assert [p.get("layer") for p in panels] == ["gray", None, "ssim_diff"]
+    single = screenspace_preview.build_panels(
         synthetic_frame, None, region, "similarity", {}
     )
-    assert img.shape[1] > single.shape[1]
+    assert len(single) == 1
 
 
 def test_overlay_layer_excluded_tools_have_no_entry() -> None:
@@ -332,12 +355,12 @@ def test_overlay_change_without_prev_only_yields_gray_blur(
 def test_overlay_layer_encodes_at_native_resolution(
     synthetic_frame: np.ndarray, region: dict[str, int]
 ) -> None:
-    """encode_png(cap_width=False) keeps the overlay's native size."""
+    """encode_png keeps the overlay's native size."""
     img = screenspace_preview.build_overlay_layer(
         synthetic_frame, None, region, "color", "region", {}
     )
     assert img is not None
-    png = screenspace_preview.encode_png(img, cap_width=False)
+    png = screenspace_preview.encode_png(img)
     decoded = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
     assert decoded is not None
     assert decoded.shape[:2] == (region["h"], region["w"])
@@ -380,10 +403,10 @@ def test_template_preview_applies_scale_slider(monkeypatch) -> None:
 def test_composite_template_preview_binarizes_mask(
     synthetic_frame: np.ndarray,
 ) -> None:
-    """The composite template preview binarizes the mask like the real scan.
+    """The template panels binarize the mask like the real scan.
 
     ``_prepare_template`` thresholds the alpha mask at 127, so a soft mask and
-    its pre-binarized equivalent must yield an identical composite. A blurred
+    its pre-binarized equivalent must yield identical panels. A blurred
     mask (the previous behavior) would let the semi-transparent border leak into
     ``TM_CCOEFF_NORMED`` and diverge between the two.
     """
@@ -392,21 +415,23 @@ def test_composite_template_preview_binarizes_mask(
     soft[10:30, 10:30] = 255  # opaque center
     hard = np.where(soft >= 128, 255, 0).astype(np.uint8)
 
-    img_soft = screenspace_preview.build_preview(
+    soft_panels = screenspace_preview.build_panels(
         synthetic_frame,
         None,
         None,
         "template",
         {"template_image": template, "template_mask": soft},
     )
-    img_hard = screenspace_preview.build_preview(
+    hard_panels = screenspace_preview.build_panels(
         synthetic_frame,
         None,
         None,
         "template",
         {"template_image": template, "template_mask": hard},
     )
-    assert np.array_equal(img_soft, img_hard)
+    assert len(soft_panels) == len(hard_panels) == 3
+    for soft_panel, hard_panel in zip(soft_panels, hard_panels, strict=True):
+        assert np.array_equal(soft_panel["image"], hard_panel["image"])
 
 
 def test_overlay_multitool_inherits_first_step(
@@ -528,10 +553,11 @@ def test_boundary_previews_the_phash_grid(
     synthetic_frame: np.ndarray, region: dict[str, int]
 ) -> None:
     """Boundary is a valid task type; it shows the same bits pHash compares."""
-    boundary = screenspace_preview.build_preview(
+    boundary = screenspace_preview.build_panels(
         synthetic_frame, None, region, "boundary", {}
     )
-    inactivity = screenspace_preview.build_preview(
+    inactivity = screenspace_preview.build_panels(
         synthetic_frame, None, region, "inactivity", {}
     )
-    assert np.array_equal(boundary, inactivity)
+    assert [p["label"] for p in boundary] == [p["label"] for p in inactivity]
+    assert np.array_equal(boundary[1]["image"], inactivity[1]["image"])

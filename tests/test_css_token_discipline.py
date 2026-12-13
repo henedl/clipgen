@@ -25,7 +25,7 @@ _BASELINE = {
     "overview-reports.css": (0, 0, 2, 1),
     "overview.css": (0, 0, 1, 0),
     "primitives.css": (36, 3, 0, 0),
-    "screenspace.css": (49, 0, 1, 8),
+    "screenspace.css": (48, 0, 1, 8),
     "settings-modal.css": (10, 0, 1, 4),
     "start-overlay.css": (165, 9, 34, 10),
     "studio.css": (48, 5, 9, 24),
@@ -40,7 +40,6 @@ _CATEGORIES = ("raw px/rem", "raw z-index", "raw duration", "hex color")
 # Scoped, intentional overrides of a tokens.css custom property.
 # Each names the reason; anything else is a forked token.
 _SCOPED_OVERRIDES = {
-    "screenspace.css": {"--select-caret-inset"},  # tighter model-view select
     "start-overlay.css": {"--duration-veil"},  # slower start-veil reveal
     "topnav.css": {"--topnav-height"},  # desktop-chrome height override
 }

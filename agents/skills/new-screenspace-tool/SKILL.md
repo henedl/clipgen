@@ -32,7 +32,7 @@ public/test-touched name must be added to the facade's re-export block (see
    - Any user-editable parameter must live in `state`, not only in the input element — see the "DOM is not the state store" rule in [CODE-REVIEW.md](../../CODE-REVIEW.md); this class was re-fixed four times in Multitool
 
 5. **Model-view preview** (`screenspace_preview.py`), _if the tool gets one_
-   - `build_preview` / `build_overlay_layer` must **call the same primitive the scan calls**, never re-derive the math. A preview that diverges from the scan reads to the user as "the tool is wrong", not "the preview is wrong", and has cost four separate fixes: frame-timestamp drift (`30192acd`, `4886888d`), Flow/Canny computed at a different resolution (`684fd235`), and a blurred-vs-binarized template mask (`111f7747`)
+   - `build_panels` / `build_overlay_layer` must **call the same primitive the scan calls**, never re-derive the math. A preview that diverges from the scan reads to the user as "the tool is wrong", not "the preview is wrong", and has cost four separate fixes: frame-timestamp drift (`30192acd`, `4886888d`), Flow/Canny computed at a different resolution (`684fd235`), and a blurred-vs-binarized template mask (`111f7747`)
 
 6. **Timeline viewer** (`viewer.py`), _skip for timelapse_
    - Add the task type to `SS_DETECTOR_COLORS` and `SS_DETECTOR_ICON_PATHS`
