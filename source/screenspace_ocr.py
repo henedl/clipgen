@@ -201,6 +201,15 @@ def _ocr_readtext(languages: list[str], image: np.ndarray) -> list[Any]:
         return _readings_from_result(reader(image))
 
 
+def _ocr_input_size(w: int, h: int, min_height: int = 0) -> tuple[int, int]:
+    """Size of the enhanced crop OCR reads; short crops upscale to ``min_height``."""
+    if min_height <= 0:
+        min_height = config.SCREENSPACE_OCR_MIN_HEIGHT
+    if h <= 0 or h >= min_height:
+        return w, h
+    return max(1, round(w * min_height / float(h))), min_height
+
+
 def _preprocess_for_ocr(pixels: np.ndarray, *, min_height: int = 0) -> np.ndarray:
     """Enhance a region crop for OCR: upscale small crops and boost local contrast.
 
@@ -215,10 +224,9 @@ def _preprocess_for_ocr(pixels: np.ndarray, *, min_height: int = 0) -> np.ndarra
     h, w = pixels.shape[:2]
     if h == 0 or w == 0:
         return pixels
-    if h < min_height:
-        scale = min_height / float(h)
-        new_w = max(1, round(w * scale))
-        pixels = cv2.resize(pixels, (new_w, min_height), interpolation=cv2.INTER_CUBIC)
+    size = _ocr_input_size(w, h, min_height)
+    if size != (w, h):
+        pixels = cv2.resize(pixels, size, interpolation=cv2.INTER_CUBIC)
     gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY) if pixels.ndim == 3 else pixels
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     enhanced = clahe.apply(gray)
@@ -433,6 +441,113 @@ def _score_numbers_readings(
     if matched_number is not None:
         detail["number_found"] = matched_number
     return matched_number is not None and matched_conf >= ocr_min_conf, detail
+
+
+def _reading_box(points: Any, size: tuple[int, int]) -> list[float]:
+    """A reading's bbox as ``[x0, y0, x1, y1]`` fractions of the OCR input."""
+    w, h = size
+    if not points or w <= 0 or h <= 0:
+        return [0.0, 0.0, 1.0, 1.0]
+    xs = [min(max(float(pt[0]) / w, 0.0), 1.0) for pt in points]
+    ys = [min(max(float(pt[1]) / h, 0.0), 1.0) for pt in points]
+    return [round(v, 4) for v in (min(xs), min(ys), max(xs), max(ys))]
+
+
+def explain_text_readings(
+    readings: list[Any], params: dict[str, Any], size: tuple[int, int]
+) -> list[dict[str, Any]]:
+    """Every OCR line with its fuzzy ratio and the gate that decided it.
+
+    Mirrors :func:`_score_text_readings`: ``state`` is ``confidence`` (under the
+    OCR cutoff, never compared), ``match`` / ``fuzzy`` (ratio against the
+    threshold) or ``unsearched`` (no search string yet). ``best`` marks the
+    line the scorer reports.
+    """
+    search_string = params.get("search_string", "")
+    fuzzy_threshold = params.get(
+        "fuzzy_threshold", config.SCREENSPACE_OCR_FUZZY_THRESHOLD
+    )
+    ocr_min_conf = _effective_ocr_confidence_threshold(
+        params.get("ocr_confidence_threshold")
+    )
+    ocr_normalize = params.get("ocr_normalize") or "off"
+    search_cmp = _normalize_ocr_text(search_string, ocr_normalize)
+    rows: list[dict[str, Any]] = []
+    best: dict[str, Any] | None = None
+    for points, text, conf in readings:
+        row: dict[str, Any] = {
+            "text": text,
+            "confidence": round(conf, 4),
+            "ratio": None,
+            "best": False,
+            "box": _reading_box(points, size),
+        }
+        if not search_string:
+            row["state"] = "unsearched"
+        else:
+            ratio = _fuzzy_match_ratio(
+                search_cmp, _normalize_ocr_text(text, ocr_normalize)
+            )
+            row["ratio"] = round(ratio, 4)
+            if conf < ocr_min_conf:
+                row["state"] = "confidence"
+            else:
+                row["state"] = "match" if ratio >= fuzzy_threshold else "fuzzy"
+                if ratio > (best["ratio"] if best else 0.0):
+                    best = row
+        rows.append(row)
+    if best is not None:
+        best["best"] = True
+    return rows
+
+
+def explain_numbers_readings(
+    readings: list[Any], params: dict[str, Any], size: tuple[int, int]
+) -> list[dict[str, Any]]:
+    """Every number OCR parsed, and why it did or did not count.
+
+    Mirrors :func:`_score_numbers_readings`: ``state`` is ``counts``,
+    ``confidence`` (satisfies the condition, under the OCR cutoff), ``operator``,
+    ``integer`` (dropped by ``integers_only``) or ``none`` (a line with no
+    number). ``best`` marks the number the scorer reports.
+    """
+    operator = params.get("operator", "gt")
+    target_value = params.get("target_value", 0)
+    range_min = params.get("range_min")
+    range_max = params.get("range_max")
+    integers_only = bool(params.get("integers_only", False))
+    ocr_min_conf = _effective_ocr_confidence_threshold(
+        params.get("ocr_confidence_threshold")
+    )
+    rows: list[dict[str, Any]] = []
+    best: dict[str, Any] | None = None
+    best_conf = 0.0
+    for points, text, conf in readings:
+        base = {
+            "text": text,
+            "confidence": round(conf, 4),
+            "best": False,
+            "box": _reading_box(points, size),
+        }
+        matches = _NUMBERS_RE.findall(text.replace(",", ""))
+        if not matches:
+            rows.append({**base, "value": None, "state": "none"})
+        for match in matches:
+            row = {**base, "value": float(match)}
+            if integers_only and not match.isdigit():
+                row["state"] = "integer"
+            elif not _number_matches(
+                float(match), operator, target_value, range_min, range_max
+            ):
+                row["state"] = "operator"
+            else:
+                row["state"] = "counts" if conf >= ocr_min_conf else "confidence"
+                if best is None or conf > best_conf:
+                    best, best_conf = row, conf
+            rows.append(row)
+    if best is not None:
+        best["best"] = True
+    return rows
 
 
 def run_calibration_ocr(

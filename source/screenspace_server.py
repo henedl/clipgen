@@ -19,6 +19,7 @@ API endpoints (all under /screenspace/):
   DELETE /api/pins/<pin_id>                 – remove a pin by id
   DELETE /api/pins/<participant>/all        – remove every pin for a participant
   POST /api/calibrate                       – score a participant's pins vs a tool synchronously
+  POST /api/readout/<participant>/<ts>     – score one frame and explain it (Preview readout)
   GET  /api/video/frame/<participant>/<ts>  – extract a JPEG frame at timestamp
   GET  /api/heatmap-sprite/<gif>            – hover-scrub sprite sheet tiled from a heatmap GIF
   GET|POST /api/preview/<participant>/<ts>   – PNG of the active tool's preprocessed view (?layer=<id> for single-layer overlay)
@@ -662,25 +663,27 @@ def _calibration_interval(task_type: str, parameters: dict[str, Any]) -> float:
     return val if val > 0 else float(config.SCREENSPACE_DEFAULT_INTERVAL)
 
 
-@screenspace_bp.route("/api/calibrate", methods=["POST"])
-@json_endpoint
-def api_calibrate() -> FlaskResponse:
-    """Score a participant's pins against a tool + parameters, synchronously.
+def _scoring_request(
+    data: dict[str, Any], rect: str = "", mask: str = ""
+) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+    """Validate a calibrate / readout body through the task-creation path.
 
-    Body: ``{participant, tool, parameters, region_ref?, region?, pin_ids?}``.
-    Returns one ``{pin_id, timestamp, polarity, status, score?, passed?, detail?}``
-    per pin (multitool entries also carry ``steps`` and a chain ``passed``). This
-    is per-frame only — temporal params (consecutive/interval) are not validated.
+    Returns ``(task_type, participant, parameters, region_coords)`` with media
+    extracted. ``rect`` (normalized ``x,y,w,h``, plus bbox-relative ``mask``
+    contours) replaces the named region, so an unsaved draw scores too.
     """
-    data = require_json_body()
-
     tool = (data.get("tool") or "").strip()
     # Calibratable tools expose a per-frame score; multitool chains them.
     calibratable = tool in _VALID_TASK_TYPES and (
         tool == "multitool" or bool(screenspace.TOOLS[tool].score_key)
     )
     if not calibratable:
-        return err(f"Tool '{tool}' is not calibratable")
+        raise ApiError(f"Tool '{tool}' is not calibratable")
+
+    region_ref = data.get("region_ref")
+    if rect and not data.get("region") and region_ref is None:
+        # The rect carries the geometry; validation only needs a region named.
+        region_ref = {"source": "full_frame", "name": "full_frame"}
 
     # Reuse task-creation validation by reshaping the body into a task request.
     (
@@ -695,23 +698,32 @@ def api_calibrate() -> FlaskResponse:
             "type": tool,
             "participant": data.get("participant", ""),
             "region": data.get("region", ""),
-            "region_ref": data.get("region_ref"),
+            "region_ref": region_ref,
             "parameters": data.get("parameters"),
         }
     )
 
     resolved = _find_participant_video_with_mtime(participant)
     if resolved is None:
-        return err_no_video(participant)
-    video_path, _mtime_ns = resolved
+        raise ApiError(f"No video for participant {participant}", 404)
 
-    props = video.probe_video_properties(video_path)
+    props = video.probe_video_properties(resolved[0])
     resolve_region = _region_coords_resolver(props, all_known_regions)
 
     if requested_region is not None:
         region_coords = resolve_region(region_name, requested_region)
     else:
         region_coords = {"x": 0, "y": 0, "w": 0, "h": 0}
+    if rect and props and props.get("width") and props.get("height"):
+        try:
+            drawn = _parse_norm_rect(rect, props["width"], props["height"])
+        except ValueError as exc:
+            raise ApiError("Invalid rect") from exc
+        if drawn is not None:
+            mask_points = _parse_mask_points(mask.strip())
+            if mask_points:
+                drawn["mask_points"] = mask_points
+            region_coords = drawn
 
     parameters = _prepare_task_media(
         task_type,
@@ -721,6 +733,79 @@ def api_calibrate() -> FlaskResponse:
         region_coords,
         resolve_region,
     )
+    return task_type, participant, parameters, region_coords
+
+
+def _score_timeline_frame(
+    participant: str,
+    ts: float,
+    task_type: str,
+    parameters: dict[str, Any],
+    region_coords: dict[str, Any],
+    *,
+    explain: bool = False,
+) -> dict[str, Any]:
+    """Score the frame at global ``ts`` against one tool or multitool chain.
+
+    ``explain`` adds the readout facts (single tools only). A frame that cannot
+    be decoded reports ``not_evaluable``.
+    """
+    # Map the global timestamp into the owning sub-video.
+    mapped = _map_participant_time(participant, ts)
+    if mapped is None:
+        return {"status": "not_evaluable"}
+    sub_path, local_ts = mapped
+    sub_mtime = mtime_or_zero(sub_path)
+    frame = _decoded_video_frame(sub_path, sub_mtime, local_ts)
+    if frame is None:
+        return {"status": "not_evaluable"}
+    steps = parameters.get("steps", [])
+    needs_prev = task_type in ("change", "flow", "inactivity") or (
+        task_type == "multitool"
+        and any(s.get("type") in ("change", "flow", "inactivity") for s in steps)
+    )
+    interval = _calibration_interval(task_type, parameters)
+    # Companion frame for temporal tools; ts < interval leaves none and the score
+    # reports not_evaluable.
+    prev_frame = None
+    if needs_prev and ts >= interval:
+        mapped_prev = _map_participant_time(participant, ts - interval)
+        if mapped_prev is not None:
+            prev_frame = _decoded_video_frame(
+                mapped_prev[0], mtime_or_zero(mapped_prev[0]), mapped_prev[1]
+            )
+    ocr_reader = _make_pin_ocr_reader(sub_path, sub_mtime, local_ts, frame)
+    if task_type == "multitool":
+        return screenspace.score_multitool_frame(
+            frame, prev_frame, steps, ocr_reader=ocr_reader
+        )
+    scorer = (
+        screenspace.readout_frame_for_tool
+        if explain
+        else screenspace.score_frame_for_tool
+    )
+    return scorer(
+        task_type,
+        frame,
+        prev_frame,
+        region_coords,
+        parameters,
+        ocr_reader=ocr_reader,
+    )
+
+
+@screenspace_bp.route("/api/calibrate", methods=["POST"])
+@json_endpoint
+def api_calibrate() -> FlaskResponse:
+    """Score a participant's pins against a tool + parameters, synchronously.
+
+    Body: ``{participant, tool, parameters, region_ref?, region?, pin_ids?}``.
+    Returns one ``{pin_id, timestamp, polarity, status, score?, passed?, detail?}``
+    per pin (multitool entries also carry ``steps`` and a chain ``passed``). This
+    is per-frame only — temporal params (consecutive/interval) are not validated.
+    """
+    data = require_json_body()
+    task_type, participant, parameters, region_coords = _scoring_request(data)
 
     pin_ids = data.get("pin_ids")
     if pin_ids is not None and not isinstance(pin_ids, list):
@@ -734,13 +819,6 @@ def api_calibrate() -> FlaskResponse:
         all_pins = [p for p in all_pins if p.get("id") in wanted]
     all_pins = all_pins[: config.SCREENSPACE_MAX_PINS]
 
-    interval = _calibration_interval(task_type, parameters)
-    steps = parameters.get("steps", [])
-    needs_prev = task_type in ("change", "flow", "inactivity") or (
-        task_type == "multitool"
-        and any(s.get("type") in ("change", "flow", "inactivity") for s in steps)
-    )
-
     results: list[dict[str, Any]] = []
     for pin in all_pins:
         ts = float(pin.get("timestamp", 0.0))
@@ -750,49 +828,40 @@ def api_calibrate() -> FlaskResponse:
             "polarity": pin.get("polarity"),
         }
         try:
-            # Map the pin's global timestamp into the owning sub-video.
-            mapped = _map_participant_time(participant, ts)
-            if mapped is None:
-                entry["status"] = "not_evaluable"
-                results.append(entry)
-                continue
-            sub_path, local_ts = mapped
-            sub_mtime = mtime_or_zero(sub_path)
-            frame = _decoded_video_frame(sub_path, sub_mtime, local_ts)
-            if frame is None:
-                entry["status"] = "not_evaluable"
-                results.append(entry)
-                continue
-            # Companion frame for temporal tools; ts < interval leaves none and the score
-            # reports not_evaluable.
-            prev_frame = None
-            if needs_prev and ts >= interval:
-                mapped_prev = _map_participant_time(participant, ts - interval)
-                if mapped_prev is not None:
-                    prev_frame = _decoded_video_frame(
-                        mapped_prev[0], mtime_or_zero(mapped_prev[0]), mapped_prev[1]
-                    )
-            ocr_reader = _make_pin_ocr_reader(sub_path, sub_mtime, local_ts, frame)
-            if task_type == "multitool":
-                score = screenspace.score_multitool_frame(
-                    frame, prev_frame, steps, ocr_reader=ocr_reader
+            entry.update(
+                _score_timeline_frame(
+                    participant, ts, task_type, parameters, region_coords
                 )
-            else:
-                score = screenspace.score_frame_for_tool(
-                    task_type,
-                    frame,
-                    prev_frame,
-                    region_coords,
-                    parameters,
-                    ocr_reader=ocr_reader,
-                )
-            entry.update(score)
+            )
         except Exception as exc:  # one bad pin must not 500 the whole batch
             utils.warning_print(f"Calibration failed for pin {pin.get('id')}: {exc}")
             entry["status"] = "not_evaluable"
         results.append(entry)
 
-    return ok(**utils.sanitize_floats({"tool": tool, "pins": results}))
+    return ok(**utils.sanitize_floats({"tool": task_type, "pins": results}))
+
+
+@screenspace_bp.route("/api/readout/<participant>/<timestamp>", methods=["POST"])
+@json_endpoint
+def api_readout(participant: str, timestamp: str) -> FlaskResponse:
+    """Score the frame at ``timestamp`` and explain it, for the Preview readout.
+
+    Body: ``{tool, parameters, region_ref?, region?, rect?, mask?}`` — the
+    calibrate body, plus the preview's raw ``rect`` / ``mask`` so a drawn or
+    dragged region reads out before it is saved. Returns ``readout``:
+    ``{status, score?, passed?, detail?, facts?}`` (see ``explain_frame``).
+    """
+    ts = parse_number_arg(timestamp, "timestamp")
+    data = require_json_body()
+    task_type, participant, parameters, region_coords = _scoring_request(
+        {**data, "participant": participant},
+        rect=str(data.get("rect") or ""),
+        mask=str(data.get("mask") or ""),
+    )
+    readout = _score_timeline_frame(
+        participant, ts, task_type, parameters, region_coords, explain=True
+    )
+    return ok(readout=utils.sanitize_floats(readout))
 
 
 # ---- Video frame extraction ----

@@ -4,7 +4,8 @@
  * (see screenspace-overlay/timeline/...). Owns the "Model view" section of the
  * right pane's Preview tab: the live preprocessed-frame preview (api/preview),
  * the overlay-layer catalog + toggle/dropdown UI, the preview-region resolvers,
- * and the color "Min area %" readout.
+ * and the color "Min area %" readout. Every preview refresh also refreshes the
+ * per-frame readout (screenspace-readout.js, loaded later, reached late-bound).
  *
  * It is a read of the hub's shared `state` plus a few hub helpers, all reached
  * through window.ClipgenScreenspace (SS). apiGet / qs / numberOrDefault /
@@ -248,6 +249,7 @@
 
   // Inactive Preview tab hides the image; overlay and B-blink draw on the video instead.
   function refreshModelView(opts) {
+    if (SS.refreshReadout) SS.refreshReadout(opts);
     if (state.rightPaneTab !== "preview" && !state.overlayEnabled && !state.overlayBlinkActive) return;
     if (_modelViewTimer) {
       clearTimeout(_modelViewTimer);
@@ -693,4 +695,7 @@
   SS._overlayEligibleForActiveTool = _overlayEligibleForActiveTool;
   SS._updateMinAreaReadout = _updateMinAreaReadout;
   SS._previewRegionRef = _previewRegionRef;
+  SS._focusStep = _focusStep;
+  SS._normalizedRegionString = _normalizedRegionString;
+  SS._regionMaskString = _regionMaskString;
 })();

@@ -158,6 +158,7 @@ from screenspace_tools import (
     TimelapseTool,
     _extract_confidence,
     check_frame_for_tool,
+    readout_frame_for_tool,
     score_frame_for_tool,
 )
 from screenspace_multitool import scan_multitool, score_multitool_frame

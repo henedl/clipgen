@@ -319,7 +319,10 @@
                 <select id="modelViewOverlayLayer" class="model-view-overlay-layer hidden" aria-label="Overlay layer"></select>
                 <span class="model-view-overlay-hint"><kbd>B</kbd> peek / toggle · <kbd>N</kbd> next layer</span>
               </div>
-              <img id="modelViewImage" alt="Preprocessed preview" />
+              <div class="model-view-cols">
+                <img id="modelViewImage" alt="Preprocessed preview" />
+                <div id="modelViewReadout" class="mv-readout hidden" aria-live="polite"></div>
+              </div>
             </div>
           </section>
           <section class="preview-section">
@@ -389,6 +392,7 @@
   <script src="card-scrubber.js" defer></script>
   <script src="screenspace.js" defer></script>
   <script src="screenspace-model-view.js" defer></script>
+  <script src="screenspace-readout.js" defer></script>
   <script src="screenspace-params.js" defer></script>
   <script src="screenspace-regions.js" defer></script>
   <script src="screenspace-overlay-interaction.js" defer></script>

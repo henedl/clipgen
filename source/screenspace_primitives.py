@@ -500,6 +500,16 @@ def average_color_hsv(
     return {"h": float(mean[0]), "s": float(mean[1]), "v": float(mean[2])}
 
 
+def hsv_distance(color: dict[str, float], target: dict[str, float]) -> dict[str, float]:
+    """Per-channel HSV distance between two colors; hue wraps at 180."""
+    hue_diff = abs(color["h"] - target["h"])
+    return {
+        "h": min(hue_diff, 180.0 - hue_diff),
+        "s": abs(color["s"] - target["s"]),
+        "v": abs(color["v"] - target["v"]),
+    }
+
+
 def color_matches(
     region_pixels: np.ndarray,
     target_color: dict[str, float],
@@ -513,11 +523,8 @@ def color_matches(
     Returns:
         Tuple of (matches, confidence) where confidence is 0.0–1.0.
     """
-    avg = average_color_hsv(region_pixels, mask=mask)
-    hue_diff = abs(avg["h"] - target_color["h"])
-    hue_dist = min(hue_diff, 180.0 - hue_diff)
-    s_dist = abs(avg["s"] - target_color["s"])
-    v_dist = abs(avg["v"] - target_color["v"])
+    dist = hsv_distance(average_color_hsv(region_pixels, mask=mask), target_color)
+    hue_dist, s_dist, v_dist = dist["h"], dist["s"], dist["v"]
     matched = (
         hue_dist <= tolerance["h"]
         and s_dist <= tolerance["s"]

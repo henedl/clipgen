@@ -428,3 +428,29 @@ def test_slider_numerals_accept_typed_values():
     assert 'slider.getAttribute("data-step") || slider.step' in CALIBRATION_JS
     for cls in (".range-readout {", ".range-readout-input,"):
         assert cls in SCREENSPACE_CSS, f"{cls} is set in JS but never styled"
+
+
+READOUT_JS = read("screenspace-readout.js")
+
+
+def test_readout_satellite_loads_after_the_model_view():
+    """It destructures the model-view region helpers at load."""
+    html = read("screenspace.html")
+    assert html.index("screenspace-model-view.js") < html.index(
+        "screenspace-readout.js"
+    )
+    for name in ("_focusStep", "_normalizedRegionString", "_regionMaskString"):
+        assert f"SS.{name} = {name};" in MODEL_VIEW_JS
+        assert f"{name} = SS.{name}" in READOUT_JS
+
+
+def test_readout_classes_have_css_rules():
+    for cls in set(re.findall(r'"(mv-[a-z-]+)', READOUT_JS)):
+        cls = cls.rstrip("-")
+        assert f".{cls}" in SCREENSPACE_CSS, cls
+
+
+def test_readout_never_prompts_for_missing_parameters():
+    """It refreshes unprompted, so its parameter probe must stay silent."""
+    assert "{ silent: true, partial: true }" in READOUT_JS
+    assert 'clipgenAiOff("ai")' in READOUT_JS

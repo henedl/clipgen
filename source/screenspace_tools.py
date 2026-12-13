@@ -31,6 +31,7 @@ from screenspace_primitives import (
     _template_corr_window,
     _template_correlation_map,
     _template_is_evaluable,
+    average_color_hsv,
     blur_gray,
     color_matches,
     color_present,
@@ -41,6 +42,7 @@ from screenspace_primitives import (
     compute_scene_fingerprint,
     extract_region,
     filter_matches_by_region_mask,
+    hsv_distance,
     match_count_ok,
     mask_points_key,
     match_shape,
@@ -50,9 +52,12 @@ from screenspace_primitives import (
     saliency_kwargs_from_params,
 )
 from screenspace_ocr import (
+    _ocr_input_size,
     _ocr_region_readings,
     _score_numbers_readings,
     _score_text_readings,
+    explain_numbers_readings,
+    explain_text_readings,
 )
 from screenspace_scans import (
     generate_timelapse,
@@ -362,6 +367,56 @@ def score_frame_for_tool(
     return _score_result(tool.score_key, passed, detail)
 
 
+def readout_frame_for_tool(
+    tool_type: str,
+    frame: np.ndarray,
+    prev_frame: np.ndarray | None,
+    region: dict[str, int],
+    params: dict[str, Any],
+    *,
+    ocr_reader: "Callable[[str, dict[str, int], dict[str, Any]], list[Any]] | None" = None,
+) -> dict[str, Any]:
+    """Score one frame and attach the measured ``facts`` behind the score.
+
+    Backs the Preview readout: :func:`score_frame_for_tool`'s result, plus
+    whatever the tool's ``explain_frame`` measured (every OCR line, the mean
+    color). Kept off the scan path so results and manifests do not grow.
+    """
+    result = score_frame_for_tool(
+        tool_type, frame, prev_frame, region, params, ocr_reader=ocr_reader
+    )
+    tool = TOOLS.get(tool_type)
+    if tool is None or region.get("w", 0) <= 0 or region.get("h", 0) <= 0:
+        return result
+    facts = tool.explain_frame(frame, region, params, result, ocr_reader)
+    return {**result, "facts": facts} if facts else result
+
+
+def _explain_ocr_frame(
+    explain: Callable[..., list[dict[str, Any]]],
+    tool_type: str,
+    frame: np.ndarray,
+    region: dict[str, Any],
+    params: dict[str, Any],
+    ocr_reader: "Callable[..., list[Any]] | None",
+) -> dict[str, Any]:
+    """Explain every OCR reading in the region, from cached or live readings."""
+    preprocess = bool(params.get("ocr_preprocess", False))
+    if ocr_reader is not None:
+        readings = ocr_reader(tool_type, region, params)
+    else:
+        readings = _cached_ocr(
+            None,
+            frame,
+            region,
+            languages=params.get("languages") or ["en"],
+            preprocess=preprocess,
+        )
+    h, w = extract_region(frame, region).shape[:2]
+    size = _ocr_input_size(w, h) if preprocess else (w, h)
+    return {"readings": explain(readings, params, size)}
+
+
 class AnalysisTool:
     """Base class for screenspace analysis tools.
 
@@ -422,6 +477,21 @@ class AnalysisTool:
         Default: tool not supported as a multitool step.
         """
         return False, None
+
+    def explain_frame(
+        self,
+        frame: np.ndarray,
+        region: dict[str, Any],
+        params: dict[str, Any],
+        score: dict[str, Any],
+        ocr_reader: "Callable[..., list[Any]] | None" = None,
+    ) -> dict[str, Any]:
+        """Measured facts behind one frame's score, for the Preview readout.
+
+        Default: none. *score* is :func:`score_frame_for_tool`'s result, so a
+        tool can reuse a scalar it already computed.
+        """
+        return {}
 
     def _scan_kwargs(self, params: dict[str, Any]) -> dict[str, Any]:
         """Tool-specific kwargs for the scan function, from ``scan_defaults``.
@@ -514,6 +584,35 @@ class ColorTool(AnalysisTool):
         else:
             matched, conf = color_matches(pixels, target, tol, mask=mask)
         return matched, {"_confidence": conf}
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        defaults = self.scan_defaults
+        target = params.get("target_color", defaults["target_color"])
+        tol = params.get("tolerance", defaults["tolerance"])
+        pixels = extract_region(frame, region)
+        mask = _cached_mask(None, frame, region)
+        if params.get("color_mode") == "presence":
+            # Same denominator as color_present: polygon pixels, else the rect.
+            if mask is not None and np.any(mask):
+                total = int(np.count_nonzero(mask))
+            else:
+                total = pixels.shape[0] * pixels.shape[1]
+            coverage = float(score.get("score") or 0.0)
+            return {
+                "mode": "presence",
+                "coverage": coverage,
+                "matched_px": round(coverage * total),
+                "region_px": total,
+                "min_coverage": params.get("min_coverage", defaults["min_coverage"]),
+            }
+        mean = average_color_hsv(pixels, mask=mask)
+        return {
+            "mode": "average",
+            "mean": mean,
+            "target": target,
+            "distance": hsv_distance(mean, target),
+            "tolerance": tol,
+        }
 
     def skips_static(self, params):
         # A held color state spans unchanged frames; dropping them zeroes its duration.
@@ -630,6 +729,11 @@ class TextTool(AnalysisTool):
         )
         return _score_text_readings(readings, params)
 
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        return _explain_ocr_frame(
+            explain_text_readings, "text", frame, region, params, ocr_reader
+        )
+
     def skips_static(self, params):
         # A consecutive run over static text needs the unchanged frames.
         return params.get("require_consecutive", 1) <= 1
@@ -667,6 +771,11 @@ class NumbersTool(AnalysisTool):
             preprocess=params.get("ocr_preprocess", False),
         )
         return _score_numbers_readings(readings, params)
+
+    def explain_frame(self, frame, region, params, score, ocr_reader=None):
+        return _explain_ocr_frame(
+            explain_numbers_readings, "numbers", frame, region, params, ocr_reader
+        )
 
     def skips_static(self, params):
         # A consecutive run over static numbers needs the unchanged frames.
