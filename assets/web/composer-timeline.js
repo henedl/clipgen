@@ -576,16 +576,36 @@
 
   // ---- Tooltip ----
 
+  var TOOLTIP_ICONS = {
+    sheet: "table-cells",
+    screenspace: "viewfinder-circle",
+    transcript: "chat-bubble-left-ellipsis",
+    cut: "scissors",
+    annotation: "pencil"
+  };
+
+  // Tinted icon tile beside the source name and time.
+  function tooltipHead(kind, color, source, time) {
+    var head = el("div", "co-tooltip-head");
+    var tile = el("span", "cg-tile");
+    tile.style.color = color;
+    tile.appendChild(iconMaskSpan(TOOLTIP_ICONS[kind], { className: "co-tooltip-icon" }));
+    head.appendChild(tile);
+    var titles = el("div", "co-tooltip-titles");
+    titles.appendChild(el("span", "co-tooltip-source", source));
+    titles.appendChild(el("span", "co-tooltip-time", time));
+    head.appendChild(titles);
+    return head;
+  }
+
   function showTooltip(hit, clientX, clientY) {
     var tip = qs("#coTooltip");
     tip.innerHTML = "";
     var colors = laneColors();
     if (hit.marker) {
       var m = hit.marker;
-      tip.style.borderLeft = "3px solid " + colors[m.source];
-      var head = el("span", "co-tooltip-source", m.source + (m.eventType ? " · " + m.eventType : ""));
-      tip.appendChild(head);
-      tip.appendChild(el("span", "co-tooltip-time",
+      tip.appendChild(tooltipHead(m.source, colors[m.source],
+        m.source + (m.eventType ? " · " + m.eventType : ""),
         formatTime(m.start, { decimals: 1 }) +
         (m.end > m.start ? " – " + formatTime(m.end, { decimals: 1 }) : "")));
       if (m.trimmed) {
@@ -596,10 +616,7 @@
       }
       if (m.label) tip.appendChild(el("span", "co-tooltip-label", m.label));
     } else if (hit.cut) {
-      var tc = getCanvasThemeColors();
-      tip.style.borderLeft = "3px solid " + tc.accent;
-      tip.appendChild(el("span", "co-tooltip-source", "cut"));
-      tip.appendChild(el("span", "co-tooltip-time",
+      tip.appendChild(tooltipHead("cut", getCanvasThemeColors().accent, "cut",
         formatTime(hit.cut.start, { decimals: 1 }) + " – " +
         formatTime(hit.cut.end, { decimals: 1 }) +
         " (" + formatDuration(hit.cut.end - hit.cut.start) + ")"));
@@ -607,9 +624,7 @@
       var ann = hit.annotation;
       var annColor = (ann.style && ann.style.color) ||
         getCanvasThemeColors().accent;
-      tip.style.borderLeft = "3px solid " + annColor;
-      tip.appendChild(el("span", "co-tooltip-source", "annotation · " + ann.type));
-      tip.appendChild(el("span", "co-tooltip-time",
+      tip.appendChild(tooltipHead("annotation", annColor, "annotation · " + ann.type,
         formatTime(ann.span.start, { decimals: 1 }) + " – " +
         formatTime(ann.span.end, { decimals: 1 })));
       if (ann.type === "text" && ann.geometry.text) {

@@ -555,7 +555,19 @@ body {
     -webkit-text-fill-color: var(--fg-muted);
   }
 }
+/* Icon tile tinted with its own text colour; set `color` on it. */
+.cg-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: calc(var(--icon-size-sm) * 2);
+  height: calc(var(--icon-size-sm) * 2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
 /* Mask-icon base as longhands, so inline mask-image from utils.js keeps these. */
+.co-tooltip-icon,
 .co-panel-toggle-icon,
 .media-banner-icon,
 .cv-offset-lock-btn,
@@ -588,6 +600,7 @@ body {
 .rp-tab-icon,
 .rp-tab-chevron,
 .task-card-type-icon,
+.task-card-state-icon,
 .rp-icon-btn-icon,
 .heatmap-collapse-chevron,
 .heatmap-thumb-glyph,

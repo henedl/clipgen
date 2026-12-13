@@ -752,6 +752,12 @@
   gap: var(--space-2);
 }
 
+.ss-tooltip-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .ss-tooltip-details {
   display: flex;
   flex-direction: column;

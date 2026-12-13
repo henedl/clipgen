@@ -563,37 +563,36 @@ body[data-frontend="workflows"] {
   text-transform: capitalize;
 }
 
-/* Per-domain accent: a coloured title bar on placed cards, a left stripe on
-   palette rows. */
+/* Domain colour: title bar on placed cards, tint on palette rows. */
 .wf-node[data-domain="artifact"] .wf-node-title {
   background: var(--wf-domain-artifact);
 }
 .wf-palette-item[data-domain="artifact"] {
-  border-left-color: var(--wf-domain-artifact);
+  --wf-row-tint: var(--wf-domain-artifact);
 }
 .wf-node[data-domain="screenspace"] .wf-node-title {
   background: var(--wf-domain-screenspace);
 }
 .wf-palette-item[data-domain="screenspace"] {
-  border-left-color: var(--wf-domain-screenspace);
+  --wf-row-tint: var(--wf-domain-screenspace);
 }
 .wf-node[data-domain="transcript"] .wf-node-title {
   background: var(--wf-domain-transcript);
 }
 .wf-palette-item[data-domain="transcript"] {
-  border-left-color: var(--wf-domain-transcript);
+  --wf-row-tint: var(--wf-domain-transcript);
 }
 .wf-node[data-domain="thinking"] .wf-node-title {
   background: var(--wf-domain-thinking);
 }
 .wf-palette-item[data-domain="thinking"] {
-  border-left-color: var(--wf-domain-thinking);
+  --wf-row-tint: var(--wf-domain-thinking);
 }
 .wf-node[data-domain="control"] .wf-node-title {
   background: var(--wf-domain-control);
 }
 .wf-palette-item[data-domain="control"] {
-  border-left-color: var(--wf-domain-control);
+  --wf-row-tint: var(--wf-domain-control);
 }
 
 .wf-node-ports {
@@ -760,16 +759,16 @@ body[data-frontend="workflows"] {
   gap: var(--space-2);
   margin-bottom: var(--space-1);
   padding: var(--space-2);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--border);
+  --wf-row-tint: var(--border-strong);
+  background: color-mix(in srgb, var(--wf-row-tint) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--wf-row-tint) 28%, transparent);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   cursor: grab;
 }
 
 .wf-palette-item:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--wf-row-tint) 20%, transparent);
 }
 
 .wf-palette-item.disabled {
@@ -783,6 +782,7 @@ body[data-frontend="workflows"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
 }
 
 .wf-stash-empty {
@@ -796,21 +796,25 @@ body[data-frontend="workflows"] {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   cursor: grab;
 }
 
 .wf-stash-item:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
-/* Built-in recipes read as a quieter, read-only variant of a user stash. */
+/* Built-in recipes are read-only: dashed outline, no tint. */
 .wf-stash-item.wf-stash-builtin {
-  border-left-color: var(--fg-faint);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+}
+
+.wf-stash-item.wf-stash-builtin:hover {
+  background: var(--bg-hover);
 }
 
 .wf-stash-label {
@@ -1448,11 +1452,10 @@ body[data-frontend="workflows"] {
   opacity: 0.5;
 }
 
-/* Context met, but a required input port is unwired — a soft "needs wiring" cue
-   (distinct from the hard error red, so it reads as guidance not failure). */
+/* Required input unwired: dashed amber outline, guidance rather than failure. */
 .wf-node.invalid {
-  border-left-style: dashed;
-  border-left-color: var(--severity-medium);
+  outline: 2px dashed var(--severity-medium);
+  outline-offset: 1px;
 }
 
 /* ---- Connect mode: highlight compatible targets, dim the rest ----
@@ -1518,26 +1521,32 @@ body[data-frontend="workflows"] {
   }
 }
 
+/* Finished nodes wear a ring in their status colour. */
+.wf-node.run-completed,
+.wf-node.run-degraded,
+.wf-node.run-failed {
+  box-shadow: 0 0 0 2px var(--wf-run-ring);
+}
+
 .wf-node.run-completed {
-  border-left-color: var(--severity-positive);
+  --wf-run-ring: var(--severity-positive);
 }
 
 .wf-node.run-degraded {
-  border-left-color: var(--severity-medium);
+  --wf-run-ring: var(--severity-medium);
 }
 
 .wf-node.run-failed {
-  box-shadow: 0 0 0 2px var(--severity-high);
+  --wf-run-ring: var(--severity-high);
 }
 
 .wf-node.run-skipped {
   opacity: 0.55;
 }
 
-/* Completed but degraded (a run note): amber left border overrides the positive
-   one of run-completed (defined after it, so source order wins). */
+/* Completed with a run note: amber ring. Source order beats run-completed. */
 .wf-node.run-note {
-  border-left-color: var(--severity-medium);
+  --wf-run-ring: var(--severity-medium);
 }
 
 .wf-node-progress {
@@ -1753,21 +1762,9 @@ body[data-frontend="workflows"] {
   justify-content: space-between;
   gap: var(--space-2);
   font-size: var(--text-xs);
-  padding-left: var(--space-2);
-  border-left: 2px solid var(--border);
 }
 
-.wf-run-node-running {
-  border-left-color: var(--accent);
-}
-.wf-run-node-completed {
-  border-left-color: var(--severity-positive);
-}
-.wf-run-node-failed {
-  border-left-color: var(--severity-high);
-}
 .wf-run-node-skipped {
-  border-left-color: var(--fg-faint);
   color: var(--fg-faint);
 }
 
@@ -1784,9 +1781,7 @@ body[data-frontend="workflows"] {
   color: var(--fg-muted);
 }
 
-/* Leading per-status glyph on a run-detail / batch-child row (Heroicon mask;
-   glyph + colour keyed on data-status). The running one spins (reduced-motion
-   safe). Colours mirror the row's left-border tints. */
+/* Status glyph on run and batch rows, keyed on data-status. Running spins. */
 .wf-run-node-icon {
   flex: 0 0 auto;
   width: var(--icon-size-sm);
@@ -1902,9 +1897,9 @@ body[data-frontend="workflows"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin: var(--space-1) 0 var(--space-2) var(--space-3);
-  padding-left: var(--space-2);
-  border-left: 2px solid var(--border);
+  margin: var(--space-1) 0 var(--space-2) var(--space-1-5);
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--hairline);
 }
 
 .wf-result-port-name {
@@ -1956,14 +1951,12 @@ body[data-frontend="workflows"] {
   word-break: break-word;
 }
 
-/* Batch card (whole-study fan-out) — a run card with an accent edge so the
-   "all participants" group reads as distinct from loose single runs. */
+/* Batch card: one whole-study fan-out, children listed inside. */
 .wf-batch-card {
   margin-bottom: var(--space-3);
   padding: var(--space-2) var(--space-3);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-left: 2px solid var(--accent);
   border-radius: var(--radius-sm);
 }
 
@@ -1981,7 +1974,6 @@ body[data-frontend="workflows"] {
   gap: var(--space-2);
   font-size: var(--text-xs);
   padding: var(--space-1) var(--space-2);
-  border-left: 2px solid var(--border);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }

@@ -1131,13 +1131,12 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  /* Indented under the passage it closes, and inset on the right to match
-     .segment-row's padding so it reads as nested rather than full-bleed. */
-  margin: var(--space-1) var(--space-3) var(--space-2) var(--space-5);
-  padding: var(--space-2);
-  border: 1px solid color-mix(in srgb, var(--color-friction) 35%, var(--color-border));
-  border-left: 3px solid var(--color-friction);
-  border-radius: var(--radius-sm);
+  /* Segment text column: row rail, mark, timestamp and three gaps. */
+  --callout-inset: calc(3px + 14px + 5rem + 3 * var(--space-3));
+  margin: var(--space-1) var(--space-3) var(--space-2) var(--callout-inset);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--color-friction) 30%, var(--color-border));
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-friction) 7%, transparent);
 }
 
@@ -1147,11 +1146,20 @@ body {
   gap: var(--space-2);
 }
 
+/* Filled round marker holding the moment number. */
 .friction-callout-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  border-radius: var(--radius-full);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  color: var(--color-friction);
+  color: var(--bg);
+  background: var(--color-friction);
 }
 
 .friction-callout-score {

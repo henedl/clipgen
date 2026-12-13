@@ -1029,11 +1029,26 @@ body[data-frontend="composer"] {
   pointer-events: none;
 }
 
-.co-tooltip .co-tooltip-source {
-  font-weight: 600;
+.co-tooltip-head {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
+}
+
+.co-tooltip-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.co-tooltip-icon {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  background-color: currentColor;
+}
+
+.co-tooltip .co-tooltip-source {
+  font-weight: 600;
 }
 
 .co-tooltip .co-tooltip-time {
@@ -1041,6 +1056,10 @@ body[data-frontend="composer"] {
   color: var(--fg-muted);
   display: block;
   margin-top: var(--space-1);
+}
+
+.co-tooltip-titles .co-tooltip-time {
+  margin-top: 0;
 }
 
 .co-tooltip .co-tooltip-label {
