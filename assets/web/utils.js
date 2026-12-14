@@ -2115,14 +2115,36 @@ var updateThemeToggleButton = function (explicitTheme) {
   btn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
 };
 
+// Latest switch number; a superseded transition must leave the newer one's state.
+var _themeSwitchSeq = 0;
+
 var initThemeToggle = function (onToggle) {
   applyStoredThemePreference();
   var btn = qs("#themeToggle");
   if (!btn) return;
   btn.addEventListener("click", function () {
-    toggleThemePreference();
-    invalidateCanvasThemeColors();
-    if (onToggle) onToggle();
+    var flip = function () {
+      toggleThemePreference();
+      invalidateCanvasThemeColors();
+      if (onToggle) onToggle();
+    };
+    var reduced = window.ClipgenMotion
+      ? ClipgenMotion.isReduced()
+      : window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || typeof document.startViewTransition !== "function") {
+      flip();
+      return;
+    }
+    var root = document.documentElement;
+    var seq = ++_themeSwitchSeq;
+    var done = function () {
+      if (seq === _themeSwitchSeq) root.classList.remove("theme-switching");
+    };
+    root.classList.add("theme-switching");
+    var transition = document.startViewTransition(flip);
+    // A skipped transition rejects `ready`; unhandled, it reads as a page error.
+    transition.ready.then(null, function () {});
+    transition.finished.then(done, done);
   });
 };
 

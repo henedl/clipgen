@@ -57,6 +57,7 @@ SELECTORS = {
     # Row-level clicks are a no-op; only the timestamp/text children seek.
     "ts-segment-seek": '#segmentList .segment-row[data-index="1"] .segment-timestamp',
     "ts-pill-options": "body > .pill-options",
+    "theme-toggle": "#themeToggle",
     "settings-input": '.settings-row[data-setting="WEBP_QUALITY"] .settings-control input',
     "settings-status": ".settings-save-status",
     "start-tab-excel": '#startOverlay .sheet-card__tab[data-tab="excel"]',
@@ -218,6 +219,9 @@ def test_transcripts_segment_click_seeks_video(
     Segment 0 starts at 0.0, indistinguishable from boot state. The seek
     coalescer also starts playback, so the tolerance absorbs a little drift and
     the video is paused before the screenshot.
+
+    It ends on the theme toggle: the animated switch must land in light and
+    drop its ``theme-switching`` class once the view transition finishes.
     """
     with _journey(
         browser_context, live_server, "transcripts", "journey-transcripts"
@@ -232,6 +236,13 @@ def test_transcripts_segment_click_seeks_video(
             timeout=_WAIT_MS,
         )
         page.evaluate("() => document.querySelector('#videoPlayer').pause()")
+        page.click(SELECTORS["theme-toggle"])
+        page.wait_for_function(
+            "() => { const r = document.documentElement;"
+            " return r.getAttribute('data-theme') === 'light'"
+            " && !r.classList.contains('theme-switching'); }",
+            timeout=_WAIT_MS,
+        )
     assert not log.fatal, _fatal_message("transcripts-seek", log, "journey-transcripts")
 
 

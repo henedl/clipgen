@@ -3045,7 +3045,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    initThemeToggle(function () { refreshThemeColors(); renderTimeline(); });
+    initThemeToggle(function () { refreshThemeColors(); renderTimeline(); renderOverlay(); });
     initFrameControls();
     initVideoPlayback();
     initRegionDrawing();

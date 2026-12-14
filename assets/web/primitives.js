@@ -630,17 +630,6 @@
 
   // ---- CoverageMatrix: rows [{ p, sheet, screenspace, transcript }]; hues sheet=280, screenspace=220, transcript=145.
 
-  function _covCellBg(n, hue, max) {
-    if (!n) return "transparent";
-    var intensity = Math.min(1, n / max);
-    return "oklch(0.32 " + (0.02 + intensity * 0.10).toFixed(3) + " " + hue + " / " + (0.25 + intensity * 0.55).toFixed(3) + ")";
-  }
-  function _covCellFg(n, hue, max) {
-    if (!n) return "var(--fg-dim)";
-    var intensity = Math.min(1, n / max);
-    return "oklch(" + (0.78 - intensity * 0.05).toFixed(3) + " 0.14 " + hue + ")";
-  }
-
   function createCoverageMatrix(opts) {
     opts = opts || {};
     var table = document.createElement("table");
@@ -691,8 +680,12 @@
         ].forEach(function (cell) {
           var td = document.createElement("td");
           td.className = "cg-cov-td cg-cov-td-center cg-mono";
-          td.style.background = _covCellBg(cell.v, cell.hue, max);
-          td.style.color = _covCellFg(cell.v, cell.hue, max);
+          // CSS derives both colors per theme from the hue and level.
+          if (cell.v) {
+            td.classList.add("cg-cov-heat");
+            td.style.setProperty("--cg-cov-hue", cell.hue);
+            td.style.setProperty("--cg-cov-level", Math.min(1, cell.v / max).toFixed(3));
+          }
           td.textContent = String(cell.v);
           tr.appendChild(td);
         });

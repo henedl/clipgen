@@ -1626,6 +1626,7 @@
       initThemeToggle(function () {
         if (CO.invalidateLaneColors) CO.invalidateLaneColors();
         renderTimeline();
+        renderAnnotations();
       });
     }
     // Settings apply live: re-sync the mirrored flag and its footer hint.

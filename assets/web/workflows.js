@@ -1043,7 +1043,7 @@
   function boot() {
     // TopNav renders these buttons before the hub loads; wire them here. No page-specific settings.
     if (typeof initThemeToggle === "function") {
-      initThemeToggle();
+      initThemeToggle(function () { if (WF.renderMinimap) WF.renderMinimap(); });
     }
     if (window.wireSettingsButton) window.wireSettingsButton({});
 
