@@ -3029,7 +3029,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    initThemeToggle();
+    initThemeToggle(renderTimeline);
     initStatusIndicatorTooltip();
     checkNavLinks();
     initSearch();

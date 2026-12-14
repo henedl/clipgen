@@ -284,6 +284,8 @@
   --duration-fast: 150ms;
   --duration-normal: 250ms;
   --duration-slow: 350ms;
+  /* Dark/light cross-fade; shorter than page navigation. */
+  --duration-theme: 200ms;
   /* Modal backdrop ramp. utils.js reads this off the overlay rather than
    * hardcoding a matching number, so the two can't drift (see .cg-modal-veil). */
   --duration-veil: 360ms;
@@ -470,6 +472,20 @@ body {
 ::view-transition-new(root) {
   animation-duration: var(--duration-normal);
   animation-timing-function: ease-in-out;
+}
+
+/* Theme switch: freeze component fades so the new layer shows final colors. */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
+/* The group's default 250ms would hold the overlay past the fade. */
+html.theme-switching::view-transition-group(root),
+html.theme-switching::view-transition-old(root),
+html.theme-switching::view-transition-new(root) {
+  animation-duration: var(--duration-theme);
 }
 
 /* Skeleton loading placeholder */

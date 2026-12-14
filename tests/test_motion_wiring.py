@@ -383,3 +383,24 @@ def test_motion_exposes_reduced_motion_check():
     assert "ClipgenMotion.isReduced()" in (_WEB / "utils.js").read_text(
         encoding="utf-8"
     )
+
+
+def test_theme_switch_runs_as_a_view_transition():
+    # Without the freeze rule, component fades replay under the cross-fade.
+    utils = (_WEB / "utils.js").read_text(encoding="utf-8")
+    start = utils.index("var initThemeToggle = function")
+    body = utils[start : utils.index("\n};\n", start)]
+    assert 'typeof document.startViewTransition !== "function"' in body
+    assert "ClipgenMotion.isReduced()" in body
+    assert 'root.classList.add("theme-switching")' in body
+    assert 'root.classList.remove("theme-switching")' in body
+    assert "transition.ready.then(null," in body
+    tokens = (_WEB / "tokens.css").read_text(encoding="utf-8")
+    rule = re.search(r"html\.theme-switching \*,[^{]*\{([^}]*)\}", tokens)
+    assert rule, "tokens.css lost the theme-switching freeze rule"
+    assert "transition: none !important" in rule.group(1)
+    assert "--duration-theme: 200ms;" in tokens
+    fade = re.search(
+        r"html\.theme-switching::view-transition-new\(root\) \{([^}]*)\}", tokens
+    )
+    assert fade and "var(--duration-theme)" in fade.group(1)
