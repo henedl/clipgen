@@ -558,7 +558,19 @@
 }
 .cg-cov-td:last-child { border-right: none; }
 .cg-cov-td-left { text-align: left; }
-.cg-cov-td-center { text-align: center; }
+.cg-cov-td-center { text-align: center; color: var(--fg-dim); }
+
+/* Heat cell; JS sets --cg-cov-hue and --cg-cov-level (0..1). */
+.cg-cov-heat {
+  background: oklch(0.32 calc(0.02 + var(--cg-cov-level) * 0.1) var(--cg-cov-hue) / calc(0.25 + var(--cg-cov-level) * 0.55));
+  color: oklch(calc(0.78 - var(--cg-cov-level) * 0.05) 0.14 var(--cg-cov-hue));
+}
+
+/* Light: pale tint under dark text, at least 4.5:1. */
+html[data-theme="light"] .cg-cov-heat {
+  background: oklch(calc(0.96 - var(--cg-cov-level) * 0.14) calc(0.02 + var(--cg-cov-level) * 0.08) var(--cg-cov-hue));
+  color: oklch(0.4 0.15 var(--cg-cov-hue));
+}
 .cg-cov-td-dist { padding: 6px 14px; }
 
 .cg-cov-bar {
