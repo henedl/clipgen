@@ -72,6 +72,10 @@ body {
   z-index: var(--z-toast);
   word-wrap: break-word;
   white-space: pre-wrap;
+  transition: transform var(--duration-instant) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tr-intake-tooltip { transition: none; }
 }
 
 /* Sheet preview

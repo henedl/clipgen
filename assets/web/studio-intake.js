@@ -627,9 +627,25 @@
       if (tooltip && CLIPGEN_CONFIG.crossReferences) {
         var tooltipText = cfg.onCardHover(card, idx) || "";
         if (tooltipText) {
+          var wasHidden = tooltip.classList.contains("hidden");
           tooltip.textContent = tooltipText;
           tooltip.classList.remove("hidden");
           positionTooltipAnchored(tooltip, card.getBoundingClientRect());
+          // Slide up above the timeline when the default spot covers it.
+          var lift = 0;
+          var timeline = qs(cfg.timelineSel);
+          if (timeline) {
+            var tl = timeline.getBoundingClientRect();
+            var ttTop = parseFloat(tooltip.style.top);
+            var ttH = tooltip.offsetHeight;
+            var lifted = tl.top - ttH - 6;
+            if (ttTop < tl.bottom && ttTop + ttH > tl.top && lifted >= 4) lift = lifted - ttTop;
+          }
+          if (wasHidden) {
+            tooltip.style.transform = "";
+            void tooltip.offsetWidth;
+          }
+          tooltip.style.transform = lift ? "translateY(" + lift + "px)" : "";
         } else {
           tooltip.classList.add("hidden");
         }
