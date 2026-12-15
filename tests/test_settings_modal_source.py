@@ -90,7 +90,10 @@ def test_available_rows_download_in_place():
     """A catalog entry downloads from its row; the Redact row shares the action."""
     row = _fn("_buildModelRow", "_assignModel")
     assert "if (!entry.installed)" in row
-    assert "_downloadAction(name, meta, action, entry.size_mb" in row
+    # The size span, not the whole meta line: progress text must spare the fit note.
+    assert "_downloadAction(name, meta.firstChild, action, entry.size_mb" in row
+    meta = _fn("_modelMeta", "_buildModelsBlock")
+    assert meta.index('el("span", "", entry.size_mb') < meta.index("_fitNote(")
     assert 'API_ROOT + "/models/llm/download"' in row
     assert "iconOnly: true" in row
 
@@ -229,6 +232,12 @@ def test_models_assign_by_click_keyboard_and_drag():
     # A repaint mid-drag would drop the drag source.
     paint = _fn("_paintModels", "_paintModelReco")
     assert "if (_mv.dragValue) { _mv.stale = true; return; }" in paint
+    # A background repaint re-arms the pick instead of dropping it.
+    assert paint.index("var armed = _mv.armed;") < paint.index("_paintModelCols()")
+    assert paint.index("_paintModelCols()") < paint.index("_armModelPick(armed)")
+    # Disarming clears the Esc hint, so Escape never closes on a stale one.
+    arm = _fn("_armModelPick", "_onModelPick")
+    assert 'else if (was) _setStatus("");' in arm
 
 
 def test_sidebar_lists_every_settings_tab():

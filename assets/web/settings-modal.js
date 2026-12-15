@@ -494,9 +494,10 @@
     return null;
   }
 
-  // Size, then the fit verdict when there is one to give.
+  // Size in its own span, then the fit verdict when there is one.
   function _modelMeta(entry, cls) {
-    var meta = el("div", cls, entry.size_mb ? formatModelSize(entry.size_mb) : "");
+    var meta = el("div", cls);
+    meta.appendChild(el("span", "", entry.size_mb ? formatModelSize(entry.size_mb) : ""));
     var fit = _fitNote(entry, entry.value === _mv.llm.recommended);
     if (fit) {
       if (entry.size_mb) meta.appendChild(document.createTextNode(" · "));
@@ -539,10 +540,13 @@
   function _paintModels() {
     if (_mv.dragValue) { _mv.stale = true; return; }
     _mv.stale = false;
-    _armModelPick(null);
+    var armed = _mv.armed;
     _paintModelReco();
     _paintModelSlots();
     _paintModelCols();
+    // A finished download repaints; the pick in progress survives it.
+    if (armed && armed.model && !_findModelEntry(armed.model)) armed = null;
+    _armModelPick(armed);
   }
 
   // The machine, the catalog pick that fits it, and any caveats.
@@ -685,7 +689,8 @@
     row.appendChild(el("span", "settings-model-row-grip"));
 
     if (!entry.installed) {
-      var dlBtn = _downloadAction(name, meta, action, entry.size_mb, {
+      // Progress rewrites the size span only; the fit note beside it stays.
+      var dlBtn = _downloadAction(name, meta.firstChild, action, entry.size_mb, {
         key: "llm:" + entry.value,
         startUrl: API_ROOT + "/models/llm/download",
         body: { model: entry.value },
@@ -755,6 +760,7 @@
 
   // Click-to-assign: arm a tile or a row, then click the other kind.
   function _armModelPick(pick) {
+    var was = _mv.armed;
     _mv.armed = pick;
     var nodes = _mv.wrap.querySelectorAll("[data-slot], [data-model]");
     for (var i = 0; i < nodes.length; i++) {
@@ -766,6 +772,8 @@
     _mv.wrap.classList.toggle("is-picking-model", !!pick && !!pick.slot);
     _mv.wrap.classList.toggle("is-picking-slot", !!pick && !!pick.model);
     if (pick) _setStatus(pick.slot ? "Pick a model, or press Esc" : "Pick a role, or press Esc");
+    // The hint promises Esc disarms; it must not outlive the pick.
+    else if (was) _setStatus("");
   }
 
   function _onModelPick(e) {
@@ -805,7 +813,6 @@
         e.preventDefault();
         e.stopPropagation();
         _armModelPick(null);
-        _setStatus("");
       } else if ((e.key === "Enter" || e.key === " ") &&
           e.target.matches("[data-slot], [data-model]")) {
         e.preventDefault();
