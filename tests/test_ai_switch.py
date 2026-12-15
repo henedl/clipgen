@@ -314,7 +314,7 @@ def test_settings_records_carry_the_gate():
 
 def test_every_summaries_setting_is_gated():
     for name, meta in config.STUDIO_SETTINGS.items():
-        if meta["tab"] == "Summaries":
+        if meta["tab"] in ("Summaries", "Models"):
             assert meta.get("ai") == "ai", name
         if meta.get("ai"):
             assert meta["ai"] in config.AI_OFF_MESSAGES, name

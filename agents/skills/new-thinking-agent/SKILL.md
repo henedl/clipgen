@@ -6,8 +6,8 @@ Both the orchestrator **and** the HTTP routes in `transcripts_server.py` auto-pi
 
 1. **Config** (`config.py`)
    - Add `LLM_{NAME}_ENABLED: bool` toggle
-   - Add `LLM_{NAME}_MODEL: str` default model value (HF ref or GGUF stem)
-   - Tag each new `STUDIO_SETTINGS` entry `"ai": "ai"` so the AI switch greys it (`tests/test_ai_switch.py` checks the Summaries tab)
+   - Add `LLM_{NAME}_MODEL: str` default model value (HF ref or GGUF stem); give its `STUDIO_SETTINGS` entry `"tab": "Models"` and `"type": "model_slot"` so Settings → Models draws a role tile for it
+   - Tag each new `STUDIO_SETTINGS` entry `"ai": "ai"` so the AI switch greys it (`tests/test_ai_switch.py` checks the Summaries and Models tabs)
 
 2. **Agent implementation** (`thinking_agents.py`)
    - Write a `run(transcript_entry: dict) -> value | None` callable

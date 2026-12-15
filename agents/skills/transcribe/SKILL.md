@@ -50,8 +50,9 @@ uv run clipgen.py --citations [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 To use a specific AI model: `--llm-model MODEL` (a Hugging Face `user/repo:QUANT` ref or a
-GGUF stem). Settings → Summaries lists `llm_client.SUGGESTED_MODELS` with a Download button;
-the dropdown shows not-yet-downloaded suggestions too, and the Transcripts gate fetches one on first use.
+GGUF stem). Settings → Models lists downloaded models beside `llm_client.SUGGESTED_MODELS`;
+drag one onto the Summary, Friction or Report tile (or click a tile, then a model). An
+undownloaded pick starts its download, and the Transcripts gate fetches one on first use.
 
 Friction detection (depends on `summary`; surfaces moments of likely interest):
 - A deterministic scorer (`friction.py`) flags hesitation / confusion / frustration /
@@ -59,8 +60,9 @@ Friction detection (depends on `summary`; surfaces moments of likely interest):
   top candidates into ~5 "moments".
 - Off by default. Enable auto-run after summaries with `LLM_FRICTION_ENABLED` (also
   in the Studio settings **Summaries → AI Summary** tab). Friction uses the same
-  model as summaries/citations (`LLM_SUMMARY_MODEL`); set `LLM_FRICTION_MODEL` only
-  to pin friction to a different model (blank = follow the summary model).
+  model as summaries/citations (`LLM_SUMMARY_MODEL`); set `LLM_FRICTION_MODEL` (the
+  Friction tile in Settings → Models) only to pin friction to a different model
+  (blank = follow the summary model).
 - Drive it from the **Transcripts UI**: the **Friction tab** is a control surface over the
   transcript below it — an `Off / Highlight / Isolate` mode switch, a score histogram whose
   marker is the threshold, category chips, "Mark all matching", and a jump strip of the LLM

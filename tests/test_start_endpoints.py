@@ -1843,7 +1843,7 @@ def test_models_payload_lists_suggested_models_with_install_state(client, monkey
 
 
 def test_llm_download_routes_are_reachable_from_the_combined_root(client, monkeypatch):
-    """The Summaries tab's Download button posts to the root, like Delete."""
+    """The Models tab's Download button posts to the root, like Delete."""
     import time
 
     import llm_client
