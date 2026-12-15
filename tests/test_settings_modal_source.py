@@ -10,6 +10,10 @@ Python tests, which drive the routes directly.
 
 from __future__ import annotations
 
+import re
+
+import config
+import utils
 from _frontend_source import assert_es5, read, strip_comments
 
 _JS = strip_comments(read("settings-modal.js"))
@@ -225,3 +229,19 @@ def test_models_assign_by_click_keyboard_and_drag():
     # A repaint mid-drag would drop the drag source.
     paint = _fn("_paintModels", "_paintModelReco")
     assert "if (_mv.dragValue) { _mv.stale = true; return; }" in paint
+
+
+def test_sidebar_lists_every_settings_tab():
+    """Each tab in the schema is a sidebar page with a vendored icon."""
+    pages = dict(
+        re.findall(r'\{ name: "([^"]+)", section: "[^"]+", icon: "([^"]+)" \}', _JS)
+    )
+    tabs = {s.get("tab", "General") for s in config.STUDIO_SETTINGS.values()}
+    assert tabs == set(pages)
+    icons = utils.get_bundled_assets_root() / "assets" / "icons"
+    for icon in pages.values():
+        assert (icons / f"{icon}.svg").is_file(), icon
+    dom = _fn("_buildDom", "_setStatus")
+    assert 'setAttribute("aria-orientation", "vertical")' in dom
+    # Icon-only at narrow widths, so each page button names itself.
+    assert "tabBtn.title = name;" in _fn("_render", "_makeTabClickHandler")

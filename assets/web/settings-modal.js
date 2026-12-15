@@ -3,26 +3,31 @@
  * Exposes window.openSettingsModal({ initialTab, focusSetting, onSave, onReset }).
  * Loaded on every frontend page that needs the settings UI.
  *
- * Tabs are rendered in a fixed order; settings are grouped by the `tab`
- * metadata returned from /api/settings (backed by config.STUDIO_SETTINGS).
- * Within a tab, existing `group` labels are preserved as sub-headings.
+ * A sidebar lists one page per `tab` named in /api/settings (backed by
+ * config.STUDIO_SETTINGS), in PAGES order under section headings.
+ * Within a page, `group` labels are preserved as sub-headings.
  */
 
 (function () {
-  var TAB_ORDER = [
-    "General",
-    "Hotkeys",
-    "Video & Clips",
-    "Screenspace",
-    "Composer",
-    "Transcription",
-    "Summaries",
-    "Models",
+  // Sidebar pages in order: the settings `tab`, its nav section, its icon.
+  var PAGES = [
+    { name: "General", section: "App", icon: "octicon/sliders-16" },
+    { name: "Hotkeys", section: "App", icon: "octicon/command-palette-16" },
+    { name: "Video & Clips", section: "Tools", icon: "octicon/video-16" },
+    { name: "Screenspace", section: "Tools", icon: "octicon/device-desktop-16" },
+    { name: "Composer", section: "Tools", icon: "octicon/columns-16" },
+    { name: "Transcription", section: "AI", icon: "octicon/quote-16" },
+    { name: "Summaries", section: "AI", icon: "octicon/note-16" },
+    { name: "Models", section: "AI", icon: "octicon/ai-model-16" },
   ];
+  // A tab the list above does not know still gets a page.
+  var OTHER_SECTION = "More";
+  var OTHER_ICON = "octicon/gear-16";
 
   var _root = null;
   var _tabsEl = null;
   var _panelsEl = null;
+  var _titleEl = null;
   var _statusEl = null;
   var _actionsEl = null;
   var _settings = null;
@@ -880,30 +885,36 @@
     var panel = el("div", "settings-panel");
     overlay.appendChild(panel);
 
-    var header = el("div", "settings-header");
-    var title = el("h3", null, "Settings");
+    // Left: the page list. Right: the active page under its own title.
+    var sidebar = el("div", "settings-sidebar");
+    sidebar.appendChild(el("div", "settings-sidebar-title", "Settings"));
+    var tabs = el("div", "settings-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-orientation", "vertical");
+    sidebar.appendChild(tabs);
     var versionEl = el("span", "settings-version cg-mono");
     versionEl.id = "settingsVersion";
+    sidebar.appendChild(versionEl);
+    panel.appendChild(sidebar);
+
+    var main = el("div", "settings-main");
+    panel.appendChild(main);
+
+    var header = el("div", "settings-header");
+    var title = el("h3");
     var closeBtn = el("button", "btn btn-small");
     closeBtn.type = "button";
     closeBtn.textContent = "Close";
     closeBtn.addEventListener("click", _close);
-    var rightGroup = el("div", "settings-header-right");
-    rightGroup.appendChild(versionEl);
-    rightGroup.appendChild(closeBtn);
     header.appendChild(title);
-    header.appendChild(rightGroup);
-    panel.appendChild(header);
-
-    var tabs = el("div", "settings-tabs");
-    tabs.setAttribute("role", "tablist");
-    panel.appendChild(tabs);
+    header.appendChild(closeBtn);
+    main.appendChild(header);
 
     var panels = el("div", "settings-tab-panels");
     panels.id = "settingsContent";
     // Focus target for the row cursor on open; programmatic only, never in Tab order.
     panels.tabIndex = -1;
-    panel.appendChild(panels);
+    main.appendChild(panels);
 
     var footer = el("div", "settings-footer");
     var actions = el("div", "settings-footer-actions");
@@ -916,7 +927,7 @@
     var status = el("span", "settings-save-status");
     footer.appendChild(actions);
     footer.appendChild(status);
-    panel.appendChild(footer);
+    main.appendChild(footer);
 
     overlay.addEventListener("click", function (e) {
       if (e.target === overlay) _close();
@@ -928,6 +939,7 @@
     _actionsEl = actions;
     _tabsEl = tabs;
     _panelsEl = panels;
+    _titleEl = title;
     _statusEl = status;
   }
 
@@ -1844,27 +1856,38 @@
       byTab[tab].push(s);
     }
 
-    // Only show tabs that have settings; keep the fixed order.
-    var tabsToShow = [];
-    for (var ti = 0; ti < TAB_ORDER.length; ti++) {
-      if (byTab[TAB_ORDER[ti]]) tabsToShow.push(TAB_ORDER[ti]);
+    // Only show pages that have settings; keep the fixed order.
+    var pages = [];
+    var known = {};
+    for (var ti = 0; ti < PAGES.length; ti++) {
+      known[PAGES[ti].name] = true;
+      if (byTab[PAGES[ti].name]) pages.push(PAGES[ti]);
     }
-    // Append any unknown tabs (forward-compat).
+    // A tab PAGES does not list lands in the last section.
     for (var k in byTab) {
-      if (TAB_ORDER.indexOf(k) === -1) tabsToShow.push(k);
+      if (!known[k]) pages.push({ name: k, section: OTHER_SECTION, icon: OTHER_ICON });
     }
 
-    if (tabsToShow.indexOf(_activeTab) === -1 && tabsToShow.length) {
-      _activeTab = tabsToShow[0];
-    }
+    var names = pages.map(function (pg) { return pg.name; });
+    if (names.indexOf(_activeTab) === -1 && names.length) _activeTab = names[0];
+    _titleEl.textContent = _activeTab;
 
-    for (var j = 0; j < tabsToShow.length; j++) {
-      var name = tabsToShow[j];
-      var tabBtn = el("button", "settings-tab", name);
+    var section = null;
+    for (var j = 0; j < pages.length; j++) {
+      var name = pages[j].name;
+      if (pages[j].section !== section) {
+        section = pages[j].section;
+        _tabsEl.appendChild(el("div", "settings-nav-label", section));
+      }
+      var tabBtn = el("button", "settings-tab");
+      tabBtn.appendChild(iconMaskSpan(pages[j].icon, { className: "settings-tab-icon" }));
+      tabBtn.appendChild(el("span", "settings-tab-name", name));
+      // Narrow windows hide the name; the icon still needs one.
+      tabBtn.title = name;
       tabBtn.type = "button";
       tabBtn.setAttribute("role", "tab");
       tabBtn.setAttribute("data-tab", name);
-      // First nine tabs get Alt-hold chips; the settings.tab hotkey (1–9) switches.
+      // First nine pages get Alt-hold chips; the settings.tab hotkey (1–9) switches.
       if (j < 9) {
         tabBtn.setAttribute("data-hotkey", "settings.tab");
         tabBtn.setAttribute("data-hotkey-combo", String(j));
@@ -1920,7 +1943,7 @@
       if (slots.length) panel.appendChild(_buildModelsBlock(slots));
       if (name === "Transcription") panel.appendChild(_buildRedactModelBlock());
 
-      var resetTabBtn = el("button", "btn btn-small settings-tab-reset", "Reset this tab");
+      var resetTabBtn = el("button", "btn btn-small settings-tab-reset", "Reset this page");
       resetTabBtn.type = "button";
       resetTabBtn.setAttribute("data-hotkey", "settings.resetTab");
       resetTabBtn.addEventListener("click", _makeTabResetHandler(name));
@@ -1941,6 +1964,7 @@
 
   function _switchTab(name) {
     _activeTab = name;
+    _titleEl.textContent = name;
     var tabBtns = _tabsEl.querySelectorAll(".settings-tab");
     for (var i = 0; i < tabBtns.length; i++) {
       var b = tabBtns[i];

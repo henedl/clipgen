@@ -1,22 +1,25 @@
 /* clipgen shared settings modal — settings-modal.css
  *
- * Centered overlay + panel, tab strip, sub-group labels, rows with toggle /
- * select / model-select / text / number controls. Loaded by every frontend
- * that includes settings-modal.js.
+ * Centered overlay + panel: a page sidebar on the left, the active page on
+ * the right (sub-group labels, rows with toggle / select / model-select /
+ * text / number controls). Loaded by every frontend that includes
+ * settings-modal.js.
  */
 
 /* Shell and veil come from tokens.css .cg-modal-overlay and .cg-modal-veil. */
 
+/* Fixed size: pages differ in length and the sidebar must not jump. */
 .settings-panel {
   background: var(--color-surface);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-panel-border);
   box-shadow: var(--shadow-xl);
-  width: 760px;
+  width: 960px;
   max-width: 92vw;
+  height: 720px;
   max-height: 85vh;
   display: flex;
-  flex-direction: column;
+  overflow: hidden;
   opacity: 0;
   transform: translateY(12px) scale(0.985);
   transition:
@@ -29,12 +32,100 @@
   transform: translateY(0) scale(1);
 }
 
+/* ---- Sidebar ---- */
+
+.settings-sidebar {
+  flex: 0 0 200px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.settings-sidebar-title {
+  padding: var(--space-4) var(--space-4) var(--space-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.settings-tabs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--space-1) / 2);
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.settings-nav-label {
+  padding: var(--space-3) var(--space-2) var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+}
+
+.settings-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-dim);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  padding: var(--space-1-5) var(--space-2);
+  cursor: pointer;
+  transition: color var(--duration-normal), background-color var(--duration-normal);
+}
+
+.settings-tab:hover {
+  color: var(--color-text);
+  background: var(--bg-hover);
+}
+
+.settings-tab.is-active {
+  color: var(--color-text);
+  background: var(--bg-active);
+}
+
+.settings-tab-icon {
+  flex-shrink: 0;
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  background-color: currentColor;
+  -webkit-mask: no-repeat center / contain;
+  mask: no-repeat center / contain;
+}
+
+.settings-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-version {
+  padding: var(--space-3) var(--space-4);
+  color: var(--color-text-dim);
+  font-size: var(--text-xs);
+}
+
+/* ---- Page ---- */
+
+.settings-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .settings-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
+  padding: var(--space-4) var(--space-5) var(--space-2);
 }
 
 .settings-header h3 {
@@ -42,55 +133,28 @@
   font-weight: 600;
 }
 
-.settings-header-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.settings-version {
-  color: var(--color-text-dim);
-  font-size: var(--text-xs);
-}
-
-/* ---- Tab strip ---- */
-
-.settings-tabs {
-  display: flex;
-  padding: 0 var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-  flex-wrap: wrap;
-}
-
-.settings-tab {
-  background: transparent;
-  border: none;
-  color: var(--color-text-dim);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  /* Eight tabs must fit one 760px row in WebKit's wider system font. */
-  padding: var(--space-2) var(--space-2-5);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  transition: color var(--duration-normal), border-color var(--duration-normal);
-}
-
-.settings-tab:hover {
-  color: var(--color-text);
-}
-
-.settings-tab.is-active {
-  color: var(--color-text);
-  border-bottom-color: var(--color-accent);
-}
-
-/* ---- Panels ---- */
-
 .settings-tab-panels {
   flex: 1;
   overflow-y: auto;
   padding: var(--space-3) var(--space-5);
+}
+
+/* Narrow windows keep the page width: the sidebar drops to icons. */
+@media (max-width: 720px) {
+  .settings-sidebar {
+    flex-basis: auto;
+  }
+
+  .settings-sidebar-title,
+  .settings-nav-label,
+  .settings-tab-name,
+  .settings-version {
+    display: none;
+  }
+
+  .settings-tabs {
+    padding-top: var(--space-4);
+  }
 }
 
 .settings-group-label {
@@ -667,7 +731,7 @@
   line-height: 1;
 }
 
-/* ---- Per-tab reset ---- */
+/* ---- Per-page reset ---- */
 
 .settings-tab-reset {
   margin-top: var(--space-4);
@@ -714,6 +778,11 @@
 
 html[data-theme="dark"] .settings-panel {
   background: var(--color-surface-alt);
+}
+
+/* Light surfaces are both white; the page background sets the sidebar apart. */
+html[data-theme="light"] .settings-sidebar {
+  background: var(--bg);
 }
 
 @media (prefers-reduced-motion: reduce) {
