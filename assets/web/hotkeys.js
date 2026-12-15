@@ -200,10 +200,10 @@
     { id: "start.browseOutput", section: "start", group: "Folders",     label: "Browse output folder",   combos: ["O"] },
     { id: "start.confirm",      section: "start", group: "",            label: "Open workspace",         combos: ["Mod+Enter"] },
 
-    { id: "settings.tab",       section: "settings", group: "", label: "Switch settings tab by number", combos: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], rebindable: false, displayKeys: "1–9" },
-    { id: "settings.cyclePrev", section: "settings", group: "", label: "Previous settings tab", combos: ["Z"] },
-    { id: "settings.cycleNext", section: "settings", group: "", label: "Next settings tab", combos: ["X"] },
-    { id: "settings.resetTab",  section: "settings", group: "", label: "Reset this tab to defaults", combos: ["R"] },
+    { id: "settings.tab",       section: "settings", group: "", label: "Switch settings page by number", combos: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], rebindable: false, displayKeys: "1–9" },
+    { id: "settings.cyclePrev", section: "settings", group: "", label: "Previous settings page", combos: ["Z"] },
+    { id: "settings.cycleNext", section: "settings", group: "", label: "Next settings page", combos: ["X"] },
+    { id: "settings.resetTab",  section: "settings", group: "", label: "Reset this page to defaults", combos: ["R"] },
     { id: "settings.resetAll",  section: "settings", group: "", label: "Reset all settings to defaults", combos: ["Shift+R"] }
   ];
 

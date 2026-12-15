@@ -331,20 +331,17 @@ def test_settings_records_include_card_pickers(client):
     assert by_name["ENDCARD_COLOR"]["type"] == "hidden"
 
 
-def test_settings_records_include_llm_model_pickers(client):
+def test_settings_records_include_llm_model_slots(client):
     data = client.get("/studio/api/settings").get_json()
     by_name = {s["name"]: s for s in data["settings"]}
-    # Summary and friction models are dynamic pickers populated from installed
-    # downloaded GGUF models, not a fixed list.
-    assert by_name["LLM_SUMMARY_MODEL"]["type"] == "model_select"
-    assert by_name["LLM_SUMMARY_MODEL"]["provider"] == "llm"
-    assert by_name["LLM_FRICTION_MODEL"]["type"] == "model_select"
-    assert by_name["LLM_FRICTION_MODEL"]["provider"] == "llm"
-    # Friction and report inherit the summary model via a blank value, shown as
-    # a label.
+    # The Models tab draws these as role tiles over the model lists.
+    for name in ("LLM_SUMMARY_MODEL", "LLM_FRICTION_MODEL", "LLM_REPORT_MODEL"):
+        assert by_name[name]["type"] == "model_slot"
+        assert by_name[name]["tab"] == "Models"
+        assert by_name[name]["provider"] == "llm"
+    # Friction and report inherit the summary model via a blank value.
+    assert not by_name["LLM_SUMMARY_MODEL"]["emptyLabel"]
     assert by_name["LLM_FRICTION_MODEL"]["emptyLabel"]
-    assert by_name["LLM_REPORT_MODEL"]["type"] == "model_select"
-    assert by_name["LLM_REPORT_MODEL"]["provider"] == "llm"
     assert by_name["LLM_REPORT_MODEL"]["emptyLabel"]
 
 
@@ -3111,15 +3108,28 @@ def test_api_settings_includes_transcription_settings(client):
         assert config.STUDIO_SETTINGS[name]["description"]
 
 
-def test_api_settings_includes_cli_settings(client):
-    """GET /api/settings includes CLI-tab Rich settings."""
+def test_api_settings_has_one_terminal_toggle(client):
+    """One General toggle replaces the old CLI tab."""
     resp = client.get("/studio/api/settings")
     data = resp.get_json()
     by_name = {s["name"]: s for s in data["settings"]}
+    assert by_name["RICH_OUTPUT"]["tab"] == "General"
+    assert by_name["RICH_OUTPUT"]["type"] == "bool"
+    assert not any(s["tab"] == "CLI" for s in data["settings"])
     for name in ("RICH_COLORS", "RICH_PANELS", "RICH_PROGRESS"):
-        assert name in by_name
-        assert by_name[name]["tab"] == "CLI"
-        assert by_name[name]["type"] == "bool"
+        assert name not in by_name
+
+
+def test_rich_output_gates_terminal_styling(monkeypatch):
+    """RICH_OUTPUT off disables Rich styling and progress bars."""
+    monkeypatch.setattr(utils, "RICH_AVAILABLE", True)
+    monkeypatch.setattr(utils, "console", object())
+    monkeypatch.setattr(config, "RICH_OUTPUT", True)
+    assert utils._use_rich()
+    assert utils.use_progress()
+    monkeypatch.setattr(config, "RICH_OUTPUT", False)
+    assert not utils._use_rich()
+    assert not utils.use_progress()
 
 
 def test_api_settings_includes_screenspace_cv_resolution_scale(client):
@@ -3209,10 +3219,12 @@ def test_settings_put_applies_source_filename_pattern(client, tmp_path, monkeypa
 
 
 def test_api_settings_includes_provider_field(client):
-    """model_select settings include a provider field."""
+    """Model settings include a provider field."""
     resp = client.get("/studio/api/settings")
     data = resp.get_json()
-    model_settings = [s for s in data["settings"] if s["type"] == "model_select"]
+    model_settings = [
+        s for s in data["settings"] if s["type"] in ("model_select", "model_slot")
+    ]
     assert len(model_settings) >= 2  # TRANSCRIBE_MODEL + LLM_SUMMARY_MODEL
     for s in model_settings:
         assert "provider" in s

@@ -3,26 +3,31 @@
  * Exposes window.openSettingsModal({ initialTab, focusSetting, onSave, onReset }).
  * Loaded on every frontend page that needs the settings UI.
  *
- * Tabs are rendered in a fixed order; settings are grouped by the `tab`
- * metadata returned from /api/settings (backed by config.STUDIO_SETTINGS).
- * Within a tab, existing `group` labels are preserved as sub-headings.
+ * A sidebar lists one page per `tab` named in /api/settings (backed by
+ * config.STUDIO_SETTINGS), in PAGES order under section headings.
+ * Within a page, `group` labels are preserved as sub-headings.
  */
 
 (function () {
-  var TAB_ORDER = [
-    "General",
-    "Hotkeys",
-    "Video & Clips",
-    "Screenspace",
-    "Composer",
-    "Transcription",
-    "Summaries",
-    "CLI",
+  // Sidebar pages in order: the settings `tab`, its nav section, its icon.
+  var PAGES = [
+    { name: "General", section: "App", icon: "octicon/sliders-16" },
+    { name: "Hotkeys", section: "App", icon: "octicon/command-palette-16" },
+    { name: "Video & Clips", section: "Tools", icon: "octicon/video-16" },
+    { name: "Screenspace", section: "Tools", icon: "octicon/device-desktop-16" },
+    { name: "Composer", section: "Tools", icon: "octicon/columns-16" },
+    { name: "Transcription", section: "AI", icon: "octicon/quote-16" },
+    { name: "Summaries", section: "AI", icon: "octicon/note-16" },
+    { name: "Models", section: "AI", icon: "octicon/ai-model-16" },
   ];
+  // A tab the list above does not know still gets a page.
+  var OTHER_SECTION = "More";
+  var OTHER_ICON = "octicon/gear-16";
 
   var _root = null;
   var _tabsEl = null;
   var _panelsEl = null;
+  var _titleEl = null;
   var _statusEl = null;
   var _actionsEl = null;
   var _settings = null;
@@ -33,8 +38,10 @@
   var _modelsCachePromise = null;
   // Running model downloads by key; a rebuilt row joins the existing poll.
   var _downloadWatch = {};
-  // The Summaries tab's model block refresh, set when the block is built.
+  // The Models tab's block refresh, set when the block is built.
   var _llmBlockRefresh = null;
+  // Models tab view state; rebuilt with the block on every render.
+  var _mv = null;
   var _redactBlockRefresh = null;
   var _closeTimer = null;
   // Titlecard/endcard picker state (shared by the title + end pickers).
@@ -191,25 +198,21 @@
     return row;
   }
 
-  var FIT_LABELS = { fits: "Fits", tight: "Tight", too_big: "Too large" };
+  var FIT_LABELS = { tight: "Tight", too_big: "Too large" };
 
-  // Memory-fit chip from the server's verdict; the recommended model wins the label.
-  function _fitChip(model, isReco) {
+  // Plain-text fit verdict from the server; a comfortable fit says nothing.
+  function _fitNote(model, isReco) {
     var fit = model.fit || {};
-    if (!FIT_LABELS[fit.level]) return null;
-    var chip = el("span", "settings-llm-model-fit", isReco ? "Recommended" : FIT_LABELS[fit.level]);
-    if (isReco) chip.classList.add("settings-llm-model-fit--reco");
-    else if (fit.level === "too_big") chip.classList.add("settings-llm-model-fit--warn");
-    chip.title = "Needs about " + formatModelSize(fit.need_mb) + ", " +
-      formatModelSize(fit.usable_mb) + " usable";
-    return chip;
-  }
-
-  // Option-label suffix; too-large models stay selectable, like "won't load".
-  function _fitSuffix(model, isReco) {
-    if (isReco) return " \u2014 recommended";
-    if (model.fit && model.fit.level === "too_big") return " \u2014 too large for this machine";
-    return "";
+    var label = isReco ? "Recommended" : FIT_LABELS[fit.level];
+    if (!label) return null;
+    var note = el("span", "settings-model-fit", label);
+    if (isReco) note.classList.add("settings-model-fit--reco");
+    else if (fit.level === "too_big") note.classList.add("settings-model-fit--warn");
+    if (fit.need_mb) {
+      note.title = "Needs about " + formatModelSize(fit.need_mb) + ", " +
+        formatModelSize(fit.usable_mb) + " usable";
+    }
+    return note;
   }
 
   function _hardwareSummary(hw) {
@@ -245,28 +248,14 @@
     _modelsCachePromise = null;
   }
 
-  // Refetch once and repaint the model block plus every AI-model dropdown.
+  // Refetch once and repaint both model blocks.
   function _refreshLlmViews() {
     _invalidateModels();
     if (_llmBlockRefresh) _llmBlockRefresh();
     if (_redactBlockRefresh) _redactBlockRefresh();
-    _refreshLlmSelects();
   }
 
-  function _refreshLlmSelects() {
-    if (!_panelsEl) return;
-    var sels = _panelsEl.querySelectorAll(".settings-row[data-setting] .settings-model-dropdown");
-    for (var i = 0; i < sels.length; i++) {
-      var row = sels[i].parentNode;
-      while (row && !(row.getAttribute && row.getAttribute("data-setting"))) row = row.parentNode;
-      var s = row && _findSetting(row.getAttribute("data-setting"));
-      if (s && s.provider === "llm") {
-        _loadModelsForSelect(sels[i], s.provider, s.value, s.emptyLabel);
-      }
-    }
-  }
-
-  // Start or join a download; spec is {key, startUrl, body, statusUrl, label}.
+  // Start or join a download; spec is {key, startUrl, body, statusUrl, label, iconOnly}.
   function _watchDownload(spec, onProgress) {
     var watch = _downloadWatch[spec.key];
     if (watch) { watch.listeners.push(onProgress); return; }
@@ -342,10 +331,16 @@
     var bar = el("div", "settings-llm-model-bar");
     var fill = el("div", "settings-llm-model-bar-fill");
     bar.appendChild(fill);
-    var dlBtn = el("button", "btn btn-small btn-icon");
+    // The Models tab's rows take an icon; the Redact row keeps the labelled button.
+    var dlBtn = el("button", spec.iconOnly ? "settings-llm-model-reveal settings-model-row-download" : "btn btn-small btn-icon");
     dlBtn.type = "button";
     dlBtn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--download"));
-    dlBtn.appendChild(document.createTextNode("Download"));
+    if (spec.iconOnly) {
+      dlBtn.title = "Download";
+      dlBtn.setAttribute("aria-label", "Download");
+    } else {
+      dlBtn.appendChild(document.createTextNode("Download"));
+    }
     action.appendChild(dlBtn);
 
     function onProgress(st) {
@@ -462,285 +457,421 @@
     return wrap;
   }
 
-  // Recommendation, catalog, then the downloaded models with show/delete.
-  function _buildLlmModelsBlock() {
-    var wrap = el("div", "settings-llm-models");
-    wrap.appendChild(el("div", "settings-group-label", "Recommendation"));
-    if (_aiBlocked("ai")) wrap.appendChild(_aiNote("ai"));
-    var reco = el("div", "settings-llm-reco");
-    wrap.appendChild(reco);
-    wrap.appendChild(el("div", "settings-group-label", "Suggested models"));
-    var suggestedList = el("div", "settings-llm-models-list");
-    wrap.appendChild(suggestedList);
-    wrap.appendChild(el("div", "settings-group-label", "Downloaded models"));
-    var list = el("div", "settings-llm-models-list");
-    wrap.appendChild(list);
-
-    function refresh() {
-      _fetchModels().then(function (data) {
-        list.textContent = "";
-        suggestedList.textContent = "";
-        var llm = (data && data.llm) || {};
-        renderReco(llm);
-        var models = (data && data.llm && data.llm.models) || [];
-        if (!models.length) {
-          list.appendChild(el("div", "settings-model-note", "No models downloaded yet."));
-        }
-        for (var i = 0; i < models.length; i++) {
-          list.appendChild(_buildLlmModelRow(models[i]));
-        }
-        var suggested = (data && data.llm && data.llm.suggested) || [];
-        for (var j = 0; j < suggested.length; j++) {
-          suggestedList.appendChild(_buildSuggestedRow(suggested[j], llm.recommended));
-        }
+  // Downloaded models, then the catalog's undownloaded ones, keyed by setting value.
+  function _modelEntries(llm) {
+    var suggested = llm.suggested || [];
+    var byStem = {};
+    for (var i = 0; i < suggested.length; i++) byStem[suggested[i].stem] = suggested[i];
+    var out = [];
+    var seen = {};
+    var models = llm.models || [];
+    for (var j = 0; j < models.length; j++) {
+      var m = models[j];
+      seen[m.name] = true;
+      out.push({
+        // Settings hold HF refs, installed entries file stems; the catalog maps them.
+        value: byStem[m.name] ? byStem[m.name].name : m.name,
+        stem: m.name, label: m.label, model_url: m.model_url, size_mb: m.size_mb,
+        fit: m.fit, unusable: m.unusable, source: m.source, installed: true,
       });
     }
-
-    function _summaryFitNote(agents) {
-      for (var i = 0; i < (agents || []).length; i++) {
-        var a = agents[i];
-        if (a.key !== "summary" || !a.fit) continue;
-        if (a.fit.level === "too_big") return "Your summary model may not fit.";
-        if (a.fit.level === "tight") return "Your summary model is a tight fit.";
-      }
-      return "";
-    }
-
-    // Which catalog model this machine should run, from the server's fit verdicts.
-    function renderReco(llm) {
-      reco.textContent = "";
-      var hw = llm.hardware || {};
-      var hwLine = el("div", "settings-llm-reco-hw");
-      hwLine.appendChild(el("span", "settings-llm-reco-icon settings-llm-reco-icon--chip"));
-      hwLine.appendChild(document.createTextNode(_hardwareSummary(hw)));
-      reco.appendChild(hwLine);
-      var pick = null;
-      var suggested = llm.suggested || [];
-      for (var i = 0; i < suggested.length; i++) {
-        if (suggested[i].name === llm.recommended) pick = suggested[i];
-      }
-      // Every applicable caveat shows; the GPU note must not hide a fit problem.
-      var notes = [];
-      if (!pick && hw.memory_mb) notes.push("No catalog model fits this machine.");
-      if (hw.note) notes.push(hw.note);
-      if (!pick) {
-        for (var n = 0; n < notes.length; n++) {
-          reco.appendChild(el("div", "settings-llm-reco-note", notes[n]));
-        }
-        return;
-      }
-      var line = el("div", "settings-llm-reco-pick");
-      line.appendChild(el("span", "settings-llm-reco-icon settings-llm-reco-icon--pick"));
-      line.appendChild(document.createTextNode("Recommended: " + pick.label));
-      reco.appendChild(line);
-      var summaryNote = _summaryFitNote(llm.agents);
-      if (summaryNote) notes.unshift(summaryNote);
-      for (var k = 0; k < notes.length; k++) {
-        reco.appendChild(el("div", "settings-llm-reco-note", notes[k]));
-      }
-
-      var useBtn = el("button", "btn btn-small");
-      useBtn.type = "button";
-      var current = _findSetting("LLM_SUMMARY_MODEL");
-      var inUse = !!current && current.value === pick.name;
-      useBtn.textContent = inUse ? "In use" : "Use recommended";
-      useBtn.disabled = inUse || _aiBlocked("ai");
-      // Goes through the row's select so the change marks, saves, and refreshes as usual.
-      useBtn.addEventListener("click", function () {
-        var sel = _panelsEl.querySelector(
-          '.settings-row[data-setting="LLM_SUMMARY_MODEL"] select');
-        if (sel) {
-          sel.value = pick.name;
-          _fireChange(sel);
-        }
-        if (!pick.installed) {
-          var dl = suggestedList.querySelector('button[data-model="' + pick.name + '"]');
-          if (dl && !dl.disabled) dl.click();
-        }
-        useBtn.textContent = "In use";
-        useBtn.disabled = true;
+    for (var k = 0; k < suggested.length; k++) {
+      var s = suggested[k];
+      if (seen[s.stem]) continue;
+      out.push({
+        value: s.name, stem: s.stem, label: s.label, model_url: s.model_url,
+        size_mb: s.size_mb, fit: s.fit, unusable: s.unusable, installed: !!s.installed,
       });
-      reco.appendChild(useBtn);
     }
+    return out;
+  }
 
-    // Friendly name over mono id; without a catalog label the id stays primary.
-    function _modelNameBlock(model) {
-      var name = el("div", "settings-llm-model-name");
-      var title = el("span", "settings-llm-model-title", model.label || model.name);
-      if (!model.label) title.classList.add("settings-llm-model-title--mono");
-      name.appendChild(title);
-      if (model.label) {
-        name.appendChild(el("span", "settings-llm-model-id", model.name));
-      }
-      return name;
+  function _findModelEntry(value) {
+    for (var i = 0; value && i < _mv.entries.length; i++) {
+      var e = _mv.entries[i];
+      if (e.value === value || e.stem === value) return e;
     }
+    return null;
+  }
 
-    // A curated model: Download with an in-row progress bar, or "Downloaded".
-    function _buildSuggestedRow(model, recommended) {
-      var row = el("div", "settings-llm-model-row");
-      var name = _modelNameBlock(model);
-      name.appendChild(el("span", "settings-llm-model-desc", model.description));
-      if (model.unusable) {
-        name.appendChild(el("span", "settings-llm-model-reason", model.unusable));
-        row.classList.add("settings-llm-model-row--unusable");
-      }
-      row.appendChild(name);
-      var size = el("span", "settings-llm-model-size", formatModelSize(model.size_mb));
-      row.appendChild(size);
-      var chip = _fitChip(model, model.name === recommended);
-      if (chip) row.appendChild(chip);
-      row.appendChild(_modelLinkSlot(model));
-      var action = el("span", "settings-llm-model-action");
-      row.appendChild(action);
-
-      if (model.installed) {
-        action.appendChild(_downloadedState());
-        return row;
-      }
-
-      var dlBtn = _downloadAction(name, size, action, model.size_mb, {
-        key: "llm:" + model.name,
-        startUrl: API_ROOT + "/models/llm/download",
-        body: { model: model.name },
-        statusUrl: API_ROOT + "/models/llm/download-status?model=" + encodeURIComponent(model.name),
-        label: "settings.llmDownload",
-      });
-      // The recommendation widget's "Use recommended" clicks this by model.
-      dlBtn.setAttribute("data-model", model.name);
-      return row;
+  // Size in its own span, then the fit verdict when there is one.
+  function _modelMeta(entry, cls) {
+    var meta = el("div", cls);
+    meta.appendChild(el("span", "", entry.size_mb ? formatModelSize(entry.size_mb) : ""));
+    var fit = _fitNote(entry, entry.value === _mv.llm.recommended);
+    if (fit) {
+      if (entry.size_mb) meta.appendChild(document.createTextNode(" · "));
+      meta.appendChild(fit);
     }
+    return meta;
+  }
 
-    function _buildLlmModelRow(model) {
-      var row = el("div", "settings-llm-model-row");
-      var name = _modelNameBlock(model);
-      if (model.unusable) {
-        // Show the router's own reason, not a generic "incompatible".
-        name.appendChild(el("span", "settings-llm-model-reason", model.unusable));
-        row.classList.add("settings-llm-model-row--unusable");
-      }
-      row.appendChild(name);
-      row.appendChild(
-        el("span", "settings-llm-model-size", model.size_mb ? formatModelSize(model.size_mb) : "")
-      );
-      row.appendChild(_modelLinkSlot(model));
-
-      var showBtn = el("button", "settings-llm-model-reveal");
-      showBtn.type = "button";
-      showBtn.title = "Show in file browser";
-      showBtn.setAttribute("aria-label", "Show in file browser");
-      showBtn.appendChild(
-        el("span", "settings-llm-model-icon settings-llm-model-icon--reveal")
-      );
-      showBtn.addEventListener("click", function () {
-        apiPost(API_ROOT + "/models/llm/reveal", { model: model.name })
-          .catch(function (e) {
-            _setStatus((e && e.message) || "Could not open the folder");
-          });
-      });
-      row.appendChild(showBtn);
-      var action = el("span", "settings-llm-model-action");
-      row.appendChild(action);
-
-      // Ollama owns the blob and the scan re-offers it; only `ollama rm` removes it.
-      if (model.source === "ollama") {
-        var managed = el("span", "settings-llm-model-state", "Ollama");
-        managed.title = "Managed by Ollama; remove it with ollama rm";
-        action.appendChild(managed);
-        return row;
-      }
-
-      var delBtn = el("button", "btn btn-small btn-icon");
-      delBtn.type = "button";
-      delBtn.appendChild(
-        el("span", "settings-llm-model-icon settings-llm-model-icon--delete")
-      );
-      delBtn.appendChild(document.createTextNode("Delete"));
-      delBtn.addEventListener("click", function () {
-        delBtn.disabled = true;
-        apiDelete(API_ROOT + "/models/llm/" + encodeURIComponent(model.name))
-          .then(function () { _refreshLlmViews(); })
-          .catch(function (e) {
-            delBtn.disabled = false;
-            _setStatus((e && e.message) || "Delete failed");
-          });
-      });
-      action.appendChild(delBtn);
-      return row;
+  // Models tab: role tiles over Downloaded and Available columns.
+  function _buildModelsBlock(slots) {
+    var wrap = el("div", "settings-models");
+    if (_aiBlocked("ai")) {
+      wrap.classList.add("is-locked");
+      wrap.appendChild(_aiNote("ai"));
     }
-
-    _llmBlockRefresh = refresh;
-    refresh();
+    _mv = {
+      wrap: wrap, slots: slots, llm: {}, entries: [], armed: null, dragValue: "", stale: false,
+      reco: wrap.appendChild(el("div", "settings-models-reco")),
+      tiles: wrap.appendChild(el("div", "settings-model-slots")),
+      cols: wrap.appendChild(el("div", "settings-model-cols")),
+    };
+    _wireModelPicking(wrap);
+    _llmBlockRefresh = _refreshModelsBlock;
+    _refreshModelsBlock();
     return wrap;
   }
 
-  function _loadModelsForSelect(sel, provider, currentValue, emptyLabel) {
+  function _refreshModelsBlock() {
+    var view = _mv;
+    _fetchModels().then(function (data) {
+      // A re-render replaced the block while the fetch was out.
+      if (view !== _mv) return;
+      view.llm = (data && data.llm) || {};
+      view.entries = _modelEntries(view.llm);
+      _paintModels();
+    });
+  }
+
+  // A repaint mid-drag would drop the drag source; dragend repaints instead.
+  function _paintModels() {
+    if (_mv.dragValue) { _mv.stale = true; return; }
+    _mv.stale = false;
+    var armed = _mv.armed;
+    _paintModelReco();
+    _paintModelSlots();
+    _paintModelCols();
+    // A finished download repaints; the pick in progress survives it.
+    if (armed && armed.model && !_findModelEntry(armed.model)) armed = null;
+    _armModelPick(armed);
+  }
+
+  // The machine, the catalog pick that fits it, and any caveats.
+  function _paintModelReco() {
+    var llm = _mv.llm;
+    var box = _mv.reco;
+    box.textContent = "";
+    var hw = llm.hardware || {};
+    var line = el("div", "settings-models-reco-line");
+    line.appendChild(el("span", "settings-models-reco-icon"));
+    line.appendChild(el("span", "", _hardwareSummary(hw)));
+    box.appendChild(line);
+    var pick = null;
+    var suggested = llm.suggested || [];
+    for (var i = 0; i < suggested.length; i++) {
+      if (suggested[i].name === llm.recommended) pick = suggested[i];
+    }
+    // Every applicable caveat shows; the GPU note must not hide a fit problem.
+    var notes = [];
+    var status = clipgenLlmStatus(llm);
+    if (status.state !== "ok") {
+      notes.push(status.message +
+        (status.state === "missing" && status.hint.length ? " " + status.hint[0] : ""));
+    }
+    if (!pick && hw.memory_mb) notes.push("No catalog model fits this machine.");
+    if (hw.note) notes.push(hw.note);
+    if (pick) {
+      line.appendChild(el("span", "settings-models-reco-pick", "Recommended: " + pick.label));
+      var current = _findSetting("LLM_SUMMARY_MODEL");
+      var inUse = !!current && current.value === pick.name;
+      var useBtn = el("button", "btn btn-small", inUse ? "In use" : "Use recommended");
+      useBtn.type = "button";
+      useBtn.disabled = inUse || _aiBlocked("ai");
+      useBtn.addEventListener("click", function () {
+        _assignModel("LLM_SUMMARY_MODEL", pick.name);
+      });
+      line.appendChild(useBtn);
+    }
+    for (var k = 0; k < notes.length; k++) {
+      box.appendChild(el("div", "settings-models-reco-note", notes[k]));
+    }
+  }
+
+  function _paintModelSlots() {
+    _mv.tiles.textContent = "";
+    for (var i = 0; i < _mv.slots.length; i++) {
+      _mv.tiles.appendChild(_buildModelSlot(_mv.slots[i]));
+    }
+  }
+
+  // One role tile: the model it runs, or the summary model it inherits.
+  function _buildModelSlot(s) {
+    var own = s.value;
+    var summary = _findSetting("LLM_SUMMARY_MODEL");
+    var entry = _findModelEntry(own || (summary && summary.value));
+    var tile = el("div", "settings-model-slot");
+    tile.setAttribute("role", "button");
+    tile.tabIndex = 0;
+    tile.setAttribute("data-slot", s.name);
+    tile.title = s.description;
+    if (!own) tile.classList.add("settings-model-slot--inherit");
+
+    // LLM_SUMMARY_MODEL reads "Summary".
+    var word = s.name.replace(/^LLM_/, "").replace(/_MODEL$/, "").toLowerCase();
+    var head = el("div", "settings-model-slot-role", word.charAt(0).toUpperCase() + word.slice(1));
+    if (own && s.emptyLabel && !_aiBlocked("ai")) {
+      var clear = el("button", "settings-model-slot-clear");
+      clear.type = "button";
+      clear.title = s.emptyLabel;
+      clear.setAttribute("aria-label", s.emptyLabel);
+      clear.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--clear"));
+      clear.addEventListener("click", function () { _assignModel(s.name, ""); });
+      head.appendChild(clear);
+    }
+    tile.appendChild(head);
+
+    var title = entry ? (entry.label || entry.stem) : own;
+    tile.appendChild(el("div", "settings-model-slot-name", own ? title : s.emptyLabel));
+    if (!own) {
+      tile.appendChild(el("div", "settings-model-slot-meta", title || ""));
+    } else if (entry && entry.installed) {
+      tile.appendChild(_modelMeta(entry, "settings-model-slot-meta"));
+    } else {
+      var watch = entry && _downloadWatch["llm:" + entry.value];
+      // A failed download leaves no refresh behind; repaint so the tile stops saying so.
+      if (watch) {
+        watch.listeners.push(function (st) {
+          if (st.done && !st.succeeded && _mv) _paintModelSlots();
+        });
+      }
+      tile.appendChild(el("div", "settings-model-slot-meta",
+        watch ? "Downloading" : entry ? "Not downloaded" : "Not found"));
+    }
+    return tile;
+  }
+
+  function _paintModelCols() {
+    _mv.cols.textContent = "";
+    var groups = [
+      { title: "Downloaded", installed: true, empty: "No models downloaded yet." },
+      { title: "Available", installed: false, empty: "Every suggested model is downloaded." },
+    ];
+    for (var g = 0; g < groups.length; g++) {
+      var col = el("div", "settings-model-col");
+      col.appendChild(el("div", "settings-model-col-head", groups[g].title));
+      var count = 0;
+      for (var i = 0; i < _mv.entries.length; i++) {
+        if (_mv.entries[i].installed !== groups[g].installed) continue;
+        col.appendChild(_buildModelRow(_mv.entries[i]));
+        count++;
+      }
+      if (!count) col.appendChild(el("div", "settings-model-note", groups[g].empty));
+      _mv.cols.appendChild(col);
+    }
+  }
+
+  // One model row: draggable onto a tile, with link, reveal, delete or download.
+  function _buildModelRow(entry) {
+    var row = el("div", "settings-model-row");
+    row.setAttribute("data-model", entry.value);
+    row.tabIndex = 0;
+    row.draggable = !_aiBlocked("ai");
+    var name = el("div", "settings-model-row-name");
+    var title = el("div", "settings-llm-model-title", entry.label || entry.stem);
+    // Outside the catalog there is no friendly name; the raw id keeps mono.
+    if (!entry.label) title.classList.add("settings-llm-model-title--mono");
+    name.appendChild(title);
+    var meta = _modelMeta(entry, "settings-model-row-meta");
+    name.appendChild(meta);
+    if (entry.unusable) {
+      // Show the router's own reason, not a generic "incompatible".
+      name.appendChild(el("div", "settings-llm-model-reason", entry.unusable));
+      row.classList.add("settings-model-row--unusable");
+    }
+    row.appendChild(name);
+    var action = el("div", "settings-model-row-actions");
+    var link = _modelLinkButton(entry);
+    if (link) action.appendChild(link);
+    row.appendChild(action);
+    row.appendChild(el("span", "settings-model-row-grip"));
+
+    if (!entry.installed) {
+      // Progress rewrites the size span only; the fit note beside it stays.
+      var dlBtn = _downloadAction(name, meta.firstChild, action, entry.size_mb, {
+        key: "llm:" + entry.value,
+        startUrl: API_ROOT + "/models/llm/download",
+        body: { model: entry.value },
+        statusUrl: API_ROOT + "/models/llm/download-status?model=" + encodeURIComponent(entry.value),
+        label: "settings.llmDownload",
+        iconOnly: true,
+      });
+      // Assigning an undownloaded model clicks this by value.
+      dlBtn.setAttribute("data-model-download", entry.value);
+      return row;
+    }
+
+    var showBtn = el("button", "settings-llm-model-reveal");
+    showBtn.type = "button";
+    showBtn.title = "Show in file browser";
+    showBtn.setAttribute("aria-label", "Show in file browser");
+    showBtn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--reveal"));
+    showBtn.addEventListener("click", function () {
+      apiPost(API_ROOT + "/models/llm/reveal", { model: entry.stem })
+        .catch(function (e) {
+          _setStatus((e && e.message) || "Could not open the folder");
+        });
+    });
+    action.appendChild(showBtn);
+
+    // Ollama owns the blob and the scan re-offers it; only `ollama rm` removes it.
+    if (entry.source === "ollama") {
+      var managed = el("span", "settings-llm-model-state", "Ollama");
+      managed.title = "Managed by Ollama; remove it with ollama rm";
+      action.appendChild(managed);
+      return row;
+    }
+
+    var delBtn = el("button", "settings-llm-model-reveal");
+    delBtn.type = "button";
+    delBtn.title = "Delete";
+    delBtn.setAttribute("aria-label", "Delete");
+    delBtn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--delete"));
+    delBtn.addEventListener("click", function () {
+      delBtn.disabled = true;
+      apiDelete(API_ROOT + "/models/llm/" + encodeURIComponent(entry.stem))
+        .then(function () { _refreshLlmViews(); })
+        .catch(function (e) {
+          delBtn.disabled = false;
+          _setStatus((e && e.message) || "Delete failed");
+        });
+    });
+    action.appendChild(delBtn);
+    return row;
+  }
+
+  // Same save path as a row edit; an undownloaded pick starts its download.
+  function _assignModel(settingName, value) {
+    var s = _findSetting(settingName);
+    if (!s || _aiBlocked("ai")) return;
+    s.value = value;
+    _scheduleSave();
+    var entry = _findModelEntry(value);
+    if (entry && !entry.installed) {
+      var dl = _mv.cols.querySelector('button[data-model-download="' + entry.value + '"]');
+      if (dl && !dl.disabled) dl.click();
+    }
+    _armModelPick(null);
+    _paintModelReco();
+    _paintModelSlots();
+  }
+
+  // Click-to-assign: arm a tile or a row, then click the other kind.
+  function _armModelPick(pick) {
+    var was = _mv.armed;
+    _mv.armed = pick;
+    var nodes = _mv.wrap.querySelectorAll("[data-slot], [data-model]");
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      nodes[i].classList.toggle("is-armed", !!pick && (
+        (!!pick.slot && n.getAttribute("data-slot") === pick.slot) ||
+        (!!pick.model && n.getAttribute("data-model") === pick.model)));
+    }
+    _mv.wrap.classList.toggle("is-picking-model", !!pick && !!pick.slot);
+    _mv.wrap.classList.toggle("is-picking-slot", !!pick && !!pick.model);
+    if (pick) _setStatus(pick.slot ? "Pick a model, or press Esc" : "Pick a role, or press Esc");
+    // The hint promises Esc disarms; it must not outlive the pick.
+    else if (was) _setStatus("");
+  }
+
+  function _onModelPick(e) {
+    var t = e.target;
+    // Row and tile buttons keep their own handlers.
+    if (t.closest("button, a") || _aiBlocked("ai")) return;
+    var tile = t.closest("[data-slot]");
+    var row = t.closest("[data-model]");
+    var armed = _mv.armed;
+    if (tile) {
+      var slot = tile.getAttribute("data-slot");
+      if (armed && armed.model) _assignModel(slot, armed.model);
+      else _armModelPick(armed && armed.slot === slot ? null : { slot: slot });
+    } else if (row) {
+      var value = row.getAttribute("data-model");
+      if (armed && armed.slot) _assignModel(armed.slot, value);
+      else _armModelPick(armed && armed.model === value ? null : { model: value });
+    }
+  }
+
+  // Click, keyboard and drag-and-drop assignment, delegated on the block.
+  function _wireModelPicking(wrap) {
+    function endDrag() {
+      _mv.dragValue = "";
+      wrap.classList.remove("is-dragging-model");
+      var hot = wrap.querySelectorAll(".is-drop");
+      for (var i = 0; i < hot.length; i++) hot[i].classList.remove("is-drop");
+      if (_mv.stale) _paintModels();
+    }
+    function dropTile(e) {
+      return _mv.dragValue && e.target.closest ? e.target.closest("[data-slot]") : null;
+    }
+    wrap.addEventListener("click", _onModelPick);
+    wrap.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && _mv.armed) {
+        // Disarm first; the next Escape closes the modal.
+        e.preventDefault();
+        e.stopPropagation();
+        _armModelPick(null);
+      } else if ((e.key === "Enter" || e.key === " ") &&
+          e.target.matches("[data-slot], [data-model]")) {
+        e.preventDefault();
+        _onModelPick(e);
+      }
+    });
+    wrap.addEventListener("dragstart", function (e) {
+      var row = e.target.closest ? e.target.closest("[data-model]") : null;
+      if (!row || !row.draggable) return;
+      _armModelPick(null);
+      _mv.dragValue = row.getAttribute("data-model");
+      e.dataTransfer.effectAllowed = "copy";
+      // WebKit starts no drag without a payload; the view carries the value.
+      try { e.dataTransfer.setData("text/plain", _mv.dragValue); } catch (_e) { /* ignore */ }
+      wrap.classList.add("is-dragging-model");
+    });
+    wrap.addEventListener("dragover", function (e) {
+      var tile = dropTile(e);
+      if (!tile) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      tile.classList.add("is-drop");
+    });
+    wrap.addEventListener("dragleave", function (e) {
+      var tile = e.target.closest ? e.target.closest("[data-slot]") : null;
+      if (tile && !tile.contains(e.relatedTarget)) tile.classList.remove("is-drop");
+    });
+    wrap.addEventListener("drop", function (e) {
+      var tile = dropTile(e);
+      if (!tile) return;
+      e.preventDefault();
+      var value = _mv.dragValue;
+      endDrag();
+      _assignModel(tile.getAttribute("data-slot"), value);
+    });
+    wrap.addEventListener("dragend", endDrag);
+  }
+
+  function _loadModelsForSelect(sel, provider, currentValue) {
     _fetchModels().then(function (data) {
       if (!data || !data.ok) { sel.disabled = _rowLocked(sel); return; }
-
-      var models = [];
-      if (provider === "whisper") {
-        models = (data.whisper && data.whisper.models) || [];
-      } else if (provider === "llm") {
-        models = (data.llm && data.llm.models) || [];
-      }
+      var models = (data[provider] && data[provider].models) || [];
 
       sel.innerHTML = "";
-      // Optional "inherit" choice (e.g. friction → same as summary model),
-      // represented by a blank value.
-      if (emptyLabel) {
-        var inheritOpt = document.createElement("option");
-        inheritOpt.value = "";
-        inheritOpt.textContent = emptyLabel;
-        if (!currentValue) inheritOpt.selected = true;
-        sel.appendChild(inheritOpt);
-      }
-      // Settings hold HF refs, installed entries file stems; the catalog maps stem to ref.
-      var suggested = (provider === "llm" && data.llm && data.llm.suggested) || [];
-      var refByStem = {};
-      for (var si = 0; si < suggested.length; si++) {
-        refByStem[suggested[si].stem] = suggested[si].name;
-      }
       var hasCurrentValue = false;
       for (var i = 0; i < models.length; i++) {
         var m = models[i];
         var opt = document.createElement("option");
-        opt.value = refByStem[m.name] || m.name;
-        // No room for the raw id in an option; it goes in the tooltip.
-        var label = m.label || m.name;
+        opt.value = m.name;
+        var label = m.name;
         if (m.size_mb) label += " (" + formatModelSize(m.size_mb) + ")";
-        if (m.description) label += " \u2014 " + m.description;
-        // Still selectable: a llama.cpp upgrade may fix it; the mark warns.
-        if (m.unusable) label += " \u2014 won't load";
-        if (provider === "llm") label += _fitSuffix(m, opt.value === data.llm.recommended);
+        if (m.description) label += " — " + m.description;
         opt.textContent = label;
-        opt.title = m.unusable ? m.name + " \u2014 " + m.unusable : m.name;
-        if (opt.value === currentValue || m.name === currentValue) {
+        if (m.name === currentValue) {
           opt.selected = true;
           hasCurrentValue = true;
         }
         sel.appendChild(opt);
       }
-      // Selectable before download; the Transcripts gate fetches on first use.
-      var group = null;
-      for (var sj = 0; sj < suggested.length; sj++) {
-        var sm = suggested[sj];
-        if (sm.installed) continue;
-        if (!group) {
-          group = document.createElement("optgroup");
-          group.label = "Suggested";
-        }
-        var sopt = document.createElement("option");
-        sopt.value = sm.name;
-        sopt.textContent = (sm.label || sm.name) + " (" + formatModelSize(sm.size_mb) +
-          ") \u2014 not downloaded" + _fitSuffix(sm, sm.name === data.llm.recommended);
-        sopt.title = sm.name + " \u2014 " + sm.description;
-        if (sm.name === currentValue) {
-          sopt.selected = true;
-          hasCurrentValue = true;
-        }
-        group.appendChild(sopt);
-      }
-      if (group) sel.appendChild(group);
       if (!hasCurrentValue && currentValue) {
         var custom = document.createElement("option");
         custom.value = currentValue;
@@ -749,27 +880,6 @@
         sel.insertBefore(custom, sel.firstChild);
       }
       sel.disabled = _rowLocked(sel);
-
-      // A single "(current)" option looks populated; say next to it when no runtime exists.
-      if (provider === "llm") {
-        var status = clipgenLlmStatus(data.llm);
-        var note = sel.parentNode && sel.parentNode.querySelector(".settings-model-note");
-        // A greyed row needs no server status beside it.
-        if (status.state !== "ok" && sel.parentNode && !_rowLocked(sel)) {
-          if (!note) {
-            note = document.createElement("div");
-            note.className = "settings-model-note";
-            sel.parentNode.appendChild(note);
-          }
-          var extra = "";
-          if (status.state === "missing" && status.hint.length) {
-            extra = " " + status.hint[0];
-          }
-          note.textContent = status.message + extra;
-        } else if (note) {
-          note.remove();
-        }
-      }
     });
   }
 
@@ -782,30 +892,36 @@
     var panel = el("div", "settings-panel");
     overlay.appendChild(panel);
 
-    var header = el("div", "settings-header");
-    var title = el("h3", null, "Settings");
+    // Left: the page list. Right: the active page under its own title.
+    var sidebar = el("div", "settings-sidebar");
+    sidebar.appendChild(el("div", "settings-sidebar-title", "Settings"));
+    var tabs = el("div", "settings-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-orientation", "vertical");
+    sidebar.appendChild(tabs);
     var versionEl = el("span", "settings-version cg-mono");
     versionEl.id = "settingsVersion";
+    sidebar.appendChild(versionEl);
+    panel.appendChild(sidebar);
+
+    var main = el("div", "settings-main");
+    panel.appendChild(main);
+
+    var header = el("div", "settings-header");
+    var title = el("h3");
     var closeBtn = el("button", "btn btn-small");
     closeBtn.type = "button";
     closeBtn.textContent = "Close";
     closeBtn.addEventListener("click", _close);
-    var rightGroup = el("div", "settings-header-right");
-    rightGroup.appendChild(versionEl);
-    rightGroup.appendChild(closeBtn);
     header.appendChild(title);
-    header.appendChild(rightGroup);
-    panel.appendChild(header);
-
-    var tabs = el("div", "settings-tabs");
-    tabs.setAttribute("role", "tablist");
-    panel.appendChild(tabs);
+    header.appendChild(closeBtn);
+    main.appendChild(header);
 
     var panels = el("div", "settings-tab-panels");
     panels.id = "settingsContent";
     // Focus target for the row cursor on open; programmatic only, never in Tab order.
     panels.tabIndex = -1;
-    panel.appendChild(panels);
+    main.appendChild(panels);
 
     var footer = el("div", "settings-footer");
     var actions = el("div", "settings-footer-actions");
@@ -818,7 +934,7 @@
     var status = el("span", "settings-save-status");
     footer.appendChild(actions);
     footer.appendChild(status);
-    panel.appendChild(footer);
+    main.appendChild(footer);
 
     overlay.addEventListener("click", function (e) {
       if (e.target === overlay) _close();
@@ -830,6 +946,7 @@
     _actionsEl = actions;
     _tabsEl = tabs;
     _panelsEl = panels;
+    _titleEl = title;
     _statusEl = status;
   }
 
@@ -1105,14 +1222,13 @@
       msel.className = "settings-model-dropdown";
       var curOpt = document.createElement("option");
       curOpt.value = s.value;
-      // Blank value shows the inherit label; avoids an empty placeholder before models load.
-      curOpt.textContent = (!s.value && s.emptyLabel) ? s.emptyLabel : s.value;
+      curOpt.textContent = s.value;
       curOpt.selected = true;
       msel.appendChild(curOpt);
       msel.disabled = true;
       msel.addEventListener("change", function () { commit(this.value); });
       controlDiv.appendChild(msel);
-      _loadModelsForSelect(msel, s.provider, s.value, s.emptyLabel);
+      _loadModelsForSelect(msel, s.provider, s.value);
     } else if (s.type === "str") {
       var txtInput = document.createElement("input");
       txtInput.type = "text";
@@ -1747,27 +1863,38 @@
       byTab[tab].push(s);
     }
 
-    // Only show tabs that have settings; keep the fixed order.
-    var tabsToShow = [];
-    for (var ti = 0; ti < TAB_ORDER.length; ti++) {
-      if (byTab[TAB_ORDER[ti]]) tabsToShow.push(TAB_ORDER[ti]);
+    // Only show pages that have settings; keep the fixed order.
+    var pages = [];
+    var known = {};
+    for (var ti = 0; ti < PAGES.length; ti++) {
+      known[PAGES[ti].name] = true;
+      if (byTab[PAGES[ti].name]) pages.push(PAGES[ti]);
     }
-    // Append any unknown tabs (forward-compat).
+    // A tab PAGES does not list lands in the last section.
     for (var k in byTab) {
-      if (TAB_ORDER.indexOf(k) === -1) tabsToShow.push(k);
+      if (!known[k]) pages.push({ name: k, section: OTHER_SECTION, icon: OTHER_ICON });
     }
 
-    if (tabsToShow.indexOf(_activeTab) === -1 && tabsToShow.length) {
-      _activeTab = tabsToShow[0];
-    }
+    var names = pages.map(function (pg) { return pg.name; });
+    if (names.indexOf(_activeTab) === -1 && names.length) _activeTab = names[0];
+    _titleEl.textContent = _activeTab;
 
-    for (var j = 0; j < tabsToShow.length; j++) {
-      var name = tabsToShow[j];
-      var tabBtn = el("button", "settings-tab", name);
+    var section = null;
+    for (var j = 0; j < pages.length; j++) {
+      var name = pages[j].name;
+      if (pages[j].section !== section) {
+        section = pages[j].section;
+        _tabsEl.appendChild(el("div", "settings-nav-label", section));
+      }
+      var tabBtn = el("button", "settings-tab");
+      tabBtn.appendChild(iconMaskSpan(pages[j].icon, { className: "settings-tab-icon" }));
+      tabBtn.appendChild(el("span", "settings-tab-name", name));
+      // Narrow windows hide the name; the icon still needs one.
+      tabBtn.title = name;
       tabBtn.type = "button";
       tabBtn.setAttribute("role", "tab");
       tabBtn.setAttribute("data-tab", name);
-      // First nine tabs get Alt-hold chips; the settings.tab hotkey (1–9) switches.
+      // First nine pages get Alt-hold chips; the settings.tab hotkey (1–9) switches.
       if (j < 9) {
         tabBtn.setAttribute("data-hotkey", "settings.tab");
         tabBtn.setAttribute("data-hotkey-combo", String(j));
@@ -1787,10 +1914,13 @@
       // Group by sub-heading, preserving order.
       var groups = {};
       var groupOrder = [];
+      var slots = [];
       for (var gi = 0; gi < items.length; gi++) {
         var it = items[gi];
         // Hidden settings ship to the client but get no row (e.g. card colors).
         if (it.type === "hidden") continue;
+        // Model slots render as tiles in the models block below.
+        if (it.type === "model_slot") { slots.push(it); continue; }
         var g = it.group || "";
         if (!groups[g]) {
           groups[g] = [];
@@ -1817,10 +1947,10 @@
         }
       }
 
-      if (name === "Summaries") panel.appendChild(_buildLlmModelsBlock());
+      if (slots.length) panel.appendChild(_buildModelsBlock(slots));
       if (name === "Transcription") panel.appendChild(_buildRedactModelBlock());
 
-      var resetTabBtn = el("button", "btn btn-small settings-tab-reset", "Reset this tab");
+      var resetTabBtn = el("button", "btn btn-small settings-tab-reset", "Reset this page");
       resetTabBtn.type = "button";
       resetTabBtn.setAttribute("data-hotkey", "settings.resetTab");
       resetTabBtn.addEventListener("click", _makeTabResetHandler(name));
@@ -1841,6 +1971,7 @@
 
   function _switchTab(name) {
     _activeTab = name;
+    _titleEl.textContent = name;
     var tabBtns = _tabsEl.querySelectorAll(".settings-tab");
     for (var i = 0; i < tabBtns.length; i++) {
       var b = tabBtns[i];
