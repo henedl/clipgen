@@ -56,6 +56,8 @@
     xrefIndex: { eventsByParticipant: {}, sheetByParticipant: {} },
     // A #tab= deep link; the first tab restore takes it once.
     pendingTab: null,
+    // Seconds from a #t= deep link, used once when the video loads.
+    pendingSeek: null,
     summaryEditing: false,
     summaryText: "",
     summaryCitations: null,
@@ -652,6 +654,20 @@
   // The #P07 deep link applies once; later refreshes must not re-hijack selection.
   var _hashPidApplied = false;
 
+  // hashchange: jump to the linked participant, tab and time without a reload.
+  function _applyHashLink() {
+    var link = clipgenParseHash();
+    var known = link.participant && findById(state.participants, link.participant);
+    if (known && link.participant !== state.selectedParticipant) {
+      state.pendingTab = link.tab || null;
+      state.pendingSeek = link.t;
+      selectParticipant(link.participant);
+      return;
+    }
+    if (link.tab && TS.selectTab) TS.selectTab(link.tab);
+    if (link.t != null) seekVideo(link.t);
+  }
+
   // A failed boot fetch must replace the skeleton placeholders with real empty states.
   function _clearBootPlaceholders() {
     if (state.participants.length) return;
@@ -821,6 +837,11 @@
       var storedMap = getStoredUIState("transcripts").videoTimeByParticipant;
       var savedTime =
         storedMap && typeof storedMap[pid] === "number" ? storedMap[pid] : 0.001;
+      // A #t= deep link beats the remembered position, once.
+      if (state.pendingSeek != null) {
+        savedTime = Math.max(0.001, state.pendingSeek);
+        state.pendingSeek = null;
+      }
       if (state.videoTimeline) {
         var pi = clipgenPartForGlobal(state.videoTimeline, savedTime);
         state.videoActivePart = pi;
@@ -1493,9 +1514,9 @@
         if (!isStreaming && segCopy.speaker && speakersOn()) {
           copyText = speakerName(segCopy.speaker) + ": " + copyText;
         }
-        navigator.clipboard.writeText(copyText).then(function () {
+        clipgenCopyText(copyText).then(function () {
           showToast("Copied to clipboard");
-        });
+        }).catch(function () { showToast("Copy failed"); });
         return;
       }
 
@@ -3061,6 +3082,9 @@
     initPanelTabs();
     // #tab=friction deep links; the #P07 form is handled in loadParticipants.
     state.pendingTab = clipgenHashTab() || null;
+    state.pendingSeek = clipgenParseHash().t;
+    // A deep link opened while the page is already up (same-page chip, pasted URL).
+    window.addEventListener("hashchange", _applyHashLink);
     initSummaryActions();
     initFriction();
     initFrictionMode();

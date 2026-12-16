@@ -37,7 +37,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | # | Phase | Status |
 |---|---|---|
 | 1 | Switch and hosting | Done |
-| 2 | Shared web helpers | Open |
+| 2 | Shared web helpers | Done |
 | 3 | Channel and presence | Open |
 | 4 | Live sync | Open |
 | 5 | Study switch | Open |
@@ -51,6 +51,13 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 2: `clipgenParseHash` / `clipgenBuildHash` carry participant, `tab`, `seg`, `task`,
+  `c` and `t`; `clipgenHashParticipant` and `clipgenHashTab` now read through the parser, so
+  the two forms combine. Only Transcripts listens for `hashchange` and consumes `t` so far
+  (`state.pendingSeek`); `seg`, `task` and `c` get consumers in phase 9. `clipgenTimeAgo`
+  moved to phase 10, its first caller. The settings modal keeps a `_sent` snapshot and sends
+  only keys that differ from it.
 
 - Phase 1: the switch helper is `collab.active()` (no `utils.collab_on()`); `collab.shared()`
   says whether the socket is bound beyond loopback. The saved switch is read early only to

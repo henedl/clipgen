@@ -422,3 +422,21 @@ def test_settings_modal_knows_the_new_row_types():
     # Sharing keys leave ordinary saves, as the AI group does.
     assert 's.group === "Sharing" && !_collabDirty' in source
     assert json.dumps("Collaboration") in source
+
+
+def test_settings_save_sends_only_changed_keys():
+    source = (WEB / "settings-modal.js").read_text(encoding="utf-8")
+    save = source[
+        source.index("function _save(done)") : source.index("function _reset(")
+    ]
+    assert "JSON.stringify(s.value) === _sent[s.name]" in save
+    # Both loads snapshot what the server holds.
+    assert source.count("_noteSent();") == 2
+
+
+def test_copy_goes_through_the_fallback_helper():
+    for name in ("transcripts.js", "transcripts-agents.js", "settings-modal.js"):
+        source = (WEB / name).read_text(encoding="utf-8")
+        # A shared server is plain http, where navigator.clipboard is undefined.
+        assert "navigator.clipboard" not in source, name
+        assert "clipgenCopyText(" in source, name

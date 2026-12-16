@@ -60,6 +60,8 @@
   var _pageOpts = {};
   // Set by a switch toggle; other saves leave the AI group out.
   var _aiDirty = false;
+  // Setting name -> JSON of the value the server holds; a save sends what differs.
+  var _sent = {};
   // Set by a sharing edit; other saves leave the host-only Sharing group out.
   var _collabDirty = false;
   // Survives the reload a switch toggle triggers; names the tab to reopen.
@@ -251,7 +253,7 @@
       var copyBtn = el("button", "btn btn-small", "Copy");
       copyBtn.type = "button";
       copyBtn.addEventListener("click", function () {
-        navigator.clipboard.writeText(data.command).then(function () {
+        clipgenCopyText(data.command).then(function () {
           _setStatus("Command copied");
         }).catch(function () {
           _setStatus("Copy failed; select the text instead");
@@ -1092,6 +1094,7 @@
           return;
         }
         _settings = data.settings;
+        _noteSent();
         _syncRevealBtn(data.desktop, data.path);
         _render();
         if (_opts.focusSetting) _focusSetting(_opts.focusSetting);
@@ -1295,17 +1298,32 @@
     _saveTimer = setTimeout(_save, 400);
   }
 
+  function _noteSent() {
+    _sent = {};
+    for (var i = 0; i < _settings.length; i++) {
+      _sent[_settings[i].name] = JSON.stringify(_settings[i].value);
+    }
+  }
+
   // *done* (optional) hears whether the save landed.
   function _save(done) {
     done = typeof done === "function" ? done : function () {};
     if (!_settings) return;
     var payload = {};
+    var changed = 0;
     for (var i = 0; i < _settings.length; i++) {
       var s = _settings[i];
       // A stale modal in another tab must not re-save an old switch value.
       if (s.group === "AI" && !_aiDirty) continue;
       if (s.group === "Sharing" && !_collabDirty) continue;
+      // Unchanged keys stay home, so another person's edit is never reverted.
+      if (JSON.stringify(s.value) === _sent[s.name]) continue;
       payload[s.name] = s.value;
+      changed++;
+    }
+    if (!changed) {
+      done(true);
+      return;
     }
     _setStatus("Saving\u2026", true);
 
@@ -1318,6 +1336,7 @@
         }
         _setStatus("Saved");
         setTimeout(function () { _setStatus(""); }, 2000);
+        for (var sentName in payload) _sent[sentName] = JSON.stringify(payload[sentName]);
         // Save already persisted; isolate the hook so its errors don't read as "Save failed".
         if (typeof _opts.onSave === "function") {
           try {
@@ -1365,6 +1384,7 @@
       .then(function (data) {
         if (!data.ok) return;
         _settings = data.settings;
+        _noteSent();
         _render();
         if (typeof _opts.onReset === "function") {
           _opts.onReset(scope, _settings.slice());

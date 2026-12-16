@@ -1270,6 +1270,8 @@ var _apiJson = function (r) {
     return r.json().then(
       function (data) {
         var e = mkError(data && data.error);
+        // Callers branch on fields such as reason or owner.
+        e.body = data || {};
         // A switch refused: show the notice once; toastError then stays quiet.
         if (data && data.ai_disabled) {
           e.aiDisabled = data.ai_disabled;
@@ -1580,6 +1582,32 @@ var apiPostNDJSON = function (path, body, opts) {
     }
     return readNDJSONStream(r, opts.onLine || function () {});
   });
+};
+
+// ---- Clipboard ----
+
+// navigator.clipboard is missing on plain-http pages, which a shared server is.
+var clipgenCopyText = function (text) {
+  var legacy = function () {
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var copied = false;
+      try { copied = document.execCommand("copy"); } catch (_) {}
+      document.body.removeChild(area);
+      if (copied) resolve();
+      else reject(new Error("Copy failed"));
+    });
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).catch(legacy);
+  }
+  return legacy();
 };
 
 // ---- File downloads ----
@@ -2237,18 +2265,58 @@ var clipgenPickParticipant = function (participants, opts) {
   return present(opts.hashPid) || present(opts.currentId) || present(opts.storedId) || "";
 };
 
-// /transcripts/#P07 pre-selects a participant; any token passes so prefix rules stay in config.py; pages validate.
-var clipgenHashParticipant = function () {
-  var raw = (window.location.hash || "").replace(/^#/, "");
-  if (!raw) return "";
-  try { raw = decodeURIComponent(raw); } catch (_) {}
-  return /^[A-Za-z][\w-]*$/.test(raw) ? raw : "";
+// "#P07&tab=friction&t=83": a bare token is the participant, the rest are key=value.
+var clipgenParseHash = function (hash) {
+  var out = { participant: "", tab: "", seg: "", task: "", c: "", t: null };
+  var raw = String(hash == null ? window.location.hash || "" : hash).replace(/^#/, "");
+  if (!raw) return out;
+  var tokens = raw.split("&");
+  for (var i = 0; i < tokens.length; i++) {
+    var token = tokens[i];
+    try { token = decodeURIComponent(token); } catch (_) {}
+    var eq = token.indexOf("=");
+    if (eq === -1) {
+      // Any id-shaped token passes; prefix rules stay in config.py and pages validate.
+      if (/^[A-Za-z][\w-]*$/.test(token)) out.participant = token;
+      continue;
+    }
+    var key = token.slice(0, eq);
+    var value = token.slice(eq + 1);
+    if (key === "tab") {
+      if (/^[\w-]+$/.test(value)) out.tab = value;
+    } else if (key === "t") {
+      var seconds = Number(value);
+      if (value !== "" && isFinite(seconds) && seconds >= 0) out.t = seconds;
+    } else if (key === "seg" || key === "task" || key === "c") {
+      if (/^[\w:.-]+$/.test(value)) out[key] = value;
+    }
+  }
+  return out;
 };
 
-// /overview/#tab=metadata deep links. The "=" never matches the participant hash pattern.
+// Inverse of clipgenParseHash; empty parts are left out, "" when nothing remains.
+var clipgenBuildHash = function (parts) {
+  parts = parts || {};
+  var tokens = [];
+  if (parts.participant) tokens.push(encodeURIComponent(parts.participant));
+  var keys = ["tab", "seg", "task", "c"];
+  for (var i = 0; i < keys.length; i++) {
+    if (parts[keys[i]]) tokens.push(keys[i] + "=" + encodeURIComponent(parts[keys[i]]));
+  }
+  if (typeof parts.t === "number" && isFinite(parts.t) && parts.t >= 0) {
+    tokens.push("t=" + Math.round(parts.t * 10) / 10);
+  }
+  return tokens.length ? "#" + tokens.join("&") : "";
+};
+
+// /transcripts/#P07 pre-selects a participant.
+var clipgenHashParticipant = function () {
+  return clipgenParseHash().participant;
+};
+
+// /overview/#tab=metadata opens a tab.
 var clipgenHashTab = function () {
-  var m = /^#tab=([\w-]+)$/.exec(window.location.hash || "");
-  return m ? m[1] : "";
+  return clipgenParseHash().tab;
 };
 
 // ---- Local AI availability ----

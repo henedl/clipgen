@@ -161,7 +161,11 @@ def test_investigate_asks_through_the_ai_switch_and_links_evidence():
     assert 'apiPost("api/investigations", { question: question })' in satellite
     assert 'apiPost("api/investigations/stop", {})' in satellite
     chip = satellite[satellite.index("function evidenceChip") :]
-    assert 'chip.href = "/transcripts/#" + encodeURIComponent(ev.participant)' in chip
+    # The link names the participant and the moment.
+    assert (
+        'chip.href = "/transcripts/" + clipgenBuildHash({ participant:'
+        " ev.participant, t: ev.start || 0 })"
+    ) in chip
     # A model's answer is text until escaped: only the Markdown helper may set HTML.
     assert satellite.count("innerHTML") == 2
     assert "p.innerHTML = clipgenRenderInlineMarkdown(lines[i]);" in satellite
