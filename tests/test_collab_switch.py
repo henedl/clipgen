@@ -776,3 +776,46 @@ def test_comment_buttons_are_added_by_selector_not_page_markup():
         "screenspace.html",
     ):
         assert "segment-comment" not in (WEB / page).read_text(encoding="utf-8"), page
+
+
+# ---- Ghosts ----
+
+
+def test_ghosts_satellite_keeps_the_contracts():
+    source = (WEB / "collab-ghosts.js").read_text(encoding="utf-8")
+    code = source[source.index("(function () {") :]
+    assert "var CC = window.ClipgenCollab;\n  if (!CC) return;" in code
+    for banned in ("innerHTML", "randomUUID", "navigator.clipboard", "Notification("):
+        assert banned not in code, banned
+    assert 'document.addEventListener("keydown"' not in code
+    assert 'register([{ id: "collab.toggleGhosts", handler: toggleGhosts }])' in code
+    assert "collab-ghosts.js" in server_utils._COLLAB_SCRIPTS
+
+
+def test_ghost_toggle_hides_in_this_browser_only():
+    source = (WEB / "collab-ghosts.js").read_text(encoding="utf-8")
+    # A local preference and a page attribute; nothing is sent to anyone.
+    toggle = source[
+        source.index("function toggleGhosts()") : source.index("function buildToggle()")
+    ]
+    assert 'CC.setPref("ghosts", !ghostsOn())' in toggle
+    assert "send" not in toggle
+    css = (WEB / "collab.css").read_text(encoding="utf-8")
+    for selector in (
+        ".collab-ghost-tag",
+        ".collab-pill-dots",
+        ".collab-playhead",
+    ):
+        assert f"html[data-collab-ghosts-off] {selector}" in css
+
+
+def test_ghosts_find_their_items_by_selector():
+    source = (WEB / "collab-ghosts.js").read_text(encoding="utf-8")
+    for root in ("#segmentList", "#taskList", "#coCutList", "#wfWorld"):
+        assert f'root: "{root}"' in source
+    # The one hook a page needed: cut rows had no id to select on.
+    assert 'item.setAttribute("data-cut-id", cut.id);' in (
+        WEB / "composer.js"
+    ).read_text(encoding="utf-8")
+    video = (WEB / "transcripts-video.js").read_text(encoding="utf-8")
+    assert "TS.videoGlobalTime = videoGlobalTime;" in video

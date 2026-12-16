@@ -208,7 +208,8 @@
     { id: "settings.resetTab",  section: "settings", group: "", label: "Reset this page to defaults", combos: ["R"] },
     { id: "settings.resetAll",  section: "settings", group: "", label: "Reset all settings to defaults", combos: ["Shift+R"] },
 
-    { id: "collab.comment", section: "collab", group: "", label: "Comment on the focused line or scan", combos: ["Shift+M"] }
+    { id: "collab.comment", section: "collab", group: "", label: "Comment on the focused line or scan", combos: ["Shift+M"] },
+    { id: "collab.toggleGhosts", section: "collab", group: "", label: "Show / hide ghosts and cursors", combos: ["Q"] }
   ];
 
   // ---- Internal state ----

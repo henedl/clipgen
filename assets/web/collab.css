@@ -129,3 +129,123 @@ a.collab-avatar:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
+
+/* ---- Ghosts: who is on which line, scan, cut or node ---- */
+
+.collab-ghost-tag {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  margin-left: var(--space-1);
+  font-size: 0;
+  outline-width: 1px;
+}
+
+.collab-ghost-tag.is-editing {
+  outline: 1px dashed var(--collab-color);
+  outline-offset: 2px;
+  animation: collab-pulse var(--duration-slow) var(--ease-in-out) infinite alternate;
+}
+
+@keyframes collab-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.55; }
+}
+
+/* Cards, cuts and nodes get a ring in the person's colour; lines only the tag. */
+.task-card[data-collab-focus],
+.co-cut-item[data-collab-focus],
+.wf-node[data-collab-focus] {
+  outline: 2px solid oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  outline-offset: 1px;
+}
+
+.segment-row[data-collab-focus="editing"] .segment-text {
+  outline: 1px dashed oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  outline-offset: 2px;
+}
+
+.wf-node > .collab-ghost-tag {
+  position: absolute;
+  top: calc(var(--space-2) * -1);
+  right: calc(var(--space-2) * -1);
+}
+
+/* ---- Ghosts: who views which participant ---- */
+
+.collab-pill-dots {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  gap: var(--space-1);
+  pointer-events: auto;
+}
+
+.collab-pill-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  outline: 1px solid var(--bg);
+}
+
+/* ---- Ghosts: other people's playheads ---- */
+
+.collab-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  background: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  opacity: 0.85;
+}
+
+.collab-playhead::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  left: calc(var(--space-1) * -1 + 1px);
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: inherit;
+}
+
+/* ---- The top-bar ghost toggle ---- */
+
+.collab-ghost-toggle {
+  position: relative;
+}
+
+.collab-ghost-toggle .topnav-icon {
+  transition: opacity var(--duration-fast), transform var(--duration-fast);
+}
+
+.collab-ghost-toggle .collab-ghost-off {
+  position: absolute;
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.collab-ghost-toggle[aria-pressed="false"] .collab-ghost-on {
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.collab-ghost-toggle[aria-pressed="false"] .collab-ghost-off {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Hidden in this browser only; the person stays visible to others. */
+html[data-collab-ghosts-off] .collab-ghost-tag,
+html[data-collab-ghosts-off] .collab-pill-dots,
+html[data-collab-ghosts-off] .collab-playhead {
+  display: none;
+}
+
+html[data-collab-ghosts-off] [data-collab-focus],
+html[data-collab-ghosts-off] [data-collab-focus] .segment-text {
+  outline: none;
+}

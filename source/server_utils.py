@@ -785,7 +785,11 @@ _HEAD_MARKER = "<!-- CLIPGEN_HEAD_HERE -->"
 # Replaced by the collaboration scripts while the switch is on, else removed.
 _COLLAB_MARKER = "<!-- CLIPGEN_COLLAB_HERE -->"
 # Collaboration scripts in load order; solo pages never request them.
-_COLLAB_SCRIPTS: tuple[str, ...] = ("collab.js", "collab-comments.js")
+_COLLAB_SCRIPTS: tuple[str, ...] = (
+    "collab.js",
+    "collab-comments.js",
+    "collab-ghosts.js",
+)
 _COLLAB_STYLES: tuple[str, ...] = ("collab.css", "collab-comments.css")
 
 # "<path>|<variant>" -> (index mtime, head mtime, variant, html); variant is chrome

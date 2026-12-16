@@ -114,6 +114,45 @@ def test_two_people_see_each_other_and_a_mark_travels(
     assert not ben_log.fatal, ben_log.fatal
 
 
+def test_ghosts_show_where_the_other_person_is_and_q_hides_them(
+    shared: LiveServer, browser: Any
+) -> None:
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1024, "height": 700}
+    )
+    tag = '#segmentList .segment-row[data-index="1"] .collab-ghost-tag'
+    try:
+        for page in (anna, ben):
+            page.wait_for_function(
+                "() => window.ClipgenCollab && window.ClipgenCollab.others().length === 1",
+                timeout=_WAIT_MS,
+            )
+        # Anna seeks to the second line; Ben sees her on it.
+        anna.click('#segmentList .segment-row[data-index="1"] .segment-timestamp')
+        ben.wait_for_selector(tag, timeout=_WAIT_MS)
+        assert ben.get_attribute(tag, "data-tooltip") == "Anna Lind is here"
+        # Both pills show a dot for the other person on this participant.
+        assert ben.locator('.pill-wrap[data-pid="P01"] .collab-pill-dot').count() == 1
+
+        # Q and the top-bar button hide ghosts in this browser only.
+        assert ben.get_attribute("#ghostToggle", "aria-pressed") == "true"
+        ben.keyboard.press("q")
+        ben.wait_for_selector('#ghostToggle[aria-pressed="false"]', timeout=_WAIT_MS)
+        assert not ben.is_visible(tag)
+        ben.click("#ghostToggle")
+        ben.wait_for_selector('#ghostToggle[aria-pressed="true"]', timeout=_WAIT_MS)
+        assert ben.is_visible(tag)
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-ghosts.png"))
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
 _COMMENT_BTN = '#segmentList .segment-row[data-index="1"] .segment-comment'
 
 

@@ -1447,6 +1447,8 @@
   TS.renderTimeline = renderTimeline;
   TS.updateTranscribeFill = updateTranscribeFill;
   TS.seekVideo = seekVideo;
+  TS.videoGlobalTime = videoGlobalTime;
+  TS.videoDisplayDuration = videoDisplayDuration;
   TS.scrollToSegment = scrollToSegment;
   TS.seekToSegmentIndex = seekToSegmentIndex;
   TS.placeCursorTooltip = placeCursorTooltip;

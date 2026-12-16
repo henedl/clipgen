@@ -1134,6 +1134,7 @@
     var frag = document.createDocumentFragment();
     cuts.forEach(function (cut, i) {
       var item = el("div", "co-cut-item" + (cut.id === state.selectedCutId ? " selected" : ""));
+      item.setAttribute("data-cut-id", cut.id);
 
       // Row 1: index, editable name (becomes the clip's event type), delete.
       var nameRow = el("div", "co-cut-row");

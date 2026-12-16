@@ -577,6 +577,12 @@
     studySeq: function () { return studySeq; },
     setContext: setContext,
     context: function () { return presence.ctx || {}; },
+    // Per-browser preferences, kept with the identity.
+    pref: function (name) { return me.prefs[name]; },
+    setPref: function (name, value) {
+      me.prefs[name] = value;
+      saveIdentity();
+    },
     setFocus: setFocus,
     setEditing: setEditing,
     sendPeer: sendPeer,
@@ -591,6 +597,7 @@
     else askIdentity();
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
-  else start();
+  // Deferred scripts run while the document is "interactive", before the page's hub.
+  if (document.readyState === "complete") start();
+  else document.addEventListener("DOMContentLoaded", start);
 })();

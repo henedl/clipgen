@@ -46,11 +46,23 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 8 | Comments store | Done |
 | 9 | Comments UI | Done |
 | 10 | Activity feed | Open |
-| 11 | Ghosts | Open |
+| 11 | Ghosts | Done |
 | 12 | Cursors | Open |
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 11: one satellite, `collab-ghosts.js`, with a per-page table of selectors instead of
+  a `CC.registerAnchors` API; hubs gained two exports (`TS.videoGlobalTime`,
+  `TS.videoDisplayDuration`) and Composer cut rows a `data-cut-id`. Focus is polled every
+  400 ms from the page's own selection class, so no hub calls `setFocus`. Built: focus and
+  editing tags (Transcripts, Screenspace, Composer, Workflows), pill dots, ghost playheads
+  on the Transcripts timeline, the toggle and `Q`. Not built: live region rectangles while
+  someone draws in Screenspace (a saved region still arrives through the topic), ghost
+  playheads on the Screenspace and Composer timelines (they zoom; each needs a time-to-x
+  export), and Studio cell focus. The toggle is a `.topnav-icon-btn` beside the theme
+  button, without a shared `.topnav-round-btn` class or a `ClipgenTopNav.addIconButton`
+  API: nothing else needed either yet.
 
 - Phase 9: no page markup or hub code changed. `collab-comments.js` adds the count buttons
   by selector and re-applies them from a childList observer, so there is no
