@@ -14,6 +14,7 @@ import time
 import urllib.error
 from email.message import Message
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -565,6 +566,143 @@ class TestGenerate:
         assert llm_client.generate("hi", on_token=_boom) == "ab"
 
 
+def _tool_delta(index, arguments, name="", call_id=""):
+    function: dict = {"arguments": arguments}
+    fragment: dict = {"index": index, "function": function}
+    if name:
+        function["name"] = name
+        fragment.update(id=call_id, type="function")
+    return {"choices": [{"delta": {"tool_calls": [fragment]}, "finish_reason": None}]}
+
+
+_TOOLS = [{"type": "function", "function": {"name": "get_project", "parameters": {}}}]
+_TOOLS_DONE = {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}
+
+
+class TestChat:
+    """Tool calling over the same stream ``generate`` reads."""
+
+    @patch("llm_client.urllib.request.urlopen")
+    def test_replays_a_recorded_two_call_turn(self, mock_urlopen):
+        """A stream recorded from llama-server: two calls, arguments in fragments."""
+        recorded = Path(__file__).parent / "fixtures" / "llm_tool_calls.sse"
+        lines = [line + b"\n" for line in recorded.read_bytes().splitlines()]
+        mock_urlopen.return_value = _make_streaming_resp(lines)
+
+        turn = llm_client.chat([{"role": "user", "content": "find it"}], tools=_TOOLS)
+
+        assert turn is not None
+        assert turn["content"] == ""
+        first, second = turn["tool_calls"]
+        assert (first["name"], first["arguments"]) == (
+            "search_transcript",
+            {"query": "export button", "participant": "P01"},
+        )
+        assert (second["name"], second["arguments"]) == (
+            "search_transcript",
+            {"query": "upload"},
+        )
+        assert first["id"] and second["id"] and first["id"] != second["id"]
+
+    @patch("llm_client.urllib.request.urlopen")
+    def test_sends_the_conversation_and_tools_unchanged(self, mock_urlopen):
+        mock_urlopen.return_value = _make_streaming_resp(
+            _sse_lines(_chunk("done", "stop"))
+        )
+        messages = [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "q"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": "c1", "type": "function", "function": {}}],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+        ]
+
+        turn = llm_client.chat(messages, tools=_TOOLS, model="acme/tiny:Q8_0")
+
+        assert turn == {"content": "done", "tool_calls": []}
+        body = json.loads(mock_urlopen.call_args[0][0].data.decode())
+        assert body["messages"] == messages
+        assert body["tools"] == _TOOLS
+        assert body["model"] == "acme--tiny--Q8_0"
+        assert body["stream"] is True
+
+    @patch("llm_client.urllib.request.urlopen")
+    def test_text_beside_a_call_is_kept(self, mock_urlopen):
+        mock_urlopen.return_value = _make_streaming_resp(
+            _sse_lines(
+                _chunk("Let me look."),
+                _tool_delta(0, "{}", name="get_project", call_id="c1"),
+                _TOOLS_DONE,
+            )
+        )
+        turn = llm_client.chat([{"role": "user", "content": "q"}], tools=_TOOLS)
+        assert turn == {
+            "content": "Let me look.",
+            "tool_calls": [{"id": "c1", "name": "get_project", "arguments": {}}],
+        }
+
+    @patch("llm_client.urllib.request.urlopen")
+    def test_arguments_that_are_not_an_object_come_back_as_none(self, mock_urlopen):
+        mock_urlopen.return_value = _make_streaming_resp(
+            _sse_lines(
+                _tool_delta(0, '{"query": "exp', name="search_transcript", call_id="a"),
+                _tool_delta(1, "[1, 2]", name="get_project", call_id="b"),
+                _tool_delta(2, "", name="get_project", call_id="c"),
+                _TOOLS_DONE,
+            )
+        )
+        turn = llm_client.chat([{"role": "user", "content": "q"}], tools=_TOOLS)
+        assert turn is not None
+        # Truncated JSON and a non-object are the caller's to report back.
+        assert [c["arguments"] for c in turn["tool_calls"]] == [None, None, {}]
+
+    @patch("llm_client.urllib.request.urlopen")
+    def test_a_truncated_or_empty_turn_still_fails(self, mock_urlopen):
+        mock_urlopen.return_value = _make_streaming_resp(
+            _sse_lines(_tool_delta(0, "{}", name="get_project", call_id="c1"))
+        )
+        assert llm_client.chat([{"role": "user", "content": "q"}], tools=_TOOLS) is None
+        assert "ended before completion" in llm_client.take_last_error()
+
+        mock_urlopen.return_value = _make_streaming_resp(_sse_lines(_chunk("", "stop")))
+        assert llm_client.chat([{"role": "user", "content": "q"}], tools=_TOOLS) is None
+        assert "empty response" in llm_client.take_last_error()
+
+    @patch("llm_client.urllib.request.urlopen")
+    def test_generate_ignores_tool_calls(self, mock_urlopen):
+        """A plain generate sends no tools and must not accept a tool-only turn."""
+        mock_urlopen.return_value = _make_streaming_resp(
+            _sse_lines(
+                _tool_delta(0, "{}", name="get_project", call_id="c1"), _TOOLS_DONE
+            )
+        )
+        assert llm_client.generate("hi") is None
+        assert "tools" not in json.loads(mock_urlopen.call_args[0][0].data.decode())
+
+    def test_chat_obeys_the_ai_switch(self, monkeypatch):
+        monkeypatch.setattr(llm_client.config, "AI_ENABLED", False)
+        assert llm_client.chat([{"role": "user", "content": "q"}], tools=_TOOLS) is None
+
+    @patch("llm_client._do_generate")
+    def test_a_retry_starts_from_no_calls(self, mock_run):
+        """A refused connection restarts the request; stale fragments must go."""
+        seen = []
+
+        def run(body, *, tool_calls: list, cancel_event=None, on_token=None):
+            seen.append(list(tool_calls))
+            del tool_calls[:]
+            tool_calls.append({"id": "c", "name": "get_project", "arguments": "{}"})
+            return ""
+
+        mock_run.side_effect = run
+        turn = llm_client.chat([{"role": "user", "content": "q"}], tools=_TOOLS)
+        assert turn is not None and len(turn["tool_calls"]) == 1
+        assert seen == [[]]
+
+
 class TestGenerateStreamTruncation:
     @patch("llm_client.urllib.request.urlopen")
     def test_eof_without_finish_reason_returns_none(self, mock_urlopen):
@@ -769,6 +907,9 @@ class TestAutoStartServer:
         assert "--models-dir" in args
         assert "--no-webui" in args
         assert "--models-max" in args
+        # Tool calling needs the Jinja template; children inherit the window.
+        assert "--jinja" in args
+        assert args[args.index("--ctx-size") + 1] == "8192"
 
     def test_http_error_detail_prefers_the_routers_own_message(self):
         """A 500 reason is "Internal Server Error"; the body names the model."""

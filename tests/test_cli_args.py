@@ -216,6 +216,8 @@ def test_web_mode_without_spreadsheet_dispatches_standalone(
         gspread_client=None,
         gspread_client_factory=None,
         worksheet_factory=None,
+        open_browser=True,
+        until=None,
     ):
         captured["worksheet"] = worksheet
         captured["default_page"] = default_page
@@ -1386,3 +1388,212 @@ def test_speakers_flag_enables_speaker_attribution(monkeypatch):
         assert config.TRANSCRIBE_SPEAKERS is True
     finally:
         config.TRANSCRIBE_SPEAKERS = original
+
+
+def _capture_server_start(monkeypatch, tmp_path):
+    """main() with every side effect mocked; returns the server-start kwargs."""
+    import config
+    import desktop
+    import server
+
+    captured = _mock_main_side_effects(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "AGENT_ACCESS_FORCED", False)
+    monkeypatch.setattr(config, "INPUT_DIR", None)
+    monkeypatch.setattr(config, "OUTPUT_DIR", None)
+    monkeypatch.setattr(server, "start_combined_server", captured.update)
+    monkeypatch.setattr(
+        desktop, "launch", lambda **_kw: pytest.fail("--serve must stay headless")
+    )
+    return captured
+
+
+def test_serve_alone_is_headless_studio_with_agent_access(monkeypatch, tmp_path):
+    import config
+
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--serve", "--port", "9123"])
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 0
+    assert captured["default_page"] == "studio"
+    assert captured["open_browser"] is False
+    assert captured["port"] == 9123
+    assert captured["worksheet"] is None
+    # Nobody is there to pick a sheet: a sheetless serve opens none.
+    assert captured["worksheet_factory"] is None
+    # On for this run only: the saved setting is not touched.
+    assert config.AGENT_ACCESS_FORCED is True
+    assert config.AGENT_ACCESS_ENABLED is False
+
+
+def test_serve_with_spreadsheet_defers_the_open(monkeypatch, tmp_path):
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "select_worksheet",
+        lambda *_a, **_kw: pytest.fail("--serve must not prompt for a worksheet"),
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["clipgen.py", "--screenspace", "--serve", "-s", "mystudy"]
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 0
+    assert captured["default_page"] == "screenspace"
+    assert captured["open_browser"] is False
+    assert captured["port"] is None
+    assert callable(captured["worksheet_factory"])
+
+
+def test_a_browser_launch_keeps_agent_access_off(monkeypatch, tmp_path):
+    import config
+
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--composer"])
+    monkeypatch.delattr("sys.frozen", raising=False)
+
+    with pytest.raises(SystemExit):
+        cli.main()
+
+    assert captured["open_browser"] is True
+    assert config.AGENT_ACCESS_FORCED is False
+
+
+def test_relative_paths_resolve_against_the_callers_cwd(monkeypatch, tmp_path):
+    import config
+
+    monkeypatch.setattr(config, "INPUT_DIR", None)
+    monkeypatch.setattr(config, "OUTPUT_DIR", None)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "study.xlsx").write_bytes(b"")
+    args = _base_args(input="videos", output="out", spreadsheet="study.xlsx")
+
+    cli._apply_config_overrides(args, cli_mode=True)
+
+    here = os.path.realpath(tmp_path)
+    assert os.path.realpath(config.INPUT_DIR) == os.path.join(here, "videos")
+    assert os.path.realpath(config.OUTPUT_DIR) == os.path.join(here, "out")
+    assert os.path.realpath(args.spreadsheet) == os.path.join(here, "study.xlsx")
+    # A Google sheet name is no path and stays as typed.
+    named = _base_args(spreadsheet="mystudy")
+    cli._apply_config_overrides(named, cli_mode=True)
+    assert named.spreadsheet == "mystudy"
+
+
+# ---- --agent / --mcp ----
+
+
+def test_agent_flags_parse(monkeypatch):
+    argv = ["clipgen.py", "--agent", "find_evidence", "{}", "--agent-name", "scout"]
+    monkeypatch.setattr("sys.argv", [*argv, "-o", "out"])
+    args = cli.parse_arguments()
+    assert args.agent == ["find_evidence", "{}"]
+    assert (args.agent_name, args.output, args.mcp) == ("scout", "out", False)
+
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--mcp"])
+    args = cli.parse_arguments()
+    assert (args.mcp, args.agent, args.agent_name) == (True, None, "cli")
+
+
+@pytest.fixture
+def agent_client_spy(monkeypatch):
+    """agent_client with stdout, discovery and both entry points recorded."""
+    import agent_client
+
+    seen: dict = {"picked": (None, agent_client.EXIT_NO_SERVER, {"error": "none"})}
+    monkeypatch.setattr(agent_client, "claim_stdout", lambda: "OUT")
+    monkeypatch.setattr(agent_client, "pick_server", lambda _dir: seen["picked"])
+    monkeypatch.setattr(
+        agent_client,
+        "run_call",
+        lambda *call: seen.setdefault("run_call", call) and 3,
+    )
+    monkeypatch.setattr(
+        agent_client,
+        "serve_stdio",
+        lambda *session: seen.setdefault("serve_stdio", session),
+    )
+    monkeypatch.setattr(utils, "error_print", lambda *_a, **_k: None)
+    return seen
+
+
+def test_plain_runs_skip_the_agent_client(agent_client_spy, monkeypatch):
+    import agent_client
+
+    monkeypatch.setattr(
+        agent_client, "claim_stdout", lambda: pytest.fail("stdout must stay put")
+    )
+    args = _base_args(agent=None, mcp=False)
+    cli._dispatch_agent_client(args)
+    assert not getattr(args, "serve", False)
+
+
+def test_agent_call_exits_with_the_clients_code(agent_client_spy):
+    args = _base_args(agent=["get_project"], agent_name="scout", output="out")
+    with pytest.raises(SystemExit) as exc:
+        cli._dispatch_agent_client(args)
+    assert exc.value.code == 3
+    assert agent_client_spy["run_call"] == (["get_project"], "out", "scout", "OUT")
+
+
+def test_mcp_attaches_to_a_running_server(agent_client_spy):
+    agent_client_spy["picked"] = ({"port": 9002, "token": "tok"}, 0, {})
+    args = _base_args(mcp=True, output="out")
+    with pytest.raises(SystemExit) as exc:
+        cli._dispatch_agent_client(args)
+    assert exc.value.code == 0
+    assert agent_client_spy["serve_stdio"][:2] == (9002, "tok")
+    assert agent_client_spy["serve_stdio"][3] == "OUT"
+
+
+def test_mcp_without_a_server_goes_on_to_host_one(agent_client_spy):
+    args = _base_args(mcp=True, output="out")
+    cli._dispatch_agent_client(args)
+    assert args.serve is True
+    assert args.mcp_stdout == "OUT"
+    assert "serve_stdio" not in agent_client_spy
+
+
+def test_mcp_never_hosts_beside_a_server_without_agent_access(agent_client_spy):
+    import agent_client
+
+    problem = {"error": "That server runs without agent access.", "hint": "Restart"}
+    agent_client_spy["picked"] = (None, agent_client.EXIT_REFUSED, problem)
+    args = _base_args(mcp=True, output="out")
+    with pytest.raises(SystemExit) as exc:
+        cli._dispatch_agent_client(args)
+    assert exc.value.code == agent_client.EXIT_REFUSED
+    assert not getattr(args, "serve", False)
+
+
+def test_hosting_mcp_serves_headless_until_the_pipe_closes(
+    agent_client_spy, monkeypatch, tmp_path
+):
+    import types
+
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--mcp"])
+    monkeypatch.delattr("sys.frozen", raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 0
+    assert captured["default_page"] == "studio"
+    assert captured["open_browser"] is False
+    captured["until"](types.SimpleNamespace(port=9100, token="minted"))
+    assert agent_client_spy["serve_stdio"][:2] == (9100, "minted")
+    assert agent_client_spy["serve_stdio"][3] == "OUT"
+
+
+def test_a_plain_serve_waits_on_the_server_thread(monkeypatch, tmp_path):
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--serve"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert captured["until"] is None

@@ -313,3 +313,22 @@ def test_single_clock_timestamp_wraps_past_midnight():
             ),
         )
     ]
+
+
+def test_cell_time_spans_relative_column():
+    assert utils.cell_time_spans("1:00-1:30 !key, 2:00-2:10") == [
+        (60.0, 90.0),
+        (120.0, 130.0),
+    ]
+
+
+def test_cell_time_spans_subtracts_baseline():
+    assert utils.cell_time_spans("09:14:00-09:14:30", "09:12:00") == [(120.0, 150.0)]
+
+
+def test_cell_time_spans_drops_unreadable_baseline_column():
+    assert utils.cell_time_spans("09:14:00-09:14:30", "soon") == []
+
+
+def test_cell_time_spans_text_cell_is_empty():
+    assert utils.cell_time_spans("x") == []

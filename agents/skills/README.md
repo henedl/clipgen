@@ -23,6 +23,7 @@ Skill procedures for development workflows and CLI usage. Each skill is also ava
 ## Using clipgen
 
 - [generate](generate/SKILL.md) — translate intent into a clipgen CLI command
+- [agent](agent/SKILL.md) — drive the app as an AI agent over MCP or `--agent`
 - [screenspace](screenspace/SKILL.md) — headless Screenspace analysis workflow
 - [transcribe](transcribe/SKILL.md) — transcription and thinking agent workflow
 - [debug](debug/SKILL.md) — diagnostic checklist for common issues

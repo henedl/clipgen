@@ -5560,3 +5560,74 @@ def test_intake_transcript_is_corrected_and_redacted(tr_client, monkeypatch):
         "t0",
         "Hi [GIVEN_NAME_1], see the dashboard",
     )
+
+
+def test_agent_marks_carry_a_tag_and_skip_others(tr_client):
+    marks = transcripts_server._manifest["marks"]
+    marks.append({"id": "m_human", "segment_id": "P01:0", "label": "mine"})
+
+    touched = transcripts_server.add_marks(
+        ["P01:0", "P01:1"], "quote", "agent note", None, "agent:scout"
+    )
+    again = transcripts_server.add_marks(
+        ["P01:1"], None, "second thought", None, "agent:scout"
+    )
+    other = transcripts_server.add_marks(["P01:1"], None, "x", None, "agent:other")
+
+    assert [m["segment_id"] for m in touched] == ["P01:1"]
+    assert touched[0]["created_by"] == "agent:scout"
+    assert marks[0] == {"id": "m_human", "segment_id": "P01:0", "label": "mine"}
+    # Its own mark updates in place; another agent's call leaves it alone.
+    assert again[0]["id"] == touched[0]["id"]
+    assert other == []
+    assert marks[1]["label"] == "second thought"
+    assert marks[1]["category"] == "quote"
+    assert len(marks) == 2
+
+
+def test_a_human_mark_carries_no_tag(tr_client):
+    resp = tr_client.post("/transcripts/api/marks", json={"segment_ids": ["P01:0"]})
+    assert "created_by" not in resp.get_json()["marks"][0]
+
+
+def _agent_summary_entry():
+    return {
+        "segments": [{"id": "P01:0", "start": 0, "end": 1, "text": "a"}],
+        "summary": "From outside.",
+        "agent_analyses": {"summary": {"created_by": "agent:scout", "model": "m"}},
+    }
+
+
+def test_agent_route_names_the_outside_agent(tr_client, monkeypatch, tmp_path):
+    entry = _agent_summary_entry()
+    _seed_speakers(monkeypatch, tmp_path, entry)
+
+    body = tr_client.get("/transcripts/api/agent/summary/P01").get_json()
+    assert (body["summary"], body["created_by"]) == ("From outside.", "agent:scout")
+
+    # The app's own results carry no maker.
+    entry["agent_analyses"] = {}
+    assert (
+        "created_by"
+        not in tr_client.get("/transcripts/api/agent/summary/P01").get_json()
+    )
+
+
+def test_editing_an_agent_summary_makes_it_the_researchers(
+    tr_client, monkeypatch, tmp_path
+):
+    entry = _agent_summary_entry()
+    _seed_speakers(monkeypatch, tmp_path, entry)
+
+    resp = tr_client.put(
+        "/transcripts/api/agent/summary/P01", json={"summary": "My wording."}
+    )
+
+    assert resp.status_code == 200
+    assert entry["summary"] == "My wording."
+    assert entry["agent_analyses"] == {}
+    with pytest.raises(transcripts_server.ApiError) as raised:
+        transcripts_server.save_analysis(
+            "P01", "summary", {"text": "again"}, "", "agent:scout"
+        )
+    assert raised.value.fields == {"reason": "not_owner"}

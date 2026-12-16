@@ -386,7 +386,7 @@ def create_event(
     event_label = task.get("parameters", {}).get("event_label", "")
     if not event_label:
         event_label = task.get("name") or task["type"] + ": " + task.get("region", "")
-    return {
+    event = {
         "id": f"ev_{uuid.uuid4().hex[:8]}",
         "source_video": task.get("source_video", ""),
         "participant": task.get("participant", ""),
@@ -400,6 +400,10 @@ def create_event(
         "task_id": task["id"],
         "region": task.get("region", ""),
     }
+    # An agent's scan tags its events; a human's leaves the key out.
+    if task.get("created_by"):
+        event["created_by"] = task["created_by"]
+    return event
 
 
 # ---------------------------------------------------------------------------

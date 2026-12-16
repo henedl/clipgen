@@ -673,6 +673,27 @@ html.theme-switching::view-transition-new(root) {
   -webkit-mask-repeat: no-repeat;
 }
 
+/* Provenance mark on records an outside agent made (agentBadge in utils.js). */
+.agent-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  vertical-align: middle;
+  line-height: 0;
+  color: var(--fg-muted);
+}
+.agent-badge-icon {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+          mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+          mask-size: contain;
+  -webkit-mask-position: center;
+          mask-position: center;
+}
+
 /* Brand mark — three nested L-shapes.
    Default: mask-image fallback so the mark always renders even without JS or
    when opened offline (e.g. self-contained timeline viewer export). The data

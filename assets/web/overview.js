@@ -1,8 +1,9 @@
 /* Overview hub — shared state, data loading, and tab switching for /overview/.
  *
- * The Overview page hosts three cohort-level tabs as satellites: Metadata
- * (overview-metadata.js), Convergence (overview-convergence.js), and Reports
- * (overview-reports.js, the per-participant mini-report). They share
+ * The Overview page hosts four cohort-level tabs as satellites: Metadata
+ * (overview-metadata.js), Convergence (overview-convergence.js), Reports
+ * (overview-reports.js, the per-participant mini-report) and Investigate
+ * (overview-investigate.js, questions for the local model). They share
  * this hub's state through the window.ClipgenOverview (OV) namespace — the
  * same hub-plus-satellite pattern Studio/Screenspace/Transcripts use.
  *
@@ -194,7 +195,7 @@
     }
   }
 
-  var TAB_KEYS = ["convergence", "metadata", "reports"];
+  var TAB_KEYS = ["convergence", "metadata", "reports", "investigate"];
 
   // Call a tab satellite's lifecycle hook (e.g. OV.reportsActivate) if the
   // satellite published it.
@@ -214,6 +215,7 @@
       convergence: qs("#convergencePanel"),
       metadata: qs("#metadataPanel"),
       reports: qs("#reportsPanel"),
+      investigate: qs("#investigatePanel"),
     };
     var key;
     for (key in panels) {
@@ -254,6 +256,7 @@
       tabCommand("metadata", "Show Metadata tab", "table-cells"),
       tabCommand("convergence", "Show Convergence tab", "arrows-pointing-in"),
       tabCommand("reports", "Show Reports tab", "document-text"),
+      tabCommand("investigate", "Show Investigate tab", "magnifying-glass"),
       palette.buttonCommand("Overview", "overview:refresh", "Refresh Overview data", "arrow-path",
         "reload fetch update", "ovRefresh", "visible"),
       // The button only exists unhidden on Convergence once offsets are set.
@@ -327,6 +330,7 @@
       { id: "overview.tabConvergence", handler: function () { switchToTab("convergence"); } },
       { id: "overview.tabMetadata", handler: function () { switchToTab("metadata"); } },
       { id: "overview.tabReports", handler: function () { switchToTab("reports"); } },
+      { id: "overview.tabInvestigate", handler: function () { switchToTab("investigate"); } },
       {
         id: "global.refresh",
         handler: function () {

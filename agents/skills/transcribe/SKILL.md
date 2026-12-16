@@ -6,11 +6,10 @@
 uv run clipgen.py --pre-transcribe [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
-Omit participant IDs to transcribe all participants. This creates `.md` transcript files (or `.srt`/`.vtt` with `--transcript-format`).
+Omit participant IDs to transcribe all participants. Needs a spreadsheet (`-s`), which supplies the participant list. Transcripts are stored in the `transcripts` section of `clipgen.json`; no transcript files are written.
 
 Options:
 - `--whisper-model tiny|base|small|medium|large-v3` (default: `base`)
-- `--transcript-format md|srt|vtt` (default: `md`)
 - `--no-whisper-vad` — disable Silero VAD (`TRANSCRIBE_VAD_FILTER` is **on by default**; VAD skips long silence on recordings that are mostly quiet, which is the common UX-research case)
 - `--whisper-hallucination-silence SEC` — enable hallucination silence skip when SEC > 0 (enables word timestamps; slower)
 - `--speakers` — label each line by detected speaker (`TRANSCRIBE_SPEAKERS`; bundled WeSpeaker model, no download)
@@ -23,7 +22,7 @@ Redact: `TRANSCRIBE_REDACT` (Studio: **Transcription → Redaction**, off by def
 
 ## Step 2: Generate clips with transcripts
 
-Add `--transcribe` to any generation command:
+Add `--transcribe` to any generation command. Each clip gets a transcript file beside it; `--transcript-format md|srt|vtt` picks the format (default `md`):
 
 ```
 uv run clipgen.py -b --transcribe -s "Study" -i INPUT_DIR -o OUTPUT_DIR
@@ -63,7 +62,8 @@ Friction detection (depends on `summary`; surfaces moments of likely interest):
   model as summaries/citations (`LLM_SUMMARY_MODEL`); set `LLM_FRICTION_MODEL` (the
   Friction tile in Settings → Models) only to pin friction to a different model
   (blank = follow the summary model).
-- Drive it from the **Transcripts UI**: the **Friction tab** is a control surface over the
+- Run it headlessly with `uv run clipgen.py --friction [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR`
+  (existing results are kept unless `--no-input` is passed), or from the **Transcripts UI**: the **Friction tab** is a control surface over the
   transcript below it — an `Off / Highlight / Isolate` mode switch, a score histogram whose
   marker is the threshold, category chips, "Mark all matching", and a jump strip of the LLM
   moments (whose rationales render as inline callouts under the segments they quote).

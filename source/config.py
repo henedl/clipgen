@@ -102,6 +102,10 @@ AI_SWITCH_DEFAULTS: dict[str, bool] = {
 }
 # Set once the Start overlay's first-run question is answered.
 AI_CHOICE_MADE: bool = False
+# On serves the /agent/ tool routes behind a bearer token (Settings → General).
+AGENT_ACCESS_ENABLED: bool = False
+# --serve and --mcp turn access on for one run, whatever the setting says.
+AGENT_ACCESS_FORCED: bool = False
 # Shown wherever a switch refuses work; keyed by switch kind.
 AI_OFF_MESSAGES: dict[str, str] = {
     "ai": "AI features are off in Settings.",
@@ -548,6 +552,9 @@ LLM_REPORT_ENABLED: bool = False  # mini-report is manual-only (Overview → Sum
 LLM_REPORT_MODEL: str = (
     ""  # report agent model; blank → use LLM_SUMMARY_MODEL, set to override
 )
+LLM_INVESTIGATE_MODEL: str = (
+    ""  # investigation agent model; blank → use LLM_SUMMARY_MODEL, set to override
+)
 LLM_BASE_URL: str = "http://127.0.0.1:8790"  # llama-server router address
 LLM_UNLOAD_DELAY_SECONDS: float = 15.0  # after Stop, evict the model from memory if no new run starts within this delay
 
@@ -608,6 +615,25 @@ LLM_REPORT_SYSTEM: str = (
     "report. Ground every statement in the provided data. Never invent quotes, "
     "observations, or timestamps; if the data does not support a claim, leave "
     "it out."
+)
+LLM_INVESTIGATE_SYSTEM: str = (
+    "You are a research assistant inside clipgen, a tool for user-research "
+    "studies. A study has participants (P01, P02, ...). Each has a session "
+    "video, a transcript, and the researcher's sheet observations. Answer the "
+    "researcher's question with the tools. Never guess what a participant did "
+    "or said.\n"
+    "How to work:\n"
+    "- Call get_project first to see the participants and what data exists.\n"
+    "- search_transcript finds what was said.\n"
+    "- find_evidence shows everything known about one participant's time "
+    "window: events on screen, transcript lines, marks and observations.\n"
+    "- To find something on screen: describe_detector, then read_frame on a "
+    "few frames to tune the parameters, then start_scan and get_scan. To scan "
+    "part of the screen, save_region first and pass its name.\n"
+    "- All times are seconds into the video.\n"
+    "Use few tool calls. When you know enough, call finish with a short answer "
+    "and the moments that support it. If the data cannot answer the question, "
+    "say so in finish."
 )
 LLM_REPORT_PROMPT: str = """\
 Write a concise research mini-report for participant {participant}, using only \
@@ -689,6 +715,12 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "AI",
         "type": "hidden",
         "description": "Whether the first-run AI question has been answered.",
+    },
+    "AGENT_ACCESS_ENABLED": {
+        "tab": "General",
+        "group": "Agents",
+        "type": "agent_switch",
+        "description": "Lets an AI agent you connect read this study and add scans, regions, marks, clips and summaries. It reads video frames, on-screen text, your sheet and whole transcripts. Transcripts reach it with detected personal data hidden; frames and sheet text are sent as they are. Everything an agent makes is marked with its name.",
     },
     "MANIFEST_ENABLED": {
         "tab": "General",
@@ -1112,7 +1144,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "model_slot",
         "provider": "llm",
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
-        "emptyLabel": "Same as summary model",
+        "emptyLabel": "Same as Summary",
         "description": "AI model for friction-moment detection.",
     },
     "LLM_REPORT_MODEL": {
@@ -1122,8 +1154,18 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "model_slot",
         "provider": "llm",
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
-        "emptyLabel": "Same as summary model",
+        "emptyLabel": "Same as Summary",
         "description": "AI model for mini-report generation.",
+    },
+    "LLM_INVESTIGATE_MODEL": {
+        "tab": "Models",
+        "ai": "ai",
+        "group": "Models",
+        "type": "model_slot",
+        "provider": "llm",
+        # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
+        "emptyLabel": "Same as Summary",
+        "description": "AI model for Overview investigations, which call tools. Larger models use tools more reliably.",
     },
     "LLM_BASE_URL": {
         "tab": "Summaries",
@@ -1179,6 +1221,14 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "prompt",
         "placeholders": [],
         "description": "System instruction that frames the report agent's behavior. Sent verbatim; no placeholders.",
+    },
+    "LLM_INVESTIGATE_SYSTEM": {
+        "tab": "Summaries",
+        "ai": "ai",
+        "group": "Agent prompts",
+        "type": "prompt",
+        "placeholders": [],
+        "description": "System instruction for Overview investigations: how the agent should use its tools and finish. Sent verbatim; no placeholders.",
     },
     "LLM_REPORT_PROMPT": {
         "tab": "Summaries",

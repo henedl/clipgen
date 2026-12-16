@@ -279,6 +279,37 @@ def test_participant_issues_no_sheet(client, monkeypatch):
     assert data["issues"] == []
 
 
+def test_participant_issues_apply_baseline(client, monkeypatch):
+    import types
+
+    import server
+
+    sheet_data = [
+        ["ID", "P01", "Observation", "Category"],
+        ["Baseline time", "09:12:00", "", ""],
+        ["1", "09:14:00-09:14:30", "obs A", "catA"],
+    ]
+    ctx = types.SimpleNamespace(
+        header_row=sheet_data[0],
+        id_cell=types.SimpleNamespace(row=1, col=1),
+        num_participants=1,
+        observation_cell=types.SimpleNamespace(col=3),
+        category_cell=types.SimpleNamespace(col=4),
+        severity_cell=None,
+        baseline_row_idx=1,
+        filename_row_idx=None,
+        first_data_row_idx=1,
+        sheet_data=sheet_data,
+    )
+    monkeypatch.setattr(server, "_sheet_context", ctx, raising=False)
+
+    issues = client.get("/screenspace/api/participants/P01/issues").get_json()["issues"]
+
+    assert issues == [
+        {"rowNum": 3, "observation": "obs A", "severity": "", "timestamp": 120.0}
+    ]
+
+
 # ---- Transcript marks ----
 
 
@@ -4290,3 +4321,75 @@ def test_tools_catalog_mirrors_the_registry(client):
     assert not tools["timelapse"]["has_confidence"]
     assert not tools["color"]["has_confidence"]
     assert tools["boundary"]["has_confidence"]
+
+
+def test_tools_catalog_serves_param_schemas(client):
+    tools = client.get("/screenspace/api/tools").get_json()["tools"]
+    color = tools["color"]["params"]
+    assert color["required"] == ["target_color"]
+    assert color["additionalProperties"] is False
+    assert color["properties"]["tolerance"]["default"] == {"h": 10, "s": 50, "v": 50}
+    assert tools["multitool"]["params"] is None
+
+
+# ---- Provenance: records an agent made carry created_by ----
+
+
+def test_enqueue_task_tags_the_agents_scan(client, monkeypatch):
+    _create_region(client, "r")
+    _enable_video_task_setup(monkeypatch, "P01")
+    body = {"type": "color", "participant": "P01", "region": "r"}
+
+    tagged = screenspace_server.enqueue_task(dict(body), "agent:scout")
+    plain = client.post("/screenspace/api/tasks", json=body).get_json()["task"]
+
+    assert tagged["created_by"] == "agent:scout"
+    assert "created_by" not in plain
+    worker = screenspace_server._worker
+    assert worker is not None
+    queued = worker.get_task(tagged["id"])
+    assert queued is not None and queued["created_by"] == "agent:scout"
+
+
+def test_agent_region_never_replaces_someone_elses(client):
+    _create_region(client, "toolbar")
+    body = {
+        "x": 10,
+        "y": 10,
+        "w": 50,
+        "h": 50,
+        "canvas_width": 100,
+        "canvas_height": 100,
+    }
+
+    with pytest.raises(server_utils.ApiError) as raised:
+        screenspace_server.save_region({**body, "name": "toolbar"}, "agent:scout")
+    assert raised.value.code == 409
+    assert raised.value.fields == {"reason": "not_owner"}
+    assert screenspace_server._manifest["regions"]["toolbar"]["source_width"] == 1920
+
+    made = screenspace_server.save_region({**body, "name": "mine"}, "agent:scout")
+    assert made["created_by"] == "agent:scout"
+    # Its own region may move; another agent's may not.
+    screenspace_server.save_region({**body, "name": "mine", "x": 20}, "agent:scout")
+    assert screenspace_server._manifest["regions"]["mine"]["x"] == 0.2
+    with pytest.raises(server_utils.ApiError):
+        screenspace_server.save_region({**body, "name": "mine"}, "agent:other")
+
+
+def test_a_human_save_takes_an_agent_region_over(client):
+    body = {
+        "x": 10,
+        "y": 10,
+        "w": 50,
+        "h": 50,
+        "canvas_width": 100,
+        "canvas_height": 100,
+    }
+    screenspace_server.save_region({**body, "name": "mine"}, "agent:scout")
+
+    _create_region(client, "mine")
+
+    assert "created_by" not in screenspace_server._manifest["regions"]["mine"]
+    with pytest.raises(server_utils.ApiError):
+        screenspace_server.save_region({**body, "name": "mine"}, "agent:scout")

@@ -358,3 +358,63 @@ def test_config_json_remove_drops_the_tmp_sibling(config_dir):
 def test_config_json_corrupt_file_returns_default(config_dir):
     (config_dir / "thing.json").write_text("{not json", encoding="utf-8")
     assert start_settings.load_config_json("thing.json", default={"x": 2}) == {"x": 2}
+
+
+def test_server_record_round_trip(config_dir):
+    start_settings.save_server_record(9001)
+    start_settings.save_server_record(9002, "secret")
+    (config_dir / "servers" / "junk.json").write_text("{not json", encoding="utf-8")
+
+    first, second = start_settings.load_server_records()
+
+    assert first["port"] == 9001
+    assert "token" not in first
+    assert second["token"] == "secret"
+    assert second["pid"] == start_settings.os.getpid()
+    start_settings.remove_server_record(9001)
+    start_settings.remove_server_record(9001)
+    assert [r["port"] for r in start_settings.load_server_records()] == [9002]
+
+
+@pytest.mark.skipif(start_settings.sys.platform == "win32", reason="POSIX modes")
+def test_server_record_is_private_from_its_first_byte(config_dir, monkeypatch):
+    """No window where another local user could read the token."""
+    folder = config_dir / "servers"
+    # Worst case: a loose umask, a world-readable folder and a stale temp file.
+    folder.mkdir(mode=0o755)
+    stale = folder / "9002.json.tmp"
+    stale.write_text("old", encoding="utf-8")
+    stale.chmod(0o644)
+    old_umask = start_settings.os.umask(0)
+    modes_at_rename = []
+    real_replace = start_settings.os.replace
+
+    def spy_replace(src, dst):
+        modes_at_rename.append(start_settings.os.stat(src).st_mode & 0o777)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(start_settings.os, "replace", spy_replace)
+    try:
+        start_settings.save_server_record(9002, "secret")
+    finally:
+        start_settings.os.umask(old_umask)
+
+    assert modes_at_rename == [0o600]
+    assert (folder / "9002.json").stat().st_mode & 0o777 == 0o600
+    assert folder.stat().st_mode & 0o777 == 0o700
+    assert not stale.exists()
+    assert start_settings.load_server_records()[0]["token"] == "secret"
+
+
+def test_server_record_failure_warns_and_leaves_no_temp(config_dir, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(start_settings.utils, "warning_print", warnings.append)
+
+    def boom(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(start_settings.os, "replace", boom)
+    start_settings.save_server_record(9002, "secret")
+
+    assert "disk full" in warnings[0]
+    assert list((config_dir / "servers").iterdir()) == []

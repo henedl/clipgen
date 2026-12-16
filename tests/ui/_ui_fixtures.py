@@ -233,7 +233,7 @@ def _make_workbook(path: Path) -> None:
 
 # ---- Run dirs (per-run) ----
 
-_MANIFESTS = ("screenspace", "transcripts", "composer", "workflows")
+_MANIFESTS = ("screenspace", "transcripts", "composer", "workflows", "investigations")
 
 
 def reset_run_dirs() -> None:
@@ -353,6 +353,8 @@ def _seed_screenspace() -> None:
                     "h": 0.20,
                     "source_width": 320,
                     "source_height": 240,
+                    # Agent-made, so the smoke photographs the provenance badge.
+                    "created_by": "agent:scout",
                 }
             },
             # Completed only, never queued/running/paused: an *active* task makes
@@ -383,6 +385,7 @@ def _seed_screenspace() -> None:
                     "error": None,
                     "created_at": "2026-01-05T12:00:00+00:00",
                     "completed_at": "2026-01-05T12:01:00+00:00",
+                    "created_by": "agent:scout",
                 },
             ],
             "events": [
@@ -402,6 +405,7 @@ def _seed_screenspace() -> None:
                     # a task is per-participant).
                     "task_id": "ss-ui-task-1",
                     "region": "toolbar",
+                    "created_by": "agent:scout",
                 },
                 {
                     "id": "ui-evt-2",
@@ -502,10 +506,31 @@ def _seed_transcripts() -> None:
                     ],
                     "language": "en",
                     "model": "base",
+                    # An outside agent's summary; P01's empty panel serves the
+                    # AI-switch journey.
+                    "summary": "The participant found a label confusing.",
+                    "agent_analyses": {
+                        "summary": {
+                            "created_by": "agent:scout",
+                            "model": "scout-1",
+                            "saved_at": "2026-01-05T12:03:00+00:00",
+                        }
+                    },
                 },
             },
             "corrections": [],
-            "marks": [],
+            # One agent-made mark; the other lines stay unmarked.
+            "marks": [
+                {
+                    "id": "ui-mark-1",
+                    "segment_id": "P01:1",
+                    "category": "pain_point",
+                    "label": "export hunt",
+                    "severity": None,
+                    "created": "2026-01-05T12:02:00+00:00",
+                    "created_by": "agent:scout",
+                }
+            ],
         },
     )
 
@@ -564,9 +589,84 @@ def _seed_workflows() -> None:
     )
 
 
+def _seed_investigations() -> None:
+    """One local investigation with tool calls, one outside agent's finding."""
+    _write(
+        "investigations",
+        {
+            "items": [
+                {
+                    "id": "inv_ui_1",
+                    "question": "What did P02 find confusing?",
+                    "status": "done",
+                    "model": "scout-1",
+                    "steps": [],
+                    "answer": "P02 said a label was confusing, early in the session.",
+                    "evidence": [
+                        {
+                            "participant": "P02",
+                            "start": 0.0,
+                            "end": 3.0,
+                            "note": "This label is confusing.",
+                        }
+                    ],
+                    "error": "",
+                    "created_at": "2026-01-05T12:04:00+00:00",
+                    "finished_at": "2026-01-05T12:04:00+00:00",
+                    "created_by": "agent:scout",
+                },
+                {
+                    "id": "inv_ui_2",
+                    "question": "Who had trouble finding the export button?",
+                    "status": "done",
+                    "model": "Qwen 3.5 Large (9B)",
+                    "steps": [
+                        {"tool": "get_project", "arguments": {}, "ok": True, "ms": 4},
+                        {
+                            "tool": "search_transcript",
+                            "arguments": {"query": ""},
+                            "ok": False,
+                            "error": "arguments.query must not be empty",
+                            "ms": 1,
+                        },
+                        {
+                            "tool": "search_transcript",
+                            "arguments": {"query": "export"},
+                            "ok": True,
+                            "ms": 3,
+                        },
+                    ],
+                    "answer": (
+                        "**P01** asked where the export button was and expected it "
+                        "in the toolbar.\nThe sheet notes the same moment."
+                    ),
+                    "evidence": [
+                        {
+                            "participant": "P01",
+                            "start": 0.0,
+                            "end": 2.5,
+                            "note": "Where is the export button.",
+                        },
+                        {
+                            "participant": "P01",
+                            "start": 1.0,
+                            "end": 4.0,
+                            "note": "Observation: could not find the export button",
+                        },
+                    ],
+                    "error": "",
+                    "created_at": "2026-01-05T12:05:00+00:00",
+                    "finished_at": "2026-01-05T12:05:30+00:00",
+                },
+            ]
+        },
+    )
+
+
 _SEEDERS = {
     "screenspace": _seed_screenspace,
     "transcripts": _seed_transcripts,
     "composer": _seed_composer,
     "workflows": _seed_workflows,
+    "investigations": _seed_investigations,
 }

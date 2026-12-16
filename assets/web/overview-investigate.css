@@ -1,0 +1,161 @@
+/* Overview Investigate tab — questions for the local model, and its findings.
+ * Panel shell mirrors the sibling tab panels; tokens.css values only. */
+
+#investigatePanel {
+  height: 100vh;
+  padding-top: var(--chrome-height);
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.iv-wrap {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-3) var(--space-8);
+}
+
+/* ---- Ask ---- */
+
+.iv-ask {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.iv-question {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  font-size: var(--text-base);
+  color: var(--fg);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.iv-question::placeholder { color: var(--fg-faint); }
+.iv-question:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.iv-hint,
+.iv-empty {
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.iv-empty {
+  padding: var(--space-6) 0;
+  text-align: center;
+  font-size: var(--text-sm);
+}
+
+/* ---- Investigations ---- */
+
+.iv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.iv-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.iv-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.iv-card-question {
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-wrap: pretty;
+}
+
+.iv-status {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.iv-status.is-error,
+.iv-step.is-error .iv-step-tool,
+.iv-step-error {
+  color: var(--sev-high);
+}
+
+.iv-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--text-base);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* Moments that support the answer. */
+.iv-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.iv-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  color: var(--fg);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+.iv-chip:hover { background: var(--bg-active); }
+.iv-chip-who { font-weight: 600; }
+.iv-chip-time { color: var(--fg-muted); }
+.iv-chip-note {
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Tool calls ---- */
+
+.iv-steps {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.iv-steps summary {
+  cursor: pointer;
+  width: max-content;
+}
+
+.iv-step {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) 0 0 var(--space-3);
+}
+.iv-step-tool { color: var(--fg); }
+.iv-step-args { overflow-wrap: anywhere; }
+
+.iv-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--fg-faint);
+}

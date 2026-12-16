@@ -1,0 +1,1269 @@
+"""Agent tool registry: what an AI agent can do in clipgen, described once.
+
+Handlers run inside the server process and call the functions the routes call,
+so the blueprints' in-memory manifests stay the only writers. Every transport
+(HTTP, CLI, MCP, the in-app loop) goes through ``call_tool``. Blueprints are
+imported inside handlers, which keeps this module cheap to import.
+
+Transcript text always leaves through the strict redaction view: every known
+detection and study term is a placeholder, whatever the participant's switch.
+"""
+
+from __future__ import annotations
+
+import collections
+import functools
+import re
+import threading
+import time
+import traceback
+from datetime import UTC, datetime
+from typing import Any
+
+from server_utils import ApiError, mtime_or_zero
+
+import config
+import start_settings
+import utils
+
+_KINDS = ("events", "transcript", "marks", "observations")
+_FRAME_CACHE_FILES = 50
+_SCAN_ENDED = ("completed", "failed", "cancelled")
+_EVENT_KEYS = (
+    "id",
+    "detector",
+    "event_type",
+    "time_in",
+    "time_out",
+    "confidence",
+    "region",
+    "task_id",
+)
+_LINE_KEYS = ("segment_id", "start", "end", "text", "speaker_name")
+
+_activity: collections.deque[dict[str, Any]] = collections.deque(maxlen=200)
+_activity_lock = threading.Lock()
+_activity_seq = 0
+
+_JSON_TYPES: dict[str, Any] = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "boolean": bool,
+    "number": (int, float),
+    "integer": int,
+}
+
+
+def check_args(schema: dict[str, Any], value: Any, where: str = "arguments") -> None:
+    """Validate *value* against the JSON Schema subset the registry uses."""
+
+    def fail(text: str) -> ApiError:
+        return ApiError(f"{where} {text}", reason="bad_args")
+
+    kind = schema.get("type", "")
+    if kind:
+        # bool is an int in Python; never read it as a number.
+        numeric = kind in ("number", "integer")
+        if not isinstance(value, _JSON_TYPES[kind]) or (
+            numeric and isinstance(value, bool)
+        ):
+            raise fail(f"must be of type {kind}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise fail(f"must be one of {schema['enum']}")
+    if "minimum" in schema and value < schema["minimum"]:
+        raise fail(f"must be at least {schema['minimum']}")
+    if "maximum" in schema and value > schema["maximum"]:
+        raise fail(f"must be at most {schema['maximum']}")
+    if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+        raise fail(f"must be greater than {schema['exclusiveMinimum']}")
+    if "minLength" in schema and len(value) < schema["minLength"]:
+        raise fail("must not be empty")
+    if "minItems" in schema and len(value) < schema["minItems"]:
+        raise fail(f"needs at least {schema['minItems']} item(s)")
+    if "maxItems" in schema and len(value) > schema["maxItems"]:
+        raise fail(f"takes at most {schema['maxItems']} items")
+    if kind == "array" and "items" in schema:
+        for i, item in enumerate(value):
+            check_args(schema["items"], item, f"{where}[{i}]")
+    if kind == "object":
+        properties = schema.get("properties", {})
+        for name in schema.get("required", []):
+            if name not in value:
+                raise fail(f"needs '{name}'")
+        for name, item in value.items():
+            if name in properties:
+                check_args(properties[name], item, f"{where}.{name}")
+            elif schema.get("additionalProperties") is False:
+                known = ", ".join(sorted(properties))
+                raise fail(f"has no field '{name}'; known fields: {known}")
+
+
+def _detector_schema(name: str) -> dict[str, Any]:
+    """Parameter schema of a described detector; ApiError otherwise."""
+    import screenspace
+
+    tool = screenspace.TOOLS.get(name)
+    schema = screenspace.tool_param_schema(tool) if tool else None
+    if schema is None:
+        described = sorted(n for n, t in screenspace.TOOLS.items() if t.param_schema)
+        raise ApiError(
+            f"Unknown detector '{name}'; choose one of {described}",
+            reason="bad_args",
+        )
+    return schema
+
+
+@functools.lru_cache(maxsize=256)
+def _video_props(path: str, mtime_ns: int) -> dict[str, Any]:
+    """Probed width, height and duration; *mtime_ns* only keys the cache."""
+    import video
+
+    del mtime_ns
+    return video.probe_video_properties(path) or {}
+
+
+def _get_project(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace
+    import screenspace_server
+    import server
+    import transcripts_server
+
+    del args, actor
+    transcripts = transcripts_server.transcript_states()
+    screenspace_server._refresh_participants()
+    participants: list[dict[str, Any]] = []
+    for record in list(screenspace_server._participants):
+        pid = record["id"]
+        entry: dict[str, Any] = {
+            "id": pid,
+            "has_video": bool(record.get("has_video")),
+            "in_sheet": bool(record.get("in_sheet")),
+            "transcript": transcripts.get(pid),
+        }
+        if entry["has_video"]:
+            paths = screenspace_server._participant_video_paths(pid)
+            entry["duration"] = round(
+                sum(
+                    float(_video_props(p, mtime_or_zero(p)).get("duration") or 0.0)
+                    for p in paths
+                ),
+                3,
+            )
+        participants.append(entry)
+    regions: dict[str, dict[str, Any]] = {}
+    with screenspace_server._manifest_lock:
+        for name, region in screenspace_server._manifest.get("regions", {}).items():
+            regions[name] = {k: round(float(region.get(k, 0.0)), 4) for k in "xywh"}
+            # Agents may only replace regions that carry their own tag.
+            if region.get("created_by"):
+                regions[name]["created_by"] = region["created_by"]
+    return {
+        "input_dir": str(utils.get_effective_input_dir()),
+        "output_dir": str(utils.get_effective_output_dir()),
+        "sheet": {
+            "loaded": server._sheet_context is not None,
+            "label": server._spreadsheet_label(),
+        },
+        "participants": participants,
+        "regions": regions,
+        "mark_categories": {
+            key: spec.get("label", key) for key, spec in config.MARK_CATEGORIES.items()
+        },
+        "detectors": [
+            {
+                "name": name,
+                "described": bool(tool.param_schema),
+                "readable": bool(tool.score_key),
+                "ai": tool.uses_ai,
+            }
+            for name, tool in screenspace.TOOLS.items()
+        ],
+        "ai_enabled": not utils.ai_blocked("ai"),
+        "transcription_enabled": not utils.ai_blocked("transcription"),
+    }
+
+
+def _describe_detector(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace
+
+    del actor
+    name = args["detector"]
+    schema = _detector_schema(name)
+    tool = screenspace.TOOLS[name]
+    return {
+        "name": name,
+        "readable": bool(tool.score_key),
+        "ai": tool.uses_ai,
+        "fast_scan": tool.fast_scan_description,
+        "params": schema,
+    }
+
+
+def _read_frame(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace_server
+
+    del actor
+    parameters = args.get("parameters") or {}
+    # A read needs no target yet: the reading is how an agent picks one.
+    schema = {**_detector_schema(args["detector"]), "required": []}
+    check_args(schema, parameters, "parameters")
+    body: dict[str, Any] = {"tool": args["detector"], "parameters": parameters}
+    rect = args.get("rect")
+    if rect:
+        body["rect"] = ",".join(str(rect[k]) for k in "xywh")
+    elif args.get("region"):
+        body["region"] = args["region"]
+    else:
+        body["region_ref"] = {"source": "full_frame"}
+    return screenspace_server.read_frame(args["participant"], args["timestamp"], body)
+
+
+def _get_frame(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace_server
+
+    del actor
+    participant, ts = args["participant"], args["timestamp"]
+    width = args.get("width", 1280)
+    data = screenspace_server.frame_jpeg(participant, ts, width)
+    folder = start_settings.config_dir() / "agent_frames"
+    folder.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", participant)
+    path = folder / f"{safe}_{round(ts * 1000)}_{width}.jpg"
+    path.write_bytes(data)
+    # Keep the folder small: the newest frames only.
+    kept = sorted(folder.glob("*.jpg"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in kept[_FRAME_CACHE_FILES:]:
+        old.unlink(missing_ok=True)
+    return {"path": str(path), "mime": "image/jpeg", "bytes": len(data)}
+
+
+def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import overview
+    import redact
+    import screenspace_server
+    import server
+    import transcripts_server
+
+    del actor
+    pid, start, end = args["participant"], args["start"], args["end"]
+    if end <= start:
+        raise ApiError("arguments.end must be greater than start", reason="bad_args")
+    kinds = args.get("kinds") or list(_KINDS)
+    limit = args.get("limit", 50)
+    offsets = overview.lane_offsets().get(pid, {})
+    base = offsets.get("screenspace", 0.0)
+
+    def window(lane: str) -> tuple[float, float]:
+        """The asked window in *lane*'s own time; the window is video time."""
+        shift = offsets.get(lane, 0.0) - base
+        return start - shift, end - shift
+
+    found: dict[str, list[dict[str, Any]]] = {}
+    if "events" in kinds:
+        _version, events = screenspace_server._events_payload(
+            {"participant": pid, "excluded": "false"}, None
+        )
+        found["events"] = [
+            {key: event.get(key) for key in _EVENT_KEYS}
+            for event in events or []
+            # Point events have time_out == time_in; one at start belongs.
+            if event.get("time_in", 0.0) < end
+            and (event.get("time_out") or event.get("time_in", 0.0)) >= start
+        ]
+    lo, hi = window("transcript")
+    rows = transcripts_server.segments_between(pid, lo, hi, strict=True)
+    if "transcript" in kinds:
+        found["transcript"] = [{key: row[key] for key in _LINE_KEYS} for row in rows]
+    if "marks" in kinds:
+        # A mark quotes its line: take the strict text, not the page's.
+        shown = {row["segment_id"]: row["text"] for row in rows}
+        # Its label is the researcher's free text; hide known names there too.
+        hidden = transcripts_server._agent_placeholders(pid, strict=True)
+        found["marks"] = [
+            {
+                **{
+                    key: mark.get(key)
+                    for key in (
+                        "id",
+                        "segment_id",
+                        "category",
+                        "severity",
+                        "start",
+                        "end",
+                    )
+                },
+                "label": redact.scrub_text(mark.get("label") or "", hidden) or None,
+                "text": shown.get(mark.get("segment_id"), ""),
+            }
+            for mark in transcripts_server.marks_for_participant(pid)
+            if mark.get("start", 0.0) < hi and mark.get("end", 0.0) > lo
+        ]
+    if "observations" in kinds:
+        lo, hi = window("sheet")
+        found["observations"] = [
+            {key: row[key] for key in ("row", "category", "severity", "text", "spans")}
+            for row in server._sheet_observation_rows()
+            if row["participant"] == pid
+            and any(s < hi and e > lo for s, e in row["spans"])
+        ]
+    state = transcripts_server.transcript_states().get(pid) or {}
+    result: dict[str, Any] = {
+        "participant": pid,
+        "start": start,
+        "end": end,
+        "redacted": bool(state.get("redacted")),
+        "totals": {kind: len(rows) for kind, rows in found.items()},
+    }
+    if offsets:
+        result["lane_offsets"] = offsets
+    for kind, rows in found.items():
+        result[kind] = rows[:limit]
+    return utils.sanitize_floats(result)
+
+
+def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    del actor
+    results, counts = transcripts_server.search_segments(
+        args["query"].strip(),
+        args.get("participant", ""),
+        args.get("context", 0),
+        strict=True,
+    )
+    states = transcripts_server.transcript_states()
+    return {
+        "query": args["query"].strip(),
+        "total_count": sum(counts.values()),
+        "counts_by_participant": counts,
+        "redacted": {pid: bool(states.get(pid, {}).get("redacted")) for pid in counts},
+        "results": results[: args.get("limit", 50)],
+    }
+
+
+def _transcript_state(pid: str) -> dict[str, Any]:
+    """The participant's transcript state; ApiError when there is none."""
+    import transcripts_server
+
+    state = transcripts_server.transcript_states().get(pid)
+    if state is None:
+        raise ApiError(f"No transcript for {pid}", 404, reason="not_found")
+    return state
+
+
+def _get_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    del actor
+    pid = args["participant"]
+    state = _transcript_state(pid)
+    if not state["screened"] and not args.get("allow_unredacted"):
+        raise ApiError(
+            f"Nothing has checked {pid}'s transcript for personal data. Ask the "
+            "researcher to run redaction in Transcripts, or to agree to send it "
+            "as it is; then pass allow_unredacted.",
+            403,
+            reason="unredacted",
+        )
+    rows = transcripts_server.segments_between(
+        pid, args.get("start", 0.0), args.get("end", float("inf")), strict=True
+    )
+    offset, limit = args.get("offset", 0), args.get("limit", 200)
+    page = rows[offset : offset + limit]
+    result: dict[str, Any] = {
+        "participant": pid,
+        "total": len(rows),
+        "redacted": state["redacted"],
+        "screened": state["screened"],
+        "segments": [{key: row[key] for key in _LINE_KEYS} for row in page],
+    }
+    if offset + limit < len(rows):
+        result["next_offset"] = offset + limit
+    return utils.sanitize_floats(result)
+
+
+def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import redact
+    import thinking_agents
+    import transcripts_server
+
+    del actor
+    pid = args["participant"]
+    made_by = _transcript_state(pid)["analyses"]
+    with transcripts_server._manifest_lock:
+        entry = transcripts_server._manifest["source_transcripts"][pid]
+        ids = [seg.get("id", "") for seg in entry["segments"]]
+        stored = {kind: entry.get(kind) for kind in made_by}
+    # The local model wrote real names; hide them as the transcript does.
+    placeholders = transcripts_server._agent_placeholders(pid, strict=True)
+    stored = redact.scrub_value(stored, placeholders)
+    result: dict[str, Any] = {"participant": pid, "made_by": made_by}
+    if stored.get("summary"):
+        result["summary"] = stored["summary"]
+        # Citations name claims by these numbers, from 1.
+        result["claims"] = thinking_agents._split_summary_sentences(stored["summary"])
+    if stored.get("citations"):
+        result["citations"] = [
+            {
+                "claim": n,
+                "segment_ids": [ids[ref["segment_index"]] for ref in claim["refs"]],
+            }
+            for n, claim in enumerate(stored["citations"], start=1)
+            if claim["refs"]
+        ]
+    if stored.get("friction"):
+        result["friction"] = {
+            "moments": stored["friction"].get("moments", []),
+            "stale": bool(stored["friction"].get("stale")),
+        }
+    if stored.get("report"):
+        result["report"] = stored["report"].get("text", "")
+    return result
+
+
+def _save_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import thinking_agents
+    import transcripts_server
+
+    pid, kind = args["participant"], args["kind"]
+    saved = transcripts_server.save_analysis(
+        pid, kind, args, args.get("model", "").strip(), actor
+    )
+    result: dict[str, Any] = {
+        "participant": pid,
+        "kind": kind,
+        "writes": [{"kind": "analysis", "id": kind, "participant": pid}],
+    }
+    if kind == "summary":
+        # Numbered as citations must name them.
+        result["claims"] = thinking_agents._split_summary_sentences(saved)
+    return result
+
+
+def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import agent_loop
+
+    record = agent_loop.save_finding(
+        args["question"],
+        args["answer"],
+        args.get("evidence"),
+        actor,
+        args.get("model", "").strip(),
+    )
+    return {
+        "id": record["id"],
+        "evidence": len(record["evidence"]),
+        "writes": [{"kind": "finding", "id": record["id"]}],
+    }
+
+
+def _start_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace_server
+
+    parameters = args.get("parameters") or {}
+    check_args(_detector_schema(args["detector"]), parameters, "parameters")
+    body: dict[str, Any] = {
+        "type": args["detector"],
+        "participant": args["participant"],
+        "parameters": parameters,
+    }
+    if args.get("region"):
+        body["region"] = args["region"]
+    else:
+        body["region_ref"] = {"source": "full_frame"}
+    task = screenspace_server.enqueue_task(body, actor)
+    return {
+        "task_id": task["id"],
+        "status": task["status"],
+        "name": task["name"],
+        "writes": [
+            {"kind": "task", "id": task["id"], "participant": task["participant"]}
+        ],
+    }
+
+
+def _scan_task(task_id: str) -> dict[str, Any]:
+    """The task as the worker holds it; ApiError when it is unknown."""
+    import screenspace_server
+
+    worker = screenspace_server._worker
+    task = worker.get_task(task_id) if worker else None
+    if task is None:
+        raise ApiError(f"No scan '{task_id}'", 404, reason="not_found")
+    return task
+
+
+def _get_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace_server
+
+    del actor
+    task_id = args["task_id"]
+    deadline = time.monotonic() + args.get("wait_seconds", 0)
+    while True:
+        task = _scan_task(task_id)
+        if task["status"] in _SCAN_ENDED or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+    result: dict[str, Any] = {
+        "task_id": task_id,
+        "status": task["status"],
+        "progress": round(float(task.get("progress") or 0.0), 3),
+        "detector": task["type"],
+        "participant": task["participant"],
+        "region": task.get("region", ""),
+    }
+    if task.get("error"):
+        result["error"] = task["error"]
+    if task["status"] == "completed":
+        # Events reach the manifest on a persist; do not race the worker's own.
+        screenspace_server._persist_manifest()
+        _version, events = screenspace_server._events_payload(
+            {"task_id": task_id}, None
+        )
+        events = events or []
+        result["events_total"] = len(events)
+        result["events"] = [
+            {key: event.get(key) for key in _EVENT_KEYS}
+            for event in events[: args.get("limit", 50)]
+        ]
+    return utils.sanitize_floats(result)
+
+
+def _cancel_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace_server
+
+    task_id = args["task_id"]
+    task = _scan_task(task_id)
+    if task.get("created_by") != actor:
+        raise ApiError(
+            "Someone else started that scan; leave it running",
+            403,
+            reason="not_owner",
+        )
+    if not screenspace_server.cancel_task(task_id):
+        raise ApiError("That scan already ended", 409, reason="already_ended")
+    return {
+        "task_id": task_id,
+        "writes": [{"kind": "task", "id": task_id, "participant": task["participant"]}],
+    }
+
+
+def _exclude_events(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace_server
+
+    del actor
+    ids = list(dict.fromkeys(args["event_ids"]))
+    updated = screenspace_server.set_events_excluded(
+        set(ids), args.get("excluded", True)
+    )
+    return {
+        "updated": updated,
+        "writes": [{"kind": "event", "id": event_id} for event_id in ids],
+    }
+
+
+def _save_region(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import screenspace_server
+
+    pid, rect = args["participant"], args["rect"]
+    if rect["w"] <= 0 or rect["h"] <= 0:
+        raise ApiError("arguments.rect needs a width and a height", reason="bad_args")
+    if rect["x"] + rect["w"] > 1 or rect["y"] + rect["h"] > 1:
+        raise ApiError("arguments.rect reaches past the frame", reason="bad_args")
+    paths = screenspace_server._participant_video_paths(pid)
+    if not paths:
+        raise ApiError(f"No video for participant {pid}", 404)
+    props = _video_props(paths[0], mtime_or_zero(paths[0]))
+    width, height = props.get("width") or 0, props.get("height") or 0
+    if not width or not height:
+        raise ApiError(f"Could not read the video size for {pid}", 500)
+    data: dict[str, Any] = {
+        "name": args["name"],
+        "x": rect["x"] * width,
+        "y": rect["y"] * height,
+        "w": rect["w"] * width,
+        "h": rect["h"] * height,
+        "canvas_width": width,
+        "canvas_height": height,
+    }
+    if args.get("description"):
+        data["description"] = args["description"]
+    region = screenspace_server.save_region(data, actor)
+    return {
+        "name": args["name"].strip(),
+        "region": {k: round(float(region[k]), 4) for k in "xywh"},
+        "writes": [{"kind": "region", "id": args["name"].strip()}],
+    }
+
+
+def _add_marks(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    ids = list(dict.fromkeys(args["segment_ids"]))
+    category = args.get("category") or None
+    if category and category not in config.MARK_CATEGORIES:
+        raise ApiError(
+            f"arguments.category must be one of {sorted(config.MARK_CATEGORIES)}",
+            reason="bad_args",
+        )
+    known: set[str] = set()
+    for pid in {segment_id.split(":", 1)[0] for segment_id in ids}:
+        rows = transcripts_server.segments_between(pid, -1.0, float("inf"), True)
+        known.update(row["segment_id"] for row in rows)
+    unknown = [segment_id for segment_id in ids if segment_id not in known]
+    if unknown:
+        raise ApiError(
+            f"No such transcript lines: {', '.join(unknown[:5])}", reason="bad_args"
+        )
+    marks = transcripts_server.add_marks(
+        ids, category, args.get("label") or None, None, actor
+    )
+    marked = {mark["segment_id"] for mark in marks}
+    return {
+        "marked": [
+            {"id": mark["id"], "segment_id": mark["segment_id"]} for mark in marks
+        ],
+        # Someone else marked these lines first; their marks stay as they are.
+        "skipped": [segment_id for segment_id in ids if segment_id not in marked],
+        "writes": [
+            {
+                "kind": "mark",
+                "id": mark["id"],
+                "participant": mark["segment_id"].split(":", 1)[0],
+            }
+            for mark in marks
+        ],
+    }
+
+
+def _make_clips(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import server
+
+    items: list[dict[str, Any]] = []
+    for i, clip in enumerate(args["clips"]):
+        if clip["end"] <= clip["start"]:
+            raise ApiError(
+                f"arguments.clips[{i}].end must be greater than start",
+                reason="bad_args",
+            )
+        marks = clip.get("mark_ids") or []
+        label = clip.get("label", "").strip()
+        items.append(
+            {
+                "participant": clip["participant"],
+                "start": clip["start"],
+                "end": clip["end"],
+                "event_type": label,
+                "label": label,
+                "event_ids": clip.get("event_ids") or [],
+                "mark_ids": marks,
+                # Marked lines bring their transcript text along.
+                "source": "transcript" if marks else "screenspace",
+            }
+        )
+    results = server.cut_intake_items(items, args.get("format", "clip"), actor)
+    clips: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for i, made in enumerate(results):
+        if not made.get("_ok"):
+            failed.append({"index": i, "error": made.get("_error") or "failed"})
+            continue
+        clips.append(
+            {
+                "id": made["id"],
+                "path": str(utils.resolve_output_path(made["file"])),
+                "participant": made["participant"],
+                "start": made["start"],
+                "end": made["end"],
+            }
+        )
+    return {
+        "clips": clips,
+        "failed": failed,
+        "writes": [
+            {"kind": "clip", "id": clip["id"], "participant": clip["participant"]}
+            for clip in clips
+        ],
+    }
+
+
+_PARTICIPANT = {"type": "string", "minLength": 1, "description": "Participant id."}
+_SECONDS = {"type": "number", "minimum": 0}
+_LIMIT = {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 500,
+    "default": 50,
+    "description": "Most rows returned per list.",
+}
+_DETECTOR = {
+    "type": "string",
+    "minLength": 1,
+    "description": "Detector name from get_project.",
+}
+_TASK_ID = {"type": "string", "minLength": 1, "description": "Id from start_scan."}
+_RECT = {
+    "type": "object",
+    "description": "Region as fractions of the frame.",
+    "properties": {
+        key: {"type": "number", "minimum": 0, "maximum": 1} for key in "xywh"
+    },
+    "required": list("xywh"),
+    "additionalProperties": False,
+}
+_ID_LIST = {"type": "array", "items": {"type": "string", "minLength": 1}}
+
+
+def _params(properties: dict[str, Any], *required: str) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required),
+        "additionalProperties": False,
+    }
+
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "get_project",
+        "description": (
+            "Start here. Lists participants with video length and transcript "
+            "state, saved regions, detectors, and the open folders."
+        ),
+        "params": _params({}),
+        "handler": _get_project,
+        "writes": False,
+        "tier": "core",
+    },
+    {
+        "name": "describe_detector",
+        "description": "Returns one detector's parameter schema with defaults and bounds.",
+        "params": _params({"detector": _DETECTOR}, "detector"),
+        "handler": _describe_detector,
+        "writes": False,
+        "tier": "core",
+    },
+    {
+        "name": "read_frame",
+        "description": (
+            "Scores one video frame with a detector and reports what it measured "
+            "(OCR lines, mean color, scores). Use it to tune parameters before a scan."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "timestamp": {**_SECONDS, "description": "Video second to read."},
+                "detector": _DETECTOR,
+                "parameters": {
+                    "type": "object",
+                    "description": "Detector parameters; all optional for a read.",
+                },
+                "region": {
+                    "type": "string",
+                    "description": "Saved region name; omit for the full frame.",
+                },
+                "rect": {**_RECT, "description": "Unsaved region, as frame fractions."},
+            },
+            "participant",
+            "timestamp",
+            "detector",
+        ),
+        "handler": _read_frame,
+        "writes": False,
+        "tier": "core",
+    },
+    {
+        "name": "start_scan",
+        "description": (
+            "Queues a detector scan over one participant's video and returns its "
+            "task id. Tune the parameters with read_frame first."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "detector": _DETECTOR,
+                "parameters": {
+                    "type": "object",
+                    "description": "Detector parameters; see describe_detector.",
+                },
+                "region": {
+                    "type": "string",
+                    "description": "Saved region name; omit for the full frame.",
+                },
+            },
+            "participant",
+            "detector",
+        ),
+        "handler": _start_scan,
+        "writes": True,
+        "tier": "core",
+    },
+    {
+        "name": "get_scan",
+        "description": (
+            "Reports a scan's status and progress, and its events once it "
+            "completes. Pass wait_seconds to wait for the end."
+        ),
+        "params": _params(
+            {
+                "task_id": _TASK_ID,
+                "wait_seconds": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 25,
+                    "default": 0,
+                    "description": "Longest wait for the scan to end.",
+                },
+                "limit": _LIMIT,
+            },
+            "task_id",
+        ),
+        "handler": _get_scan,
+        "writes": False,
+        "tier": "core",
+    },
+    {
+        "name": "find_evidence",
+        "description": (
+            "Everything known about a time window of one participant: Screenspace "
+            "events, transcript lines, marks, and sheet observations."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "start": {**_SECONDS, "description": "Window start, video seconds."},
+                "end": {**_SECONDS, "description": "Window end, video seconds."},
+                "kinds": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(_KINDS)},
+                    "description": "Limit the answer to these kinds.",
+                },
+                "limit": _LIMIT,
+            },
+            "participant",
+            "start",
+            "end",
+        ),
+        "handler": _find_evidence,
+        "writes": False,
+        "tier": "core",
+    },
+    {
+        "name": "search_transcript",
+        "description": "Finds transcript lines containing a phrase, in the text as shown.",
+        "params": _params(
+            {
+                "query": {"type": "string", "minLength": 1, "description": "Phrase."},
+                "participant": {
+                    "type": "string",
+                    "description": "Limit to one participant.",
+                },
+                "context": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5,
+                    "default": 0,
+                    "description": "Neighbouring lines to add around each hit.",
+                },
+                "limit": _LIMIT,
+            },
+            "query",
+        ),
+        "handler": _search_transcript,
+        "writes": False,
+        "tier": "core",
+    },
+    {
+        "name": "get_transcript",
+        "description": (
+            "Reads a participant's transcript lines in order, in pages. Personal "
+            "data found by redaction comes as placeholders."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "start": {**_SECONDS, "description": "Only lines after this second."},
+                "end": {**_SECONDS, "description": "Only lines before this second."},
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Lines to skip; use next_offset.",
+                },
+                "limit": {**_LIMIT, "default": 200},
+                "allow_unredacted": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Send a transcript nothing has checked for personal "
+                        "data. Only after the researcher agrees."
+                    ),
+                },
+            },
+            "participant",
+        ),
+        "handler": _get_transcript,
+        "writes": False,
+        "tier": "extended",
+    },
+    {
+        "name": "get_analysis",
+        "description": (
+            "Returns a participant's stored summary with numbered claims, "
+            "citations, friction moments and report, and who made each."
+        ),
+        "params": _params({"participant": _PARTICIPANT}, "participant"),
+        "handler": _get_analysis,
+        "writes": False,
+        "tier": "extended",
+    },
+    {
+        "name": "save_analysis",
+        "description": (
+            "Stores a summary, citations, friction moments or a report you wrote "
+            "from the transcript, so no local model has to run. Summary first."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "kind": {
+                    "type": "string",
+                    "enum": ["summary", "citations", "friction", "report"],
+                    "description": "What you are saving.",
+                },
+                "text": {
+                    "type": "string",
+                    "description": (
+                        "Summary: a short paragraph, then '- ' bullets. "
+                        "Report: Markdown."
+                    ),
+                },
+                "citations": {
+                    "type": "array",
+                    "description": "Lines that support each summary claim.",
+                    "items": _params(
+                        {
+                            "claim": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": "Claim number from get_analysis.",
+                            },
+                            "segment_ids": {
+                                **_ID_LIST,
+                                "minItems": 1,
+                                "description": "Up to four supporting lines.",
+                            },
+                        },
+                        "claim",
+                        "segment_ids",
+                    ),
+                },
+                "moments": {
+                    "type": "array",
+                    "description": "Friction moments, strongest first; at most five.",
+                    "items": _params(
+                        {
+                            "segment_ids": {
+                                **_ID_LIST,
+                                "minItems": 1,
+                                "description": "The lines of the moment.",
+                            },
+                            "category": {
+                                "type": "string",
+                                "description": (
+                                    "hesitation, confusion, frustration, surprise, "
+                                    "self_correction or help_seeking."
+                                ),
+                            },
+                            "rationale": {
+                                "type": "string",
+                                "description": "One sentence on why.",
+                            },
+                            "score": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                                "description": "Strength, 0 to 1.",
+                            },
+                        },
+                        "segment_ids",
+                        "category",
+                    ),
+                },
+                "model": {
+                    "type": "string",
+                    "description": "Your model's name, shown beside the result.",
+                },
+            },
+            "participant",
+            "kind",
+        ),
+        "handler": _save_analysis,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
+        "name": "save_finding",
+        "description": (
+            "Records a finding in the app's Investigate tab: the question, your "
+            "answer, and the moments that support it."
+        ),
+        "params": _params(
+            {
+                "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What was asked.",
+                },
+                "answer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The answer, in a few sentences.",
+                },
+                "evidence": {
+                    "type": "array",
+                    "description": "Moments that support the answer.",
+                    "items": _params(
+                        {
+                            "participant": _PARTICIPANT,
+                            "start": {**_SECONDS, "description": "Video second."},
+                            "end": {**_SECONDS, "description": "Video second."},
+                            "note": {
+                                "type": "string",
+                                "description": "What the moment shows.",
+                            },
+                        },
+                        "participant",
+                        "start",
+                    ),
+                },
+                "model": {
+                    "type": "string",
+                    "description": "Your model's name, shown beside the finding.",
+                },
+            },
+            "question",
+            "answer",
+        ),
+        "handler": _save_finding,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
+        "name": "add_marks",
+        "description": (
+            "Marks transcript lines as evidence. Lines someone else marked are "
+            "skipped and reported."
+        ),
+        "params": _params(
+            {
+                "segment_ids": {
+                    **_ID_LIST,
+                    "minItems": 1,
+                    "description": "Transcript line ids, such as P01:12.",
+                },
+                "category": {
+                    "type": "string",
+                    "description": "Category key from get_project's mark_categories.",
+                },
+                "label": {"type": "string", "description": "Short note on the mark."},
+            },
+            "segment_ids",
+        ),
+        "handler": _add_marks,
+        "writes": True,
+        "tier": "core",
+    },
+    {
+        "name": "get_frame",
+        "description": "Saves one video frame as a JPEG and returns its path.",
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "timestamp": {**_SECONDS, "description": "Video second to grab."},
+                "width": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3840,
+                    "default": 1280,
+                    "description": "Pixel width; 0 keeps the source size.",
+                },
+            },
+            "participant",
+            "timestamp",
+        ),
+        "handler": _get_frame,
+        "writes": False,
+        "tier": "extended",
+    },
+    {
+        "name": "save_region",
+        "description": (
+            "Saves a named region for scans. A name someone else holds is refused."
+        ),
+        "params": _params(
+            {
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Region name.",
+                },
+                "participant": {
+                    **_PARTICIPANT,
+                    "description": "Participant whose video the region was read on.",
+                },
+                "rect": _RECT,
+                "description": {"type": "string", "description": "What it frames."},
+            },
+            "name",
+            "participant",
+            "rect",
+        ),
+        "handler": _save_region,
+        "writes": True,
+        "tier": "core",
+    },
+    {
+        "name": "cancel_scan",
+        "description": "Cancels a scan this agent started.",
+        "params": _params({"task_id": _TASK_ID}, "task_id"),
+        "handler": _cancel_scan,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
+        "name": "exclude_events",
+        "description": (
+            "Hides false-positive events from clips and exports, or restores them."
+        ),
+        "params": _params(
+            {
+                "event_ids": {
+                    **_ID_LIST,
+                    "minItems": 1,
+                    "description": "Event ids from get_scan or find_evidence.",
+                },
+                "excluded": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "False restores the events.",
+                },
+            },
+            "event_ids",
+        ),
+        "handler": _exclude_events,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
+        "name": "make_clips",
+        "description": (
+            "Cuts clips, screenshots or GIFs from time spans into the output folder."
+        ),
+        "params": _params(
+            {
+                "clips": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "description": "Spans to cut.",
+                    "items": _params(
+                        {
+                            "participant": _PARTICIPANT,
+                            "start": {**_SECONDS, "description": "Video seconds."},
+                            "end": {**_SECONDS, "description": "Video seconds."},
+                            "label": {"type": "string", "description": "Title."},
+                            "event_ids": {
+                                **_ID_LIST,
+                                "description": "Events the clip shows.",
+                            },
+                            "mark_ids": {
+                                **_ID_LIST,
+                                "description": "Marks the clip shows.",
+                            },
+                        },
+                        "participant",
+                        "start",
+                        "end",
+                    ),
+                },
+                "format": {
+                    "type": "string",
+                    "enum": ["clip", "screen", "gif"],
+                    "default": "clip",
+                    "description": "Video clip, screenshot, or GIF.",
+                },
+            },
+            "clips",
+        ),
+        "handler": _make_clips,
+        "writes": True,
+        "tier": "extended",
+    },
+]
+
+
+def list_tools(tier: str = "") -> list[dict[str, Any]]:
+    """The public catalog; *tier* ``"core"`` drops the extended tools."""
+    return [
+        {key: tool[key] for key in ("name", "description", "params", "writes", "tier")}
+        for tool in TOOLS
+        if tier in ("", tool["tier"])
+    ]
+
+
+def recent_activity(since: int = 0) -> list[dict[str, Any]]:
+    """Tool calls with a sequence number above *since*, oldest first."""
+    with _activity_lock:
+        return [dict(entry) for entry in _activity if entry["seq"] > since]
+
+
+def call_tool(name: str, args: Any, actor: str) -> Any:
+    """Validate and run one tool; every failure surfaces as ``ApiError``."""
+    global _activity_seq
+    tool = next((t for t in TOOLS if t["name"] == name), None)
+    if tool is None:
+        known = ", ".join(t["name"] for t in TOOLS)
+        raise ApiError(
+            f"Unknown tool '{name}'; tools: {known}", 404, reason="unknown_tool"
+        )
+    started = time.monotonic()
+    error = ""
+    writes: list[dict[str, Any]] = []
+    try:
+        check_args(tool["params"], args)
+        result = tool["handler"](args, actor)
+        # Write handlers name what they made; the activity feed keeps it.
+        if tool["writes"]:
+            writes = result.pop("writes")
+        return result
+    except ApiError as exc:
+        error = exc.message
+        # Reused route errors name no reason; agents branch on one.
+        exc.fields.setdefault("reason", "refused")
+        raise
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        utils.warning_print(
+            f"Agent tool {name} failed: {error}",
+            traceback.format_exc().strip().splitlines(),
+        )
+        raise ApiError(f"{name} failed: {error}", 500, reason="tool_failed") from exc
+    finally:
+        entry = {
+            "at": datetime.now(UTC).isoformat(),
+            "actor": actor,
+            "tool": name,
+            "ok": not error,
+            "ms": round((time.monotonic() - started) * 1000),
+        }
+        if isinstance(args, dict) and isinstance(args.get("participant"), str):
+            entry["participant"] = args["participant"]
+        if error:
+            entry["error"] = error
+        if writes:
+            entry["writes"] = writes
+        with _activity_lock:
+            _activity_seq += 1
+            _activity.append({"seq": _activity_seq, **entry})

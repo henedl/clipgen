@@ -335,6 +335,34 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         help="Force the web frontend into the default browser, even for a double-clicked bundle",
     )
     viewer_manifest.add_argument(
+        "--serve",
+        action="store_true",
+        help="Serve the web frontend without opening a browser or window, with agent access on (implies --studio when no frontend is given)",
+    )
+    viewer_manifest.add_argument(
+        "--port",
+        type=int,
+        metavar="PORT",
+        help=f"Port for --serve or a browser launch; fails if busy (default: {config.SERVER_PORT}, falling back to a free port)",
+    )
+    viewer_manifest.add_argument(
+        "--agent",
+        nargs="+",
+        metavar=("TOOL", "JSON"),
+        help="Call one agent tool on the running server and print its JSON reply; 'tools' lists them, '-' reads the JSON arguments from stdin, -o picks the server (exit: 0 ok, 1 tool error, 2 usage, 3 no server, 4 agent access off)",
+    )
+    viewer_manifest.add_argument(
+        "--agent-name",
+        metavar="NAME",
+        default="cli",
+        help="Name credited on records made through --agent (default: cli)",
+    )
+    viewer_manifest.add_argument(
+        "--mcp",
+        action="store_true",
+        help="Serve the agent tools as an MCP server on stdin/stdout: attaches to the running server for -o, else hosts one headless",
+    )
+    viewer_manifest.add_argument(
         "--gallery",
         type=str,
         nargs="?",

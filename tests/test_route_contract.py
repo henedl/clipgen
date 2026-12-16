@@ -139,3 +139,12 @@ def test_matcher_tells_served_from_unserved():
     assert _resolve("studio", "../transcripts/api/marks/P01?x=1") == (
         "/transcripts/api/marks/P01"
     )
+
+
+def test_agent_routes_are_mounted():
+    served = {rule.rule for rule in _rules()}
+    assert {
+        "/agent/api/tools",
+        "/agent/api/call/<name>",
+        "/agent/api/activity",
+    } <= served

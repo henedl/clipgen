@@ -162,6 +162,17 @@ def _detect_baseline_row(sheet_data: list[list[str]]) -> int | None:
     return None
 
 
+def participant_baseline(ctx: Any, col_idx: int) -> str:
+    """Return a participant column's baseline cell text; empty when absent."""
+    row_idx = ctx.baseline_row_idx
+    if row_idx is None or not 0 <= row_idx < len(ctx.sheet_data):
+        return ""
+    row = ctx.sheet_data[row_idx]
+    if col_idx >= len(row):
+        return ""
+    return str(row[col_idx] or "").strip()
+
+
 def get_num_participants(header_row: list[str], id_cell: Any, col_count: int) -> int:
     """Count the number of participant columns in the worksheet.
 
@@ -606,15 +617,7 @@ def _make_clip_record(
         participant = utils.normalize_participant_id(
             str(ctx.sheet_data[participant_row][col_idx] or "")
         )
-    timestamp_baseline = ""
-    # Nested on purpose, matching the severity_cell guard below.
-    if ctx.baseline_row_idx is not None:  # noqa: SIM102
-        if 0 <= ctx.baseline_row_idx < len(ctx.sheet_data) and col_idx < len(
-            ctx.sheet_data[ctx.baseline_row_idx]
-        ):
-            timestamp_baseline = str(
-                ctx.sheet_data[ctx.baseline_row_idx][col_idx] or ""
-            ).strip()
+    timestamp_baseline = participant_baseline(ctx, col_idx)
     category = ""
     if 0 <= category_col < len(ctx.sheet_data[row_idx]):
         category = str(ctx.sheet_data[row_idx][category_col] or "")

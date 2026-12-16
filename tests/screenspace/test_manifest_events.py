@@ -600,3 +600,10 @@ class TestDrainNewEvents:
 # ---------------------------------------------------------------------------
 # Task queue and worker
 # ---------------------------------------------------------------------------
+
+
+def test_events_inherit_the_scans_maker():
+    task = {"id": "ss_1", "type": "color", "participant": "P01", "parameters": {}}
+    assert "created_by" not in screenspace.create_event(task, 1.0, 0.5)
+    tagged = screenspace.create_event({**task, "created_by": "agent:scout"}, 1.0, 0.5)
+    assert tagged["created_by"] == "agent:scout"

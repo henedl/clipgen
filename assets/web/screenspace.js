@@ -3157,16 +3157,7 @@
       })
       .catch(function () { showToast("Failed to load participants"); });
 
-    apiGet("api/regions")
-      .then(function (data) {
-        if (data.ok) {
-          state.regions = data.regions || {};
-          renderRegionChips();
-          updateRegionButtons();
-          renderOverlay();
-        }
-      })
-      .catch(toastError("Failed to load regions"));
+    loadRegions();
 
     apiGet("api/stashes")
       .then(function (data) {
@@ -3178,6 +3169,30 @@
       })
       .catch(toastError("Failed to load stashes"));
 
+    loadTasks();
+
+    // An outside agent saved a region or queued a scan: show it without a reload.
+    document.addEventListener("clipgen:agent-write", function (e) {
+      var kinds = e.detail.kinds;
+      if (kinds.region) loadRegions();
+      if (kinds.task || kinds.event) loadTasks();
+    });
+  });
+
+  function loadRegions() {
+    apiGet("api/regions")
+      .then(function (data) {
+        if (data.ok) {
+          state.regions = data.regions || {};
+          renderRegionChips();
+          updateRegionButtons();
+          renderOverlay();
+        }
+      })
+      .catch(toastError("Failed to load regions"));
+  }
+
+  function loadTasks() {
     apiGet("api/tasks")
       .then(function (data) {
         if (data.ok) {
@@ -3195,7 +3210,7 @@
         }
       })
       .catch(toastError("Failed to load tasks"));
-  });
+  }
 
   // ---- Satellite interface (window.ClipgenScreenspace) ----
   // Assigned synchronously, so fully populated before any satellite IIFE runs.

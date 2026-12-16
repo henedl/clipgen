@@ -1501,6 +1501,18 @@ def times_to_spans(pairs: Any) -> list[tuple[float, float]]:
     return spans
 
 
+def cell_time_spans(cell_value: str, baseline: str = "") -> list[tuple[float, float]]:
+    """Return a sheet cell's spans in video seconds, applying the column *baseline*."""
+    # An unreadable baseline drops the whole column; skip the per-cell warning.
+    if baseline and _clock_to_seconds(baseline) is None:
+        return []
+    cleaned, _, _ = parse_cell_annotations(cell_value)
+    pairs = parse_timestamps(cleaned, clock=bool(baseline))
+    if baseline:
+        pairs = convert_clock_pairs_to_relative(pairs, baseline)
+    return times_to_spans(pairs)
+
+
 def parse_timestamps(
     cell_value: str, cell_ref: str | None = None, clock: bool = False
 ) -> list[tuple[str, str]]:
@@ -1955,6 +1967,11 @@ def ai_blocked(kind: str = "ai") -> bool:
     if kind == "transcription":
         return not config.AI_TRANSCRIPTION_ENABLED
     return not config.AI_ENABLED
+
+
+def agent_access_on() -> bool:
+    """True when outside agents may call tools: the setting, or a --serve run."""
+    return bool(config.AGENT_ACCESS_ENABLED or config.AGENT_ACCESS_FORCED)
 
 
 def ai_off_message(kind: str = "ai") -> str:

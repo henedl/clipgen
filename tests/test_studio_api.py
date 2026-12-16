@@ -335,7 +335,13 @@ def test_settings_records_include_llm_model_slots(client):
     data = client.get("/studio/api/settings").get_json()
     by_name = {s["name"]: s for s in data["settings"]}
     # The Models tab draws these as role tiles over the model lists.
-    for name in ("LLM_SUMMARY_MODEL", "LLM_FRICTION_MODEL", "LLM_REPORT_MODEL"):
+    slots = (
+        "LLM_SUMMARY_MODEL",
+        "LLM_FRICTION_MODEL",
+        "LLM_REPORT_MODEL",
+        "LLM_INVESTIGATE_MODEL",
+    )
+    for name in slots:
         assert by_name[name]["type"] == "model_slot"
         assert by_name[name]["tab"] == "Models"
         assert by_name[name]["provider"] == "llm"
@@ -2568,6 +2574,47 @@ def test_api_sheet_marks_valid_timestamps_only(client, monkeypatch):
     assert row_empty["P02"]["hasText"] is True
 
 
+def test_sheet_observation_rows_apply_baseline(monkeypatch):
+    """Clock-time columns report video seconds; relative and unreadable columns differ."""
+    import types
+
+    sheet_data = [
+        ["ID", "P01", "P02", "P03", "Observation", "Category"],
+        ["Baseline time", "09:12:00", "", "soon", "", ""],
+        ["1", "09:14:00-09:14:30", "1:00-1:30", "09:14:00", "obs A", "catA"],
+        ["2", "note", "", "", "obs B", "catB"],
+    ]
+    ctx = types.SimpleNamespace(
+        header_row=sheet_data[0],
+        id_cell=types.SimpleNamespace(row=1, col=1),
+        num_participants=3,
+        study_name="study",
+        observation_cell=types.SimpleNamespace(col=5),
+        category_cell=types.SimpleNamespace(col=6),
+        severity_cell=None,
+        baseline_row_idx=1,
+        filename_row_idx=None,
+        first_data_row_idx=1,
+        sheet_data=sheet_data,
+    )
+    monkeypatch.setattr(server, "_sheet_context", ctx)
+    monkeypatch.setattr(server, "_sheet_payload_cache", None)
+
+    rows = {(r["participant"], r["row"]): r for r in server._sheet_observation_rows()}
+
+    assert rows[("P01", 3)]["spans"] == [(120.0, 150.0)]
+    assert rows[("P02", 3)]["spans"] == [(60.0, 90.0)]
+    assert rows[("P03", 3)]["spans"] == []
+    assert rows[("P01", 4)] == {
+        "participant": "P01",
+        "row": 4,
+        "category": "catB",
+        "severity": "",
+        "text": "obs B",
+        "spans": [],
+    }
+
+
 def test_api_sheet_reuses_derived_payload_for_same_context(client, monkeypatch):
     """Repeated /api/sheet calls should not re-parse unchanged sheet cells."""
     import types
@@ -3338,7 +3385,7 @@ def test_api_settings_reset_tab(client, monkeypatch):
 
 
 def test_api_settings_reset_all(client, monkeypatch):
-    """PUT {reset: 'all'} resets every setting but the AI switches."""
+    """PUT {reset: 'all'} resets every setting but the AI and agent switches."""
     import config
 
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
@@ -3356,7 +3403,7 @@ def test_api_settings_reset_all(client, monkeypatch):
         applied = data["applied"]
 
         for name, default in server._settings_defaults.items():
-            if config.STUDIO_SETTINGS[name].get("group") == "AI":
+            if config.STUDIO_SETTINGS[name].get("group") in ("AI", "Agents"):
                 assert name not in applied
                 continue
             assert applied[name] == default
@@ -5471,3 +5518,38 @@ def test_settings_put_invalid_key_applies_nothing(client, monkeypatch):
     )
     assert resp.status_code == 400
     assert config.TITLECARD_COLOR == "#000000"
+
+
+def test_cut_intake_items_tags_and_publishes(client, monkeypatch):
+    monkeypatch.setattr(
+        server,
+        "_resolve_intake_video_paths",
+        lambda p, s="": ["/fake/video.mp4"] if p == "P01" else [],
+    )
+    monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
+    saves = []
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: saves.append(1))
+    monkeypatch.setattr(server, "_generated_artifacts", [])
+    item = {"start": 0.0, "end": 5.0, "event_type": "x", "source": "screenspace"}
+
+    results = server.cut_intake_items(
+        [{**item, "participant": "P01"}, {**item, "participant": "Pxx"}],
+        "clip",
+        "agent:scout",
+    )
+
+    assert [r["_ok"] for r in results] == [True, False]
+    assert "No video" in results[1]["_error"]
+    (published,) = server._generated_artifacts
+    assert published["created_by"] == "agent:scout"
+    assert "_ok" not in published
+    assert saves == [1]
+    assert server._intake_active == 0
+
+
+def test_cut_intake_items_refuses_while_another_runs(client, monkeypatch):
+    monkeypatch.setattr(server, "_intake_active", 1)
+    with pytest.raises(server.ApiError) as raised:
+        server.cut_intake_items([{"participant": "P01"}])
+    assert raised.value.code == 409
+    assert server._intake_active == 1

@@ -897,6 +897,9 @@
         card.appendChild(fb);
       }
 
+      var madeBy = agentBadge(task.created_by);
+      if (madeBy) card.appendChild(madeBy);
+
       // Info
       var info = el("div", "task-card-info");
       var meta = el("span", "task-card-meta");

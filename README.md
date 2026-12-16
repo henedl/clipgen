@@ -46,7 +46,31 @@ Two optional rows: a `Baseline time` row converts clock timestamps (e.g. `09:12:
 
 Transcript summaries and Overview reports run on a local LLM via [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`. Models download on first use, with your confirmation, and models you already have installed are reused automatically. Settings → Models lists a few suggested models and sets which one each task uses. Transcription itself does not need the AI server.
 
+Overview → Investigate lets you ask the local model a question about the study ("Who had trouble finding export, and what did they say?"). It searches transcripts, your observations and the video with tools and answers with the moments that support it. Larger models do this more reliably.
+
 Two switches in Settings → General turn models off. **AI features** covers summaries, citations, friction moments, reports, speaker labels, personal-data detection and Screenspace Text / Numbers. **Transcription** covers Whisper. Off stops the work, blocks the model downloads and greys the controls; existing results stay readable. Each switch can also remove its downloaded models. The Start panel asks once on first run.
+
+### AI agents (optional)
+
+An outside AI agent can work in a study the way you do: tune a Screenspace query, scan, read the transcript and your observations for the same moment, mark lines and cut clips. Connect one over MCP:
+
+```json
+{
+  "mcpServers": {
+    "clipgen": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/clipgen", "/path/to/clipgen/clipgen.py",
+               "--mcp", "-i", "/path/to/videos", "-o", "/path/to/output"]
+    }
+  }
+}
+```
+
+In Claude Code, the same thing is one command: `claude mcp add clipgen -- uv run --project /path/to/clipgen /path/to/clipgen/clipgen.py --mcp -i /path/to/videos -o /path/to/output`. Use absolute paths, and add `-s` with your sheet to include your observations.
+
+An agent can also write the summary, citations, friction moments and report itself, so no local model has to run.
+
+Agent access is off until you turn it on in Settings → General, which also shows the command for the project you have open, or start clipgen with `--mcp` or `--serve`. While it is on, the top bar lists what agents did. What an agent creates is marked with its name, and it cannot replace your regions, marks or summaries. An agent reads video frames, on-screen text, sheet text and transcripts. Transcripts reach it with every detected name and redaction term hidden, and it must ask you before reading one that redaction has never checked. Frames and sheet text are sent as they are. [agents/skills/agent/SKILL.md](agents/skills/agent/SKILL.md) has the tool loop and the `--agent` command for scripts.
 
 ## Command line
 

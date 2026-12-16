@@ -282,3 +282,107 @@ def test_worksheet_factory_failure_degrades_to_sheetless(monkeypatch):
     finally:
         live.srv.shutdown()
         live.srv.server_close()
+
+
+def _serve_fake_app(monkeypatch):
+    monkeypatch.setattr(utils, "preload_vision_libs_quietly", lambda **kwargs: None)
+    monkeypatch.setattr(manifest, "sweep_stale_temp_artifacts", lambda: None)
+    monkeypatch.setattr(server, "build_combined_app", lambda **kwargs: _fake_app)
+    monkeypatch.setattr(server, "_SERVER_POLL_INTERVAL", 0.01)
+    return server.serve_combined_app(port=0)
+
+
+def test_server_record_lives_as_long_as_the_server(monkeypatch):
+    import config
+    import start_settings
+
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", False)
+    live = _serve_fake_app(monkeypatch)
+    try:
+        (record,) = start_settings.load_server_records()
+        assert record["port"] == live.port
+        # No consent, no token: the record only names the port.
+        assert "token" not in record
+    finally:
+        # Mid-boot stop: returns before the worker teardown imports.
+        monkeypatch.setitem(live.boot, "ready", False)
+        server.stop_combined_app(live)
+    assert start_settings.load_server_records() == []
+
+
+def test_agent_access_puts_a_token_in_the_record(monkeypatch):
+    import agent_server
+    import config
+    import start_settings
+
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", True)
+    monkeypatch.setattr(agent_server, "_token", "")
+    live = _serve_fake_app(monkeypatch)
+    try:
+        (record,) = start_settings.load_server_records()
+        assert record["token"] == agent_server._token
+        assert len(record["token"]) >= 32
+    finally:
+        live.srv.shutdown()
+        live.srv.server_close()
+
+
+def test_an_explicit_busy_port_refuses_to_start(monkeypatch):
+    monkeypatch.setattr(server, "_port_available", lambda _port: False)
+    monkeypatch.setattr(utils, "error_print", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        server,
+        "serve_combined_app",
+        lambda **_kw: pytest.fail("a named port must never fall back"),
+    )
+    with pytest.raises(SystemExit) as exc:
+        server.start_combined_server(port=9123)
+    assert exc.value.code == 1
+
+
+def test_headless_start_opens_no_browser_and_stops_on_sigterm(monkeypatch):
+    import signal
+    import types
+    import webbrowser
+
+    live = types.SimpleNamespace(
+        origin="http://127.0.0.1:1", url="", thread=threading.Thread()
+    )
+    handlers = {}
+    stopped = []
+    monkeypatch.setattr(server, "serve_combined_app", lambda **_kw: live)
+    monkeypatch.setattr(server, "stop_combined_app", stopped.append)
+    monkeypatch.setattr(utils, "info_print", lambda *_a, **_k: None)
+    monkeypatch.setattr(signal, "signal", handlers.__setitem__)
+    monkeypatch.setattr(
+        webbrowser, "open", lambda _url: pytest.fail("headless opens no browser")
+    )
+
+    server.start_combined_server(open_browser=False)
+
+    # SIGTERM then unwinds like Ctrl+C, through the cleanup below.
+    assert handlers == {signal.SIGTERM: signal.default_int_handler}
+    assert stopped == [live]
+
+
+def test_until_replaces_the_wait_and_the_server_stops_after_it(monkeypatch):
+    import signal
+    import types
+
+    live = types.SimpleNamespace(
+        origin="http://127.0.0.1:1", url="", thread=threading.Thread()
+    )
+    order = []
+    monkeypatch.setattr(server, "serve_combined_app", lambda **_kw: live)
+    monkeypatch.setattr(server, "stop_combined_app", lambda _l: order.append("stop"))
+    monkeypatch.setattr(utils, "info_print", lambda *_a, **_k: None)
+    monkeypatch.setattr(signal, "signal", lambda *_a: None)
+
+    def until(handle):
+        order.append(("until", handle))
+        raise KeyboardInterrupt
+
+    server.start_combined_server(open_browser=False, until=until)
+
+    # SIGTERM surfaces as KeyboardInterrupt inside the stdio loop.
+    assert order == [("until", live), "stop"]

@@ -58,7 +58,10 @@ import json
 import os
 import queue
 import re
+import shlex
+import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -85,6 +88,7 @@ from flask import (
     send_from_directory,
 )
 from flask.json.provider import DefaultJSONProvider
+from werkzeug.exceptions import HTTPException
 from werkzeug.serving import (
     BaseWSGIServer,
     ThreadedWSGIServer,
@@ -107,6 +111,7 @@ import utils
 import video
 import viewer
 from server_utils import (
+    ApiError,
     refused,
     MediaCache,
     clip_media_response,
@@ -700,41 +705,35 @@ def _set_sheet_context(ctx: spreadsheet.SheetContext | None) -> None:
 
 
 def _sheet_observation_rows() -> list[dict[str, Any]]:
-    """Reduced per-participant sheet-observation records.
+    """One record per sheet cell that applies an observation to a participant.
 
-    One record per (sheet row x participant) cell that marks the observation
-    as applying to that participant — valid timestamps or plain cell text:
-    ``{"participant", "category", "severity", "text", "timestamps": N,
-    "seconds": [start_seconds, ...]}`` (text-only cells carry ``timestamps: 0``
-    and empty ``seconds``). Injected into thinking_agents via
-    ``thinking_agents.configure()`` (the report agent reads ``text``), so it
-    works off live sheet state — no artifact generation required.
+    Shape: ``{participant, row, category, severity, text, spans}``; ``spans`` are
+    baseline-corrected ``(start, end)`` video seconds, empty for text-only cells.
     """
-    if _sheet_context is None:
+    ctx = _sheet_context
+    if ctx is None:
         return []
-    payload = _get_sheet_payload(_sheet_context)
+    payload = _get_sheet_payload(ctx)
+    baselines = {
+        pid: spreadsheet.participant_baseline(ctx, ctx.id_cell.col + p_idx)
+        for p_idx, pid in enumerate(payload["participants"])
+    }
     records: list[dict[str, Any]] = []
     for row in payload["rows"]:
         for pid, cell in row["cells"].items():
             if not (cell.get("valid") or cell.get("hasText")):
                 continue
-            pairs: list[tuple[str, str]] = []
+            spans: list[tuple[float, float]] = []
             if cell.get("valid"):
-                cleaned, _, _ = utils.parse_cell_annotations(cell["value"])
-                pairs = utils.parse_timestamps(cleaned)
-            seconds = [
-                s
-                for s in (utils.timestamp_to_seconds(start) for start, _ in pairs)
-                if s is not None
-            ]
+                spans = utils.cell_time_spans(cell["value"], baselines.get(pid, ""))
             records.append(
                 {
                     "participant": pid,
+                    "row": row["rowNum"],
                     "category": row["category"],
                     "severity": row["severity"],
                     "text": row["observation"],
-                    "timestamps": len(pairs),
-                    "seconds": seconds,
+                    "spans": spans,
                 }
             )
     return records
@@ -867,12 +866,7 @@ def api_sheet_baseline() -> FlaskResponse:
     )
     baselines: dict[str, int | bool | None] = {}
     for p_idx, pid in enumerate(participants):
-        col_idx = ctx.id_cell.col + p_idx
-        value = ""
-        if 0 <= ctx.baseline_row_idx < len(ctx.sheet_data) and col_idx < len(
-            ctx.sheet_data[ctx.baseline_row_idx]
-        ):
-            value = ctx.sheet_data[ctx.baseline_row_idx][col_idx].strip()
+        value = spreadsheet.participant_baseline(ctx, ctx.id_cell.col + p_idx)
         seconds = utils._clock_to_seconds(value)
         baselines[pid] = None if not value else False if seconds is None else seconds
 
@@ -1170,6 +1164,36 @@ def _generate_intake_clips(
         results=results,
         on_error=lambda _idx, exc: {"_ok": False, "_error": str(exc)},
     )
+    return results
+
+
+def cut_intake_items(
+    items: list[dict[str, Any]], output_format: str = "clip", created_by: str = ""
+) -> list[dict[str, Any]]:
+    """Cut intake items outside a request stream and publish what succeeded.
+
+    Returns one result per item, each with ``_ok`` / ``_error``. Raises
+    ``ApiError`` (409) while another intake generation runs.
+    """
+    global _intake_active
+    with _busy_lock:
+        if _intake_active > 0:
+            raise ApiError("An intake generation is already in progress", 409)
+        _intake_active += 1
+    try:
+        results = _generate_intake_clips(items, output_format, _effective_study())
+        made = [r for r in results if r.get("_ok")]
+        for artifact in made:
+            artifact.pop("_error", None)
+            if created_by:
+                artifact["created_by"] = created_by
+        # _ok stays on the results for the caller; the manifest drops it.
+        _extend_generated_artifacts(
+            [{k: v for k, v in a.items() if k != "_ok"} for a in made]
+        )
+        _save_manifest_quiet()
+    finally:
+        _mark_intake_active(False)
     return results
 
 
@@ -2421,11 +2445,11 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             ]
         else:
             return {}, f"Invalid reset directive: {reset!r}"
-        # A reset never flips the AI switches back on.
+        # A reset never flips the AI switches, or agent access, back.
         target_names = [
             name
             for name in target_names
-            if config.STUDIO_SETTINGS[name].get("group") != "AI"
+            if config.STUDIO_SETTINGS[name].get("group") not in ("AI", "Agents")
         ]
 
         applied: dict[str, Any] = {}
@@ -2498,6 +2522,12 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             import transcripts_server
 
             transcripts_server.stop_ai_work(kind)
+
+    if "AGENT_ACCESS_ENABLED" in applied:
+        import agent_server
+
+        # Off forgets the token at once; on mints one into the record.
+        agent_server.sync_access()
 
     # Snapshot every setting, not just submitted keys, so a partial PUT keeps other
     # overrides.
@@ -3156,6 +3186,10 @@ def _init_studio_state(worksheet: Any) -> None:
 
     _load_studio_settings()
     _revert_unsupported_formats()
+    # The saved agent switch loads after the socket binds; catch the token up.
+    import agent_server
+
+    agent_server.sync_access()
     _worksheet = worksheet
     new_context = None
     if worksheet is not None:
@@ -4709,6 +4743,31 @@ def api_models() -> Response:
     )
 
 
+def api_agent_status() -> Response:
+    """Agent access state and recent tool calls, for the page itself.
+
+    The pages carry no agent token, so this sits outside ``/agent/``. ``since``
+    is the activity cursor; ``command`` starts the MCP server for this project.
+    """
+    import agent_tools
+
+    if getattr(sys, "frozen", False):
+        launch = [sys.executable]
+    else:
+        root = utils.get_bundled_assets_root()
+        launch = ["uv", "run", "--project", str(root), str(root / "clipgen.py")]
+    launch += ["--mcp", "-i", str(utils.get_effective_input_dir())]
+    launch += ["-o", str(utils.get_effective_output_dir())]
+    quote = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
+    return ok(
+        access=utils.agent_access_on(),
+        # A --serve run holds access on; the switch cannot turn it off.
+        forced=config.AGENT_ACCESS_FORCED,
+        command=quote(launch),
+        activity=agent_tools.recent_activity(request.args.get("since", 0, type=int)),
+    )
+
+
 # Root-level (rule, view, methods); endpoints are the view names.
 _ROOT_ROUTES = (
     # Status, profiling, export.
@@ -4717,6 +4776,7 @@ _ROOT_ROUTES = (
     ("/api/profile/deep/file", api_profile_deep_file, ["GET"]),
     ("/api/profile/stacks", api_profile_stacks, ["GET"]),
     ("/api/status", status, ["GET"]),
+    ("/api/agent/status", api_agent_status, ["GET"]),
     ("/api/export/status", api_export_status, ["GET"]),
     ("/api/export", api_export, ["POST"]),
     # Start overlay.
@@ -4773,6 +4833,7 @@ def build_combined_app(
     ``Flask`` instance and exercise routes via ``app.test_client()``.
     """
     import composer_server
+    import agent_server
     import overview
     import screenspace_server
     import transcripts_server
@@ -4796,6 +4857,9 @@ def build_combined_app(
     combined.register_blueprint(workflows_server.workflows_bp, url_prefix="/workflows")
     combined.register_blueprint(composer_server.composer_bp, url_prefix="/composer")
     combined.register_blueprint(overview.overview_bp, url_prefix="/overview")
+    combined.register_blueprint(agent_server.agent_bp, url_prefix="/agent")
+    # Agents parse JSON; give them JSON for 404/405/500 too.
+    combined.register_error_handler(HTTPException, agent_server.http_error)
 
     combined.after_request(_set_cache_headers)
     combined.before_request(_reject_cross_origin)
@@ -4826,6 +4890,7 @@ _QUIET_POLL_PATHS: frozenset[str] = frozenset(
         "/transcripts/api/transcribe/model-status",
         "/transcripts/api/participants",
         "/studio/api/job-status",
+        "/api/agent/status",
     }
 )
 
@@ -4861,6 +4926,7 @@ class LiveServer:
     thread: threading.Thread
     boot: dict[str, Any]  # dispatcher/build shared state; see serve_combined_app
     ready: threading.Event  # set once the build thread finished (success or not)
+    token: str = ""  # agent bearer token; empty while agent access is off
 
 
 # Boot narration by phase id; the boot page renders `message` verbatim, the
@@ -5157,6 +5223,11 @@ def serve_combined_app(
             srv.server_close()
             raise RuntimeError(boot_state["error"] or "clipgen server build timed out")
 
+    import agent_server
+
+    # Other processes find this server, and its real port, through the record.
+    token = agent_server.sync_access(srv.server_port)
+
     origin = f"http://127.0.0.1:{srv.server_port}"
     return LiveServer(
         origin=origin,
@@ -5166,6 +5237,7 @@ def serve_combined_app(
         thread=thread,
         boot=boot_state,
         ready=ready,
+        token=token,
     )
 
 
@@ -5176,6 +5248,7 @@ def stop_combined_app(live: LiveServer) -> None:
     are *module* globals rather than app-scoped, so without this they outlive
     the Flask app and keep polling whatever ``config.INPUT_DIR`` points at next.
     """
+    start_settings.remove_server_record(live.port)
     live.srv.shutdown()
     live.srv.server_close()
     live.thread.join(timeout=10)
@@ -5212,6 +5285,8 @@ def start_combined_server(
     gspread_client: Any = None,
     gspread_client_factory: Any = None,
     worksheet_factory: Any = None,
+    open_browser: bool = True,
+    until: Callable[[LiveServer], None] | None = None,
 ) -> None:
     """Start a combined Studio + Screenspace + Transcripts server on one port.
 
@@ -5227,7 +5302,14 @@ def start_combined_server(
     Opens the user's default browser once the socket is bound — the tab shows
     the boot page until the background build swaps the real app in — and blocks
     until interrupted. Desktop launches use :func:`serve_combined_app` directly.
+
+    An explicit *port* must be free; only the default falls back to another.
+    ``open_browser=False`` serves headless. *until* replaces the wait: the
+    server stops when it returns (``--mcp`` passes its stdio loop).
     """
+    if port is not None and not _port_available(port):
+        utils.error_print(f"Port {port} is already in use.")
+        sys.exit(1)
     live = serve_combined_app(
         worksheet=worksheet,
         port=port or config.SERVER_PORT,
@@ -5237,10 +5319,16 @@ def start_combined_server(
         worksheet_factory=worksheet_factory,
     )
     utils.info_print(f"clipgen server running at {live.origin}")
-    webbrowser.open(live.url)
+    if open_browser:
+        webbrowser.open(live.url)
+    else:
+        # A headless server is stopped by SIGTERM; shut down as Ctrl+C does.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
+        if until is not None:
+            until(live)
         # Join in slices: on Windows a bare join swallows Ctrl+C.
-        while live.thread.is_alive():
+        while until is None and live.thread.is_alive():
             live.thread.join(timeout=1)
     except KeyboardInterrupt:
         pass

@@ -383,13 +383,13 @@ def api_participant_issues(pid: str) -> FlaskResponse:
     p_idx = participants.index(pid)
     col_idx = ctx.id_cell.col + p_idx
 
+    baseline = spreadsheet.participant_baseline(ctx, col_idx)
     candidates: list[dict[str, Any]] = []
     for row_idx, row_data, observation, severity in spreadsheet.iter_data_rows(ctx):
         if col_idx >= len(row_data) or not row_data[col_idx].strip():
             continue
-        raw_cell = row_data[col_idx].strip()
-        ts_pairs = utils.parse_timestamps(raw_cell)
-        ts_seconds = utils.timestamp_to_seconds(ts_pairs[0][0]) if ts_pairs else None
+        spans = utils.cell_time_spans(row_data[col_idx], baseline)
+        ts_seconds = spans[0][0] if spans else None
         candidates.append(
             {
                 "rowNum": row_idx + 1,
@@ -852,7 +852,11 @@ def api_readout(participant: str, timestamp: str) -> FlaskResponse:
     ``{status, score?, passed?, detail?, facts?}`` (see ``explain_frame``).
     """
     ts = parse_number_arg(timestamp, "timestamp")
-    data = require_json_body()
+    return ok(readout=read_frame(participant, ts, require_json_body()))
+
+
+def read_frame(participant: str, ts: float, data: dict[str, Any]) -> dict[str, Any]:
+    """Score and explain the frame at *ts*; *data* is the readout body."""
     task_type, participant, parameters, region_coords = _scoring_request(
         {**data, "participant": participant},
         rect=str(data.get("rect") or ""),
@@ -861,7 +865,7 @@ def api_readout(participant: str, timestamp: str) -> FlaskResponse:
     readout = _score_timeline_frame(
         participant, ts, task_type, parameters, region_coords, explain=True
     )
-    return ok(readout=utils.sanitize_floats(readout))
+    return utils.sanitize_floats(readout)
 
 
 # ---- Video frame extraction ----
@@ -1038,15 +1042,23 @@ def api_video_frame(participant: str, timestamp: str) -> FlaskResponse:
     ``immutable`` ``Cache-Control`` below.
     """
     ts = parse_number_arg(timestamp, "timestamp")
+    jpeg_bytes = frame_jpeg(participant, ts, request.args.get("w", 0, type=int))
+    return Response(
+        jpeg_bytes,
+        mimetype="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400, immutable"},
+    )
 
+
+def frame_jpeg(participant: str, ts: float, width: int = 0) -> bytes:
+    """Cached JPEG of the frame at global *ts*; *width* 0 keeps the source size."""
     # Map the global time into the owning sub-video; single-video is unchanged.
     mapped = _map_participant_time(participant, ts)
     if mapped is None:
-        return err_no_video(participant)
+        raise ApiError(f"No video for participant {participant}", 404)
     video_path, local_ts = mapped
     mtime_ns = mtime_or_zero(video_path)
 
-    width = request.args.get("w", 0, type=int)
     cache_key = (video_path, mtime_ns, round(local_ts, 3), width)
     failure = "Could not extract frame"
 
@@ -1065,12 +1077,8 @@ def api_video_frame(participant: str, timestamp: str) -> FlaskResponse:
 
     jpeg_bytes = _frame_cache.get_or_compute(cache_key, _encode)
     if jpeg_bytes is None:
-        return err(failure)
-    return Response(
-        jpeg_bytes,
-        mimetype="image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400, immutable"},
-    )
+        raise ApiError(failure)
+    return jpeg_bytes
 
 
 @screenspace_bp.route("/api/heatmap-sprite/<filename>")
@@ -1580,11 +1588,14 @@ def api_regions_list() -> FlaskResponse:
 @json_endpoint
 def api_regions_create() -> FlaskResponse:
     """Create or update a named region."""
-    data = require_json_body()
+    return ok(region=save_region(require_json_body()))
 
+
+def save_region(data: dict[str, Any], created_by: str = "") -> dict[str, Any]:
+    """Store a named region; an agent only replaces a region it made."""
     name = str(data.get("name") or "").strip()
     if not name:
-        return err("Region name is required")
+        raise ApiError("Region name is required")
 
     for field in ("x", "y", "w", "h"):
         data[field] = parse_number_arg(data.get(field), field, finite=True)
@@ -1597,14 +1608,14 @@ def api_regions_create() -> FlaskResponse:
         or canvas_w <= 0
         or canvas_h <= 0
     ):
-        return err("'canvas_width' and 'canvas_height' must be positive numbers")
+        raise ApiError("'canvas_width' and 'canvas_height' must be positive numbers")
 
     points = data.get("points")
     shape = data.get("shape")
     if points is not None or shape is not None:
         error = _validate_region_points(points, shape, canvas_w, canvas_h)
         if error:
-            return err(error)
+            raise ApiError(error)
         assert isinstance(points, list)  # _validate_region_points rejected the rest
         points = [
             [
@@ -1631,10 +1642,21 @@ def api_regions_create() -> FlaskResponse:
         region["description"] = str(data["description"])
 
     with _manifest_lock:
-        _manifest.setdefault("regions", {})[name] = region
+        regions = _manifest.setdefault("regions", {})
+        held = regions.get(name)
+        if created_by and held is not None and held.get("created_by") != created_by:
+            raise ApiError(
+                f"Region '{name}' belongs to someone else; pick another name",
+                409,
+                reason="not_owner",
+            )
+        # A human save carries no tag, so the region becomes theirs.
+        if created_by:
+            region["created_by"] = created_by
+        regions[name] = region
         _do_persist(drain_events=False)
 
-    return ok(region=region)
+    return region
 
 
 @screenspace_bp.route("/api/regions/<name>", methods=["DELETE"])
@@ -2082,10 +2104,13 @@ def _prepare_task_media(
 @json_endpoint
 def api_tasks_create() -> FlaskResponse:
     """Enqueue a new analysis task."""
-    if not _worker:
-        return err("Worker not initialized", 500)
+    return ok(task=enqueue_task(require_json_body()))
 
-    data = require_json_body()
+
+def enqueue_task(data: dict[str, Any], created_by: str = "") -> dict[str, Any]:
+    """Validate *data*, queue the scan, and return the cleaned task."""
+    if not _worker:
+        raise ApiError("Worker not initialized", 500)
 
     # Boundary/Attention are full-frame by contract; force it before validation so stored
     # region fields agree.
@@ -2104,7 +2129,7 @@ def api_tasks_create() -> FlaskResponse:
 
     video_paths = _participant_video_paths(participant)
     if not video_paths:
-        return err_no_video(participant, 400)
+        raise ApiError(f"No video for participant {participant}")
     video_path = video_paths[0]
 
     # Default source label; per-part scans tag each event with its own sub-video.
@@ -2157,11 +2182,15 @@ def api_tasks_create() -> FlaskResponse:
             else {"source": "active", "name": region_name}
         )
 
+    # Events inherit the tag, so a finding stays traceable to its maker.
+    if created_by:
+        task["created_by"] = created_by
+
     _worker.enqueue(task)
     _schedule_persist()
     _notify_sse_clients("task_created")
 
-    return ok(task=_clean_task(task))
+    return _clean_task(task)
 
 
 @screenspace_bp.route("/api/tasks/<task_id>", methods=["DELETE"])
@@ -2175,11 +2204,18 @@ def api_tasks_cancel(task_id: str) -> FlaskResponse:
         _schedule_persist()
         _notify_sse_clients("task_dismissed")
         return ok()
-    if _worker.cancel(task_id):
-        _schedule_persist()
-        _notify_sse_clients("task_cancelled")
+    if cancel_task(task_id):
         return ok()
     return err("Task not found or already finished")
+
+
+def cancel_task(task_id: str) -> bool:
+    """Cancel a queued or running task; False when there is nothing to cancel."""
+    if not _worker or not _worker.cancel(task_id):
+        return False
+    _schedule_persist()
+    _notify_sse_clients("task_cancelled")
+    return True
 
 
 @screenspace_bp.route("/api/tasks/reorder", methods=["PUT"])
@@ -2403,6 +2439,11 @@ def _bulk_set_excluded(excluded: bool) -> FlaskResponse:
     ids = set(data.get("ids", []))
     if not ids:
         return err("ids list required")
+    return ok(updated=set_events_excluded(ids, excluded))
+
+
+def set_events_excluded(ids: set[str], excluded: bool) -> int:
+    """Flag every event in *ids*; returns how many it found."""
     with _manifest_lock:
         count = 0
         for e in _manifest.get("events", []):
@@ -2412,7 +2453,7 @@ def _bulk_set_excluded(excluded: bool) -> FlaskResponse:
         if count:
             _bump_events_version()
         _do_persist(drain_events=False)
-    return ok(updated=count)
+    return count
 
 
 @screenspace_bp.route("/api/events/<event_id>/exclude", methods=["PUT"])

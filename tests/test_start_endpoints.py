@@ -2024,3 +2024,105 @@ class TestCrossOriginGuard:
         client = app.test_client()
         r = client.get("/api/dirs", headers={"Origin": "http://evil.example"})
         assert r.status_code == 200
+
+
+# ---------- Agent access: the Settings switch and the page's status route ------
+
+
+@pytest.fixture
+def agent_access(monkeypatch):
+    """Access off, a bound port, and settings that never reach the real file."""
+    import agent_server
+
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", False)
+    monkeypatch.setattr(config, "AGENT_ACCESS_FORCED", False)
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    agent_server.sync_access(9100)
+    return agent_server
+
+
+def _switch(client, on):
+    resp = client.put(
+        "/studio/api/settings", json={"settings": {"AGENT_ACCESS_ENABLED": on}}
+    )
+    assert resp.status_code == 200, resp.get_json()
+
+
+def test_agent_switch_mints_and_forgets_the_token(client, agent_access):
+    (record,) = start_settings.load_server_records()
+    assert "token" not in record
+    assert client.get("/agent/api/tools").status_code == 403
+
+    _switch(client, True)
+    token = agent_access._token
+    (record,) = start_settings.load_server_records()
+    assert len(token) >= 32 and record["token"] == token
+    auth = {"Authorization": f"Bearer {token}"}
+    assert client.get("/agent/api/tools", headers=auth).status_code == 200
+
+    # Off: the token an agent copied stops working at once.
+    _switch(client, False)
+    assert agent_access._token == ""
+    assert "token" not in start_settings.load_server_records()[0]
+    assert client.get("/agent/api/tools", headers=auth).status_code == 403
+
+    # On again is a new token, never the old one.
+    _switch(client, True)
+    assert agent_access._token not in ("", token)
+
+
+def test_a_serve_run_keeps_access_on_whatever_the_switch_says(
+    client, agent_access, monkeypatch
+):
+    monkeypatch.setattr(config, "AGENT_ACCESS_FORCED", True)
+    token = agent_access.sync_access()
+
+    _switch(client, False)
+
+    assert agent_access._token == token
+    status = client.get("/api/agent/status").get_json()
+    assert (status["access"], status["forced"]) == (True, True)
+
+
+def test_settings_reset_leaves_agent_access_alone(client, agent_access):
+    _switch(client, True)
+    resp = client.put("/studio/api/settings", json={"reset": "all"})
+    assert "AGENT_ACCESS_ENABLED" not in resp.get_json()["applied"]
+    assert config.AGENT_ACCESS_ENABLED is True
+
+
+def test_a_saved_switch_gets_its_token_once_settings_load(agent_access, monkeypatch):
+    """The socket binds before settings load; the token must catch up."""
+    start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"AGENT_ACCESS_ENABLED": True}
+    )
+    for name in ("_revert_unsupported_formats", "_load_generated_output"):
+        monkeypatch.setattr(server, name, lambda: None)
+    monkeypatch.setattr(server, "_set_sheet_context", lambda _ctx: None)
+    monkeypatch.setattr(server, "_worksheet", None)
+
+    server._init_studio_state(None)
+
+    assert config.AGENT_ACCESS_ENABLED is True
+    (record,) = start_settings.load_server_records()
+    assert record["token"] == agent_access._token != ""
+
+
+def test_agent_status_serves_the_page_without_a_token(client, agent_access, tmp_path):
+    import agent_tools
+
+    off = client.get("/api/agent/status").get_json()
+    assert (off["ok"], off["access"], off["forced"]) == (True, False, False)
+    assert "--mcp" in off["command"]
+    assert str(tmp_path / "out") in off["command"]
+    assert str(tmp_path / "in") in off["command"]
+
+    before = len(off["activity"])
+    with pytest.raises(agent_tools.ApiError):
+        agent_tools.call_tool("find_evidence", {}, "agent:scout")
+    seen = client.get("/api/agent/status").get_json()["activity"]
+    assert len(seen) == before + 1
+    assert (seen[-1]["actor"], seen[-1]["tool"]) == ("agent:scout", "find_evidence")
+    assert seen[-1]["ok"] is False
+    later = client.get(f"/api/agent/status?since={seen[-1]['seq']}").get_json()
+    assert later["activity"] == []

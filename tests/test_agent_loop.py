@@ -1,0 +1,508 @@
+"""The in-app investigation loop and its records, with a scripted model."""
+
+import json
+import threading
+
+import pytest
+from flask import Flask
+
+import agent_loop
+import agent_tools
+import config
+import overview
+import server_utils
+import transcripts_server
+
+_CATALOG = [
+    {"name": "get_project", "description": "Start here.", "params": {"type": "object"}},
+    {
+        "name": "search_transcript",
+        "description": "Finds.",
+        "params": {"type": "object"},
+    },
+]
+TOOLS = agent_loop.openai_tools(_CATALOG)
+
+
+def _call(name, call_id="c1", **arguments):
+    return {"id": call_id, "name": name, "arguments": arguments}
+
+
+def _turn(*calls, content=""):
+    return {"content": content, "tool_calls": list(calls)}
+
+
+def _finish(answer="Done.", **extra):
+    return _turn(_call("finish", "f", answer=answer, **extra))
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """Scripts ``llm_client.chat``: queue turns, read back what it was sent."""
+    script: list = []
+    sent: list = []
+
+    def fake_chat(
+        messages, *, tools=None, model=None, cancel_event=None, on_token=None
+    ):
+        sent.append({"messages": json.loads(json.dumps(messages)), "tools": tools})
+        turn = script.pop(0)
+        if callable(turn):
+            turn = turn()
+        return turn
+
+    monkeypatch.setattr(agent_loop.llm_client, "chat", fake_chat)
+    monkeypatch.setattr(
+        agent_loop.llm_client, "take_last_error", lambda: "model said no"
+    )
+    return script, sent
+
+
+def _run(model, call_tool=None, **kwargs):
+    steps: list = []
+
+    def default_tool(name, arguments, actor):
+        return {"tool": name, "actor": actor, **arguments}
+
+    result = agent_loop.run_investigation(
+        "What happened?",
+        TOOLS,
+        call_tool or default_tool,
+        on_step=steps.append,
+        **kwargs,
+    )
+    return result, steps
+
+
+# ---- The loop ----
+
+
+def test_tools_reach_the_model_in_the_chat_shape_with_finish():
+    names = [tool["function"]["name"] for tool in TOOLS]
+    assert names == ["get_project", "search_transcript", "finish"]
+    assert TOOLS[0] == {
+        "type": "function",
+        "function": {
+            "name": "get_project",
+            "description": "Start here.",
+            "parameters": {"type": "object"},
+        },
+    }
+    assert TOOLS[-1]["function"]["parameters"]["required"] == ["answer"]
+
+
+def test_a_run_calls_tools_then_finishes_with_evidence(model):
+    script, sent = model
+    script += [
+        _turn(_call("get_project")),
+        _turn(_call("search_transcript", "c2", query="export"), content="Looking."),
+        _finish(
+            "P01 could not find export.",
+            evidence=[
+                {"participant": "P01", "start": 1, "end": 4.126, "note": " asked "},
+                {"participant": "", "start": 2},
+                {"participant": "P01", "start": "soon"},
+                "not a moment",
+            ],
+        ),
+    ]
+
+    result, steps = _run(model)
+
+    assert result == {
+        "status": "done",
+        "answer": "P01 could not find export.",
+        "evidence": [
+            {"participant": "P01", "start": 1.0, "end": 4.13, "note": "asked"}
+        ],
+        "error": "",
+    }
+    assert [(s["tool"], s["arguments"], s["ok"]) for s in steps] == [
+        ("get_project", {}, True),
+        ("search_transcript", {"query": "export"}, True),
+    ]
+    # The first request: the system prompt and the question, with every tool.
+    first = sent[0]["messages"]
+    assert first[0] == {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM}
+    assert first[1] == {"role": "user", "content": "What happened?"}
+    assert sent[0]["tools"] == TOOLS
+    # The last request carries each call and its result, credited to the local agent.
+    last = sent[-1]["messages"]
+    assert last[2]["tool_calls"][0]["function"] == {
+        "name": "get_project",
+        "arguments": "{}",
+    }
+    assert json.loads(last[3]["content"]) == {
+        "tool": "get_project",
+        "actor": "agent:local",
+    }
+    assert last[3]["tool_call_id"] == "c1"
+    assert (last[4]["content"], last[5]["role"]) == ("Looking.", "tool")
+
+
+def test_a_refused_tool_call_goes_back_to_the_model_as_an_error(model):
+    script, sent = model
+    script += [
+        _turn(_call("search_transcript", query="")),
+        _turn(_call("search_transcript", "c2", query=None) | {"arguments": None}),
+        _finish(),
+    ]
+
+    def refusing(name, arguments, actor):
+        raise server_utils.ApiError("arguments.query must not be empty")
+
+    result, steps = _run(model, refusing)
+
+    assert result["status"] == "done"
+    assert steps[0]["ok"] is False
+    assert steps[0]["error"] == "arguments.query must not be empty"
+    assert json.loads(sent[1]["messages"][-1]["content"]) == {
+        "error": "arguments.query must not be empty"
+    }
+    # Unparsable arguments never reach the tool.
+    assert steps[1]["error"] == "The arguments were not a JSON object."
+
+
+def test_only_a_few_calls_per_turn_are_honoured(model):
+    script, _sent = model
+    many = [
+        _call("get_project", f"c{n}") for n in range(agent_loop.MAX_CALLS_PER_TURN + 3)
+    ]
+    script += [_turn(*many), _finish()]
+    _result, steps = _run(model)
+    assert len(steps) == agent_loop.MAX_CALLS_PER_TURN
+
+
+def test_a_prose_answer_is_asked_once_for_its_evidence(model):
+    script, sent = model
+    script += [
+        _turn(content="P01 struggled."),
+        _finish("P01 struggled.", evidence=[{"participant": "P01", "start": 3}]),
+    ]
+
+    result, _steps = _run(model)
+
+    assert result["answer"] == "P01 struggled."
+    assert result["evidence"] == [
+        {"participant": "P01", "start": 3.0, "end": 3.0, "note": ""}
+    ]
+    follow_up = sent[1]
+    assert follow_up["messages"][-2] == {
+        "role": "assistant",
+        "content": "P01 struggled.",
+    }
+    assert "call finish" in follow_up["messages"][-1]["content"]
+    assert [t["function"]["name"] for t in follow_up["tools"]] == ["finish"]
+
+
+@pytest.mark.parametrize("second", [_turn(content="Still prose."), None])
+def test_a_prose_answer_stands_when_the_follow_up_goes_nowhere(model, second):
+    script, _sent = model
+    script += [_turn(content="P01 struggled."), second]
+    result, _steps = _run(model)
+    assert result["status"] == "done"
+    assert result["answer"] == ("Still prose." if second else "P01 struggled.")
+    assert result["evidence"] == []
+
+
+def test_the_last_turn_offers_only_finish(model, monkeypatch):
+    monkeypatch.setattr(agent_loop, "MAX_TURNS", 3)
+    script, sent = model
+    script += [
+        _turn(_call("get_project")),
+        _turn(_call("get_project")),
+        _finish("Late."),
+    ]
+
+    result, _steps = _run(model)
+
+    assert result["answer"] == "Late."
+    assert [t["function"]["name"] for t in sent[2]["tools"]] == ["finish"]
+    assert "out of steps" in sent[2]["messages"][-1]["content"]
+
+    script += [_turn(_call("get_project"))] * 3
+    wandering, _steps = _run(model)
+    assert wandering["status"] == "failed"
+    assert "did not finish" in wandering["error"]
+
+
+def test_a_model_failure_ends_the_run_with_its_reason(model):
+    script, _sent = model
+    script += [_turn(_call("get_project")), None]
+    result, steps = _run(model)
+    assert (result["status"], result["error"]) == ("failed", "model said no")
+    assert len(steps) == 1
+
+
+def test_stop_ends_the_run_between_tool_calls(model):
+    script, _sent = model
+    cancel = threading.Event()
+    script += [_turn(_call("get_project"), _call("get_project", "c2")), _finish()]
+
+    def stopping(name, arguments, actor):
+        cancel.set()
+        return {}
+
+    result, steps = _run(model, stopping, cancel_event=cancel)
+    assert result["status"] == "cancelled"
+    assert len(steps) == 1
+
+
+def test_an_overfull_request_is_retried_with_older_results_dropped(model, monkeypatch):
+    script, sent = model
+    errors = iter(["request (8529 tokens) exceeds the available context size", "x"])
+    monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
+    script += [
+        _turn(_call("get_project")),
+        _turn(_call("get_project", "c2")),
+        None,
+        _finish("Fits now."),
+    ]
+
+    result, _steps = _run(model)
+
+    assert result["answer"] == "Fits now."
+    overfull, retried = sent[2]["messages"], sent[3]["messages"]
+    assert "dropped" not in overfull[3]["content"]
+    # The oldest result went; the newest, which the model must act on, stayed.
+    assert "dropped to save space" in retried[3]["content"]
+    assert "dropped" not in retried[5]["content"]
+    assert all("dropped" not in message for message in retried)
+
+
+def test_results_are_rounded_and_cut_to_fit_the_window():
+    text = agent_loop._clip({"mean": {"h": 88.00911458333333}, "spans": [(1.23456, 2)]})
+    assert json.loads(text) == {"mean": {"h": 88.009}, "spans": [[1.235, 2]]}
+    long = agent_loop._clip({"rows": ["line"] * 2000})
+    assert len(long) < agent_loop.RESULT_CHARS + 80
+    assert "more characters cut; narrow the request" in long
+
+
+def test_history_compaction_drops_oldest_results_first():
+    def result(n):
+        return {"role": "tool", "tool_call_id": f"c{n}", "content": "x" * 5000}
+
+    messages = [{"role": "user", "content": "q"}, result(1), result(2), result(3)]
+    agent_loop._compact(messages)
+    assert [len(m["content"]) < 100 for m in messages[1:]] == [True, False, False]
+    agent_loop._compact(messages, 0)
+    assert [len(m["content"]) < 100 for m in messages[1:]] == [True, True, False]
+
+
+# ---- Records ----
+
+
+@pytest.fixture
+def study(tmp_path, monkeypatch):
+    """An output dir for the investigations section, and no leftover live run."""
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_loop, "_live", {})
+    return tmp_path
+
+
+def _saved(study):
+    return json.loads((study / "clipgen.json").read_text())["investigations"]["items"]
+
+
+def test_a_finding_is_stored_with_its_maker(study):
+    record = agent_loop.save_finding(
+        " Why? ",
+        " Because. ",
+        [{"participant": "P01", "start": 2, "end": 5, "note": "said so"}],
+        "agent:scout",
+        "scout-1",
+    )
+
+    (stored,) = _saved(study)
+    assert stored == record
+    assert (stored["question"], stored["answer"]) == ("Why?", "Because.")
+    assert (stored["status"], stored["created_by"], stored["model"]) == (
+        "done",
+        "agent:scout",
+        "scout-1",
+    )
+    assert stored["evidence"] == [
+        {"participant": "P01", "start": 2.0, "end": 5.0, "note": "said so"}
+    ]
+    assert agent_loop.list_investigations() == [record]
+
+    assert agent_loop.delete_investigation(record["id"]) is True
+    assert agent_loop.delete_investigation(record["id"]) is False
+    # The section goes with its last record.
+    assert not (study / "clipgen.json").exists()
+
+
+def test_an_investigation_runs_on_a_thread_and_is_stored_when_done(study, monkeypatch):
+    release = threading.Event()
+    seen = {}
+
+    def fake_run(question, tools, call_tool, cancel, on_step, model):
+        seen.update(question=question, tools=tools, model=model)
+        on_step({"tool": "get_project", "arguments": {}, "ok": True, "ms": 1})
+        release.wait(timeout=10)
+        return {"status": "done", "answer": "Yes.", "evidence": [], "error": ""}
+
+    monkeypatch.setattr(agent_loop, "run_investigation", fake_run)
+    monkeypatch.setattr(config, "LLM_INVESTIGATE_MODEL", "")
+    monkeypatch.setattr(config, "LLM_SUMMARY_MODEL", "acme/tiny:Q8_0")
+
+    started = agent_loop.start_investigation(" Did it? ", TOOLS, lambda *_a: {})
+    assert started is not None
+    assert (started["status"], started["question"]) == ("running", "Did it?")
+    # One at a time: the local model serves one conversation.
+    assert agent_loop.start_investigation("Another?", TOOLS, lambda *_a: {}) is None
+    assert agent_loop.is_running() is True
+    (live,) = agent_loop.list_investigations()
+    assert (live["status"], len(live["steps"])) == ("running", 1)
+    assert not (study / "clipgen.json").exists()
+
+    release.set()
+    _wait_until_idle()
+
+    (stored,) = _saved(study)
+    assert (stored["id"], stored["status"], stored["answer"]) == (
+        started["id"],
+        "done",
+        "Yes.",
+    )
+    assert stored["finished_at"] and "created_by" not in stored
+    assert seen == {"question": "Did it?", "tools": TOOLS, "model": "acme/tiny:Q8_0"}
+
+
+def _wait_until_idle():
+    for thread in threading.enumerate():
+        if thread.name == "investigation":
+            thread.join(timeout=10)
+    assert agent_loop.is_running() is False
+
+
+@pytest.mark.parametrize(("steps", "kept"), [(0, False), (1, True)])
+def test_a_stopped_run_is_kept_only_if_it_did_something(
+    study, monkeypatch, steps, kept
+):
+    def fake_run(question, tools, call_tool, cancel, on_step, model):
+        for _ in range(steps):
+            on_step({"tool": "get_project", "arguments": {}, "ok": True, "ms": 1})
+        assert cancel.wait(timeout=10)
+        return {"status": "cancelled", "answer": "", "evidence": [], "error": ""}
+
+    monkeypatch.setattr(agent_loop, "run_investigation", fake_run)
+    assert agent_loop.stop_investigation() is False
+    agent_loop.start_investigation("Q?", TOOLS, lambda *_a: {})
+
+    assert agent_loop.stop_investigation() is True
+    _wait_until_idle()
+
+    assert (study / "clipgen.json").exists() is kept
+    if kept:
+        assert _saved(study)[0]["status"] == "cancelled"
+
+
+def test_a_crashing_run_is_recorded_as_failed(study, monkeypatch):
+    def boom(*_a):
+        raise RuntimeError("lost the model")
+
+    monkeypatch.setattr(agent_loop, "run_investigation", boom)
+    monkeypatch.setattr(agent_loop.utils, "warning_print", lambda *_a, **_k: None)
+    agent_loop.start_investigation("Q?", TOOLS, lambda *_a: {})
+    _wait_until_idle()
+    (stored,) = _saved(study)
+    assert (stored["status"], stored["error"]) == ("failed", "lost the model")
+
+
+def test_turning_ai_off_stops_the_investigation(study, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(agent_loop, "stop_investigation", lambda: stopped.append(1))
+    monkeypatch.setattr(transcripts_server._orchestrator, "stop_all", lambda: None)
+    monkeypatch.setattr(transcripts_server.llm_client, "stop_server", lambda: None)
+    monkeypatch.setattr(transcripts_server, "_active_tasks", lambda _kind: [])
+    transcripts_server.stop_ai_work("ai")
+    assert stopped == [1]
+
+
+# ---- Routes and the save_finding tool ----
+
+
+@pytest.fixture(scope="module")
+def overview_app():
+    app = Flask(__name__)
+    app.register_blueprint(overview.overview_bp, url_prefix="/overview")
+    return app
+
+
+@pytest.fixture
+def client(overview_app, study, monkeypatch):
+    started = []
+
+    def fake_start(question, tools, call_tool):
+        started.append((question, tools, call_tool))
+        return {"id": "inv_1", "question": question, "status": "running"}
+
+    monkeypatch.setattr(agent_loop, "start_investigation", fake_start)
+    return overview_app.test_client(), started
+
+
+def test_start_route_hands_the_local_model_the_core_tools(client):
+    http, started = client
+    resp = http.post("/overview/api/investigations", json={"question": " Why? "})
+    assert resp.get_json() == {
+        "ok": True,
+        "item": {"id": "inv_1", "question": "Why?", "status": "running"},
+    }
+    _question, tools, call_tool = started[0]
+    names = [tool["function"]["name"] for tool in tools]
+    assert names == [t["name"] for t in agent_tools.list_tools("core")] + ["finish"]
+    assert "get_frame" not in names and "save_analysis" not in names
+    assert call_tool is agent_tools.call_tool
+
+
+def test_start_route_refusals(client, monkeypatch):
+    http, started = client
+    assert (
+        http.post("/overview/api/investigations", json={"question": " "}).status_code
+        == 400
+    )
+    monkeypatch.setattr(agent_loop, "start_investigation", lambda *_a: None)
+    busy = http.post("/overview/api/investigations", json={"question": "Q?"})
+    assert busy.status_code == 409
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    off = http.post("/overview/api/investigations", json={"question": "Q?"})
+    assert (off.status_code, off.get_json()["ai_disabled"]) == (403, "ai")
+    assert started == []
+
+
+def test_list_stop_and_delete_routes(client):
+    http, _started = client
+    record = agent_loop.save_finding("Why?", "Because.", None, "agent:scout")
+
+    listed = http.get("/overview/api/investigations").get_json()
+    assert listed == {"ok": True, "items": [record], "running": False}
+    assert http.post("/overview/api/investigations/stop").get_json() == {
+        "ok": True,
+        "stopped": False,
+    }
+    assert (
+        http.delete(f"/overview/api/investigations/{record['id']}").status_code == 200
+    )
+    assert (
+        http.delete(f"/overview/api/investigations/{record['id']}").status_code == 404
+    )
+
+
+def test_save_finding_tool_records_an_outside_agents_finding(study):
+    result = agent_tools.call_tool(
+        "save_finding",
+        {
+            "question": "Why?",
+            "answer": "Because.",
+            "evidence": [{"participant": "P01", "start": 2}],
+            "model": "scout-1",
+        },
+        "agent:scout",
+    )
+    (stored,) = _saved(study)
+    assert result == {"id": stored["id"], "evidence": 1}
+    assert (stored["created_by"], stored["model"]) == ("agent:scout", "scout-1")
+    assert agent_tools.recent_activity()[-1]["writes"] == [
+        {"kind": "finding", "id": stored["id"]}
+    ]

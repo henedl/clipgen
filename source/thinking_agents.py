@@ -802,8 +802,8 @@ def _format_report_observations(
         category = str(rec.get("category") or "").strip() or "uncategorized"
         severity = str(rec.get("severity") or "").strip()
         qualifier = f"({category}, {severity})" if severity else f"({category})"
-        seconds = rec.get("seconds") or []
-        stamp = f"[{utils.seconds_to_timestamp(int(seconds[0]))}] " if seconds else ""
+        spans = rec.get("spans") or []
+        stamp = f"[{utils.seconds_to_timestamp(int(spans[0][0]))}] " if spans else ""
         lines.append(f"- {stamp}{text} {qualifier}")
     return lines
 
@@ -922,6 +922,119 @@ def _run_report(
             "bookmarks": len(mark_lines),
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Analyses an outside agent wrote
+# ---------------------------------------------------------------------------
+
+_SUBMITTED_TEXT_LIMIT = 20000
+
+
+def submitted_result(
+    kind: str, entry: dict[str, Any], payload: dict[str, Any], model: str
+) -> Any:
+    """An outside agent's analysis, in the shape this module's own pass stores.
+
+    *entry* is the orchestrator's snapshot: corrected segments with ids, plus
+    ``participant``. *payload* carries ``text`` (summary, report),
+    ``citations`` (``[{claim, segment_ids}]``, claims numbered from 1 as
+    ``_split_summary_sentences`` splits the summary) or ``moments``
+    (``[{segment_ids, category, rationale, score}]``). Raises ``ValueError``
+    naming what is wrong.
+    """
+    segments = entry.get("segments") or []
+    index_of = {seg.get("id"): i for i, seg in enumerate(segments)}
+
+    def lines(where: str, ids: Any) -> list[str]:
+        """Known, de-duplicated segment ids; ValueError on a stranger."""
+        wanted = list(dict.fromkeys(str(i) for i in ids or []))
+        unknown = [i for i in wanted if i not in index_of]
+        if unknown:
+            raise ValueError(f"{where}: no such transcript lines: {unknown[:5]}")
+        if not wanted:
+            raise ValueError(f"{where} needs segment_ids")
+        return wanted
+
+    if kind in ("summary", "report"):
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            raise ValueError(f"A {kind} needs text")
+        if len(text) > _SUBMITTED_TEXT_LIMIT:
+            raise ValueError(f"The text is over {_SUBMITTED_TEXT_LIMIT} characters")
+        if kind == "summary":
+            return text
+        observation_lines, mark_lines = report_source_lines(
+            str(entry.get("participant") or "")
+        )
+        return {
+            "text": text,
+            "model": model,
+            "generated_at": datetime.now(UTC).isoformat(),
+            "sources": {
+                "observations": len(observation_lines),
+                "bookmarks": len(mark_lines),
+            },
+        }
+    if kind == "citations":
+        sentences = _split_summary_sentences(entry.get("summary") or "")
+        refs_by_claim: dict[int, list[dict[str, Any]]] = {}
+        for item in payload.get("citations") or []:
+            claim = int(item.get("claim") or 0)
+            if not 1 <= claim <= len(sentences):
+                raise ValueError(
+                    f"citations: claim {claim} is outside 1..{len(sentences)}"
+                )
+            refs = [
+                {
+                    "start": segments[index_of[sid]].get("start", 0.0),
+                    "end": segments[index_of[sid]].get("end", 0.0),
+                    "segment_index": index_of[sid],
+                }
+                for sid in lines(f"citations (claim {claim})", item.get("segment_ids"))
+            ]
+            refs.sort(key=lambda ref: ref["start"])
+            refs_by_claim[claim - 1] = refs[:_MAX_REFS_PER_CLAIM]
+        if not refs_by_claim:
+            raise ValueError("citations needs at least one claim")
+        return [
+            {"sentence": sentence, "refs": refs_by_claim.get(i, [])}
+            for i, sentence in enumerate(sentences)
+        ]
+    if kind == "friction":
+        if not isinstance(payload.get("moments"), list):
+            raise ValueError("friction needs moments (an empty list means none found)")
+        moments: list[dict[str, Any]] = []
+        for n, item in enumerate(payload["moments"], start=1):
+            category = str(item.get("category") or "")
+            if category not in config.FRICTION_CATEGORIES:
+                raise ValueError(
+                    f"moments[{n}].category must be one of "
+                    f"{sorted(config.FRICTION_CATEGORIES)}"
+                )
+            score = float(item.get("score") or 0.0)
+            moments.append(
+                {
+                    "segment_ids": lines(f"moments[{n}]", item.get("segment_ids")),
+                    "category": category,
+                    "rationale": str(item.get("rationale") or "").strip(),
+                    "score": round(max(0.0, min(1.0, score)), 4),
+                }
+            )
+        # The phrase scores stay the app's own; only the moments are the agent's.
+        scored = friction.score_segments(segments)
+        return {
+            "segments": scored,
+            "moments": moments[: config.FRICTION_MOMENT_LIMIT],
+            "stats": friction.compute_stats(
+                scored, friction.segments_duration(segments)
+            ),
+            "computed_at": datetime.now(UTC).isoformat(),
+            "model": model,
+            "llm_ok": True,
+            "stale": False,
+        }
+    raise ValueError(f"Unknown analysis kind '{kind}'")
 
 
 # ---------------------------------------------------------------------------

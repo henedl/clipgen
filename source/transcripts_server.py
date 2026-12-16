@@ -77,6 +77,7 @@ from typing import Any
 
 from flask import Blueprint, Response, request, send_file, stream_with_context
 
+import agent_loop
 import config
 import files
 import friction
@@ -300,6 +301,7 @@ def stop_ai_work(kind: str) -> None:
         transcripts.unload_transcription_model()
         return
     _orchestrator.stop_all()
+    agent_loop.stop_investigation()
     llm_client.stop_server()
 
 
@@ -407,13 +409,28 @@ def _redacted_view(
     )
 
 
-def _agent_placeholders(pid: str) -> dict[str, str]:
+def _strict_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """*entry* with redaction wanted, whatever its switch says.
+
+    Outside agents read through this: every detection and study term already
+    known is hidden from them, even where the researcher chose to see names.
+    """
+    return {**entry, "redaction": {**(entry.get("redaction") or {}), "enabled": True}}
+
+
+def _agent_made(entry: dict[str, Any], field: str) -> dict[str, Any]:
+    """Who supplied *field* when an outside agent did; ``{}`` for the app's own."""
+    made = (entry.get("agent_analyses") or {}).get(field)
+    return made if made and entry.get(field) else {}
+
+
+def _agent_placeholders(pid: str, strict: bool = False) -> dict[str, str]:
     """Surface-to-placeholder map for agent output; empty when redaction is off."""
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(pid)
         if not entry or not entry.get("segments"):
             return {}
-        entry = dict(entry)
+        entry = _strict_entry(entry) if strict else dict(entry)
         raw_segments = list(entry["segments"])
         corrections = list(_manifest.get("corrections", []))
         terms = _redact_terms()
@@ -1595,6 +1612,7 @@ def api_agent_get(agent_key: str, participant: str) -> FlaskResponse:
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(participant)
         result = entry.get(field) if entry else None
+        made = dict(_agent_made(entry, field)) if entry else {}
         segments_snapshot = list(entry.get("segments") or []) if entry else []
         corrections_snapshot = list(_manifest.get("corrections", []))
         version_snapshot = _corrections_version
@@ -1602,6 +1620,8 @@ def api_agent_get(agent_key: str, participant: str) -> FlaskResponse:
     placeholders = _agent_placeholders(participant)
     if result:
         resp: dict[str, Any] = {field: redact.scrub_value(result, placeholders)}
+        if made:
+            resp["created_by"] = made.get("created_by", "")
         for dep in thinking_agents.AGENTS:
             if agent_key in dep["depends_on"]:  # depends_on holds agent keys
                 dep_field = dep["manifest_field"]
@@ -1780,10 +1800,82 @@ def api_summary_save(participant: str) -> FlaskResponse:
             if "summary" in dep["depends_on"]:
                 _orchestrator.stop_locked(dep["key"], participant)
         entry["summary"] = summary_raw.strip()
+        # Edited by a person: no longer the outside agent's.
+        (entry.get("agent_analyses") or {}).pop("summary", None)
         # An edited summary invalidates dependents exactly like the regenerate route.
         _invalidate_dependents(entry, summary_agent)
     _schedule_persist()
     return ok()
+
+
+def save_analysis(
+    participant: str, kind: str, payload: dict[str, Any], model: str, created_by: str
+) -> Any:
+    """Store a summary, citations, friction moments or a report an outside agent wrote.
+
+    The result takes the shape the local pass stores, so every reader shows it
+    unchanged. Refused (``ApiError``) when the local model is writing it, when a
+    dependency is missing, or when the stored one is not this agent's own. No AI
+    switch applies: nothing here runs a model.
+    """
+    agent = thinking_agents.get_agent(kind)
+    if agent is None:
+        kinds = ", ".join(a["key"] for a in thinking_agents.AGENTS)
+        raise ApiError(f"kind must be one of: {kinds}", reason="bad_args")
+    field = agent["manifest_field"]
+
+    def check(entry: dict[str, Any] | None) -> dict[str, Any]:
+        """The entry when this agent may write *field* now; ApiError otherwise."""
+        if not entry or not entry.get("segments"):
+            raise ApiError(f"No transcript for {participant}", 404)
+        if _orchestrator.is_generating(participant, kind):
+            raise ApiError(
+                f"The local model is writing the {kind} right now", 409, reason="busy"
+            )
+        if not _agent_dependencies_met(agent, entry):
+            needs = ", ".join(agent["depends_on"])
+            raise ApiError(f"Save the {needs} first", 409, reason="needs_summary")
+        if entry.get(field) and _agent_made(entry, field).get("created_by") != (
+            created_by
+        ):
+            raise ApiError(
+                f"{participant} already has a {kind} that is not yours",
+                409,
+                reason="not_owner",
+            )
+        return entry
+
+    with _manifest_lock:
+        entry = check(_manifest.get("source_transcripts", {}).get(participant))
+        snapshot = dict(entry)
+        snapshot["participant"] = participant
+        snapshot["segments"] = _corrected_segments_with_ids(
+            participant,
+            list(entry["segments"]),
+            list(_manifest.get("corrections", [])),
+        )
+    # Outside the lock: a report counts marks, which takes it again.
+    try:
+        result = thinking_agents.submitted_result(
+            kind, snapshot, payload, model or created_by
+        )
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ApiError(str(exc), reason="bad_args") from exc
+    with _manifest_lock:
+        entry = check(_manifest.get("source_transcripts", {}).get(participant))
+        # A dependent still running would commit against the replaced result.
+        for dep in thinking_agents.AGENTS:
+            if kind in dep["depends_on"]:
+                _orchestrator.stop_locked(dep["key"], participant)
+        entry[field] = result
+        entry.setdefault("agent_analyses", {})[field] = {
+            "created_by": created_by,
+            "model": model,
+            "saved_at": datetime.now(UTC).isoformat(),
+        }
+        _invalidate_dependents(entry, agent)
+    _persist_manifest()
+    return result
 
 
 # ---- Corrections ----
@@ -2557,17 +2649,36 @@ def api_marks_add() -> FlaskResponse:
     if not segment_ids:
         return err("segment_ids required")
 
-    category = data.get("category") or None
-    label = data.get("label") or None
-    severity = data.get("severity") or None
+    touched = add_marks(
+        segment_ids,
+        data.get("category") or None,
+        data.get("label") or None,
+        data.get("severity") or None,
+    )
+    return ok(marks=touched)
 
+
+def add_marks(
+    segment_ids: list[str],
+    category: str | None,
+    label: str | None,
+    severity: str | None = None,
+    created_by: str = "",
+) -> list[dict[str, Any]]:
+    """Mark segments and persist; an agent never touches someone else's mark."""
     with _manifest_lock:
         touched, _ = transcripts.upsert_marks(
-            _manifest.setdefault("marks", []), segment_ids, category, label, severity
+            _manifest.setdefault("marks", []),
+            segment_ids,
+            category,
+            label,
+            severity,
+            created_by,
         )
+        touched = [dict(mark) for mark in touched]
 
     _schedule_persist()
-    return ok(marks=touched)
+    return touched
 
 
 @transcripts_bp.route("/api/marks/<mark_id>", methods=["PUT"])
@@ -2617,6 +2728,135 @@ def api_marks_delete(mark_id: str) -> FlaskResponse:
 # ---- Search ----
 
 
+def _shown_segments(
+    participant: str = "", strict: bool = False
+) -> dict[str, list[dict[str, Any]]]:
+    """Reader-view segments per participant: corrected, redacted, speaker-named.
+
+    *strict* hides every known detection and study term, whatever the
+    participant's redaction switch says (see ``_strict_entry``).
+    """
+    # Snapshot under the lock; a cache-miss correction pass must not stall other
+    # routes.
+    with _manifest_lock:
+        src = _manifest.get("source_transcripts", {})
+        corrections = list(_manifest.get("corrections", []))
+        version_snapshot = _corrections_version
+        segment_snapshots = {
+            pid: list(entry["segments"])
+            for pid, entry in src.items()
+            if entry.get("segments") and participant in ("", pid)
+        }
+        entries_by_pid = {
+            pid: _strict_entry(src[pid]) if strict else dict(src[pid])
+            for pid in segment_snapshots
+        }
+        terms = _redact_terms()
+
+    shown: dict[str, list[dict[str, Any]]] = {}
+    for pid, raw_segments in segment_snapshots.items():
+        corrected = _corrected_segments(
+            pid, raw_segments, corrections, version=version_snapshot
+        )
+        entry = entries_by_pid[pid]
+        labels = dict((entry.get("speakers") or {}).get("labels") or {})
+        pii_view = _redacted_view(raw_segments, corrected, entry, terms)
+        if strict and pii_view is not None:
+            # A speaker renamed to a detected name must not slip past the text.
+            hidden = redact.surface_placeholders(pii_view)
+            labels = {
+                key: redact.scrub_text(name, hidden) for key, name in labels.items()
+            }
+        rows: list[dict[str, Any]] = []
+        for i, (raw, seg) in enumerate(zip(raw_segments, corrected, strict=True)):
+            speaker = seg.get("speaker", "")
+            rows.append(
+                {
+                    "participant": pid,
+                    "segment_id": raw.get("id", ""),
+                    "start": seg["start"],
+                    "end": seg["end"],
+                    # Match what the page shows, so hidden names stay unfindable.
+                    "text": (
+                        redact.render_text(seg["text"], pii_view[i])
+                        if pii_view is not None
+                        else seg["text"]
+                    ),
+                    "speaker": speaker,
+                    "speaker_name": (
+                        speakers.speaker_display_name(speaker, labels)
+                        if speaker
+                        else ""
+                    ),
+                }
+            )
+        shown[pid] = rows
+    return shown
+
+
+def search_segments(
+    query: str, participant: str = "", context: int = 0, strict: bool = False
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Case-insensitive hits in the shown text, plus per-participant counts.
+
+    *context* adds that many neighbouring segments as ``before`` / ``after``.
+    """
+    needle = query.lower()
+    results: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for pid, rows in _shown_segments(participant, strict).items():
+        for i, row in enumerate(rows):
+            n = row["text"].lower().count(needle)
+            if not n:
+                continue
+            counts[pid] = counts.get(pid, 0) + n
+            hit = {**row, "count": n}
+            if context > 0:
+                hit["before"] = rows[max(0, i - context) : i]
+                hit["after"] = rows[i + 1 : i + 1 + context]
+            results.append(hit)
+    return results, counts
+
+
+def segments_between(
+    participant: str, start: float, end: float, strict: bool = False
+) -> list[dict[str, Any]]:
+    """Shown segments of *participant* that overlap ``start..end`` seconds."""
+    rows = _shown_segments(participant, strict).get(participant, [])
+    return [row for row in rows if row["start"] < end and row["end"] > start]
+
+
+def transcript_states() -> dict[str, dict[str, Any]]:
+    """What an outside agent meets per transcribed participant.
+
+    ``redacted``: placeholders stand in for something in the strict view.
+    ``screened``: a detection pass or study terms have looked for personal
+    data at all. ``analyses``: who supplied each stored analysis, ``"app"``
+    for the local model or a person.
+    """
+    with _manifest_lock:
+        terms = _redact_terms()
+        states: dict[str, dict[str, Any]] = {}
+        for pid, entry in _manifest.get("source_transcripts", {}).items():
+            segments = entry.get("segments")
+            if not segments:
+                continue
+            states[pid] = {
+                "segments": len(segments),
+                "redacted": redact.entry_applied(_strict_entry(entry), segments, terms),
+                # Every scanned segment carries pii_crc, hits or not.
+                "screened": bool(terms) or any("pii_crc" in s for s in segments),
+                "analyses": {
+                    agent["key"]: _agent_made(entry, agent["manifest_field"]).get(
+                        "created_by", "app"
+                    )
+                    for agent in thinking_agents.AGENTS
+                    if entry.get(agent["manifest_field"])
+                },
+            }
+        return states
+
+
 @transcripts_bp.route("/api/search")
 def api_search() -> FlaskResponse:
     """Keyword search across all transcribed participants."""
@@ -2628,71 +2868,10 @@ def api_search() -> FlaskResponse:
             results=[],
             counts_by_participant={},
         )
-
-    query_lower = query.lower()
-    results: list[dict[str, Any]] = []
-    counts: dict[str, int] = {}
-
-    # Snapshot under the lock; a cache-miss correction pass must not stall other
-    # routes.
-    with _manifest_lock:
-        src = _manifest.get("source_transcripts", {})
-        corrections = list(_manifest.get("corrections", []))
-        version_snapshot = _corrections_version
-        segment_snapshots = {
-            pid: list(entry["segments"])
-            for pid, entry in src.items()
-            if entry.get("segments")
-        }
-        labels_by_pid = {
-            pid: dict((entry.get("speakers") or {}).get("labels") or {})
-            for pid, entry in src.items()
-        }
-        entries_by_pid = {pid: dict(entry) for pid, entry in src.items()}
-        terms = _redact_terms()
-
-    for pid, raw_segments in segment_snapshots.items():
-        corrected = _corrected_segments(
-            pid, raw_segments, corrections, version=version_snapshot
-        )
-        participant_count = 0
-        pii_view = _redacted_view(raw_segments, corrected, entries_by_pid[pid], terms)
-        for i, (raw, seg) in enumerate(zip(raw_segments, corrected, strict=True)):
-            # Match what the page shows, so hidden names stay unfindable.
-            shown = (
-                redact.render_text(seg["text"], pii_view[i])
-                if pii_view is not None
-                else seg["text"]
-            )
-            n = shown.lower().count(query_lower)
-            if n > 0:
-                participant_count += n
-                speaker = seg.get("speaker", "")
-                results.append(
-                    {
-                        "participant": pid,
-                        "segment_id": raw.get("id", ""),
-                        "start": seg["start"],
-                        "end": seg["end"],
-                        "text": shown,
-                        "count": n,
-                        "speaker": speaker,
-                        "speaker_name": (
-                            speakers.speaker_display_name(
-                                speaker, labels_by_pid.get(pid)
-                            )
-                            if speaker
-                            else ""
-                        ),
-                    }
-                )
-        if participant_count > 0:
-            counts[pid] = participant_count
-
-    total = sum(counts.values())
+    results, counts = search_segments(query)
     return ok(
         query=query,
-        total_count=total,
+        total_count=sum(counts.values()),
         results=results,
         counts_by_participant=counts,
     )
@@ -3608,6 +3787,12 @@ class AgentOrchestrator:
             entry = _manifest.get("source_transcripts", {}).get(participant)
             if not entry or not entry.get("segments"):
                 return None
+            # An outside agent wrote here: the local model runs only when asked.
+            if not force and any(
+                _agent_made(entry, agent["manifest_field"])
+                for agent in thinking_agents.AGENTS
+            ):
+                return None
             for agent in thinking_agents.AGENTS:
                 if skip and agent["key"] in skip:
                     continue
@@ -3710,6 +3895,10 @@ class AgentOrchestrator:
                         entry = _manifest.get("source_transcripts", {}).get(participant)
                         if entry is not None:
                             entry[agent["manifest_field"]] = result
+                            # The local model's now, not the outside agent's.
+                            (entry.get("agent_analyses") or {}).pop(
+                                agent["manifest_field"], None
+                            )
                             committed = True
                 if committed:
                     _persist_manifest()

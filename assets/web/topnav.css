@@ -317,6 +317,30 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   pointer-events: auto;
 }
 
+/* Agent activity list (topnav.js agent chip); the shell is .topnav-qa-panel. */
+.topnav-agent-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-1-5) var(--space-2-5);
+}
+.topnav-agent-tool {
+  font-family: var(--font-mono);
+  color: var(--fg);
+}
+.topnav-agent-meta,
+.topnav-agent-empty {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.topnav-agent-empty {
+  padding: var(--space-1-5) var(--space-2-5);
+}
+.topnav-agent-row.is-error .topnav-agent-tool {
+  color: var(--severity-high, var(--fg));
+}
+
 .topnav-qa-item {
   display: flex;
   align-items: center;

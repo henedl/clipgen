@@ -455,6 +455,12 @@
       var row = el("div", "queue-card-meta-row");
       row.appendChild(el("span", "queue-card-participant", c.participant));
       row.appendChild(el("span", "queue-card-type", cfg.typeText(c)));
+      // A cluster is the agent's when any event or mark in it is.
+      var members = c.events || c.marks || [];
+      for (var mi = 0; mi < members.length; mi++) {
+        var madeBy = agentBadge(members[mi].created_by);
+        if (madeBy) { row.appendChild(madeBy); break; }
+      }
       meta.appendChild(row);
       // Navigational boundaries are points (unpadded) — show a single time
       // rather than a "0:12–0:12" range.

@@ -339,6 +339,17 @@ def test_index_page_carries_the_off_flags(monkeypatch):
     assert "dataset.aiOff" not in server_utils.render_index_html(WEB, "studio.html")
 
 
+def test_index_page_says_when_agents_may_connect(monkeypatch):
+    assert "agentAccess" not in server_utils.render_index_html(WEB, "studio.html")
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", True)
+    assert "dataset.agentAccess" in server_utils.render_index_html(WEB, "studio.html")
+    # A --serve run counts too, with the saved switch off.
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", False)
+    assert "agentAccess" not in server_utils.render_index_html(WEB, "studio.html")
+    monkeypatch.setattr(config, "AGENT_ACCESS_FORCED", True)
+    assert "dataset.agentAccess" in server_utils.render_index_html(WEB, "studio.html")
+
+
 # ---- CLI ----
 
 
@@ -591,3 +602,16 @@ def test_start_overlay_asks_once():
     assert 'data-role="ai-choice"' in (WEB / "start-overlay.html").read_text(
         encoding="utf-8"
     )
+
+
+def test_agent_read_frame_refuses_ocr(ai_off):
+    import agent_tools
+
+    with pytest.raises(server_utils.ApiError) as raised:
+        agent_tools.call_tool(
+            "read_frame",
+            {"participant": "P01", "timestamp": 1, "detector": "text"},
+            "agent:test",
+        )
+    assert raised.value.code == 403
+    assert raised.value.fields == {"ai_disabled": "ai", "reason": "refused"}

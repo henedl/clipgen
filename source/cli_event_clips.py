@@ -489,10 +489,10 @@ def _post_marks_to_running_server(
     category: str,
     label: str | None,
 ) -> str:
-    """POST marks to a Transcripts server running on localhost.
+    """POST marks to the running server that has this output directory open.
 
-    Returns ``"posted"``, ``"unreachable"`` (no server), or ``"rejected"`` (the
-    server answered but refused). Routing through the API keeps the server's
+    Returns ``"posted"``, ``"unreachable"`` (no such server), or ``"rejected"``
+    (the server answered but refused). Routing through the API keeps the server's
     in-memory manifest in sync; a CLI-only disk write would be overwritten the
     next time the running server persists its stale state.
     """
@@ -500,7 +500,13 @@ def _post_marks_to_running_server(
     import urllib.error
     import urllib.request
 
-    url = f"http://127.0.0.1:{config.SERVER_PORT}/transcripts/api/marks"
+    import agent_client
+
+    # The record holds the real port; a busy default port moves the server.
+    record = agent_client.find_server(str(utils.get_effective_output_dir()))
+    if record is None:
+        return "unreachable"
+    url = f"http://127.0.0.1:{record['port']}/transcripts/api/marks"
     payload = json.dumps(
         {"segment_ids": segment_ids, "category": category, "label": label}
     ).encode("utf-8")
