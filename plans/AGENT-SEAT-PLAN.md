@@ -1,0 +1,169 @@
+# Agent seat: let agents drive clipgen like a researcher does
+
+## Context
+
+Target scenario: an agent runs a Screenspace visual query, inspects a frame, refines params or region, reruns, then supports the finding with transcript quotes and sheet observations for the same time range, and leaves marks and clips.
+
+Today this half-works, and only for an agent that reads the source first:
+
+- **HTTP**: the loop works against a running server, but there is no param schema, no API index, no headless launch (`webbrowser.open` at `server.py:5240` is unconditional), and the sheet route returns raw cell strings.
+- **CLI**: `--ss-task` runs scans, but nothing prints JSON, exit codes are mostly 0, regions/readouts/transcript search/sheet rows are unreachable, and a CLI write to a live server's output dir is overwritten by the server's next persist.
+- **In-app**: every thinking agent is one prompt and one parse. `llm_client.generate` sends no `tools`.
+- **Joins**: visual hit ↔ transcript line ↔ sheet row exists only in browser JS (`transcripts.js:177-319`, `overview-convergence.js:182`).
+- **Provenance**: no record says who created a task, region, mark or clip.
+
+Outcome: one tool registry inside the server process, reached three ways by external agents (HTTP, CLI JSON, MCP stdio) and later by an in-app loop on the local model. Agent-made records are tagged and visible.
+
+## Decisions (maintainer, 2026-12-15)
+
+| Question | Pick |
+| --- | --- |
+| Seats | Both; external first, in-app on the same registry |
+| Transports | Self-describing HTTP, `--agent` CLI client, `--mcp` stdio adapter |
+| Where tools run | Inside the server process, calling the functions the routes call. The blueprints hold in-memory manifests, so no second writer process |
+| No server running | `--agent` exits 3 with a JSON hint. `--mcp` attaches to a live server for the project, else hosts one in-process. No auto-spawn |
+| MCP library | Hand-rolled stdio JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`). The `mcp` SDK would add pydantic-core, anyio, httpx, starlette to the frozen bundle |
+| Launch | `--serve` (headless, defaults to Studio) and `--port` (fails if busy) |
+| Discovery | Each server writes `<config_dir>/servers/<port>.json` `{pid, port, started_at, token?}`; liveness and dirs come from `GET /api/status` |
+| Consent and auth | `AGENT_ACCESS_ENABLED` setting, implied on by `--serve`/`--mcp`. On creates a bearer token in the server record; `/agent/api/*` requires it |
+| Actor tag | `created_by: "agent:<name>"`; absent means human. Name from MCP `clientInfo.name` or `X-Clipgen-Actor`, sanitized |
+| Write parity | Agents create everything a human can. They never overwrite or delete a record they did not create (marks and regions upsert by key today, so a collision returns `skipped`). Event exclusion is reversible and allowed |
+| Param schema | JSON-Schema properties on each `AnalysisTool`, defaults resolved from `config` at serve time. `_SS_DETECTOR_SPECS` stays separate (layering forbids the import); a parity test links them |
+| Evidence join | Python, built on the existing reference parsers. Applies convergence offsets; returns native times |
+| Privacy | Transcript tools return `redact.entry_texts` output only, never `words`, plus `redacted: bool` per participant. Consent copy states that frames, OCR text and sheet text leave unredacted |
+| Activity feed | In-memory ring plus cursor poll, only when access is on. No SSE |
+| In-app UI | Overview "Investigate" tab |
+| Local model | `start_server` passes `--jinja` and `--ctx-size 8192`; `llm_client.chat` handles `delta.tool_calls` |
+
+## Status
+
+| Phase | Status |
+| --- | --- |
+| P0. Baseline-correct sheet times, skill doc fixes | Done |
+| P1. Screenspace param schema | Open |
+| P2. Read-only agent surface, `--serve` | Open |
+| P3. Write tools and provenance | Open |
+| P4. `--agent` CLI and `--mcp` | Open |
+| P5. Visibility and consent UI | Open |
+| P6. Tool calling in `llm_client` | Open |
+| P7. In-app loop and investigations | Open |
+| P8. Overview "Investigate" tab | Open |
+| P9. Vision | Later |
+
+### Changed while building
+
+- P0: `utils.cell_time_spans` returns no spans for a column whose baseline is unreadable, without the per-cell warning `convert_clock_pairs_to_relative` prints. The observation row drops `timestamps` and `seconds` for `row` and `spans`.
+
+## Tool set (v1)
+
+Core, the only tools the local model sees:
+
+- `get_project`: participants, durations, transcript and redaction state, region names, detector names
+- `describe_detector`: one detector's param schema
+- `read_frame`: score one frame with tool, params and region or rect; returns `{status, score, passed, detail, facts}`
+- `start_scan`, `get_scan` (`wait_seconds` ≤ 25)
+- `find_evidence(participant, start, end, kinds?, limit?)`: events, transcript segments, marks and sheet rows overlapping the window
+- `search_transcript` (participant filter, context lines)
+- `add_marks`
+
+Extended, external agents only: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP), `save_region`, `cancel_scan`, `exclude_events`, `make_clips`. P7 adds `save_finding`.
+
+Cut from v1: preview panels, pins and calibrate, multitool/template/shape/scene/timelapse (`start_scan` refuses a detector without a schema), transcribe, thinking agents, workflows, stashes, corrections, deletes. Dirs, spreadsheet and settings switching are never exposed.
+
+## Phases (one PR each, in order)
+
+### P0 — `fix:` baseline-correct sheet times, skill doc fixes
+
+- `spreadsheet.participant_baseline(ctx, col_idx)`, extracted from `spreadsheet.py:609-616` and `server.py:870-875`.
+- `utils.cell_time_spans(value, baseline)` over `parse_cell_annotations`, `parse_timestamps`, `convert_clock_pairs_to_relative` (`utils.py:1504`, `1711`).
+- Callers: `server._sheet_observation_rows` (`server.py:702`), `screenspace_server.api_participant_issues` (`:391`). Row shape becomes `{participant, row, category, severity, text, spans}`; update the reader at `thinking_agents.py:805`.
+- Fix `agents/skills/screenspace/SKILL.md` and `transcribe/SKILL.md` (`--ss-ranges`, `--ss-rerun`, export filenames, the `.md` claim, the `--pre-transcribe` sheet requirement).
+- Tests: baseline, blank and invalid-baseline columns in `test_studio_api.py`, `test_screenspace_api.py`, `test_thinking_agents.py`.
+
+### P1 — `feat:` Screenspace param schema
+
+- `screenspace_tools.py`: `param_schema` and `internal_params` ClassVars per tool; a shared block for `interval`, `start_seconds`, `end_seconds`, `event_label`, `scan_mode`; `default_setting` names resolved in `tool_catalog()` (`:1396`), served by `GET /screenspace/api/tools`.
+- `scan_defaults` hold sentinels (`fuzzy_threshold: 0` means "use config"), so tests check against `_coerce_task_params` (`screenspace_server.py:1951`), never against `scan_defaults` values.
+- Tests: every `scan_defaults` key is in the schema or `internal_params`; schema defaults survive coercion; out-of-range values are rejected or clamped; each `_build_ss_scan_params` output key (`workflows.py:597`) is declared.
+- Add a schema step to `agents/skills/new-screenspace-tool/SKILL.md`.
+
+### P2 — `feat:` read-only agent surface, `--serve`
+
+- New `agent_tools.py`: `TOOLS`, `list_tools(tier)`, `check_args(schema, args)` (rejects unknown keys), `call_tool(name, args, actor)`. Tool shape `{name, description, params, handler, writes, tier}`. AI gates already fire inside the reused functions.
+- New `agent_server.py`: `GET /agent/api/tools`, `POST /agent/api/call/<name>`, `GET /agent/api/activity?since=`. Envelope `{ok, result}` or `{ok: false, error, code}`; an app-level handler returns JSON 404/405/500 under the prefix.
+- Extractions, each with its route as second caller: `read_frame` (over `_scoring_request` `:666`, `_score_timeline_frame` `:739`), `frame_jpeg` (from `api_video_frame` `:1027`), `transcripts_server.search_segments` (from `api_search` `:2621`), `transcripts_server.segments_between`, `overview.lane_offsets` (over `_clean_convergence_offsets`, `overview.py:26`).
+- `find_evidence` handler: events via `_events_payload` (`screenspace_server.py:2265`), segments via `segments_between` + `redact.entry_texts`, marks via `marks_for_participant` (`transcripts_server.py:2471`), sheet rows via the P0 row shape.
+- `start_settings`: `save_server_record`, `load_server_records`, `remove_server_record` (mode 0600), called from `serve_combined_app` (`server.py:4990`) and its stop path.
+- `start_combined_server` (`server.py:5208`) gains `open_browser`; `cli_args.py` gains `--serve`, `--port`. Resolve `-i/-o/-s` against the invocation cwd before the chdir at `cli.py:1562`.
+- Point `cli_event_clips._post_marks_to_running_server` at the server record (fixes the hardcoded-port miss after a port fallback).
+- Register both modules in `pyproject.toml` py-modules and `_TREE_LAYERS` (`tests/test_import_layering.py:89`).
+- Tests: `tests/test_agent_tools.py` (catalog validity, arg errors, redaction, baseline spans, offsets), token and JSON-404 cases, `--serve`/`--port` smoke in `test_cli_modes.py`, an AI-off case in `test_ai_switch.py`.
+
+### P3 — `feat:` write tools and provenance
+
+- `created_by` parameter on `screenspace_server.enqueue_task` (extracted from `api_tasks_create` `:2083`), `save_region` (from `api_regions_create` `:1579`), `transcripts_server.add_marks` (from `api_marks_add` `:2551`) and `transcripts.upsert_marks` (`:1336`). `create_event` (`screenspace_manifest.py:379`) inherits from its task.
+- `server.cut_intake_items(items, fmt, created_by)` over `_mark_intake_active` (`:437`), `_generate_intake_clips` (`:1138`), `_extend_generated_artifacts` (`:346`), `_save_manifest_quiet` (`:911`).
+- Skip rules: `add_marks` skips segments marked by someone else; `save_region` refuses a name it does not own.
+- Activity entries gain `writes: [{kind, id, participant}]`.
+- Badge: `agentBadge(createdBy)` in `utils.js` beside `XREF_BADGES`, using `octicon/agent-16.svg` as a mask span. Render on task rows, event rows, region cards, mark chips, artifact cards. Tokens only, no stripe. Tooltip names the outside agent, since "agent" already means thinking agents in the UI.
+- Tests: tag present on each record type and after a manifest reload; skip and refusal cases; frontend source tests for the badge. Run `/ui-check` and look at the screenshots.
+
+### P4 — `feat:` `--agent` CLI and `--mcp`
+
+- New `agent_client.py` (stdlib only): `find_server(output_dir)`, `run_call(args)`, `serve_stdio()`.
+- Dispatch both right after `parse_arguments()` in `cli.main()`, before the banner, input-dir check and ffmpeg check. Hosting `--mcp` continues into the deferred web-launch path with a new branch in `_launch_web_frontend` (`cli.py:1382`).
+- stdout hygiene: duplicate fd 1 for JSON, then `os.dup2(2, 1)`, so Rich, stray prints and native libraries land on stderr (pattern of `utils.suppress_native_stderr`).
+- Exit codes: 0 ok, 1 tool error, 2 usage, 3 no server, 4 refused (a live server on the same output dir without a token).
+- Docs: new `agents/skills/agent/SKILL.md`, README setup lines (MCP config snippet), index entry in `agents/skills/README.md`. Steer agents off `--ss-task` while a server runs.
+- Tests: smoke per flag; a subprocess MCP test (initialize, `tools/list`, one call) asserting stdout is pure JSON-RPC.
+
+### P5 — `feat:` visibility and consent UI
+
+- `AGENT_ACCESS_ENABLED` in Settings → General with consent copy and the MCP command; toggling rewrites the server record. A settings reset leaves it alone, like the AI group.
+- `render_index_html` (`server_utils.py:791`) writes `html[data-agent-access]`. `topnav.js` gains an activity chip that polls `../agent/api/activity` only when the attribute is set; add the path to `_QUIET_POLL_PATHS` (`server.py:4818`).
+- Regions and Transcripts marks refresh when the activity cursor reports a write of their kind.
+
+### P6 — `feat:` tool calling in `llm_client`
+
+- `chat(messages, tools=None, …)` returning `{content, tool_calls}`; `_do_generate` accumulates `delta.tool_calls` by index and accepts an empty-content tool turn (`:960` fails it today); `generate` (`:1027`) wraps the shared request.
+- `start_server` (`:695`) adds `--jinja` and `--ctx-size 8192`.
+- Tests replay recorded SSE fixtures in `test_llm_client.py`.
+
+### P7 — `feat:` in-app loop and investigations
+
+- New `agent_loop.py`: `run_investigation(question, tools, call_tool, cancel_event)` with a step cap, clipped tool results and history compaction. Sees core tools only; gated by `ai_blocked("ai")`.
+- New `investigations` manifest section: `{items: [{id, question, created_by, status, model, steps, answer, evidence: [{kind, id, participant, start, end}]}]}`. Add it to the section list in `AGENTS.md`.
+- Routes on `agent_server`: start, stop, list (`require_ai("ai")`). `save_finding` lets external agents write the same record.
+- Gate the merge on a manual smoke per suggested model; expect weak tool use below 4B.
+
+### P8 — `feat:` Overview "Investigate" tab
+
+- New `overview-investigate.js` satellite: question box with `data-ai="ai"`, step list, evidence links through `#P07`-style hashes. Polls only while a run is live. Update the satellite inventory in `agents/ARCHITECTURE.md` and the wiring test.
+
+### P9 — later: vision
+
+- Opt-in mmproj download following the Redact pattern (`libmtmd` already ships, `build/fetch_binaries.py:116`); `read_frame` and `get_frame` then attach the image for the local model.
+
+Every `feat:` phase bumps `build/VERSION`; none touches `CHANGELOG.md`. Each phase runs `/check` before commit.
+
+## Verification
+
+Scenario test, added in P3 as `tests/test_agent_e2e.py` against the `tests/ui` fixture (two 20 s testsrc videos, seeded sheet, transcript, events), one module-scoped server, tuned with `/test-perf`:
+
+1. `get_project` lists P01 and P02.
+2. `describe_detector color`, then `read_frame P01 t=2` on a rect; set `target_color` from `facts.mean`, tighten tolerance, reread until `passed`.
+3. `save_region agent-toolbar`, `start_scan`, `get_scan wait_seconds=20`: completed with at least one event.
+4. `find_evidence P01 0..6` returns the seeded event, the matching transcript segment and the sheet row.
+5. A window over a redacted segment returns the placeholder and never the name.
+6. `add_marks` on that segment, then `make_clips` for P01 1–5 s.
+7. `clipgen.json` shows `created_by` on the task, events, region, mark and artifact; the clip file exists.
+
+Rerun the same script through `--agent` and through MCP stdio in P4. In P4 also connect a real external agent over MCP to a `--serve` instance on real media (read-only copy under the main checkout) and run the scenario by hand. P3, P5 and P8 run `/ui-check`; the human checks badge legibility and the activity chip in Safari.
+
+## Risks
+
+- **llama.cpp at pin b10588**: tool calling, whether router children inherit `--ctx-size`, and memory at 8192 on the 9B model are unverified. Check before P6.
+- **Small-model tool use** may be too weak for the loop; P7 ships only if the manual smoke passes.
+- **`--agent` latency**: each call pays the CLI import cost. If slow, MCP is the main transport and the CLI is the fallback.
+- **Privacy**: redaction is opt-in per participant and off by default, so a cloud agent reads raw transcript text on most projects. The consent copy and the `redacted` flag are the only guard.
+- **Old CLI writers** (`--ss-task`) still clobber a running server's manifest. Out of scope; the new skill steers agents away.

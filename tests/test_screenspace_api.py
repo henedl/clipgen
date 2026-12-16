@@ -279,6 +279,37 @@ def test_participant_issues_no_sheet(client, monkeypatch):
     assert data["issues"] == []
 
 
+def test_participant_issues_apply_baseline(client, monkeypatch):
+    import types
+
+    import server
+
+    sheet_data = [
+        ["ID", "P01", "Observation", "Category"],
+        ["Baseline time", "09:12:00", "", ""],
+        ["1", "09:14:00-09:14:30", "obs A", "catA"],
+    ]
+    ctx = types.SimpleNamespace(
+        header_row=sheet_data[0],
+        id_cell=types.SimpleNamespace(row=1, col=1),
+        num_participants=1,
+        observation_cell=types.SimpleNamespace(col=3),
+        category_cell=types.SimpleNamespace(col=4),
+        severity_cell=None,
+        baseline_row_idx=1,
+        filename_row_idx=None,
+        first_data_row_idx=1,
+        sheet_data=sheet_data,
+    )
+    monkeypatch.setattr(server, "_sheet_context", ctx, raising=False)
+
+    issues = client.get("/screenspace/api/participants/P01/issues").get_json()["issues"]
+
+    assert issues == [
+        {"rowNum": 3, "observation": "obs A", "severity": "", "timestamp": 120.0}
+    ]
+
+
 # ---- Transcript marks ----
 
 

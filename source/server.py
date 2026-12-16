@@ -700,41 +700,35 @@ def _set_sheet_context(ctx: spreadsheet.SheetContext | None) -> None:
 
 
 def _sheet_observation_rows() -> list[dict[str, Any]]:
-    """Reduced per-participant sheet-observation records.
+    """One record per sheet cell that applies an observation to a participant.
 
-    One record per (sheet row x participant) cell that marks the observation
-    as applying to that participant — valid timestamps or plain cell text:
-    ``{"participant", "category", "severity", "text", "timestamps": N,
-    "seconds": [start_seconds, ...]}`` (text-only cells carry ``timestamps: 0``
-    and empty ``seconds``). Injected into thinking_agents via
-    ``thinking_agents.configure()`` (the report agent reads ``text``), so it
-    works off live sheet state — no artifact generation required.
+    Shape: ``{participant, row, category, severity, text, spans}``; ``spans`` are
+    baseline-corrected ``(start, end)`` video seconds, empty for text-only cells.
     """
-    if _sheet_context is None:
+    ctx = _sheet_context
+    if ctx is None:
         return []
-    payload = _get_sheet_payload(_sheet_context)
+    payload = _get_sheet_payload(ctx)
+    baselines = {
+        pid: spreadsheet.participant_baseline(ctx, ctx.id_cell.col + p_idx)
+        for p_idx, pid in enumerate(payload["participants"])
+    }
     records: list[dict[str, Any]] = []
     for row in payload["rows"]:
         for pid, cell in row["cells"].items():
             if not (cell.get("valid") or cell.get("hasText")):
                 continue
-            pairs: list[tuple[str, str]] = []
+            spans: list[tuple[float, float]] = []
             if cell.get("valid"):
-                cleaned, _, _ = utils.parse_cell_annotations(cell["value"])
-                pairs = utils.parse_timestamps(cleaned)
-            seconds = [
-                s
-                for s in (utils.timestamp_to_seconds(start) for start, _ in pairs)
-                if s is not None
-            ]
+                spans = utils.cell_time_spans(cell["value"], baselines.get(pid, ""))
             records.append(
                 {
                     "participant": pid,
+                    "row": row["rowNum"],
                     "category": row["category"],
                     "severity": row["severity"],
                     "text": row["observation"],
-                    "timestamps": len(pairs),
-                    "seconds": seconds,
+                    "spans": spans,
                 }
             )
     return records
@@ -867,12 +861,7 @@ def api_sheet_baseline() -> FlaskResponse:
     )
     baselines: dict[str, int | bool | None] = {}
     for p_idx, pid in enumerate(participants):
-        col_idx = ctx.id_cell.col + p_idx
-        value = ""
-        if 0 <= ctx.baseline_row_idx < len(ctx.sheet_data) and col_idx < len(
-            ctx.sheet_data[ctx.baseline_row_idx]
-        ):
-            value = ctx.sheet_data[ctx.baseline_row_idx][col_idx].strip()
+        value = spreadsheet.participant_baseline(ctx, ctx.id_cell.col + p_idx)
         seconds = utils._clock_to_seconds(value)
         baselines[pid] = None if not value else False if seconds is None else seconds
 

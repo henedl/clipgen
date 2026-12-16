@@ -802,8 +802,8 @@ def _format_report_observations(
         category = str(rec.get("category") or "").strip() or "uncategorized"
         severity = str(rec.get("severity") or "").strip()
         qualifier = f"({category}, {severity})" if severity else f"({category})"
-        seconds = rec.get("seconds") or []
-        stamp = f"[{utils.seconds_to_timestamp(int(seconds[0]))}] " if seconds else ""
+        spans = rec.get("spans") or []
+        stamp = f"[{utils.seconds_to_timestamp(int(spans[0][0]))}] " if spans else ""
         lines.append(f"- {stamp}{text} {qualifier}")
     return lines
 

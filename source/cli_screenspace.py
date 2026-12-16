@@ -1,4 +1,4 @@
-"""Screenspace CLI modes: --ss-task / --ss-rerun / --ss-list-* parsing and runs.
+"""Screenspace CLI modes: --ss-task / --ss-run-task / --ss-list-* parsing and runs.
 
 Carved out of cli.py; the mode table there points at these callables. Heavy
 modules (screenspace, pipeline) are imported inside the functions so --help

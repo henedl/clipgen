@@ -383,13 +383,13 @@ def api_participant_issues(pid: str) -> FlaskResponse:
     p_idx = participants.index(pid)
     col_idx = ctx.id_cell.col + p_idx
 
+    baseline = spreadsheet.participant_baseline(ctx, col_idx)
     candidates: list[dict[str, Any]] = []
     for row_idx, row_data, observation, severity in spreadsheet.iter_data_rows(ctx):
         if col_idx >= len(row_data) or not row_data[col_idx].strip():
             continue
-        raw_cell = row_data[col_idx].strip()
-        ts_pairs = utils.parse_timestamps(raw_cell)
-        ts_seconds = utils.timestamp_to_seconds(ts_pairs[0][0]) if ts_pairs else None
+        spans = utils.cell_time_spans(row_data[col_idx], baseline)
+        ts_seconds = spans[0][0] if spans else None
         candidates.append(
             {
                 "rowNum": row_idx + 1,

@@ -2571,6 +2571,47 @@ def test_api_sheet_marks_valid_timestamps_only(client, monkeypatch):
     assert row_empty["P02"]["hasText"] is True
 
 
+def test_sheet_observation_rows_apply_baseline(monkeypatch):
+    """Clock-time columns report video seconds; relative and unreadable columns differ."""
+    import types
+
+    sheet_data = [
+        ["ID", "P01", "P02", "P03", "Observation", "Category"],
+        ["Baseline time", "09:12:00", "", "soon", "", ""],
+        ["1", "09:14:00-09:14:30", "1:00-1:30", "09:14:00", "obs A", "catA"],
+        ["2", "note", "", "", "obs B", "catB"],
+    ]
+    ctx = types.SimpleNamespace(
+        header_row=sheet_data[0],
+        id_cell=types.SimpleNamespace(row=1, col=1),
+        num_participants=3,
+        study_name="study",
+        observation_cell=types.SimpleNamespace(col=5),
+        category_cell=types.SimpleNamespace(col=6),
+        severity_cell=None,
+        baseline_row_idx=1,
+        filename_row_idx=None,
+        first_data_row_idx=1,
+        sheet_data=sheet_data,
+    )
+    monkeypatch.setattr(server, "_sheet_context", ctx)
+    monkeypatch.setattr(server, "_sheet_payload_cache", None)
+
+    rows = {(r["participant"], r["row"]): r for r in server._sheet_observation_rows()}
+
+    assert rows[("P01", 3)]["spans"] == [(120.0, 150.0)]
+    assert rows[("P02", 3)]["spans"] == [(60.0, 90.0)]
+    assert rows[("P03", 3)]["spans"] == []
+    assert rows[("P01", 4)] == {
+        "participant": "P01",
+        "row": 4,
+        "category": "catB",
+        "severity": "",
+        "text": "obs B",
+        "spans": [],
+    }
+
+
 def test_api_sheet_reuses_derived_payload_for_same_context(client, monkeypatch):
     """Repeated /api/sheet calls should not re-parse unchanged sheet cells."""
     import types
