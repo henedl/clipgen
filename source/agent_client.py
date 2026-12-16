@@ -86,7 +86,7 @@ def _request(
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}{path}", data=data, headers=headers
+        f"http://{_host_for(port)}:{port}{path}", data=data, headers=headers
     )
     deadline = time.monotonic() + _BOOT_PATIENCE
     while True:
@@ -105,6 +105,14 @@ def _request(
         if not isinstance(reply, dict):
             raise OSError(f"port {port} did not answer a JSON object")
         return reply
+
+
+def _host_for(port: int) -> str:
+    """The address the server on *port* recorded; loopback when unrecorded."""
+    for record in start_settings.load_server_records():
+        if record["port"] == port:
+            return str(record.get("host") or "127.0.0.1")
+    return "127.0.0.1"
 
 
 def live_servers() -> list[dict[str, Any]]:

@@ -13,6 +13,7 @@
   var PAGES = [
     { name: "General", section: "App", icon: "octicon/sliders-16" },
     { name: "Hotkeys", section: "App", icon: "octicon/command-palette-16" },
+    { name: "Collaboration", section: "App", icon: "octicon/people-16" },
     { name: "Video & Clips", section: "Tools", icon: "octicon/video-16" },
     { name: "Screenspace", section: "Tools", icon: "octicon/device-desktop-16" },
     { name: "Composer", section: "Tools", icon: "octicon/columns-16" },
@@ -59,6 +60,8 @@
   var _pageOpts = {};
   // Set by a switch toggle; other saves leave the AI group out.
   var _aiDirty = false;
+  // Set by a sharing edit; other saves leave the host-only Sharing group out.
+  var _collabDirty = false;
   // Survives the reload a switch toggle triggers; names the tab to reopen.
   var REOPEN_KEY = "clipgen-settings-reopen";
   var AI_SWITCHES = {
@@ -1118,6 +1121,150 @@
       });
   }
 
+  // Sharing card: the switch, what is pending, and the address colleagues open.
+  function _buildCollabSwitchRow(s) {
+    var row = el("div", "settings-row settings-row-stacked settings-ai-switch");
+    if (_isChanged(s)) row.classList.add("settings-changed");
+    row.setAttribute("data-setting", s.name);
+    var head = el("div", "settings-ai-switch-head");
+    head.appendChild(el("div", "settings-ai-switch-title", "Share on your network"));
+    var toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.className = "settings-toggle";
+    toggle.checked = !!s.value;
+    toggle.setAttribute("aria-label", "Share on your network");
+    toggle.addEventListener("change", function () {
+      s.value = toggle.checked;
+      _collabDirty = true;
+      toggle.disabled = true;
+      // Save now, then reload so every page picks up the new state.
+      if (_saveTimer) clearTimeout(_saveTimer);
+      _save(function (saved) {
+        if (!saved) {
+          s.value = !toggle.checked;
+          toggle.checked = s.value;
+          toggle.disabled = false;
+          return;
+        }
+        try { sessionStorage.setItem(REOPEN_KEY, "Collaboration"); } catch (_e) { /* private mode */ }
+        window.location.reload();
+      });
+    });
+    head.appendChild(toggle);
+    row.appendChild(head);
+    row.appendChild(el("div", "settings-label-desc", s.description));
+    var extra = el("div", "settings-agent-connect hidden");
+    row.appendChild(extra);
+
+    apiGet(API_ROOT + "/collab/info").then(function (data) {
+      if (!data || !data.ok) return;
+      var notes = [];
+      if (!data.is_host) {
+        toggle.disabled = true;
+        notes.push("Only the host computer can change this.");
+      } else if (data.forced) {
+        // A network --host holds sharing on until the run ends.
+        toggle.checked = true;
+        toggle.disabled = true;
+        notes.push("On for this run: clipgen was started with --host.");
+      }
+      if (data.pending_restart) notes.push("Restart clipgen to start sharing.");
+      if (data.shared && data.is_host) {
+        notes.push(data.urls.length ? "Colleagues open this address:" : "No network address found.");
+      }
+      for (var i = 0; i < notes.length; i++) extra.appendChild(el("div", "settings-label-desc", notes[i]));
+      if (data.is_host) {
+        for (var u = 0; u < data.urls.length; u++) {
+          extra.appendChild(el("code", "settings-agent-command-text cg-mono", data.urls[u]));
+        }
+      }
+      if (extra.firstChild) extra.classList.remove("hidden");
+    }).catch(function () { /* the switch still works without the extras */ });
+    return row;
+  }
+
+  // Shared folders: one path per line, typed or picked, with remove.
+  function _buildFolderListRow(s) {
+    var guest = document.documentElement.hasAttribute("data-collab-guest");
+    var row = el("div", "settings-row settings-row-stacked");
+    if (_isChanged(s)) row.classList.add("settings-changed");
+    row.setAttribute("data-setting", s.name);
+    var labelDiv = el("div", "settings-label");
+    labelDiv.appendChild(el("div", "settings-label-name", "Shared folders"));
+    labelDiv.appendChild(el("div", "settings-label-desc", s.description));
+    row.appendChild(labelDiv);
+
+    var control = el("div", "settings-control settings-folder-list");
+    var items = el("div", "settings-folder-items");
+    control.appendChild(items);
+
+    function commit() {
+      _collabDirty = true;
+      _updateChanged(s.name);
+      _scheduleSave();
+      paint();
+    }
+
+    function paint() {
+      items.innerHTML = "";
+      var folders = s.value || [];
+      if (!folders.length) items.appendChild(el("div", "settings-label-desc", "No folders shared yet."));
+      folders.forEach(function (folder, index) {
+        var line = el("div", "settings-folder-item");
+        line.appendChild(el("code", "settings-agent-command-text cg-mono", folder));
+        var removeBtn = el("button", "btn btn-small", "Remove");
+        removeBtn.type = "button";
+        removeBtn.disabled = guest;
+        removeBtn.addEventListener("click", function () {
+          s.value = folders.slice(0, index).concat(folders.slice(index + 1));
+          commit();
+        });
+        line.appendChild(removeBtn);
+        items.appendChild(line);
+      });
+    }
+
+    function add(path) {
+      path = (path || "").trim();
+      if (!path) return;
+      var folders = s.value || [];
+      if (folders.indexOf(path) === -1) s.value = folders.concat([path]);
+      commit();
+    }
+
+    if (!guest) {
+      var addLine = el("div", "settings-folder-item");
+      var input = document.createElement("input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.placeholder = "Folder path";
+      input.setAttribute("aria-label", "Folder path to share");
+      var addBtn = el("button", "btn btn-small", "Add");
+      addBtn.type = "button";
+      addBtn.addEventListener("click", function () { add(input.value); input.value = ""; });
+      input.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        add(input.value);
+        input.value = "";
+      });
+      var browseBtn = el("button", "btn btn-small", "Browse\u2026");
+      browseBtn.type = "button";
+      browseBtn.addEventListener("click", function () {
+        apiPost(API_ROOT + "/folder-picker", { initial: input.value.trim() }).then(function (r) {
+          if (r && r.ok && r.path) add(r.path);
+        }).catch(function () { _setStatus("No folder dialog here; type the path"); });
+      });
+      addLine.appendChild(input);
+      addLine.appendChild(addBtn);
+      addLine.appendChild(browseBtn);
+      control.appendChild(addLine);
+    }
+    row.appendChild(control);
+    paint();
+    return row;
+  }
+
   function _findSetting(name) {
     if (!_settings) return null;
     for (var i = 0; i < _settings.length; i++) {
@@ -1157,6 +1304,7 @@
       var s = _settings[i];
       // A stale modal in another tab must not re-save an old switch value.
       if (s.group === "AI" && !_aiDirty) continue;
+      if (s.group === "Sharing" && !_collabDirty) continue;
       payload[s.name] = s.value;
     }
     _setStatus("Saving\u2026", true);
@@ -2008,6 +2156,8 @@
           var gitem = gitems[gii];
           if (gitem.type === "ai_switch") panel.appendChild(_buildAiSwitchRow(gitem));
           else if (gitem.type === "agent_switch") panel.appendChild(_buildAgentSwitchRow(gitem));
+          else if (gitem.type === "collab_switch") panel.appendChild(_buildCollabSwitchRow(gitem));
+          else if (gitem.type === "folder_list") panel.appendChild(_buildFolderListRow(gitem));
           else panel.appendChild(_buildRow(gitem));
         }
       }

@@ -96,6 +96,7 @@ from werkzeug.serving import (
     make_server,
 )
 
+import collab
 import config
 import files
 import spreadsheet
@@ -1237,6 +1238,28 @@ def _save_artifact_stashes(stashes: list[dict[str, Any]]) -> Path | None:
     return _save_stash_list("artifacts", stashes)
 
 
+_MAX_SHARED_FOLDERS = 20
+
+
+def _coerce_folder_list(value: Any) -> list[str] | None:
+    """Clean a list of absolute folder paths; None when the shape is wrong."""
+    if not isinstance(value, list) or len(value) > _MAX_SHARED_FOLDERS:
+        return None
+    folders: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            return None
+        text = item.strip()
+        if not text:
+            continue
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            return None
+        if str(path) not in folders:
+            folders.append(str(path))
+    return folders
+
+
 def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None]:
     """Coerce/validate one studio setting against its STUDIO_SETTINGS meta.
 
@@ -1279,6 +1302,11 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
         if err is not None:
             return False, None, f"Invalid {name}: {err}"
         return True, text, None
+    if stype == "folder_list":
+        folders = _coerce_folder_list(value)
+        if folders is None:
+            return False, None, f"Invalid {name}: expected absolute folder paths"
+        return True, folders, None
     if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
         color = str(value)
         if not _HEX_COLOR_RE.match(color):
@@ -2445,11 +2473,12 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             ]
         else:
             return {}, f"Invalid reset directive: {reset!r}"
-        # A reset never flips the AI switches, or agent access, back.
+        # A reset never flips the AI switches, agent access or sharing back.
         target_names = [
             name
             for name in target_names
-            if config.STUDIO_SETTINGS[name].get("group") not in ("AI", "Agents")
+            if config.STUDIO_SETTINGS[name].get("group")
+            not in ("AI", "Agents", "Sharing")
         ]
 
         applied: dict[str, Any] = {}
@@ -2502,6 +2531,7 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             )
 
     # Coerce every key before applying any, so one bad value changes nothing.
+    remote = not server_utils.is_local_request()
     applied: dict[str, Any] = {}
     for name, value in settings_data.items():
         if name not in config.STUDIO_SETTINGS:
@@ -2510,6 +2540,11 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
         if not ok:
             if error is not None:
                 return {}, error
+            continue
+        if remote and name in config.HOST_ONLY_SETTINGS:
+            # The modal sends every key; only a real change is refused.
+            if coerced != getattr(config, name):
+                return {}, "Only the host computer can change sharing settings."
             continue
         applied[name] = coerced
     was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
@@ -2522,6 +2557,9 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             import transcripts_server
 
             transcripts_server.stop_ai_work(kind)
+
+    if "COLLAB_ENABLED" in applied and not collab.active():
+        collab.stop()
 
     if "AGENT_ACCESS_ENABLED" in applied:
         import agent_server
@@ -2542,7 +2580,7 @@ def api_settings_get() -> FlaskResponse:
         settings=_settings_records(),
         path=str(_studio_settings_path()),
         # `desktop` gates the reveal button: a native window can't open the path itself.
-        desktop=utils.GUI_LAUNCH,
+        desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
     )
 
 
@@ -3561,12 +3599,89 @@ def _profile_request_start() -> None:
 _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+# Mutating routes that act on the host machine: dialogs, file manager, updates, models.
+_HOST_ONLY_PATH = re.compile(
+    r"/api/(folder-picker|open-viewer|reveal-artifact|settings/reveal"
+    r"|update/(check|download|apply|skip|reveal)|start-settings"
+    r"|spreadsheets/google/auth|models/(?!llm/start$).+)$"
+)
+# Request fields that name a folder or file on the host.
+_REMOTE_PATH_FIELDS = ("input", "output", "input_dir", "output_dir", "path")
+
+
+def _remote_paths() -> list[str]:
+    """Host paths a remote request names for a folder or local spreadsheet."""
+    body = request.get_json(silent=True) if request.is_json else None
+    sources: list[Any] = [request.args]
+    if isinstance(body, dict):
+        sources.append(body)
+    paths: list[str] = []
+    for source in sources:
+        for name in _REMOTE_PATH_FIELDS:
+            value = source.get(name)
+            if isinstance(value, str) and value.strip():
+                paths.append(value.strip())
+        target = source.get("id_or_path")
+        # A Google id is not a path; only local files are checked.
+        if source.get("type") in ("excel", "mindnode") and isinstance(target, str):
+            paths.append(target.strip())
+    return paths
+
+
+def _remote_path_allowed(path: str) -> bool:
+    """Shared folders and the open study's own folders are open to remote users."""
+    target = Path(path).expanduser()
+    if not target.is_absolute():
+        # A bare filename resolves inside the open input folder.
+        target = Path(utils.get_effective_input_dir()) / target
+    if server_utils.path_is_shared(target):
+        return True
+    try:
+        resolved = target.resolve()
+        for folder in (
+            utils.get_effective_input_dir(),
+            utils.get_effective_output_dir(),
+        ):
+            if resolved.is_relative_to(Path(folder).resolve()):
+                return True
+    except (OSError, RuntimeError):
+        return False
+    return False
+
+
+def _gate_remote() -> FlaskResponse | None:
+    """before_request hook: limit what a browser on another computer may do.
+
+    Sharing off refuses it outright, which is also how turning the switch off
+    takes effect without a restart. Sharing on, it may not drive the host's own
+    dialogs, file manager, updater or model store, and it may only name folders
+    the host shared.
+    """
+    if server_utils.is_local_request():
+        return None
+    if not collab.active():
+        return err("Sharing is off on this computer.", 403, reason="collab_off")
+    if request.method in _STATE_CHANGING_METHODS and _HOST_ONLY_PATH.search(
+        request.path
+    ):
+        return server_utils.host_only_refusal()
+    if request.path.startswith(("/api/dirs", "/api/spreadsheets/")):
+        for path in _remote_paths():
+            if not _remote_path_allowed(path):
+                return err(
+                    "That folder is not shared with other computers.",
+                    403,
+                    reason="not_shared",
+                )
+    return None
+
+
 def _reject_cross_origin() -> FlaskResponse | None:
     """before_request hook: refuse state changes from another origin.
 
-    The server binds loopback only, but a page open in any other tab can still
-    fire a simple cross-origin POST at ``127.0.0.1:<port>`` and the browser
-    sends it. Requests without ``Origin``/``Referer`` (curl, the CLI) pass.
+    A page open in any other tab can fire a simple cross-origin POST at this
+    server and the browser sends it. Requests without ``Origin``/``Referer``
+    (curl, the CLI) pass.
     """
     if request.method not in _STATE_CHANGING_METHODS:
         return None
@@ -3788,7 +3903,7 @@ def status() -> Response:
         videos_in_input=len(utils.discover_participant_videos()),
         version=utils.get_version(),
         # Native window: pages may offer "show on disk" actions.
-        desktop=utils.GUI_LAUNCH,
+        desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
         author=config.AUTHOR,
         license=config.LICENSE,
         repo_url=config.REPO_URL,
@@ -4422,7 +4537,7 @@ def api_start_settings_get() -> Response:
     # `desktop` gates the window-rect toggle: a browser tab has no window to remember.
     return ok(
         settings=start_settings.load_start_settings(),
-        desktop=utils.GUI_LAUNCH,
+        desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
         # Drives the overlay's first-run AI question.
         ai={
             "choice_made": config.AI_CHOICE_MADE,
@@ -4763,8 +4878,28 @@ def api_agent_status() -> Response:
         access=utils.agent_access_on(),
         # A --serve run holds access on; the switch cannot turn it off.
         forced=config.AGENT_ACCESS_FORCED,
-        command=quote(launch),
+        # The command holds host paths and only runs on the host.
+        command=quote(launch) if server_utils.is_local_request() else "",
         activity=agent_tools.recent_activity(request.args.get("since", 0, type=int)),
+    )
+
+
+def api_collab_info() -> Response:
+    """Sharing state for Settings → Collaboration.
+
+    ``urls`` are what a colleague opens. ``pending_restart`` means the switch is
+    on but the socket is still bound to loopback: only a launch binds it.
+    """
+    # The listening port, not the Host header a proxy or test may rewrite.
+    port = str(request.environ.get("SERVER_PORT") or "")
+    return ok(
+        active=collab.active(),
+        # A network --host holds sharing on; the switch cannot turn it off.
+        forced=config.COLLAB_FORCED,
+        shared=collab.shared(),
+        pending_restart=collab.active() and not collab.shared(),
+        urls=collab.share_urls(int(port)) if port.isdigit() else [],
+        is_host=server_utils.is_local_request(),
     )
 
 
@@ -4777,6 +4912,7 @@ _ROOT_ROUTES = (
     ("/api/profile/stacks", api_profile_stacks, ["GET"]),
     ("/api/status", status, ["GET"]),
     ("/api/agent/status", api_agent_status, ["GET"]),
+    ("/api/collab/info", api_collab_info, ["GET"]),
     ("/api/export/status", api_export_status, ["GET"]),
     ("/api/export", api_export, ["POST"]),
     # Start overlay.
@@ -4862,6 +4998,7 @@ def build_combined_app(
     combined.register_error_handler(HTTPException, agent_server.http_error)
 
     combined.after_request(_set_cache_headers)
+    combined.before_request(_gate_remote)
     combined.before_request(_reject_cross_origin)
     combined.before_request(_profile_request_start)
     combined.after_request(_profile_request_end)
@@ -4963,7 +5100,7 @@ def _boot_wsgi_response(
     return [body]
 
 
-def _boot_page_html() -> str:
+def _boot_page_html(local: bool = True) -> str:
     """Read the boot page, splicing in the desktop-chrome head when hosted.
 
     Read per request rather than memoized: the page is served a handful of
@@ -4973,7 +5110,7 @@ def _boot_page_html() -> str:
     html = (utils.get_bundled_assets_root() / "assets" / "web" / "boot.html").read_text(
         encoding="utf-8"
     )
-    chrome = utils.DESKTOP_CHROME
+    chrome = utils.DESKTOP_CHROME if local else None
     if chrome:
         html = html.replace(
             "<!-- CLIPGEN_BOOT_CHROME -->", server_utils._desktop_chrome_head(chrome)
@@ -5031,14 +5168,16 @@ def _make_boot_dispatcher(boot_state: dict[str, Any]) -> Callable:
             start_response,
             "200 OK",
             "text/html; charset=utf-8",
-            _boot_page_html().encode("utf-8"),
+            _boot_page_html(
+                collab.is_loopback(environ.get("REMOTE_ADDR") or "127.0.0.1")
+            ).encode("utf-8"),
         )
 
     return dispatcher
 
 
 def _port_available(port: int) -> bool:
-    """Report whether *port* can be bound on loopback right now.
+    """Report whether *port* can be bound on the configured address right now.
 
     Probing first keeps werkzeug's own "Port N is in use" message (and its
     ``sys.exit(1)``) off the console in the ordinary second-instance case.
@@ -5047,7 +5186,7 @@ def _port_available(port: int) -> bool:
         # Match werkzeug's SO_REUSEADDR bind, or a TIME_WAIT port reads as taken.
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            probe.bind(("127.0.0.1", port))
+            probe.bind((config.BIND_HOST, port))
         except OSError:
             return False
     return True
@@ -5117,7 +5256,7 @@ def serve_combined_app(
 
     def _bind(port: int) -> BaseWSGIServer:
         return make_server(
-            "127.0.0.1",
+            config.BIND_HOST,
             port,
             dispatcher,
             threaded=True,
@@ -5228,7 +5367,7 @@ def serve_combined_app(
     # Other processes find this server, and its real port, through the record.
     token = agent_server.sync_access(srv.server_port)
 
-    origin = f"http://127.0.0.1:{srv.server_port}"
+    origin = f"http://{collab.local_host()}:{srv.server_port}"
     return LiveServer(
         origin=origin,
         url=f"{origin}/{default_page}/",
@@ -5319,6 +5458,8 @@ def start_combined_server(
         worksheet_factory=worksheet_factory,
     )
     utils.info_print(f"clipgen server running at {live.origin}")
+    for share_url in collab.share_urls(live.port):
+        utils.info_print(f"Others on your network open {share_url}")
     if open_browser:
         webbrowser.open(live.url)
     else:

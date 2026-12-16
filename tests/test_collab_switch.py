@@ -1,0 +1,424 @@
+"""The collaboration switch: ``COLLAB_ENABLED`` and a network ``--host``.
+
+Off must leave no trace for a solo user: no page flag, no scripts, and no
+access from another computer. On, a remote browser is a guest: it may not drive
+the host's dialogs, updater or model store, and only opens shared folders.
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import pytest
+
+import cli
+import collab
+import config
+import server
+import server_utils
+import start_settings
+
+WEB = Path(__file__).resolve().parent.parent / "assets" / "web"
+REMOTE = {"REMOTE_ADDR": "192.168.1.20"}
+LIVE_PAGES = (
+    "studio",
+    "screenspace",
+    "transcripts",
+    "workflows",
+    "composer",
+    "overview",
+)
+
+
+@pytest.fixture(scope="module")
+def combined_app():
+    return server.build_combined_app(worksheet=None, default_page="studio")
+
+
+@pytest.fixture
+def client(combined_app, monkeypatch, tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+    monkeypatch.setattr(config, "INPUT_DIR", str(in_dir), raising=False)
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(out_dir), raising=False)
+    monkeypatch.setattr(server, "_worksheet", None)
+    monkeypatch.setattr(server, "_sheet_context", None)
+    server._init_combined_state(worksheet=None)
+    return combined_app.test_client()
+
+
+@pytest.fixture
+def collab_on(monkeypatch):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+
+
+# ---- Off by default ----
+
+
+def test_off_by_default():
+    assert config.COLLAB_ENABLED is False
+    assert config.COLLAB_FORCED is False
+    assert config.BIND_HOST == "127.0.0.1"
+    assert collab.active() is False
+    assert collab.shared() is False
+
+
+def test_bump_does_nothing_while_off(monkeypatch):
+    assert collab.bump("marks") == 0
+    assert collab.versions() == {}
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+    assert collab.bump("marks") == 1
+    assert collab.bump("marks") == 2
+    assert collab.versions() == {"marks": 2}
+    collab.stop()
+    assert collab.versions() == {}
+
+
+def test_a_network_host_counts_as_on(monkeypatch):
+    monkeypatch.setattr(config, "COLLAB_FORCED", True)
+    assert collab.active() is True
+
+
+# ---- Page flags and scripts ----
+
+
+def test_every_live_page_carries_the_marker_before_its_hub():
+    for page in LIVE_PAGES:
+        html = (WEB / f"{page}.html").read_text(encoding="utf-8")
+        marker = html.index(server_utils._COLLAB_MARKER)
+        assert html.index('src="command-palette.js"') < marker, page
+        assert marker < html.index(f'src="{page}.js"'), page
+
+
+def test_export_pages_carry_no_marker():
+    for page in ("viewer", "gallery", "timeline-viewer"):
+        html = (WEB / f"{page}.html").read_text(encoding="utf-8")
+        assert server_utils._COLLAB_MARKER not in html, page
+
+
+def test_solo_page_has_no_trace(monkeypatch):
+    monkeypatch.setattr(server_utils, "_COLLAB_SCRIPTS", ("collab.js",))
+    html = server_utils.render_index_html(WEB, "studio.html")
+    assert server_utils._COLLAB_MARKER not in html
+    assert "dataset.collab" not in html
+    assert "collab.js" not in html
+
+
+def test_shared_page_carries_the_flag_and_scripts(monkeypatch, collab_on):
+    monkeypatch.setattr(server_utils, "_COLLAB_SCRIPTS", ("collab.js",))
+    html = server_utils.render_index_html(WEB, "studio.html")
+    assert server_utils._COLLAB_MARKER not in html
+    assert 'dataset.collab = ""' in html
+    assert "dataset.collabGuest" not in html
+    assert '<script src="collab.js" defer></script>' in html
+    # Turning it back off must not serve the cached shared page.
+    monkeypatch.setattr(config, "COLLAB_ENABLED", False)
+    assert "dataset.collab" not in server_utils.render_index_html(WEB, "studio.html")
+
+
+def test_remote_page_is_marked_guest_without_desktop_chrome(
+    combined_app, monkeypatch, collab_on
+):
+    monkeypatch.setattr(server_utils.utils, "DESKTOP_CHROME", "macos")
+    with combined_app.test_request_context("/studio/", environ_base=REMOTE):
+        guest = server_utils.render_index_html(WEB, "studio.html")
+    with combined_app.test_request_context("/studio/"):
+        host = server_utils.render_index_html(WEB, "studio.html")
+    assert "dataset.collabGuest" in guest
+    assert "desktopChrome" not in guest
+    assert "dataset.collabGuest" not in host
+    assert "desktopChrome" in host
+
+
+# ---- Settings ----
+
+
+def test_reset_never_flips_sharing(monkeypatch, collab_on):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", ["/srv/studies"])
+    for directive in ("all", "tab:Collaboration"):
+        applied, error = server._apply_settings_payload({"reset": directive})
+        assert error is None
+        assert not any(name.startswith("COLLAB_") for name in applied)
+    assert config.COLLAB_ENABLED is True
+    assert config.COLLAB_SHARED_FOLDERS == ["/srv/studies"]
+
+
+def test_saved_switch_survives_a_later_save(monkeypatch):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", False)
+    monkeypatch.setattr(config, "MANIFEST_ENABLED", False)
+    start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ENABLED": True}
+    )
+    server._load_studio_settings()
+    assert config.COLLAB_ENABLED is True
+    _, error = server._apply_settings_payload({"settings": {"MANIFEST_ENABLED": True}})
+    assert error is None
+    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
+    assert saved["COLLAB_ENABLED"] is True
+
+
+def test_turning_the_switch_off_drops_live_state(monkeypatch, collab_on):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    collab.bump("marks")
+    _, error = server._apply_settings_payload({"settings": {"COLLAB_ENABLED": False}})
+    assert error is None
+    assert collab.versions() == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (["/srv/a", " /srv/a ", "", "/srv/b"], ["/srv/a", "/srv/b"]),
+        ([], []),
+        (["relative/path"], None),
+        ("/srv/a", None),
+        ([3], None),
+    ],
+)
+def test_folder_list_coercion(value, expected):
+    assert server._coerce_folder_list(value) == expected
+
+
+def test_collaboration_tab_holds_the_switch_and_folders():
+    names = [
+        n for n, m in config.STUDIO_SETTINGS.items() if m["tab"] == "Collaboration"
+    ]
+    assert names == ["COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"]
+    assert config.STUDIO_SETTINGS["COLLAB_ENABLED"]["type"] == "collab_switch"
+    assert set(names) <= config.HOST_ONLY_SETTINGS
+
+
+# ---- CLI ----
+
+
+def _share(monkeypatch, host=None):
+    monkeypatch.setattr(config, "BIND_HOST", "127.0.0.1")
+    monkeypatch.setattr(config, "COLLAB_FORCED", False)
+    cli._apply_share_settings(argparse.Namespace(host=host))
+
+
+def test_host_flag_parses(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--serve", "--host", "0.0.0.0"])
+    assert cli.parse_arguments().host == "0.0.0.0"
+
+
+def test_network_host_shares_for_the_run(monkeypatch):
+    _share(monkeypatch, "0.0.0.0")
+    assert config.BIND_HOST == "0.0.0.0"
+    assert config.COLLAB_FORCED is True
+    # The run never writes the saved switch.
+    assert config.COLLAB_ENABLED is False
+
+
+def test_loopback_host_stays_solo(monkeypatch):
+    _share(monkeypatch, "127.0.0.1")
+    assert config.BIND_HOST == "127.0.0.1"
+    assert config.COLLAB_FORCED is False
+
+
+def test_saved_switch_binds_the_network(monkeypatch):
+    start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ENABLED": True}
+    )
+    _share(monkeypatch)
+    assert config.BIND_HOST == "0.0.0.0"
+    assert config.COLLAB_FORCED is False
+
+
+def test_no_flag_and_no_switch_binds_loopback(monkeypatch):
+    _share(monkeypatch)
+    assert config.BIND_HOST == "127.0.0.1"
+
+
+# ---- Addresses ----
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("127.0.0.1", True),
+        ("::1", True),
+        ("::ffff:127.0.0.1", True),
+        ("localhost", True),
+        ("192.168.1.20", False),
+        ("0.0.0.0", False),
+        ("", False),
+        ("studio-mac.local", False),
+    ],
+)
+def test_is_loopback(address, expected):
+    assert collab.is_loopback(address) is expected
+
+
+def test_share_urls_follow_the_bind(monkeypatch):
+    assert collab.share_urls(8089) == []
+    monkeypatch.setattr(config, "BIND_HOST", "10.0.0.7")
+    assert collab.share_urls(8089) == ["http://10.0.0.7:8089/"]
+    assert collab.local_host() == "10.0.0.7"
+    monkeypatch.setattr(config, "BIND_HOST", "0.0.0.0")
+    monkeypatch.setattr(collab, "lan_addresses", lambda: ["10.0.0.7", "10.0.0.8"])
+    assert collab.share_urls(9000) == ["http://10.0.0.7:9000/", "http://10.0.0.8:9000/"]
+    assert collab.local_host() == "127.0.0.1"
+
+
+def test_server_record_names_its_host():
+    start_settings.save_server_record(8123, "tok", "10.0.0.7")
+    record = next(r for r in start_settings.load_server_records() if r["port"] == 8123)
+    assert record["host"] == "10.0.0.7"
+    start_settings.remove_server_record(8123)
+
+
+# ---- Remote browsers ----
+
+
+def test_remote_browser_is_refused_while_off(client):
+    assert client.get("/api/status").status_code == 200
+    refused = client.get("/api/status", environ_base=REMOTE)
+    assert refused.status_code == 403
+    assert refused.get_json()["reason"] == "collab_off"
+    assert client.get("/studio/", environ_base=REMOTE).status_code == 403
+
+
+def test_remote_browser_is_served_while_on(client, collab_on):
+    assert client.get("/api/status", environ_base=REMOTE).status_code == 200
+    assert client.get("/studio/", environ_base=REMOTE).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/folder-picker",
+        "/studio/api/open-viewer",
+        "/studio/api/reveal-artifact",
+        "/api/settings/reveal",
+        "/api/update/apply",
+        "/api/start-settings",
+        "/api/spreadsheets/google/auth",
+        "/transcripts/api/models/llm/download",
+    ],
+)
+def test_host_actions_refuse_a_remote_browser(client, collab_on, path):
+    reply = client.post(path, json={}, environ_base=REMOTE)
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
+
+
+def test_remote_browser_may_still_start_the_model_server(
+    client, collab_on, monkeypatch
+):
+    reply = client.delete("/transcripts/api/models/redact", environ_base=REMOTE)
+    assert reply.get_json()["reason"] == "host_only"
+    assert not server._HOST_ONLY_PATH.search("/transcripts/api/models/llm/start")
+
+
+def test_host_keeps_its_own_dialogs(client, collab_on, monkeypatch):
+    monkeypatch.setattr(
+        server.native_dialogs, "open_native_folder_picker", lambda _initial: "/picked"
+    )
+    reply = client.post("/api/folder-picker", json={})
+    assert reply.get_json() == {"ok": True, "path": "/picked"}
+
+
+def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    changed = client.put(
+        "/studio/api/settings",
+        json={"settings": {"COLLAB_SHARED_FOLDERS": ["/"]}},
+        environ_base=REMOTE,
+    )
+    assert changed.status_code == 400
+    assert config.COLLAB_SHARED_FOLDERS == []
+    # The modal re-sends every key; an unchanged one must not block the save.
+    same = client.put(
+        "/studio/api/settings",
+        json={"settings": {"COLLAB_SHARED_FOLDERS": [], "MANIFEST_ENABLED": True}},
+        environ_base=REMOTE,
+    )
+    assert same.status_code == 200
+    assert "COLLAB_SHARED_FOLDERS" not in same.get_json()["applied"]
+
+
+def test_remote_browser_opens_only_shared_folders(
+    client, collab_on, monkeypatch, tmp_path
+):
+    shared = tmp_path / "shared"
+    study = shared / "study-a"
+    private = tmp_path / "private"
+    for folder in (study, private):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", [str(shared)])
+
+    outside = client.post(
+        "/api/dirs", json={"input": str(private)}, environ_base=REMOTE
+    )
+    assert outside.status_code == 403
+    assert outside.get_json()["reason"] == "not_shared"
+    assert config.INPUT_DIR != str(private)
+
+    escape = client.post(
+        "/api/dirs",
+        json={"input": str(study / ".." / ".." / "private")},
+        environ_base=REMOTE,
+    )
+    assert escape.status_code == 403
+
+    inside = client.post("/api/dirs", json={"input": str(study)}, environ_base=REMOTE)
+    assert inside.status_code == 200
+    assert config.INPUT_DIR == str(study)
+
+    # The host's own browser is not limited.
+    assert client.post("/api/dirs", json={"input": str(private)}).status_code == 200
+
+
+def test_remote_browser_may_name_the_open_study_folders(client, collab_on, tmp_path):
+    reply = client.post(
+        "/api/dirs", json={"input": config.INPUT_DIR}, environ_base=REMOTE
+    )
+    assert reply.status_code == 200
+
+
+def test_remote_spreadsheet_path_must_be_shared(client, collab_on, tmp_path):
+    reply = client.post(
+        "/api/spreadsheets/open",
+        json={"type": "excel", "id_or_path": str(tmp_path / "elsewhere" / "s.xlsx")},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "not_shared"
+
+
+def test_collab_info_reports_sharing_state(client, monkeypatch):
+    solo = client.get("/api/collab/info").get_json()
+    assert solo["active"] is False
+    assert solo["shared"] is False
+    assert solo["urls"] == []
+    assert solo["is_host"] is True
+
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+    pending = client.get("/api/collab/info").get_json()
+    assert pending["pending_restart"] is True
+
+    monkeypatch.setattr(config, "BIND_HOST", "10.0.0.7")
+    live = client.get("/api/collab/info", environ_base=REMOTE).get_json()
+    assert live["pending_restart"] is False
+    assert live["is_host"] is False
+    assert live["urls"] and live["urls"][0].startswith("http://10.0.0.7:")
+
+
+def test_agent_command_stays_on_the_host(client, collab_on):
+    assert client.get("/api/agent/status").get_json()["command"]
+    assert (
+        client.get("/api/agent/status", environ_base=REMOTE).get_json()["command"] == ""
+    )
+
+
+def test_settings_modal_knows_the_new_row_types():
+    source = (WEB / "settings-modal.js").read_text(encoding="utf-8")
+    for row_type in ("collab_switch", "folder_list"):
+        assert f'gitem.type === "{row_type}"' in source
+    # Sharing keys leave ordinary saves, as the AI group does.
+    assert 's.group === "Sharing" && !_collabDirty' in source
+    assert json.dumps("Collaboration") in source

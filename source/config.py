@@ -106,6 +106,18 @@ AI_CHOICE_MADE: bool = False
 AGENT_ACCESS_ENABLED: bool = False
 # --serve and --mcp turn access on for one run, whatever the setting says.
 AGENT_ACCESS_FORCED: bool = False
+# On shares this server on the network, with the collaboration features.
+COLLAB_ENABLED: bool = False
+# A network --host turns collaboration on for one run; never saved.
+COLLAB_FORCED: bool = False
+# Folders a remote browser may open; the host's own browser is unrestricted.
+COLLAB_SHARED_FOLDERS: list[str] = []
+# Address the server binds: --host, else the saved switch, else loopback.
+BIND_HOST: str = "127.0.0.1"
+# Settings only a browser on the host machine may change.
+HOST_ONLY_SETTINGS: frozenset[str] = frozenset(
+    {"COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS", "AGENT_ACCESS_ENABLED"}
+)
 # Shown wherever a switch refuses work; keyed by switch kind.
 AI_OFF_MESSAGES: dict[str, str] = {
     "ai": "AI features are off in Settings.",
@@ -721,6 +733,18 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Agents",
         "type": "agent_switch",
         "description": "Lets an AI agent you connect read this study and add scans, regions, marks, clips and summaries. It reads video frames, on-screen text, your sheet and whole transcripts. Transcripts reach it with detected personal data hidden; frames and sheet text are sent as they are. Everything an agent makes is marked with its name.",
+    },
+    "COLLAB_ENABLED": {
+        "tab": "Collaboration",
+        "group": "Sharing",
+        "type": "collab_switch",
+        "description": "Lets colleagues on your network open this clipgen in their browser and work in the same study with you. There are no passwords: anyone who can reach this computer gets full access. Sharing starts after a restart; turning it off is immediate.",
+    },
+    "COLLAB_SHARED_FOLDERS": {
+        "tab": "Collaboration",
+        "group": "Sharing",
+        "type": "folder_list",
+        "description": "Folders people on other computers may open as the input folder, the output folder or a spreadsheet location. Your own browser on this computer is not limited.",
     },
     "MANIFEST_ENABLED": {
         "tab": "General",

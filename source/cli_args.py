@@ -346,6 +346,11 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         help=f"Port for --serve or a browser launch; fails if busy (default: {config.SERVER_PORT}, falling back to a free port)",
     )
     viewer_manifest.add_argument(
+        "--host",
+        metavar="ADDRESS",
+        help="Address to serve on (default: 127.0.0.1). A network address such as 0.0.0.0 shares clipgen with other computers and turns collaboration on for this run",
+    )
+    viewer_manifest.add_argument(
         "--agent",
         nargs="+",
         metavar=("TOOL", "JSON"),

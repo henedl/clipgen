@@ -1239,6 +1239,27 @@ def _apply_ai_switches(args: Any) -> None:
             sys.exit(1)
 
 
+def _apply_share_settings(args: Any) -> None:
+    """Pick the address the server binds, before any socket exists.
+
+    ``--host`` wins; a network address also turns collaboration on for the run.
+    Otherwise the saved switch decides, read here because the server loads
+    ``studio_settings.json`` only after it is listening.
+    """
+    import collab
+    import start_settings
+
+    host = (getattr(args, "host", None) or "").strip()
+    if host:
+        config.BIND_HOST = host
+        if not collab.is_loopback(host):
+            config.COLLAB_FORCED = True
+        return
+    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
+    if utils.coerce_bool(saved.get("COLLAB_ENABLED", False)):
+        config.BIND_HOST = "0.0.0.0"
+
+
 def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     """Apply per-run config overrides from CLI args.
 
@@ -1610,6 +1631,7 @@ def main() -> None:
 
     cli_mode_args = _apply_config_overrides(args, cli_mode)
     _apply_ai_switches(args)
+    _apply_share_settings(args)
 
     # Change working directory to runtime location (script/executable)
     os.chdir(get_runtime_working_dir())
