@@ -131,6 +131,6 @@ Writes `clipgen_export_<surface>.json` and `.csv` to the output directory, one p
 - A named REGION must already exist, as an active region or inside a stash; the CLI cannot create or edit regions
 - The CLI prints a result count only. Read events from `clipgen.json` (`screenspace.events`) or `--export`
 - Every run appends events and none are removed. Give each attempt its own `--ss-event-label` and filter on it (`--ss-clips-event-type`) or on `task_id`
-- Do not run `--ss-task` against an output directory a running server has open: the server overwrites the CLI's manifest write
+- Do not run `--ss-task` against an output directory a running server has open: the server overwrites the CLI's manifest write. Scan through the server instead: [agent](../agent/SKILL.md) (`start_scan`)
 - Task statuses: `queued`, `running`, `completed`, `failed`, `cancelled`, `paused`
 - Results are persisted in the `screenspace` section of `clipgen.json` in the output directory

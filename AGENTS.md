@@ -17,7 +17,9 @@ uv run clipgen.py --studio                                  # spreadsheet UI (re
 uv run clipgen.py --screenspace -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/screenspace/
 uv run clipgen.py --transcripts -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/transcripts/
 uv run clipgen.py --composer -i INPUT_DIR -o OUTPUT_DIR     # http://127.0.0.1:8089/composer/
-uv run clipgen.py --serve -i INPUT_DIR -o OUTPUT_DIR        # headless; agent tools at /agent/api/ (token in the server record)
+uv run clipgen.py --serve -i INPUT_DIR -o OUTPUT_DIR        # headless, agent access on (see agents/skills/agent/SKILL.md)
+uv run clipgen.py --agent get_project -o OUTPUT_DIR         # one agent tool call on the running server, JSON on stdout
+uv run clipgen.py --mcp -i INPUT_DIR -o OUTPUT_DIR          # the agent tools as an MCP stdio server
 
 CLIPGEN_UI_CHECK=1 uv run --extra dev --extra ui pytest -c tests/pytest.ini tests/ui  # headless 6-page smoke
 uv run --extra ui python tests/ui/shot.py studio --eval "return CLIPGEN_CONFIG"       # one page: shot + probe

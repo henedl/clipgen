@@ -4887,6 +4887,7 @@ class LiveServer:
     thread: threading.Thread
     boot: dict[str, Any]  # dispatcher/build shared state; see serve_combined_app
     ready: threading.Event  # set once the build thread finished (success or not)
+    token: str = ""  # agent bearer token; empty while agent access is off
 
 
 # Boot narration by phase id; the boot page renders `message` verbatim, the
@@ -5200,6 +5201,7 @@ def serve_combined_app(
         thread=thread,
         boot=boot_state,
         ready=ready,
+        token=token,
     )
 
 
@@ -5248,6 +5250,7 @@ def start_combined_server(
     gspread_client_factory: Any = None,
     worksheet_factory: Any = None,
     open_browser: bool = True,
+    until: Callable[[LiveServer], None] | None = None,
 ) -> None:
     """Start a combined Studio + Screenspace + Transcripts server on one port.
 
@@ -5265,7 +5268,8 @@ def start_combined_server(
     until interrupted. Desktop launches use :func:`serve_combined_app` directly.
 
     An explicit *port* must be free; only the default falls back to another.
-    ``open_browser=False`` serves headless.
+    ``open_browser=False`` serves headless. *until* replaces the wait: the
+    server stops when it returns (``--mcp`` passes its stdio loop).
     """
     if port is not None and not _port_available(port):
         utils.error_print(f"Port {port} is already in use.")
@@ -5285,8 +5289,10 @@ def start_combined_server(
         # A headless server is stopped by SIGTERM; shut down as Ctrl+C does.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
+        if until is not None:
+            until(live)
         # Join in slices: on Windows a bare join swallows Ctrl+C.
-        while live.thread.is_alive():
+        while until is None and live.thread.is_alive():
             live.thread.join(timeout=1)
     except KeyboardInterrupt:
         pass

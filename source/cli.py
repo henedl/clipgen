@@ -1416,11 +1416,51 @@ def _launch_web_frontend(
 
     import server
 
+    until = None
+    if getattr(args, "mcp", False):
+        import agent_client
+
+        def until(live: Any) -> None:
+            # Hosting --mcp: the server lives as long as the client's pipe.
+            agent_client.serve_stdio(
+                live.port, live.token, sys.stdin.buffer, args.mcp_stdout
+            )
+
     server.start_combined_server(
         **kw,
         port=getattr(args, "port", None),
         open_browser=not getattr(args, "serve", False),
+        until=until,
     )
+
+
+def _dispatch_agent_client(args: Any) -> None:
+    """Run ``--agent`` and an attaching ``--mcp`` before any startup output.
+
+    Both talk to a server that is already running, so the banner, the directory
+    checks and the ffmpeg probe would only be noise. An ``--mcp`` with no server
+    to attach to returns: main() then hosts one headless.
+    """
+    call = getattr(args, "agent", None)
+    if not call and not getattr(args, "mcp", False):
+        return
+    import agent_client
+
+    out = agent_client.claim_stdout()
+    output_dir = getattr(args, "output", None)
+    if call:
+        sys.exit(agent_client.run_call(call, output_dir, args.agent_name, out))
+
+    server, code, problem = agent_client.pick_server(output_dir)
+    if server is not None:
+        agent_client.serve_stdio(server["port"], server["token"], sys.stdin.buffer, out)
+        sys.exit(0)
+    if code != agent_client.EXIT_NO_SERVER:
+        # Never host beside a live server: two writers on one output dir.
+        utils.error_print(problem["error"], [problem.get("hint", "")])
+        sys.exit(code)
+    args.serve = True
+    args.mcp_stdout = out
 
 
 def _load_manifest_or_exit() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1524,6 +1564,7 @@ def main() -> None:
 
     args = parse_arguments()
     profiling.mark("startup.args_parsed")
+    _dispatch_agent_client(args)
 
     # Frozen bundle with no args (Finder/Explorer double-click) lands in Studio.
     if getattr(sys, "frozen", False) and not sys.argv[1:]:

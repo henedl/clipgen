@@ -363,3 +363,26 @@ def test_headless_start_opens_no_browser_and_stops_on_sigterm(monkeypatch):
     # SIGTERM then unwinds like Ctrl+C, through the cleanup below.
     assert handlers == {signal.SIGTERM: signal.default_int_handler}
     assert stopped == [live]
+
+
+def test_until_replaces_the_wait_and_the_server_stops_after_it(monkeypatch):
+    import signal
+    import types
+
+    live = types.SimpleNamespace(
+        origin="http://127.0.0.1:1", url="", thread=threading.Thread()
+    )
+    order = []
+    monkeypatch.setattr(server, "serve_combined_app", lambda **_kw: live)
+    monkeypatch.setattr(server, "stop_combined_app", lambda _l: order.append("stop"))
+    monkeypatch.setattr(utils, "info_print", lambda *_a, **_k: None)
+    monkeypatch.setattr(signal, "signal", lambda *_a: None)
+
+    def until(handle):
+        order.append(("until", handle))
+        raise KeyboardInterrupt
+
+    server.start_combined_server(open_browser=False, until=until)
+
+    # SIGTERM surfaces as KeyboardInterrupt inside the stdio loop.
+    assert order == [("until", live), "stop"]

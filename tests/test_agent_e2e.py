@@ -1,28 +1,29 @@
 """An agent drives a real headless server through the whole research loop.
 
-One subprocess ``clipgen.py --serve`` over a generated project: tune a color
-query on a frame, scan, join the finding with transcript and sheet evidence,
-mark it, cut it. Everything the agent made must carry its name on disk.
+One subprocess ``clipgen.py --mcp`` hosts the server over a generated project
+and speaks MCP on its pipes: tune a color query on a frame, scan, join the
+finding with transcript and sheet evidence, mark it, cut it. ``--agent`` then
+reaches the same server from a second process. Everything the agent made must
+carry its name on disk.
 
-Kept to one run (about 1.6 s, mostly server boot and ffmpeg); a new tool gets
+Kept to one run (about 2 s, mostly server boot and ffmpeg); a new tool gets
 its unit test in ``test_agent_tools.py``, not a step here.
 """
 
 import importlib.util
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.request
+import threading
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-ACTOR = "agent:e2e"
+ACTOR = "agent:e2e-client"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -67,25 +68,9 @@ def _ui_fixtures():
     return module
 
 
-def _request(port, token, path, body=None, actor="e2e"):
-    headers = {"Authorization": f"Bearer {token}", "X-Clipgen-Actor": actor}
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/agent/api/{path}", data=data, headers=headers
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        return json.loads(exc.read().decode("utf-8"))
-
-
 @pytest.fixture
 def served(tmp_path):
-    """A headless server over the fixture study; yields (call, out dir, stop)."""
+    """A hosting ``--mcp`` process over the fixture study, and ways to reach it."""
     fixtures = _ui_fixtures()
     home, inputs, out = tmp_path / "home", tmp_path / "in", tmp_path / "out"
     for folder in (home, inputs, out):
@@ -97,9 +82,10 @@ def served(tmp_path):
         json.dumps({"transcripts": _TRANSCRIPTS}), encoding="utf-8"
     )
 
-    # Relative paths on purpose: --serve resolves them against this cwd.
-    command = [sys.executable, str(ROOT / "clipgen.py"), "--serve"]
-    command += ["-s", f"in/{fixtures.STUDY}.xlsx", "-i", "in", "-o", "out"]
+    launcher = [sys.executable, str(ROOT / "clipgen.py")]
+    # Relative paths on purpose: they resolve against this cwd.
+    hosting = [*launcher, "--mcp", "-s", f"in/{fixtures.STUDY}.xlsx"]
+    hosting += ["-i", "in", "-o", "out"]
     env = {
         **os.environ,
         # Keep the child's config dir, and its server record, out of the real home.
@@ -109,42 +95,89 @@ def served(tmp_path):
     }
     log = (tmp_path / "server.log").open("w", encoding="utf-8")
     process = subprocess.Popen(
-        command, cwd=tmp_path, env=env, stdout=log, stderr=subprocess.STDOUT
+        hosting,
+        cwd=tmp_path,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=log,
     )
+    assert process.stdin is not None and process.stdout is not None
+    stdin, stdout = process.stdin, process.stdout
+    lines: queue.Queue = queue.Queue()
 
-    def records():
-        return list(home.rglob("servers/*.json"))
+    def pump():
+        for raw in stdout:
+            lines.put(raw)
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    sent = 0
+
+    def rpc(method, **params):
+        """One JSON-RPC round trip; every stdout line must be a reply."""
+        nonlocal sent
+        sent += 1
+        message = {"jsonrpc": "2.0", "id": sent, "method": method, "params": params}
+        stdin.write(json.dumps(message).encode("utf-8") + b"\n")
+        stdin.flush()
+        try:
+            raw = lines.get(timeout=120)
+        except queue.Empty:
+            pytest.fail("no MCP reply:\n" + (tmp_path / "server.log").read_text())
+        assert raw is not None, (tmp_path / "server.log").read_text()
+        reply = json.loads(raw)
+        assert (reply["jsonrpc"], reply["id"]) == ("2.0", sent)
+        return reply
+
+    def tool(name, /, **arguments):
+        reply = rpc("tools/call", name=name, arguments=arguments)
+        result = reply["result"]
+        return result["isError"], json.loads(result["content"][-1]["text"]), result
+
+    def call(name, /, **arguments):
+        failed, payload, _result = tool(name, **arguments)
+        assert not failed, f"{name}: {payload}"
+        return payload
+
+    def refusal(name, /, **arguments):
+        failed, payload, _result = tool(name, **arguments)
+        assert failed, f"{name} should have been refused: {payload}"
+        return payload
+
+    def cli(*args):
+        """A second process: ``--agent`` finds the hosted server by its record."""
+        done = subprocess.run(
+            [*launcher, "--agent", *args, "-o", "out"],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+            check=False,
+        )
+        assert done.stderr == ""
+        return done.returncode, json.loads(done.stdout)
 
     def stop():
-        process.terminate()
+        # Closing the pipe is how an MCP client ends the session.
+        stdin.close()
         process.wait(timeout=30)
+        assert lines.get(timeout=30) is None
+        return process.returncode
 
     try:
-        record = None
-        deadline = time.monotonic() + 90
-        while record is None:
-            assert process.poll() is None, (tmp_path / "server.log").read_text()
-            assert time.monotonic() < deadline, "server never came up"
-            if records():
-                candidate = json.loads(records()[0].read_text(encoding="utf-8"))
-                # The boot page answers first; tools work once the app is built.
-                ready = _request(candidate["port"], candidate["token"], "tools")
-                if ready.get("ok"):
-                    record = candidate
-                    break
-            time.sleep(0.1)
-
-        def call(tool, /, **args):
-            reply = _request(record["port"], record["token"], f"call/{tool}", args)
-            assert reply["ok"], f"{tool}: {reply}"
-            return reply["result"]
-
-        def refusal(tool, /, **args):
-            reply = _request(record["port"], record["token"], f"call/{tool}", args)
-            assert not reply["ok"], f"{tool} should have been refused: {reply}"
-            return reply
-
-        yield call, refusal, out, stop, records
+        yield {
+            "rpc": rpc,
+            "call": call,
+            "refusal": refusal,
+            "tool": tool,
+            "cli": cli,
+            "stop": stop,
+            "out": out,
+            "records": lambda: list(home.rglob("servers/*.json")),
+        }
     finally:
         if process.poll() is None:
             process.kill()
@@ -153,7 +186,24 @@ def served(tmp_path):
 
 
 def test_agent_finds_supports_and_records_a_finding(served):
-    call, refusal, out, stop, records = served
+    rpc, call, refusal, out = (served[k] for k in ("rpc", "call", "refusal", "out"))
+
+    # 0. The MCP handshake; the client's name becomes the actor.
+    hello = rpc(
+        "initialize",
+        protocolVersion="2025-06-18",
+        capabilities={},
+        clientInfo={"name": "E2E Client", "version": "1"},
+    )["result"]
+    assert hello["protocolVersion"] == "2025-06-18"
+    assert hello["serverInfo"]["name"] == "clipgen"
+    listed = {t["name"]: t for t in rpc("tools/list")["result"]["tools"]}
+    assert listed["find_evidence"]["annotations"] == {"readOnlyHint": True}
+    assert listed["make_clips"]["annotations"] == {"readOnlyHint": False}
+    assert listed["start_scan"]["inputSchema"]["required"] == [
+        "participant",
+        "detector",
+    ]
 
     # 1. Orient.
     project = call("get_project")
@@ -188,6 +238,12 @@ def test_agent_finds_supports_and_records_a_finding(served):
     # 3. Save the region, scan with the tuned query, wait for the end.
     call("save_region", name="agent-bar", participant="P01", rect=rect)
     assert call("get_project")["regions"]["agent-bar"]["created_by"] == ACTOR
+    # A frame arrives as an image the model can look at.
+    _failed, frame, raw_frame = served["tool"](
+        "get_frame", participant="P01", timestamp=2, width=64
+    )
+    assert raw_frame["content"][0]["type"] == "image"
+    assert raw_frame["content"][0]["mimeType"] == frame["mime"] == "image/jpeg"
     scan = call(
         "start_scan",
         participant="P01",
@@ -251,10 +307,21 @@ def test_agent_finds_supports_and_records_a_finding(served):
     hidden = call("find_evidence", participant="P01", start=at, end=at + 5)
     assert event["id"] not in [e["id"] for e in hidden["events"]]
 
-    # 7. Stop the server as a harness would; its record goes, the work stays.
-    stop()
-    if sys.platform != "win32":
-        assert records() == []
+    # A second process reaches the same server through --agent.
+    code, project = served["cli"]("get_project")
+    assert (
+        code == 0 and project["result"]["regions"]["agent-bar"]["created_by"] == ACTOR
+    )
+    code, listing = served["cli"]("tools")
+    assert code == 0 and len(listing["tools"]) == len(listed)
+    code, bad = served["cli"]("find_evidence", '{"participant": "P01"}')
+    assert (code, bad["reason"]) == (1, "bad_args")
+
+    # 7. Close the pipe; the hosted server goes, its record too, the work stays.
+    assert served["stop"]() == 0
+    assert served["records"]() == []
+    code, gone = served["cli"]("get_project")
+    assert (code, gone["reason"]) == (3, "no_server")
     saved = json.loads((out / "clipgen.json").read_text(encoding="utf-8"))
     screenspace = saved["screenspace"]
     assert screenspace["regions"]["agent-bar"]["created_by"] == ACTOR

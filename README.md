@@ -48,6 +48,24 @@ Transcript summaries and Overview reports run on a local LLM via [llama.cpp](htt
 
 Two switches in Settings → General turn models off. **AI features** covers summaries, citations, friction moments, reports, speaker labels, personal-data detection and Screenspace Text / Numbers. **Transcription** covers Whisper. Off stops the work, blocks the model downloads and greys the controls; existing results stay readable. Each switch can also remove its downloaded models. The Start panel asks once on first run.
 
+### AI agents (optional)
+
+An outside AI agent can work in a study the way you do: tune a Screenspace query, scan, read the transcript and your observations for the same moment, mark lines and cut clips. Connect one over MCP:
+
+```json
+{
+  "mcpServers": {
+    "clipgen": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/clipgen", "/path/to/clipgen/clipgen.py",
+               "--mcp", "-i", "/path/to/videos", "-o", "/path/to/output"]
+    }
+  }
+}
+```
+
+Agent access is off unless you start clipgen with `--mcp` or `--serve`. What an agent creates is marked with its name, and it cannot replace your regions or marks. An agent reads video frames, on-screen text, sheet text and transcripts. Transcripts follow the redaction switch; the rest is sent as it is. [agents/skills/agent/SKILL.md](agents/skills/agent/SKILL.md) has the tool loop and the `--agent` command for scripts.
+
 ## Command line
 
 Launch with no flags for the interactive prompt, or script it:
