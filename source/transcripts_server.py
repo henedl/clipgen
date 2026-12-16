@@ -2761,6 +2761,12 @@ def _shown_segments(
         entry = entries_by_pid[pid]
         labels = dict((entry.get("speakers") or {}).get("labels") or {})
         pii_view = _redacted_view(raw_segments, corrected, entry, terms)
+        if strict and pii_view is not None:
+            # A speaker renamed to a detected name must not slip past the text.
+            hidden = redact.surface_placeholders(pii_view)
+            labels = {
+                key: redact.scrub_text(name, hidden) for key, name in labels.items()
+            }
         rows: list[dict[str, Any]] = []
         for i, (raw, seg) in enumerate(zip(raw_segments, corrected, strict=True)):
             speaker = seg.get("speaker", "")

@@ -110,8 +110,9 @@ the investigations the app's own local model runs.
 - An agent never replaces a region or mark a person made, and cancels only its own scans.
   `add_marks` reports such lines under `skipped`; `save_region` refuses the name.
 - Transcript text reaches an agent with every known detection and study term as a
-  placeholder (`[GIVEN_NAME_1]`), even where the researcher chose to see names. Keep the
-  placeholders in what you write. Frames, on-screen text and sheet text are not redacted.
+  placeholder (`[GIVEN_NAME_1]`), even where the researcher chose to see names. The same
+  goes for speaker names and mark labels. Keep the placeholders in what you write. Frames,
+  on-screen text and sheet text are not redacted.
 - `get_transcript` refuses a transcript nothing has checked for personal data. Ask the
   researcher to run redaction, or to agree; only then pass `allow_unredacted`.
 - An agent replaces only analyses it wrote itself. A researcher's edit or Regenerate makes

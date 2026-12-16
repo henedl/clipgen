@@ -240,6 +240,7 @@ def _get_frame(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
 def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import overview
+    import redact
     import screenspace_server
     import server
     import transcripts_server
@@ -277,6 +278,8 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     if "marks" in kinds:
         # A mark quotes its line: take the strict text, not the page's.
         shown = {row["segment_id"]: row["text"] for row in rows}
+        # Its label is the researcher's free text; hide known names there too.
+        hidden = transcripts_server._agent_placeholders(pid, strict=True)
         found["marks"] = [
             {
                 **{
@@ -285,12 +288,12 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
                         "id",
                         "segment_id",
                         "category",
-                        "label",
                         "severity",
                         "start",
                         "end",
                     )
                 },
+                "label": redact.scrub_text(mark.get("label") or "", hidden) or None,
                 "text": shown.get(mark.get("segment_id"), ""),
             }
             for mark in transcripts_server.marks_for_participant(pid)

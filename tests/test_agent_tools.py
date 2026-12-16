@@ -1019,6 +1019,32 @@ def test_agents_get_placeholders_even_where_the_researcher_sees_names(project):
     assert "Anna" not in json.dumps([transcript, evidence, search, analysis])
 
 
+def test_known_names_stay_hidden_in_speaker_names_and_mark_labels(project):
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    segment = entry["segments"][1]
+    segment["text"] = "Anna says the button is hidden"
+    segment.update(_detected(segment["text"], "Anna"), speaker="1")
+    entry["segments"][2]["speaker"] = "2"
+    # The researcher renamed one speaker to the participant's real name.
+    entry["speakers"] = {"enabled": True, "labels": {"1": "Anna", "2": "Moderator"}}
+    transcripts_server._manifest["marks"][0]["label"] = "Anna cannot find it"
+
+    transcript = _call("get_transcript", participant="P01")
+    evidence = _call("find_evidence", participant="P01", start=9, end=30)
+    search = _call("search_transcript", query="button", context=1)
+
+    names = [line["speaker_name"] for line in transcript["segments"]]
+    assert names == ["", "[GIVEN_NAME_1]", "Moderator"]
+    assert [line["speaker_name"] for line in evidence["transcript"]] == names[1:]
+    assert evidence["marks"][0]["label"] == "[GIVEN_NAME_1] cannot find it"
+    assert search["results"][0]["speaker_name"] == "[GIVEN_NAME_1]"
+    assert "Anna" not in json.dumps([transcript, evidence, search])
+
+    # The researcher's own page still shows the names they typed.
+    page = transcripts_server.segments_between("P01", 9, 15)
+    assert page[0]["speaker_name"] == "Anna"
+
+
 # ---- Analyses an agent writes ----
 
 
