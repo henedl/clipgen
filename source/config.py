@@ -1144,7 +1144,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "model_slot",
         "provider": "llm",
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
-        "emptyLabel": "Same as summary model",
+        "emptyLabel": "Same as Summary",
         "description": "AI model for friction-moment detection.",
     },
     "LLM_REPORT_MODEL": {
@@ -1154,7 +1154,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "model_slot",
         "provider": "llm",
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
-        "emptyLabel": "Same as summary model",
+        "emptyLabel": "Same as Summary",
         "description": "AI model for mini-report generation.",
     },
     "LLM_INVESTIGATE_MODEL": {
@@ -1164,7 +1164,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "model_slot",
         "provider": "llm",
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
-        "emptyLabel": "Same as summary model",
+        "emptyLabel": "Same as Summary",
         "description": "AI model for Overview investigations, which call tools. Larger models use tools more reliably.",
     },
     "LLM_BASE_URL": {
