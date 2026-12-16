@@ -251,8 +251,9 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
                 )
             }
             for event in events or []
+            # Point events have time_out == time_in; one at start belongs.
             if event.get("time_in", 0.0) < end
-            and (event.get("time_out") or event.get("time_in", 0.0)) > start
+            and (event.get("time_out") or event.get("time_in", 0.0)) >= start
         ]
     lo, hi = window("transcript")
     if "transcript" in kinds:

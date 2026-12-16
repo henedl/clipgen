@@ -398,6 +398,19 @@ def test_find_evidence_joins_every_lane(project):
     json.dumps(result)
 
 
+def test_find_evidence_keeps_a_point_event_at_the_window_start(project):
+    def found(start, end):
+        result = _call(
+            "find_evidence", participant="P01", start=start, end=end, kinds=["events"]
+        )
+        return [event["id"] for event in result["events"]]
+
+    # ev_1 sits at 11.0 with time_out == time_in.
+    assert found(11, 12) == ["ev_1"]
+    assert found(10, 11) == []
+    assert found(11.01, 12) == []
+
+
 def test_find_evidence_honours_kinds_and_limit(project):
     result = _call(
         "find_evidence",
