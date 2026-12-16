@@ -1,7 +1,8 @@
 """Agent blueprint: the tool registry over HTTP, at /agent/.
 
-Every route needs the bearer token minted while ``AGENT_ACCESS_ENABLED`` is on;
-the token lives in this server's record under the config dir.
+Every route needs the bearer token that exists while agent access is on (the
+Settings switch, or a ``--serve`` / ``--mcp`` run); the token lives in this
+server's record under the config dir.
 """
 
 from __future__ import annotations
@@ -16,23 +17,37 @@ from flask import Blueprint, request
 from server_utils import err, json_endpoint, ok
 
 import agent_tools
-import config
+import start_settings
+import utils
 
 agent_bp = Blueprint("agent", __name__)
 
 _token = ""
+_port = 0
 
 
-def issue_token() -> str:
-    """Mint a fresh bearer token, replacing any earlier one."""
-    global _token
-    _token = secrets.token_urlsafe(32)
+def sync_access(port: int = 0) -> str:
+    """Make the token and the server record match the access switch.
+
+    On mints a token once; off forgets it, so a copied token stops working.
+    *port* is given once, when the server binds. Returns the token, ``""``
+    while access is off.
+    """
+    global _token, _port
+    if port:
+        _port = port
+    if not utils.agent_access_on():
+        _token = ""
+    elif not _token:
+        _token = secrets.token_urlsafe(32)
+    if _port:
+        start_settings.save_server_record(_port, _token)
     return _token
 
 
 @agent_bp.before_request
 def _require_access() -> Any:
-    if not config.AGENT_ACCESS_ENABLED or not _token:
+    if not utils.agent_access_on() or not _token:
         return err("Agent access is off.", 403, reason="agent_access_off")
     sent = request.headers.get("Authorization", "").encode("utf-8")
     if not hmac.compare_digest(sent, f"Bearer {_token}".encode()):

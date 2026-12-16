@@ -58,8 +58,10 @@ import json
 import os
 import queue
 import re
+import shlex
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -2443,11 +2445,11 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             ]
         else:
             return {}, f"Invalid reset directive: {reset!r}"
-        # A reset never flips the AI switches back on.
+        # A reset never flips the AI switches, or agent access, back.
         target_names = [
             name
             for name in target_names
-            if config.STUDIO_SETTINGS[name].get("group") != "AI"
+            if config.STUDIO_SETTINGS[name].get("group") not in ("AI", "Agents")
         ]
 
         applied: dict[str, Any] = {}
@@ -2520,6 +2522,12 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             import transcripts_server
 
             transcripts_server.stop_ai_work(kind)
+
+    if "AGENT_ACCESS_ENABLED" in applied:
+        import agent_server
+
+        # Off forgets the token at once; on mints one into the record.
+        agent_server.sync_access()
 
     # Snapshot every setting, not just submitted keys, so a partial PUT keeps other
     # overrides.
@@ -3178,6 +3186,10 @@ def _init_studio_state(worksheet: Any) -> None:
 
     _load_studio_settings()
     _revert_unsupported_formats()
+    # The saved agent switch loads after the socket binds; catch the token up.
+    import agent_server
+
+    agent_server.sync_access()
     _worksheet = worksheet
     new_context = None
     if worksheet is not None:
@@ -4731,6 +4743,31 @@ def api_models() -> Response:
     )
 
 
+def api_agent_status() -> Response:
+    """Agent access state and recent tool calls, for the page itself.
+
+    The pages carry no agent token, so this sits outside ``/agent/``. ``since``
+    is the activity cursor; ``command`` starts the MCP server for this project.
+    """
+    import agent_tools
+
+    if getattr(sys, "frozen", False):
+        launch = [sys.executable]
+    else:
+        root = utils.get_bundled_assets_root()
+        launch = ["uv", "run", "--project", str(root), str(root / "clipgen.py")]
+    launch += ["--mcp", "-i", str(utils.get_effective_input_dir())]
+    launch += ["-o", str(utils.get_effective_output_dir())]
+    quote = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
+    return ok(
+        access=utils.agent_access_on(),
+        # A --serve run holds access on; the switch cannot turn it off.
+        forced=config.AGENT_ACCESS_FORCED,
+        command=quote(launch),
+        activity=agent_tools.recent_activity(request.args.get("since", 0, type=int)),
+    )
+
+
 # Root-level (rule, view, methods); endpoints are the view names.
 _ROOT_ROUTES = (
     # Status, profiling, export.
@@ -4739,6 +4776,7 @@ _ROOT_ROUTES = (
     ("/api/profile/deep/file", api_profile_deep_file, ["GET"]),
     ("/api/profile/stacks", api_profile_stacks, ["GET"]),
     ("/api/status", status, ["GET"]),
+    ("/api/agent/status", api_agent_status, ["GET"]),
     ("/api/export/status", api_export_status, ["GET"]),
     ("/api/export", api_export, ["POST"]),
     # Start overlay.
@@ -4852,6 +4890,7 @@ _QUIET_POLL_PATHS: frozenset[str] = frozenset(
         "/transcripts/api/transcribe/model-status",
         "/transcripts/api/participants",
         "/studio/api/job-status",
+        "/api/agent/status",
     }
 )
 
@@ -5184,13 +5223,10 @@ def serve_combined_app(
             srv.server_close()
             raise RuntimeError(boot_state["error"] or "clipgen server build timed out")
 
-    token = ""
-    if config.AGENT_ACCESS_ENABLED:
-        import agent_server
+    import agent_server
 
-        token = agent_server.issue_token()
     # Other processes find this server, and its real port, through the record.
-    start_settings.save_server_record(srv.server_port, token)
+    token = agent_server.sync_access(srv.server_port)
 
     origin = f"http://127.0.0.1:{srv.server_port}"
     return LiveServer(

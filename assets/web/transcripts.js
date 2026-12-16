@@ -966,6 +966,19 @@
     });
   }
 
+  // An outside agent marked lines or wrote an analysis for the open participant.
+  document.addEventListener("clipgen:agent-write", function (e) {
+    var pid = state.selectedParticipant;
+    // A streaming transcript repaints itself; a reload would fight it.
+    if (!pid || state.streamingParticipant === pid) return;
+    var kinds = e.detail.kinds;
+    if (kinds.mark && kinds.mark[pid]) loadTranscript(pid);
+    if (kinds.analysis && kinds.analysis[pid]) {
+      loadSummary(pid);
+      loadFriction(pid);
+    }
+  });
+
   function _applyTranscript(data) {
     state.segments = data.segments;
     state.speakers = data.speakers || null;

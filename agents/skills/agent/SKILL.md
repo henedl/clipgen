@@ -6,7 +6,9 @@ lines, and cut clips. It works through one set of tools, reached over MCP or the
 
 ## Start
 
-Agent access is off by default. `--serve` and `--mcp` turn it on for that run.
+Agent access is off by default. `--serve` and `--mcp` turn it on for that run. A person
+using the app turns it on in Settings → General → Agent access, which also shows the MCP
+command for the open project; `--mcp` and `--agent` then attach to the running app.
 
 ```bash
 uv run clipgen.py --serve -i INPUT_DIR -o OUTPUT_DIR [-s SHEET]   # headless, keeps running
@@ -41,7 +43,10 @@ Use absolute paths: the client starts the server from its own working directory.
 
 `--mcp` attaches to the server that has `-o` open. With none running it hosts one for as
 long as the client keeps the pipe open. It will not host beside a server that runs without
-agent access; restart that one with `--serve`.
+agent access; turn the switch on in its Settings, or restart it with `--serve`.
+
+While access is on, the app's top bar shows an agent button listing recent tool calls, and
+its pages refresh when an agent adds a region, scan, mark or summary.
 
 ## CLI
 
@@ -61,7 +66,7 @@ One JSON object on stdout, nothing else. `-o` may be left out when one server is
 | 1 | The tool refused or failed; read `error` and `reason` |
 | 2 | Bad usage: invalid JSON, or several servers and no `-o` |
 | 3 | No server for that output folder; start one with `--serve` |
-| 4 | The server runs without agent access; restart it with `--serve` |
+| 4 | The server runs without agent access; turn it on in Settings, or restart with `--serve` |
 
 ## The loop
 

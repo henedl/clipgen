@@ -191,6 +191,69 @@
     return row;
   }
 
+  // Agent access card: what an agent may do, the toggle, and how to connect one.
+  function _buildAgentSwitchRow(s) {
+    var row = el("div", "settings-row settings-row-stacked settings-ai-switch");
+    if (_isChanged(s)) row.classList.add("settings-changed");
+    row.setAttribute("data-setting", s.name);
+    var head = el("div", "settings-ai-switch-head");
+    head.appendChild(el("div", "settings-ai-switch-title", "Agent access"));
+    var toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.className = "settings-toggle";
+    toggle.checked = !!s.value;
+    toggle.setAttribute("aria-label", "Agent access");
+    toggle.addEventListener("change", function () {
+      s.value = toggle.checked;
+      toggle.disabled = true;
+      // Save now, then reload so the activity chip appears or goes.
+      if (_saveTimer) clearTimeout(_saveTimer);
+      _save(function (saved) {
+        if (!saved) {
+          s.value = !toggle.checked;
+          toggle.checked = s.value;
+          toggle.disabled = false;
+          return;
+        }
+        try { sessionStorage.setItem(REOPEN_KEY, "General"); } catch (_e) { /* private mode */ }
+        window.location.reload();
+      });
+    });
+    head.appendChild(toggle);
+    row.appendChild(head);
+    row.appendChild(el("div", "settings-label-desc", s.description));
+    var connect = el("div", "settings-agent-connect hidden");
+    row.appendChild(connect);
+
+    // Past any real cursor: the card wants the state, not the activity list.
+    apiGet(API_ROOT + "/agent/status?since=2147483647").then(function (data) {
+      if (!data || !data.ok) return;
+      if (data.forced) {
+        // A --serve or --mcp run holds access on until it ends.
+        toggle.checked = true;
+        toggle.disabled = true;
+        row.appendChild(el("div", "settings-label-desc", "On for this run: clipgen was started for an agent."));
+      }
+      if (!data.access) return;
+      connect.appendChild(el("div", "settings-label-desc", "Give your agent this MCP server command:"));
+      var line = el("div", "settings-agent-command");
+      line.appendChild(el("code", "settings-agent-command-text cg-mono", data.command));
+      var copyBtn = el("button", "btn btn-small", "Copy");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", function () {
+        navigator.clipboard.writeText(data.command).then(function () {
+          _setStatus("Command copied");
+        }).catch(function () {
+          _setStatus("Copy failed; select the text instead");
+        });
+      });
+      line.appendChild(copyBtn);
+      connect.appendChild(line);
+      connect.classList.remove("hidden");
+    }).catch(function () { /* the switch still works without the extras */ });
+    return row;
+  }
+
   var FIT_LABELS = { fits: "Fits", tight: "Tight", too_big: "Too large" };
 
   // Memory-fit chip from the server's verdict; the recommended model wins the label.
@@ -1813,7 +1876,9 @@
         }
         for (var gii = 0; gii < gitems.length; gii++) {
           var gitem = gitems[gii];
-          panel.appendChild(gitem.type === "ai_switch" ? _buildAiSwitchRow(gitem) : _buildRow(gitem));
+          if (gitem.type === "ai_switch") panel.appendChild(_buildAiSwitchRow(gitem));
+          else if (gitem.type === "agent_switch") panel.appendChild(_buildAgentSwitchRow(gitem));
+          else panel.appendChild(_buildRow(gitem));
         }
       }
 

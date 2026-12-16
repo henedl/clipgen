@@ -526,7 +526,8 @@ def http(agent_app, project, monkeypatch):
     """A client with agent access on, and the header that carries the token."""
     monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", True)
     monkeypatch.setattr(agent_server, "_token", "")
-    token = agent_server.issue_token()
+    monkeypatch.setattr(agent_server, "_port", 0)
+    token = agent_server.sync_access()
     return agent_app.test_client(), {"Authorization": f"Bearer {token}"}
 
 

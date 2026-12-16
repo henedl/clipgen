@@ -46,3 +46,54 @@ def test_badge_style_is_shared_and_token_only():
     assert "var(--fg-muted)" in block
     assert "var(--icon-size-sm)" in block
     assert "px" not in block and "#" not in block
+
+
+# ---- Agent access in Settings, and the activity chip ----
+
+
+def test_topnav_chip_exists_only_while_agents_may_connect():
+    source = _read("topnav.js")
+    gate = source.index('hasAttribute("data-agent-access")')
+    assert "buildAgentChip()" in source[gate : gate + 120]
+    chip = source[source.index("function buildAgentChip") :]
+    assert 'makeIconButton("agentBtn", "Agent activity", "octicon/agent-16")' in chip
+    # The pages hold no agent token: the chip polls the page's own route.
+    assert '"/api/agent/status?since="' in source
+    assert "/agent/api/" not in source
+
+
+def test_chip_tells_pages_about_writes_but_not_about_history():
+    source = _read("topnav.js")
+    poll = source[source.index("function pollAgentActivity") :]
+    poll = poll[: poll.index("function announceAgentWrites")]
+    # The first answer is what happened before the page opened.
+    assert poll.index("if (first) return false;") < poll.index("announceAgentWrites(")
+    assert 'new CustomEvent("clipgen:agent-write"' in source
+
+
+@pytest.mark.parametrize(
+    ("name", "reloads"),
+    [
+        (
+            "screenspace.js",
+            ["kinds.region", "loadRegions()", "kinds.task", "loadTasks()"],
+        ),
+        ("transcripts.js", ["kinds.mark", "loadTranscript(pid)", "kinds.analysis"]),
+    ],
+)
+def test_pages_refetch_what_an_agent_wrote(name, reloads):
+    source = _read(name)
+    start = source.index('addEventListener("clipgen:agent-write"')
+    handler = source[start : start + 700]
+    for needle in reloads:
+        assert needle in handler, needle
+
+
+def test_settings_draws_the_agent_switch_with_consent_and_command():
+    source = _read("settings-modal.js")
+    assert 'gitem.type === "agent_switch"' in source
+    row = source[source.index("function _buildAgentSwitchRow") :]
+    row = row[: row.index("var FIT_LABELS")]
+    assert "s.description" in row
+    assert "data.command" in row and "data.forced" in row
+    assert "window.location.reload()" in row

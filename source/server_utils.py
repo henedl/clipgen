@@ -778,6 +778,9 @@ def _ai_switch_head() -> str:
         for name, kind in (("aiOff", "ai"), ("transcriptionOff", "transcription"))
         if utils.ai_blocked(kind)
     ]
+    # The top navigation shows its agent activity chip off this one.
+    if utils.agent_access_on():
+        flags.append("agentAccess")
     if not flags:
         return ""
     lines = "".join(f'd.dataset.{name} = "";' for name in flags)

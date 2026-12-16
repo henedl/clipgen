@@ -1273,7 +1273,7 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     if _is_excel_spreadsheet_arg(sheet_arg) and os.path.isfile(sheet_arg):
         args.spreadsheet = os.path.abspath(sheet_arg)
     if getattr(args, "serve", False):
-        config.AGENT_ACCESS_ENABLED = True
+        config.AGENT_ACCESS_FORCED = True
     if getattr(args, "manifest", False):
         config.MANIFEST_ENABLED = True
     if getattr(args, "transcribe", False):

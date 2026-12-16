@@ -1397,7 +1397,7 @@ def _capture_server_start(monkeypatch, tmp_path):
     import server
 
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", False)
+    monkeypatch.setattr(config, "AGENT_ACCESS_FORCED", False)
     monkeypatch.setattr(config, "INPUT_DIR", None)
     monkeypatch.setattr(config, "OUTPUT_DIR", None)
     monkeypatch.setattr(server, "start_combined_server", captured.update)
@@ -1424,7 +1424,9 @@ def test_serve_alone_is_headless_studio_with_agent_access(monkeypatch, tmp_path)
     assert captured["worksheet"] is None
     # Nobody is there to pick a sheet: a sheetless serve opens none.
     assert captured["worksheet_factory"] is None
-    assert config.AGENT_ACCESS_ENABLED is True
+    # On for this run only: the saved setting is not touched.
+    assert config.AGENT_ACCESS_FORCED is True
+    assert config.AGENT_ACCESS_ENABLED is False
 
 
 def test_serve_with_spreadsheet_defers_the_open(monkeypatch, tmp_path):
@@ -1459,7 +1461,7 @@ def test_a_browser_launch_keeps_agent_access_off(monkeypatch, tmp_path):
         cli.main()
 
     assert captured["open_browser"] is True
-    assert config.AGENT_ACCESS_ENABLED is False
+    assert config.AGENT_ACCESS_FORCED is False
 
 
 def test_relative_paths_resolve_against_the_callers_cwd(monkeypatch, tmp_path):

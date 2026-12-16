@@ -68,7 +68,7 @@ In Claude Code, the same thing is one command: `claude mcp add clipgen -- uv run
 
 An agent can also write the summary, citations, friction moments and report itself, so no local model has to run.
 
-Agent access is off unless you start clipgen with `--mcp` or `--serve`. What an agent creates is marked with its name, and it cannot replace your regions, marks or summaries. An agent reads video frames, on-screen text, sheet text and transcripts. Transcripts reach it with every detected name and redaction term hidden, and it must ask you before reading one that redaction has never checked. Frames and sheet text are sent as they are. [agents/skills/agent/SKILL.md](agents/skills/agent/SKILL.md) has the tool loop and the `--agent` command for scripts.
+Agent access is off until you turn it on in Settings → General, which also shows the command for the project you have open, or start clipgen with `--mcp` or `--serve`. While it is on, the top bar lists what agents did. What an agent creates is marked with its name, and it cannot replace your regions, marks or summaries. An agent reads video frames, on-screen text, sheet text and transcripts. Transcripts reach it with every detected name and redaction term hidden, and it must ask you before reading one that redaction has never checked. Frames and sheet text are sent as they are. [agents/skills/agent/SKILL.md](agents/skills/agent/SKILL.md) has the tool loop and the `--agent` command for scripts.
 
 ## Command line
 

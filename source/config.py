@@ -102,8 +102,10 @@ AI_SWITCH_DEFAULTS: dict[str, bool] = {
 }
 # Set once the Start overlay's first-run question is answered.
 AI_CHOICE_MADE: bool = False
-# On serves the /agent/ tool routes behind a bearer token; --serve turns it on.
+# On serves the /agent/ tool routes behind a bearer token (Settings → General).
 AGENT_ACCESS_ENABLED: bool = False
+# --serve and --mcp turn access on for one run, whatever the setting says.
+AGENT_ACCESS_FORCED: bool = False
 # Shown wherever a switch refuses work; keyed by switch kind.
 AI_OFF_MESSAGES: dict[str, str] = {
     "ai": "AI features are off in Settings.",
@@ -691,6 +693,12 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "AI",
         "type": "hidden",
         "description": "Whether the first-run AI question has been answered.",
+    },
+    "AGENT_ACCESS_ENABLED": {
+        "tab": "General",
+        "group": "Agents",
+        "type": "agent_switch",
+        "description": "Lets an AI agent you connect read this study and add scans, regions, marks, clips and summaries. It reads video frames, on-screen text, your sheet and whole transcripts. Transcripts reach it with detected personal data hidden; frames and sheet text are sent as they are. Everything an agent makes is marked with its name.",
     },
     "MANIFEST_ENABLED": {
         "tab": "General",

@@ -176,7 +176,7 @@ def pick_server(output_dir: str | None) -> tuple[dict[str, Any] | None, int, dic
                 "ok": False,
                 "error": "That server runs without agent access.",
                 "reason": "agent_access_off",
-                "hint": "Restart it with --serve.",
+                "hint": "Turn on Agent access in its Settings, or restart it with --serve.",
             },
         )
     return servers[0], EXIT_OK, {}

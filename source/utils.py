@@ -1969,6 +1969,11 @@ def ai_blocked(kind: str = "ai") -> bool:
     return not config.AI_ENABLED
 
 
+def agent_access_on() -> bool:
+    """True when outside agents may call tools: the setting, or a --serve run."""
+    return bool(config.AGENT_ACCESS_ENABLED or config.AGENT_ACCESS_FORCED)
+
+
 def ai_off_message(kind: str = "ai") -> str:
     """The user-facing line for a refused *kind* of model work."""
     return config.AI_OFF_MESSAGES[kind]

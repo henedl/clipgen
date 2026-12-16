@@ -66,7 +66,8 @@ def test_surfaces_mirror_topnav():
     """The Go menu is the topnav in native clothing; the lists must not drift."""
     for label, href in desktop_menu._SURFACES:
         assert f'label: "{label}", href: "{href}"' in TOPNAV_JS, (label, href)
-    assert len(desktop_menu._SURFACES) == TOPNAV_JS.count("label:")
+    # Every surface entry pairs a label with an href; other labels do not.
+    assert len(desktop_menu._SURFACES) == TOPNAV_JS.count('", href: "')
 
 
 def test_go_actions_navigate():

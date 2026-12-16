@@ -339,6 +339,17 @@ def test_index_page_carries_the_off_flags(monkeypatch):
     assert "dataset.aiOff" not in server_utils.render_index_html(WEB, "studio.html")
 
 
+def test_index_page_says_when_agents_may_connect(monkeypatch):
+    assert "agentAccess" not in server_utils.render_index_html(WEB, "studio.html")
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", True)
+    assert "dataset.agentAccess" in server_utils.render_index_html(WEB, "studio.html")
+    # A --serve run counts too, with the saved switch off.
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", False)
+    assert "agentAccess" not in server_utils.render_index_html(WEB, "studio.html")
+    monkeypatch.setattr(config, "AGENT_ACCESS_FORCED", True)
+    assert "dataset.agentAccess" in server_utils.render_index_html(WEB, "studio.html")
+
+
 # ---- CLI ----
 
 

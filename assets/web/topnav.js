@@ -130,6 +130,11 @@
 
     right.appendChild(makeDivider());
 
+    // Agent activity; only while outside agents may connect.
+    if (document.documentElement.hasAttribute("data-agent-access")) {
+      right.appendChild(buildAgentChip());
+    }
+
     // Start overlay opener — keeps the first-run picker reachable after dismissal.
     right.appendChild(makeIconButton("startBtn", "Start panel", "home"));
 
@@ -167,6 +172,104 @@
     return btn;
   }
 
+  // ---- Agent activity chip ----
+
+  // Lists outside agents' tool calls and announces their writes to the page.
+
+  var AGENT_ROWS = 12;
+  var agent = { cursor: -1, entries: [], open: false, wrap: null, btn: null, panel: null };
+
+  function buildAgentChip() {
+    var wrap = document.createElement("div");
+    wrap.className = "topnav-qa topnav-agent";
+    var btn = makeIconButton("agentBtn", "Agent activity", "octicon/agent-16");
+    btn.setAttribute("aria-haspopup", "true");
+    btn.setAttribute("aria-expanded", "false");
+    var panel = document.createElement("div");
+    panel.className = "topnav-qa-panel topnav-agent-panel cg-menu";
+    wrap.appendChild(btn);
+    wrap.appendChild(panel);
+    agent.wrap = wrap;
+    agent.btn = btn;
+    agent.panel = panel;
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      setAgentPanelOpen(!agent.open);
+    });
+    createPoller(pollAgentActivity, 2000, { label: "agent-activity", maxIntervalMs: 12000 }).start();
+    return wrap;
+  }
+
+  function setAgentPanelOpen(open) {
+    if (!agent.panel) return;
+    agent.open = open;
+    agent.btn.setAttribute("aria-expanded", open ? "true" : "false");
+    agent.panel.classList.toggle("is-open", open);
+    if (open) {
+      agent.btn.classList.remove("has-badge");
+      renderAgentPanel();
+    }
+  }
+
+  function renderAgentPanel() {
+    var panel = agent.panel;
+    panel.innerHTML = "";
+    panel.appendChild(el("div", "topnav-qa-header", "Agent activity"));
+    if (!agent.entries.length) {
+      panel.appendChild(el("div", "topnav-agent-empty", "No agent has called a tool yet."));
+      return;
+    }
+    // Newest first.
+    for (var i = agent.entries.length - 1; i >= 0 && i >= agent.entries.length - AGENT_ROWS; i--) {
+      var entry = agent.entries[i];
+      var row = el("div", "topnav-agent-row" + (entry.ok ? "" : " is-error"));
+      var who = String(entry.actor || "").replace(/^agent:/, "");
+      row.appendChild(el("span", "topnav-agent-tool", entry.tool));
+      var where = entry.participant ? entry.participant + " \u00b7 " : "";
+      var when = new Date(entry.at);
+      var clock = isNaN(when.getTime()) ? "" : " \u00b7 " + when.toLocaleTimeString();
+      row.appendChild(el("span", "topnav-agent-meta", where + who + clock));
+      if (!entry.ok && entry.error) row.setAttribute("data-tooltip", entry.error);
+      panel.appendChild(row);
+    }
+  }
+
+  // Resolves true when something new arrived, which keeps the poll fast.
+  function pollAgentActivity() {
+    var first = agent.cursor < 0;
+    return apiGet("/api/agent/status?since=" + Math.max(agent.cursor, 0)).then(function (data) {
+      if (!data || !data.ok) return false;
+      var fresh = data.activity || [];
+      if (first) agent.cursor = 0;
+      if (!fresh.length) return false;
+      agent.cursor = fresh[fresh.length - 1].seq;
+      agent.entries = agent.entries.concat(fresh).slice(-AGENT_ROWS);
+      if (agent.open) renderAgentPanel();
+      // What was there at page load is history, not news.
+      if (first) return false;
+      if (!agent.open) agent.btn.classList.add("has-badge");
+      announceAgentWrites(fresh);
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  // Pages refetch what an agent wrote: detail.kinds[kind][participant || ""] is true.
+  function announceAgentWrites(entries) {
+    var kinds = {};
+    var any = false;
+    for (var i = 0; i < entries.length; i++) {
+      var writes = entries[i].writes || [];
+      for (var w = 0; w < writes.length; w++) {
+        var kind = writes[w].kind;
+        if (!kinds[kind]) kinds[kind] = {};
+        kinds[kind][writes[w].participant || ""] = true;
+        any = true;
+      }
+    }
+    if (!any) return;
+    document.dispatchEvent(new CustomEvent("clipgen:agent-write", { detail: { kinds: kinds } }));
+  }
+
   function makeDivider() {
     var d = document.createElement("span");
     d.className = "topnav-divider";
@@ -181,15 +284,16 @@
     });
 
     document.addEventListener("click", function (e) {
+      if (agent.open && !agent.wrap.contains(e.target)) setAgentPanelOpen(false);
       if (!state.quickActionsOpen) return;
       if (els.qaWrap.contains(e.target)) return;
       closeQuickActions();
     });
 
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && state.quickActionsOpen) {
-        closeQuickActions();
-      }
+      if (e.key !== "Escape") return;
+      if (state.quickActionsOpen) closeQuickActions();
+      if (agent.open) setAgentPanelOpen(false);
     });
   }
 

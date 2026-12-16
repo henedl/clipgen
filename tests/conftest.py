@@ -163,6 +163,19 @@ def _clear_user_config():
 
 
 @pytest.fixture(autouse=True)
+def _reset_agent_access(monkeypatch):
+    """Forget the agent token and port a previous test's server left behind.
+
+    Both are module globals in ``agent_server``; a stale port would make the
+    next settings load write a server record for a server that is gone.
+    """
+    import agent_server
+
+    monkeypatch.setattr(agent_server, "_token", "")
+    monkeypatch.setattr(agent_server, "_port", 0)
+
+
+@pytest.fixture(autouse=True)
 def _reset_gui_launch():
     """Restore ``utils.GUI_LAUNCH`` after every test.
 
