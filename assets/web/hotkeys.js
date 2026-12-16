@@ -183,6 +183,7 @@
     { id: "overview.tabMetadata",    section: "overview", group: "Tabs", label: "Show Metadata tab", combos: ["1"] },
     { id: "overview.tabConvergence", section: "overview", group: "Tabs", label: "Show Convergence tab", combos: ["2"] },
     { id: "overview.tabReports",     section: "overview", group: "Tabs", label: "Show Reports tab", combos: ["3"] },
+    { id: "overview.tabInvestigate", section: "overview", group: "Tabs", label: "Show Investigate tab", combos: ["4"] },
     { id: "overview.zonePrev",       section: "overview", group: "Convergence", label: "Previous convergence zone", combos: ["ArrowLeft"] },
     { id: "overview.zoneNext",       section: "overview", group: "Convergence", label: "Next convergence zone", combos: ["ArrowRight"] },
 

@@ -1963,7 +1963,9 @@ var agentBadge = function (createdBy) {
   if (by.indexOf("agent:") !== 0) return null;
   var badge = el("span", "agent-badge");
   // "Outside" sets it apart from the built-in thinking agents.
-  var label = "Made by the outside agent " + by.slice(6);
+  var label = by === "agent:local"
+    ? "Made by the local AI model in an investigation"
+    : "Made by the outside agent " + by.slice(6);
   badge.setAttribute("data-tooltip", label);
   badge.setAttribute("aria-label", label);
   badge.appendChild(iconMaskSpan("octicon/agent-16", { className: "agent-badge-icon", basePath: XREF_ICON_BASE }));

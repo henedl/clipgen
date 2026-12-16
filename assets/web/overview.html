@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="overview-convergence.css">
   <link rel="stylesheet" href="overview-metadata.css">
   <link rel="stylesheet" href="overview-reports.css">
+  <link rel="stylesheet" href="overview-investigate.css">
   <link rel="stylesheet" href="settings-modal.css">
   <link rel="stylesheet" href="hotkeys.css">
   <link rel="stylesheet" href="command-palette.css">
@@ -36,6 +37,7 @@
       <button class="preview-tab" type="button" role="tab" data-tab="reports" data-hotkey="overview.tabReports">Reports
         <span class="cg-wip-badge" data-tooltip="The mini-report is a work in progress">WIP</span>
       </button>
+      <button class="preview-tab" type="button" role="tab" data-tab="investigate" data-hotkey="overview.tabInvestigate">Investigate</button>
     </nav>
     <div class="subheader-actions">
       <button id="ovRefresh" class="cg-btn cg-btn-bare cg-btn-sm" type="button" data-hotkey="global.refresh"
@@ -63,6 +65,9 @@
   <!-- Reports tab (overview-reports.js renders into it wholesale) -->
   <div id="reportsPanel" class="hidden"></div>
 
+  <!-- Investigate tab (overview-investigate.js renders into it wholesale) -->
+  <div id="investigatePanel" class="hidden"></div>
+
   <div id="toast" class="toast hidden"></div>
 
   <!-- Deps order is a contract: utils → primitives → chrome → settings →
@@ -81,5 +86,6 @@
   <script src="overview-convergence.js" defer></script>
   <script src="overview-metadata.js" defer></script>
   <script src="overview-reports.js" defer></script>
+  <script src="overview-investigate.js" defer></script>
 </body>
 </html>
