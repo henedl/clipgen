@@ -125,14 +125,25 @@ def save_server_record(port: int, token: str = "") -> None:
     if token:
         record["token"] = token
     path = _server_record_path(port)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if utils.write_json_atomic(path, record, "server record") is None:
-        return
+    tmp = path.with_suffix(".json.tmp")
     try:
-        # The token grants agent access; keep it to this user.
-        path.chmod(0o600)
-    except OSError:
-        pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            path.parent.chmod(0o700)
+        except OSError:
+            pass
+        # The token grants agent access: created private, never tightened after.
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+        os.replace(tmp, path)
+    except OSError as exc:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        utils.warning_print(f"Could not write server record: {exc}")
 
 
 def load_server_records() -> list[dict[str, Any]]:
