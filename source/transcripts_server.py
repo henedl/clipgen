@@ -77,6 +77,7 @@ from typing import Any
 
 from flask import Blueprint, Response, request, send_file, stream_with_context
 
+import agent_loop
 import config
 import files
 import friction
@@ -300,6 +301,7 @@ def stop_ai_work(kind: str) -> None:
         transcripts.unload_transcription_model()
         return
     _orchestrator.stop_all()
+    agent_loop.stop_investigation()
     llm_client.stop_server()
 
 

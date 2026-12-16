@@ -56,7 +56,7 @@ packages = []
 # tests/test_packaging.py.
 package-dir = {"" = "source"}
 py-modules = [
-    "agent_client", "agent_server", "agent_tools", "app", "changelog", "cli", "cli_args", "cli_event_clips", "cli_screenspace", "composer_render", "composer_server", "config", "data_export",
+    "agent_client", "agent_loop", "agent_server", "agent_tools", "app", "changelog", "cli", "cli_args", "cli_event_clips", "cli_screenspace", "composer_render", "composer_server", "config", "data_export",
     "desktop", "desktop_chrome", "desktop_menu", "excel_io",
     "files", "friction", "google_api", "hardware", "interactive", "licenses", "mindnode",
     "llm_client", "manifest", "native_dialogs",

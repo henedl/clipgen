@@ -123,6 +123,7 @@ _TREE_LAYERS = {
     "viewer": 5,
     "interactive": 5,
     "thinking_agents": 5,
+    "agent_loop": 5,
     "remux_server": 5,
     "workflows": 5,
     "pipeline": 6,

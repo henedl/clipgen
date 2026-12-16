@@ -552,6 +552,9 @@ LLM_REPORT_ENABLED: bool = False  # mini-report is manual-only (Overview → Sum
 LLM_REPORT_MODEL: str = (
     ""  # report agent model; blank → use LLM_SUMMARY_MODEL, set to override
 )
+LLM_INVESTIGATE_MODEL: str = (
+    ""  # investigation agent model; blank → use LLM_SUMMARY_MODEL, set to override
+)
 LLM_BASE_URL: str = "http://127.0.0.1:8790"  # llama-server router address
 LLM_UNLOAD_DELAY_SECONDS: float = 15.0  # after Stop, evict the model from memory if no new run starts within this delay
 
@@ -612,6 +615,25 @@ LLM_REPORT_SYSTEM: str = (
     "report. Ground every statement in the provided data. Never invent quotes, "
     "observations, or timestamps; if the data does not support a claim, leave "
     "it out."
+)
+LLM_INVESTIGATE_SYSTEM: str = (
+    "You are a research assistant inside clipgen, a tool for user-research "
+    "studies. A study has participants (P01, P02, ...). Each has a session "
+    "video, a transcript, and the researcher's sheet observations. Answer the "
+    "researcher's question with the tools. Never guess what a participant did "
+    "or said.\n"
+    "How to work:\n"
+    "- Call get_project first to see the participants and what data exists.\n"
+    "- search_transcript finds what was said.\n"
+    "- find_evidence shows everything known about one participant's time "
+    "window: events on screen, transcript lines, marks and observations.\n"
+    "- To find something on screen: describe_detector, then read_frame on a "
+    "few frames to tune the parameters, then start_scan and get_scan. To scan "
+    "part of the screen, save_region first and pass its name.\n"
+    "- All times are seconds into the video.\n"
+    "Use few tool calls. When you know enough, call finish with a short answer "
+    "and the moments that support it. If the data cannot answer the question, "
+    "say so in finish."
 )
 LLM_REPORT_PROMPT: str = """\
 Write a concise research mini-report for participant {participant}, using only \
@@ -1134,6 +1156,16 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "emptyLabel": "Same as summary model",
         "description": "AI model for mini-report generation. Leave as 'Same as summary model' to reuse the summary model, or pick a different installed model.",
     },
+    "LLM_INVESTIGATE_MODEL": {
+        "tab": "Summaries",
+        "ai": "ai",
+        "group": "AI Summary",
+        "type": "model_select",
+        "provider": "llm",
+        # Blank value inherits LLM_SUMMARY_MODEL; surfaced as this option.
+        "emptyLabel": "Same as summary model",
+        "description": "AI model for Overview investigations, which call tools. Larger models use tools more reliably; models under about 4B parameters often go wrong.",
+    },
     "LLM_BASE_URL": {
         "tab": "Summaries",
         "ai": "ai",
@@ -1188,6 +1220,14 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "prompt",
         "placeholders": [],
         "description": "System instruction that frames the report agent's behavior. Sent verbatim; no placeholders.",
+    },
+    "LLM_INVESTIGATE_SYSTEM": {
+        "tab": "Summaries",
+        "ai": "ai",
+        "group": "Agent prompts",
+        "type": "prompt",
+        "placeholders": [],
+        "description": "System instruction for Overview investigations: how the agent should use its tools and finish. Sent verbatim; no placeholders.",
     },
     "LLM_REPORT_PROMPT": {
         "tab": "Summaries",

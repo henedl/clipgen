@@ -5,6 +5,10 @@ satellites) — cohort-level tabs for Metadata, Convergence, and Reports. The
 tabs are thin over other blueprints' data (sheet/baseline via ../studio/,
 transcripts + report agent via ../transcripts/); the only state owned here is
 the Convergence tab's per-lane display offsets, persisted in the output dir.
+
+The Investigate tab's routes sit here too: the page carries no agent token, so
+they cannot live under ``/agent/``. They start and list ``agent_loop`` runs,
+which use the local model and the agent tool registry.
 """
 
 from __future__ import annotations
@@ -14,8 +18,10 @@ from typing import Any, cast
 
 from flask import Blueprint, request
 
-from server_utils import err, ok
+from server_utils import err, ok, require_ai
 
+import agent_loop
+import agent_tools
 import config
 import manifest
 import server_utils
@@ -97,6 +103,41 @@ def api_convergence_offsets_put():
     )
 
     return ok(offsets=cleaned)
+
+
+@overview_bp.route("/api/investigations")
+def api_investigations_get():
+    """Finished investigations and findings, plus the running one with its steps."""
+    return ok(items=agent_loop.list_investigations(), running=agent_loop.is_running())
+
+
+@overview_bp.route("/api/investigations", methods=["POST"])
+@require_ai()
+def api_investigations_start():
+    """Start an investigation of ``{"question": ...}`` on the local model."""
+    data = request.get_json(silent=True) or {}
+    question = str(data.get("question") or "").strip()
+    if not question:
+        return err("Ask a question first")
+    # The local model sees the core tools only.
+    tools = agent_loop.openai_tools(agent_tools.list_tools("core"))
+    record = agent_loop.start_investigation(question, tools, agent_tools.call_tool)
+    if record is None:
+        return err("An investigation is already running", 409)
+    return ok(item=record)
+
+
+@overview_bp.route("/api/investigations/stop", methods=["POST"])
+def api_investigations_stop():
+    """Stop the running investigation; what it found so far is kept."""
+    return ok(stopped=agent_loop.stop_investigation())
+
+
+@overview_bp.route("/api/investigations/<investigation_id>", methods=["DELETE"])
+def api_investigations_delete(investigation_id: str):
+    if not agent_loop.delete_investigation(investigation_id):
+        return err("Investigation not found", 404)
+    return ok()
 
 
 server_utils.register_static_routes(overview_bp, "overview.html")

@@ -98,6 +98,12 @@ An agent can write the analyses the app's local model would, so that model never
 show which model wrote it. After an agent has written for a participant, the app's own
 chain leaves that participant alone; the researcher can still run any pass by hand.
 
+## Findings
+
+`save_finding` records a question, your answer and the moments that support it
+(`evidence`: participant, start, end, note) in the app's Overview → Investigate tab, next to
+the investigations the app's own local model runs.
+
 ## Rules
 
 - What an agent creates carries `created_by: "agent:<name>"` and shows a badge in the app.

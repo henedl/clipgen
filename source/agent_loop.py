@@ -1,0 +1,420 @@
+"""In-app investigations: the local model answers a research question with tools.
+
+``run_investigation`` is the loop: the model sees the agent tools it is handed,
+calls them, reads the clipped results, and ends by calling ``finish`` with an
+answer and the moments that support it. The loop owns no clipgen data; the
+caller passes the tool catalog and ``call_tool`` (the registry's, in the app),
+which keeps this module below the registry and testable with fakes.
+
+Finished investigations live in the ``investigations`` section of
+``clipgen.json``. A running one lives in memory only, so a crash leaves no
+half-written record. Outside agents add findings to the same section through
+``save_finding``.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+import config
+import llm_client
+import manifest
+import utils
+
+ACTOR = "agent:local"
+
+# Model turns per investigation, and tool calls honoured per turn.
+MAX_TURNS = 12
+MAX_CALLS_PER_TURN = 4
+# One result's share of the 8192-token window, in characters.
+RESULT_CHARS = 3000
+# Conversation budget in characters; the tool schemas take 1800 tokens more.
+HISTORY_CHARS = 11000
+MAX_EVIDENCE = 20
+# llama.cpp's wording when a request does not fit the window.
+_OVERFLOW = "exceeds the available context size"
+
+_FINISH_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "finish",
+        "description": (
+            "End the investigation. Give the answer and the moments that support it."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "string",
+                    "description": "The answer for the researcher, in a few sentences.",
+                },
+                "evidence": {
+                    "type": "array",
+                    "description": "Moments that support the answer.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "participant": {"type": "string"},
+                            "start": {"type": "number", "description": "Video second."},
+                            "end": {"type": "number", "description": "Video second."},
+                            "note": {
+                                "type": "string",
+                                "description": "What this moment shows.",
+                            },
+                        },
+                        "required": ["participant", "start"],
+                    },
+                },
+            },
+            "required": ["answer"],
+        },
+    },
+}
+
+
+def openai_tools(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The registry's catalog in the shape ``llm_client.chat`` sends, plus ``finish``."""
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": tool["params"],
+            },
+        }
+        for tool in catalog
+    ]
+    return [*tools, _FINISH_TOOL]
+
+
+def investigate_model() -> str:
+    """Blank ``LLM_INVESTIGATE_MODEL`` follows the summary model."""
+    return config.LLM_INVESTIGATE_MODEL or config.LLM_SUMMARY_MODEL
+
+
+def _rounded(value: Any) -> Any:
+    """*value* with floats cut to three decimals: long digit runs cost tokens."""
+    if isinstance(value, float):
+        return round(value, 3)
+    if isinstance(value, dict):
+        return {key: _rounded(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_rounded(item) for item in value]
+    return value
+
+
+def _clip(result: Any) -> str:
+    """A tool result as JSON the context window can afford."""
+    text = json.dumps(_rounded(result), ensure_ascii=False, default=str)
+    if len(text) <= RESULT_CHARS:
+        return text
+    cut = len(text) - RESULT_CHARS
+    return text[:RESULT_CHARS] + f"… [{cut} more characters cut; narrow the request]"
+
+
+def _compact(messages: list[dict[str, Any]], budget: int = HISTORY_CHARS) -> None:
+    """Drop the oldest tool results until the conversation fits *budget*.
+
+    The newest result always stays: the model is about to act on it.
+    """
+    results = [m for m in messages if m.get("role") == "tool"]
+    for message in results[:-1]:
+        if len(json.dumps(messages, ensure_ascii=False)) <= budget:
+            return
+        if not message.get("dropped"):
+            message["content"] = '{"note": "older result dropped to save space"}'
+            message["dropped"] = True
+
+
+def _evidence(raw: Any) -> list[dict[str, Any]]:
+    """The model's evidence list, kept only where it names a moment."""
+    kept: list[dict[str, Any]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not item.get("participant"):
+            continue
+        try:
+            start = max(0.0, float(item.get("start")))
+            end = max(start, float(item.get("end") or start))
+        except (TypeError, ValueError):
+            continue
+        kept.append(
+            {
+                "participant": str(item["participant"]),
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "note": str(item.get("note") or "").strip(),
+            }
+        )
+    return kept[:MAX_EVIDENCE]
+
+
+def _ask(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    model: str | None,
+    cancel_event: threading.Event | None,
+) -> dict[str, Any] | str:
+    """One model turn, or the reason there was none.
+
+    A request the window cannot hold is retried once with every older tool
+    result dropped: the size estimate is rough, and token counts vary by model.
+    """
+    for budget in (None, 0):
+        if budget is not None:
+            _compact(messages, budget)
+        sent = [{k: v for k, v in m.items() if k != "dropped"} for m in messages]
+        turn = llm_client.chat(
+            sent, tools=tools, model=model, cancel_event=cancel_event
+        )
+        if turn is not None:
+            return turn
+        reason = llm_client.take_last_error() or "The local model gave no answer."
+        if _OVERFLOW not in reason:
+            return reason
+    return reason
+
+
+def run_investigation(
+    question: str,
+    tools: list[dict[str, Any]],
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    cancel_event: threading.Event | None = None,
+    on_step: Callable[[dict[str, Any]], None] | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """Let the local model work *question* out with *tools*.
+
+    *tools* is ``openai_tools(...)`` output; *call_tool* runs one by name and
+    raises on refusal (its message goes back to the model). *on_step* receives
+    each tool call as it finishes. Returns ``{status, answer, evidence,
+    error}`` with status ``done``, ``failed`` or ``cancelled``.
+    """
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM},
+        {"role": "user", "content": question},
+    ]
+
+    def outcome(status: str, answer: str = "", evidence: Any = None, error: str = ""):
+        return {
+            "status": status,
+            "answer": answer.strip(),
+            "evidence": _evidence(evidence),
+            "error": error,
+        }
+
+    # A prose answer the model gave before being asked to call finish.
+    prose = ""
+    for turn_number in range(1, MAX_TURNS + 1):
+        offered = [_FINISH_TOOL] if prose else tools
+        if turn_number == MAX_TURNS:
+            # Out of turns: the only move left is to answer.
+            offered = [_FINISH_TOOL]
+            nudge = "You are out of steps. Call finish now with what you found."
+            messages.append({"role": "user", "content": nudge})
+        _compact(messages)
+        turn = _ask(messages, offered, model, cancel_event)
+        if cancel_event is not None and cancel_event.is_set():
+            return outcome("cancelled")
+        if isinstance(turn, str):
+            # The prose answer stands if the follow-up turn went wrong.
+            return outcome("done", prose) if prose else outcome("failed", error=turn)
+        calls = turn["tool_calls"][:MAX_CALLS_PER_TURN]
+        if not calls:
+            if prose or turn_number == MAX_TURNS:
+                # Plain text again: take it as the answer, without evidence.
+                return outcome("done", turn["content"] or prose)
+            # Small models often answer in prose; ask once for the evidence.
+            prose = turn["content"]
+            messages.append({"role": "assistant", "content": prose})
+            nudge = "Now call finish with that answer and the moments that support it."
+            messages.append({"role": "user", "content": nudge})
+            continue
+        messages.append(
+            {
+                "role": "assistant",
+                "content": turn["content"],
+                "tool_calls": [
+                    {
+                        "id": call["id"],
+                        "type": "function",
+                        "function": {
+                            "name": call["name"],
+                            "arguments": json.dumps(call["arguments"] or {}),
+                        },
+                    }
+                    for call in calls
+                ],
+            }
+        )
+        for call in calls:
+            arguments = call["arguments"]
+            if call["name"] == "finish" and arguments is not None:
+                answer = str(arguments.get("answer") or turn["content"] or prose)
+                return outcome("done", answer, arguments.get("evidence"))
+            step: dict[str, Any] = {"tool": call["name"], "arguments": arguments}
+            started = time.monotonic()
+            if arguments is None:
+                result: Any = {"error": "The arguments were not a JSON object."}
+            else:
+                try:
+                    result = call_tool(call["name"], arguments, ACTOR)
+                except Exception as exc:
+                    # The registry's refusals are instructions for the next try.
+                    result = {"error": str(getattr(exc, "message", exc))}
+            step["ok"] = not (isinstance(result, dict) and "error" in result)
+            if not step["ok"]:
+                step["error"] = str(result["error"])
+            step["ms"] = round((time.monotonic() - started) * 1000)
+            if on_step is not None:
+                on_step(step)
+            messages.append(
+                {"role": "tool", "tool_call_id": call["id"], "content": _clip(result)}
+            )
+            if cancel_event is not None and cancel_event.is_set():
+                return outcome("cancelled")
+    if prose:
+        return outcome("done", prose)
+    return outcome("failed", error="The model did not finish within its steps.")
+
+
+# ---------------------------------------------------------------------------
+# Records: the ``investigations`` manifest section, and the one live run
+# ---------------------------------------------------------------------------
+
+_SECTION = "investigations"
+_lock = threading.Lock()
+# The running investigation: {"record": dict, "cancel": Event}; one at a time.
+_live: dict[str, Any] = {}
+
+
+def _stored() -> list[dict[str, Any]]:
+    data = manifest.load_manifest_section(_SECTION, default={})
+    items = data.get("items") if isinstance(data, dict) else None
+    return [item for item in items or [] if isinstance(item, dict)]
+
+
+def _store(items: list[dict[str, Any]]) -> None:
+    manifest.save_manifest_section(_SECTION, {"items": items} if items else None)
+
+
+def list_investigations() -> list[dict[str, Any]]:
+    """Every finished investigation, oldest first, then the running one."""
+    with _lock:
+        items = _stored()
+        if _live:
+            record = dict(_live["record"])
+            record["steps"] = list(record["steps"])
+            items.append(record)
+    return items
+
+
+def is_running() -> bool:
+    return bool(_live)
+
+
+def save_finding(
+    question: str,
+    answer: str,
+    evidence: Any = None,
+    created_by: str = "",
+    model: str = "",
+) -> dict[str, Any]:
+    """Store a finished finding; outside agents record theirs through this."""
+    record = {
+        "id": f"inv_{uuid.uuid4().hex[:8]}",
+        "question": question.strip(),
+        "status": "done",
+        "model": model,
+        "steps": [],
+        "answer": answer.strip(),
+        "evidence": _evidence(evidence),
+        "error": "",
+        "created_at": datetime.now(UTC).isoformat(),
+        "finished_at": datetime.now(UTC).isoformat(),
+    }
+    if created_by:
+        record["created_by"] = created_by
+    with _lock:
+        _store([*_stored(), record])
+    return record
+
+
+def delete_investigation(investigation_id: str) -> bool:
+    """Remove a finished investigation; False when there is none."""
+    with _lock:
+        items = _stored()
+        kept = [item for item in items if item.get("id") != investigation_id]
+        if len(kept) == len(items):
+            return False
+        _store(kept)
+    return True
+
+
+def start_investigation(
+    question: str,
+    tools: list[dict[str, Any]],
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+) -> dict[str, Any] | None:
+    """Start the loop on a daemon thread; ``None`` while another one runs."""
+    model = investigate_model()
+    record: dict[str, Any] = {
+        "id": f"inv_{uuid.uuid4().hex[:8]}",
+        "question": question.strip(),
+        "status": "running",
+        "model": llm_client.model_label(model),
+        "steps": [],
+        "answer": "",
+        "evidence": [],
+        "error": "",
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    cancel = threading.Event()
+    with _lock:
+        if _live:
+            return None
+        _live.update(record=record, cancel=cancel)
+
+    def run() -> None:
+        try:
+            result = run_investigation(
+                record["question"],
+                tools,
+                call_tool,
+                cancel,
+                record["steps"].append,
+                model,
+            )
+        except Exception as exc:
+            utils.warning_print(f"Investigation failed: {exc}")
+            result = {
+                "status": "failed",
+                "answer": "",
+                "evidence": [],
+                "error": str(exc),
+            }
+        with _lock:
+            record.update(result, finished_at=datetime.now(UTC).isoformat())
+            _live.clear()
+            # A stopped run that found nothing is not worth keeping.
+            if record["status"] != "cancelled" or record["steps"]:
+                _store([*_stored(), record])
+
+    threading.Thread(target=run, daemon=True, name="investigation").start()
+    return dict(record)
+
+
+def stop_investigation() -> bool:
+    """Ask the running investigation to stop; False when none runs."""
+    with _lock:
+        cancel = _live.get("cancel")
+    if cancel is None:
+        return False
+    cancel.set()
+    return True

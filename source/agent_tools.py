@@ -438,6 +438,23 @@ def _save_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     return result
 
 
+def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import agent_loop
+
+    record = agent_loop.save_finding(
+        args["question"],
+        args["answer"],
+        args.get("evidence"),
+        actor,
+        args.get("model", "").strip(),
+    )
+    return {
+        "id": record["id"],
+        "evidence": len(record["evidence"]),
+        "writes": [{"kind": "finding", "id": record["id"]}],
+    }
+
+
 def _start_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import screenspace_server
 
@@ -984,6 +1001,53 @@ TOOLS: list[dict[str, Any]] = [
         "tier": "extended",
     },
     {
+        "name": "save_finding",
+        "description": (
+            "Records a finding in the app's Investigate tab: the question, your "
+            "answer, and the moments that support it."
+        ),
+        "params": _params(
+            {
+                "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What was asked.",
+                },
+                "answer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The answer, in a few sentences.",
+                },
+                "evidence": {
+                    "type": "array",
+                    "description": "Moments that support the answer.",
+                    "items": _params(
+                        {
+                            "participant": _PARTICIPANT,
+                            "start": {**_SECONDS, "description": "Video second."},
+                            "end": {**_SECONDS, "description": "Video second."},
+                            "note": {
+                                "type": "string",
+                                "description": "What the moment shows.",
+                            },
+                        },
+                        "participant",
+                        "start",
+                    ),
+                },
+                "model": {
+                    "type": "string",
+                    "description": "Your model's name, shown beside the finding.",
+                },
+            },
+            "question",
+            "answer",
+        ),
+        "handler": _save_finding,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
         "name": "add_marks",
         "description": (
             "Marks transcript lines as evidence. Lines someone else marked are "
@@ -1055,7 +1119,7 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "handler": _save_region,
         "writes": True,
-        "tier": "extended",
+        "tier": "core",
     },
     {
         "name": "cancel_scan",

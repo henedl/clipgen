@@ -171,12 +171,14 @@ def test_the_local_model_sees_the_core_loop_only():
         "find_evidence",
         "search_transcript",
         "add_marks",
+        "save_region",
     ]
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
         "start_scan",
         "add_marks",
         "save_analysis",
+        "save_finding",
         "save_region",
         "cancel_scan",
         "exclude_events",
