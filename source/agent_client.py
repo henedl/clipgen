@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -76,6 +77,8 @@ def _request(
     headers: dict[str, str] = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    # Headers are Latin-1: a name with a dash or accent must not sink the call.
+    actor = re.sub(r"[^A-Za-z0-9._-]+", "-", actor).strip("-")
     if actor:
         headers["X-Clipgen-Actor"] = actor
     data = None

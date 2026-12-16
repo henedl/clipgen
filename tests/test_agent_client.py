@@ -109,6 +109,45 @@ def test_request_returns_an_error_envelope_and_sends_the_headers(monkeypatch):
     assert timeout == 7
 
 
+@pytest.mark.parametrize(
+    ("name", "header"),
+    [
+        ("Zed \u2013 editor", "Zed-editor"),
+        ("na\u00efve bot", "na-ve-bot"),
+        ("\u2013\u2013", None),
+    ],
+)
+def test_request_survives_a_name_no_header_can_carry(monkeypatch, name, header):
+    """HTTP headers are Latin-1; an en dash used to raise out of the MCP loop."""
+    seen = []
+
+    def fake_urlopen(req, timeout=0):
+        seen.append(req)
+        return _Reply(b'{"ok": true}')
+
+    monkeypatch.setattr(agent_client.urllib.request, "urlopen", fake_urlopen)
+
+    assert agent_client._request(9001, "/x", "tok", {}, name) == {"ok": True}
+    assert seen[0].get_header("X-clipgen-actor") == header
+
+
+def test_mcp_session_outlives_an_unusual_client_name(monkeypatch):
+    monkeypatch.setattr(
+        agent_client.urllib.request,
+        "urlopen",
+        lambda _req, timeout=0: _Reply(b'{"ok": true, "result": {"n": 1}}'),
+    )
+    _hello, called, pong = _mcp(
+        [
+            _rpc("initialize", 1, clientInfo={"name": "Zed \u2013 editor"}),
+            _rpc("tools/call", 2, name="get_project"),
+            _rpc("ping", 3),
+        ]
+    )
+    assert called["result"]["isError"] is False
+    assert pong["result"] == {}
+
+
 def test_request_rejects_a_stranger_on_the_port(monkeypatch):
     monkeypatch.setattr(
         agent_client.urllib.request, "urlopen", lambda *_a, **_k: _Reply(b"<html>")
