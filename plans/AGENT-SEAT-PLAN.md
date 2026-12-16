@@ -49,7 +49,7 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | P6. Tool calling in `llm_client` | Done |
 | P7. In-app loop and investigations | Done |
 | P8. Overview "Investigate" tab | Done |
-| P9. Vision | Later |
+| P9. Vision for the local model | Open, not started; brief below |
 
 ### Changed while building
 
@@ -150,9 +150,61 @@ Cut from v1: preview panels, pins and calibrate, multitool/template/shape/scene/
 
 - New `overview-investigate.js` satellite: question box with `data-ai="ai"`, step list, evidence links through `#P07`-style hashes. Polls only while a run is live. Update the satellite inventory in `agents/ARCHITECTURE.md` and the wiring test.
 
-### P9 — later: vision
+### P9 — `feat:` vision for the local model (open; the maintainer wants it built)
 
-- Opt-in mmproj download following the Redact pattern (`libmtmd` already ships, `build/fetch_binaries.py:116`); `read_frame` and `get_frame` then attach the image for the local model.
+**Why.** The local model in Overview → Investigate cannot see the video. It only gets what detectors report: a mean color, OCR lines, a change score. Outside agents already receive frames as images (`get_frame` over MCP, `agent_client._mcp_tool_result`), so this phase is for the local model only.
+
+**What it enables in Investigate.**
+
+- Questions that need looking: "What screen is P03 on when they say they are lost?", "Does an error dialog appear after the upload?"
+- The model picks a region and target itself from a frame, then scans, with no region drawn by the researcher first.
+- The model checks its own scan hits and drops false positives before it answers.
+- Answers about things no detector describes: layout, which page is open.
+
+**Verify first, before writing code.** P6 and P7 were both shaped by what a live router did, not by what the docs suggested. Repeat that here (recipe under "How P6 and P7 were smoked").
+
+1. Which catalog models (`llm_client.SUGGESTED_MODELS`) have a projector file ("mmproj") published beside their GGUF. Not checked.
+2. How the router loads a projector per model. `llama-server --help` on build 12359 lists `--mmproj FILE`, `--mmproj-auto` (default on, described for `-hf` use) and `--models-preset PATH` (an INI of per-model presets). clipgen starts the router with `--models-dir` only (`llm_client.start_server`), so the candidates are a preset file, or a projector named so the router finds it beside the model. Neither is tested.
+3. Whether the bundle's pin (b10588, `build/fetch_binaries.py`) behaves like the Homebrew build used so far. `libmtmd` already ships in the bundle (`fetch_binaries.py`, the `libmtmd` / `mtmd.dll` entries).
+4. What one image costs in tokens at the size sent, and whether a small model can read UI text at that size. The window is 8192 tokens (`llm_client._CTX_SIZE`); the tool schemas already take about 1800.
+
+**Build, once the above is known.**
+
+- **Projector download.** Opt-in, into the config dir, following the Redact pattern (`redact.download`, the `api/models/redact/download[-status]` routes in `transcripts_server.py`, and the memory rule that models are opt-in downloads). Gate with `utils.ai_blocked("ai")` at the lowest layer and add the construction site to `tests/test_ai_switch.py`. `GET /api/models` should say per model whether it can see and whether its projector is installed, so the Models page (`settings-modal.js`, the `model_slot` tiles) can show it.
+- **Transport.** `llm_client.chat` already passes `messages` through unchanged, so an image is a content part in the OpenAI shape (`{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,…"}}`). Confirm the shape against the live server and record a stream as a fixture, as `tests/fixtures/llm_tool_calls.sse` was.
+- **Loop.** In `agent_loop.py`: when the active model can see, offer `get_frame` (extended tier today, so add it for the local loop only, or make the tier decision explicit), and attach the JPEG to the tool result the model reads. `_clip` and `_compact` size the conversation in characters; an image needs its own budget (cap images kept in history at one or two, drop older ones first, send a small width such as 512). Decide whether `_CTX_SIZE` must grow, and re-run the summary and report agents if it does.
+- **Prompt.** `config.LLM_INVESTIGATE_SYSTEM` gains one line on when to look at a frame. Keep it short; small models follow short prompts better.
+- **UI.** The Investigate card's tool-call list (`overview-investigate.js`, `stepList`) can show a thumbnail for a `get_frame` step through the existing `/screenspace/api/video-frame` route. Optional.
+- **Tests.** Scripted-model tests in `tests/test_agent_loop.py` for the image path and its budget; a `tests/test_llm_client.py` case replaying the recorded stream; the AI-switch guard; `/ui-check` if the card changes.
+
+**Done when.** A real investigation on a fixture study answers a question that only a frame can answer (for example, which color bar is leftmost in the `testsrc` video), on at least one catalog model, and the same question fails cleanly on a model without a projector.
+
+**Risks.** No catalog model may have a usable projector; small vision models may be too weak on UI text to be worth shipping; images may not fit beside the tool schemas in 8192 tokens; the pinned llama.cpp may differ from the tested build.
+
+### How P6 and P7 were smoked
+
+`llama-server` (Homebrew, build 12359) and GGUFs were already on the maintainer's machine under `~/.config/clipgen/models`; nothing was downloaded. Never download a model or binary without asking.
+
+- Wire format and flags: start a throwaway router on a spare port (`llama-server --models-dir ~/.config/clipgen/models --port 8997 --no-webui --models-max 2 --jinja --ctx-size 8192`), `curl` `/v1/chat/completions` with `"stream": true`, and read `/props?model=<id>` for the effective context size. Kill it afterwards.
+- Whole loop: build a fixture study with the `tests/ui/_ui_fixtures.py` builders (loaded by path, as `tests/test_agent_e2e.py` does), seed a transcript in `clipgen.json`, start `clipgen.py --serve` with `HOME` pointing at a scratch dir whose `.config/clipgen/models` is a symlink to the real models dir, set `LLM_INVESTIGATE_MODEL` in that dir's `studio_settings.json`, then `POST /overview/api/investigations` and poll the list. Stop the server with SIGTERM; it takes the router down with it.
+
+### Open items from P0–P8
+
+Not verified anywhere in this work:
+
+- Safari and the desktop app (WKWebView). Every visual check ran in headless Chromium: the agent badge, the activity chip, the Agent access card, the Investigate tab.
+- A real outside agent connected over MCP by hand. MCP was driven with scripted JSON-RPC only.
+- `--mcp` and `--agent` from a frozen bundle.
+- The pinned llama.cpp b10588 with `--jinja`, `--ctx-size` and tool calling.
+- The summary and report agents on real data under the new 8192-token window (it was the model's own maximum before).
+- Visual investigations on the small models (Qwen 3.5 2B, Gemma 4 E2B); only the 9B was tried.
+- The Copy button on the MCP command, and the pages refreshing live when an agent writes.
+
+Known limits, by design for now:
+
+- Evidence chips open the participant's transcript, not the moment: there is no time deep link.
+- An agent-written summary keeps its placeholders if redaction is later turned off.
+- Older CLI writers (`--ss-task`) still overwrite a running server's manifest; the agent skill steers agents to `start_scan`.
 
 Every `feat:` phase bumps `build/VERSION`; none touches `CHANGELOG.md`. Each phase runs `/check` before commit.
 
