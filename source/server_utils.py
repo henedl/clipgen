@@ -785,7 +785,8 @@ _HEAD_MARKER = "<!-- CLIPGEN_HEAD_HERE -->"
 # Replaced by the collaboration scripts while the switch is on, else removed.
 _COLLAB_MARKER = "<!-- CLIPGEN_COLLAB_HERE -->"
 # Collaboration scripts in load order; solo pages never request them.
-_COLLAB_SCRIPTS: tuple[str, ...] = ("collab.js",)
+_COLLAB_SCRIPTS: tuple[str, ...] = ("collab.js", "collab-comments.js")
+_COLLAB_STYLES: tuple[str, ...] = ("collab.css", "collab-comments.css")
 
 # "<path>|<variant>" -> (index mtime, head mtime, variant, html); variant is chrome
 # plus switch flags.
@@ -886,7 +887,10 @@ def render_index_html(assets_dir: Path, index_html: str) -> str:
                 head += _desktop_chrome_head(desktop_chrome)
             head += ai_head
             if collab.active():
-                head += '\n  <link rel="stylesheet" href="collab.css">'
+                head += "".join(
+                    f'\n  <link rel="stylesheet" href="{name}">'
+                    for name in _COLLAB_STYLES
+                )
             html = html.replace(_HEAD_MARKER, head)
             try:
                 head_mtime_used = head_path.stat().st_mtime_ns

@@ -576,6 +576,7 @@
     connected: function () { return !!socket && socket.readyState === 1; },
     studySeq: function () { return studySeq; },
     setContext: setContext,
+    context: function () { return presence.ctx || {}; },
     setFocus: setFocus,
     setEditing: setEditing,
     sendPeer: sendPeer,

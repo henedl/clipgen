@@ -1686,6 +1686,8 @@
     var editor = el("div", "hotkey-editor");
     for (var si = 0; si < cat.sections.length; si++) {
       var section = cat.sections[si];
+      // Collaboration keys exist only while sharing is on.
+      if (section.id === "collab" && !document.documentElement.hasAttribute("data-collab")) continue;
       var rows = [];
       for (var ai = 0; ai < cat.actions.length; ai++) {
         var a = cat.actions[ai];

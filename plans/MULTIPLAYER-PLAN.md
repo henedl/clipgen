@@ -44,13 +44,25 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 6 | Ownership and attribution | Open |
 | 7 | Conflict protection | Open |
 | 8 | Comments store | Done |
-| 9 | Comments UI | Open |
+| 9 | Comments UI | Done |
 | 10 | Activity feed | Open |
 | 11 | Ghosts | Open |
 | 12 | Cursors | Open |
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 9: no page markup or hub code changed. `collab-comments.js` adds the count buttons
+  by selector and re-applies them from a childList observer, so there is no
+  `transcripts-comments.js` satellite. The planned Comments tab in the analysis panel became
+  a page-level "all comments" button beside Corrections (Transcripts) and in the queue
+  header (Screenspace), opening a list in the same popover with a Show resolved toggle; a
+  tab would have touched `PANEL_TABS`, the tab-restore logic and their tests for the same
+  list. Bodies render as plain text (`pre-wrap`), not Markdown. Timeline dots are not
+  built. `clipgenTimeAgo` moved into `utils.js` here (its first shared caller) and replaced
+  the Start overlay's private copy. `collab.comment` (`Shift+M`) is the first key in the
+  new `collab` hotkey section. Orphaned line threads show in the list, marked "moved", and
+  not on any line.
 
 - Order: comments (8, 9) and ghosts (11, 12) were built before ownership (6) and conflict
   protection (7), since they are the requested core.

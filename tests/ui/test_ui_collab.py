@@ -32,6 +32,7 @@ from _ui_server import LiveServer
 
 import collab
 import config
+import manifest
 
 pytestmark = pytest.mark.ui
 
@@ -61,6 +62,7 @@ def shared(live_server: LiveServer) -> Any:
     for mark in _api(live_server, "/transcripts/api/marks")["marks"]:
         if mark["id"] not in before:
             _api(live_server, f"/transcripts/api/marks/{mark['id']}", "DELETE")
+    manifest.save_manifest_section("comments", None)
 
 
 def _open(browser: Any, live: LiveServer, who: str, viewport: dict[str, int]) -> Any:
@@ -105,6 +107,53 @@ def test_two_people_see_each_other_and_a_mark_travels(
 
         anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-anna.png"))
         ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-ben.png"))
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
+_COMMENT_BTN = '#segmentList .segment-row[data-index="1"] .segment-comment'
+
+
+def test_a_comment_thread_travels_both_ways(shared: LiveServer, browser: Any) -> None:
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1024, "height": 700}
+    )
+    try:
+        anna.click(_COMMENT_BTN)
+        anna.fill(".collab-compose-input", "Why here?")
+        anna.click(".collab-compose button[type=submit]")
+
+        # Ben's line grows a count without a reload, and the thread opens on it.
+        ben.wait_for_selector(_COMMENT_BTN + ".has-comments", timeout=_WAIT_MS)
+        ben.click(_COMMENT_BTN)
+        ben.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-comment-body") == "Why here?"
+        assert ben.inner_text(".collab-comment-author") == "Anna Lind"
+        ben.fill(".collab-compose-input", "Wrong page.")
+        ben.click(".collab-compose button[type=submit]")
+
+        # Anna's open thread shows the reply as it lands.
+        anna.wait_for_function(
+            "() => document.querySelectorAll('.collab-comment-body').length === 2",
+            timeout=_WAIT_MS,
+        )
+        assert anna.inner_text(_COMMENT_BTN + " .collab-count") == "2"
+        # Only your own comment offers Edit and Delete.
+        actions = anna.locator(".collab-comment").nth(1).locator(".collab-link-btn")
+        assert actions.all_inner_texts() == ["Copy link"]
+
+        anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-thread.png"))
+        # The page-level list shows the thread and jumps back to it.
+        anna.keyboard.press("Escape")
+        anna.click("#collabCommentsBtn")
+        assert "Why here?" in anna.inner_text(".collab-list-item")
+        anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-thread-list.png"))
     finally:
         anna_ctx.close()
         ben_ctx.close()

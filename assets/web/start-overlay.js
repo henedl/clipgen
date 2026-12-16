@@ -1211,7 +1211,7 @@
 
     var head = el("span", "rail-recent__head");
     head.appendChild(el("span", "rail-recent__title", title));
-    var when = formatWhen(project.last_opened);
+    var when = clipgenTimeAgo(project.last_opened);
     if (when) head.appendChild(el("span", "rail-recent__when", when));
     btn.appendChild(head);
 
@@ -1327,33 +1327,14 @@
     return (s.input_dir || "") + "::" + (s.output_dir || "") + "::" + sourceKey;
   }
 
-  function formatWhen(iso) {
-    if (!iso) return "";
-    var then = new Date(iso);
-    if (isNaN(then.getTime())) return "";
-    var diffMs = Date.now() - then.getTime();
-    if (diffMs < 0) return "";
-    var minutes = Math.floor(diffMs / 60000);
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return minutes + "m ago";
-    var hours = Math.floor(minutes / 60);
-    if (hours < 24) return hours + "h ago";
-    var days = Math.floor(hours / 24);
-    if (days < 7) return days + "d ago";
-    if (days < 30) return Math.floor(days / 7) + "w ago";
-    var months = Math.floor(days / 30);
-    if (months < 12) return months + "mo ago";
-    return Math.floor(days / 365) + "y ago";
-  }
-
   // value: ISO-8601 string (Google) or epoch seconds (Excel st_mtime). Returns "Edited …" or "".
   function formatEdited(value) {
     var when;
     if (typeof value === "number") {
       if (!value) return "";
-      when = formatWhen(new Date(value * 1000).toISOString());
+      when = clipgenTimeAgo(new Date(value * 1000).toISOString());
     } else {
-      when = formatWhen(value);
+      when = clipgenTimeAgo(value);
     }
     return when ? "Edited " + when : "";
   }

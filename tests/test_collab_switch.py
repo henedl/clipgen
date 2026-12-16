@@ -723,3 +723,56 @@ def test_start_overlay_warns_before_switching_others():
     assert confirm.index("if (warnOthersOnce()) return;") < confirm.index('"/api/dirs"')
     assert "if (state.switchConfirmed) body.confirm = true;" in source
     assert 'hasAttribute("data-collab-guest")' in source
+
+
+# ---- Comments UI ----
+
+
+def test_collab_scripts_load_hub_first_with_their_styles(monkeypatch, collab_on):
+    assert server_utils._COLLAB_SCRIPTS[0] == "collab.js"
+    html = server_utils.render_index_html(WEB, "transcripts.html")
+    positions = [html.index(f'src="{name}"') for name in server_utils._COLLAB_SCRIPTS]
+    assert positions == sorted(positions)
+    # After the shared modules a satellite needs, before the page's own hub.
+    assert html.index('src="command-palette.js"') < positions[0]
+    assert positions[-1] < html.index('src="transcripts.js"')
+    for name in server_utils._COLLAB_STYLES:
+        assert f'href="{name}"' in html
+    for name in (*server_utils._COLLAB_SCRIPTS, *server_utils._COLLAB_STYLES):
+        assert (WEB / name).is_file(), name
+
+
+@pytest.mark.parametrize("name", ["collab-comments.js"])
+def test_collab_satellites_keep_the_contracts(name):
+    source = (WEB / name).read_text(encoding="utf-8")
+    code = source[source.index("(function () {") :]
+    assert "var CC = window.ClipgenCollab;\n  if (!CC) return;" in code
+    for banned in ("innerHTML", "randomUUID", "navigator.clipboard", "Notification("):
+        assert banned not in code, banned
+    # Hotkeys go through the shared registry, never a document listener.
+    assert 'document.addEventListener("keydown"' not in code
+
+
+def test_comment_hotkey_is_registered_and_hidden_while_solo():
+    comments = (WEB / "collab-comments.js").read_text(encoding="utf-8")
+    assert 'register([{ id: "collab.comment", handler: commentOnFocus }])' in comments
+    hotkeys = (WEB / "hotkeys.js").read_text(encoding="utf-8")
+    assert '{ id: "collab",      label: "Collaboration",  pages: null }' in hotkeys
+    modal = (WEB / "settings-modal.js").read_text(encoding="utf-8")
+    assert (
+        'section.id === "collab" && !document.documentElement.hasAttribute("data-collab")'
+        in modal
+    )
+
+
+def test_comment_buttons_are_added_by_selector_not_page_markup():
+    comments = (WEB / "collab-comments.js").read_text(encoding="utf-8")
+    assert 'watch("#segmentList")' in comments
+    assert 'watch("#taskList")' in comments
+    for page in (
+        "transcripts.js",
+        "screenspace-tasks.js",
+        "transcripts.html",
+        "screenspace.html",
+    ):
+        assert "segment-comment" not in (WEB / page).read_text(encoding="utf-8"), page
