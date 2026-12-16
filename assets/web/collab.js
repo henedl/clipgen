@@ -456,7 +456,7 @@
       var chip = avatarEl(user, href ? "a" : "span");
       if (href) chip.href = href;
       if (isAway(user)) chip.classList.add("is-away");
-      chip.setAttribute("data-tooltip", describe(user));
+      chip.setAttribute("data-tooltip", describe(user) + " \u00b7 click to follow");
       chip.setAttribute("aria-label", describe(user));
       chip.setAttribute("data-user", user.id);
       stackEl.appendChild(chip);

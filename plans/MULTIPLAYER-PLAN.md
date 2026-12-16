@@ -48,9 +48,18 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 10 | Activity feed | Done |
 | 11 | Ghosts | Done |
 | 12 | Cursors | Done |
-| 13 | Follow mode | Open |
+| 13 | Follow mode | Done |
 
 ### Changed while building
+
+- Phase 13: the avatar click follows (it was a plain link to the person's view); there is
+  no avatar menu. Follow mirrors page and participant on every presence change and, on
+  Transcripts only, playback from the `play` peer frames the ghosts module already sends.
+  Not built: tab and scroll mirroring (`view` frames), playback sync on Screenspace and
+  Composer (no media adapter there yet), a muted retry after a refused `play()` (the banner
+  asks for a click instead), and ending the follow on a manual seek or pause. Headless
+  Chromium cannot play the fixture's H.264, so the two-browser test covers the page and
+  participant follow, and playback sync is untested in a browser.
 
 - Phase 10: the feed is one route merging stored comments, an in-memory ring
   (`collab.add_activity`: finished or failed scans, ready transcripts, study switches) and

@@ -97,7 +97,7 @@ def test_two_people_see_each_other_and_a_mark_travels(
             )
         # Each top bar shows the other person, and where they are.
         tooltip = anna.get_attribute(".collab-avatars .collab-avatar", "data-tooltip")
-        assert tooltip == "Ben Karlsson — Transcripts · P01"
+        assert tooltip.startswith("Ben Karlsson — Transcripts · P01")
         assert ben.inner_text(".collab-avatars .collab-avatar") == "AL"
 
         assert "marked" not in (ben.get_attribute(_MARK_DOT, "class") or "")
@@ -146,6 +146,47 @@ def test_ghosts_show_where_the_other_person_is_and_q_hides_them(
         ben.wait_for_selector('#ghostToggle[aria-pressed="true"]', timeout=_WAIT_MS)
         assert ben.is_visible(tag)
         ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-ghosts.png"))
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
+def test_following_someone_goes_where_they_go(shared: LiveServer, browser: Any) -> None:
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1024, "height": 700}
+    )
+    try:
+        for page in (anna, ben):
+            page.wait_for_function(
+                "() => window.ClipgenCollab && window.ClipgenCollab.others().length === 1",
+                timeout=_WAIT_MS,
+            )
+        # Ben clicks Anna's avatar: a banner says so, and he stays on this page.
+        ben.click(".collab-avatars .collab-avatar")
+        ben.wait_for_selector(".collab-follow-banner:not(.hidden)", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-follow-who") == "Following Anna Lind"
+
+        # Anna opens the other participant; Ben's page follows without a click.
+        anna.click('.pill-wrap[data-pid="P02"] .pill')
+        ben.wait_for_function(
+            "() => window.ClipgenCollab.context().pid === 'P02'", timeout=_WAIT_MS
+        )
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-follow.png"))
+
+        # Stop ends it: Anna moving on no longer moves Ben.
+        ben.click(".collab-follow-banner button")
+        ben.wait_for_selector(".collab-follow-banner", state="hidden", timeout=_WAIT_MS)
+        anna.click('.pill-wrap[data-pid="P01"] .pill')
+        anna.wait_for_function(
+            "() => window.ClipgenCollab.context().pid === 'P01'", timeout=_WAIT_MS
+        )
+        ben.wait_for_timeout(600)
+        assert ben.evaluate("() => window.ClipgenCollab.context().pid") == "P02"
     finally:
         anna_ctx.close()
         ben_ctx.close()

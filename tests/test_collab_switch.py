@@ -859,3 +859,33 @@ def test_cursor_anchors_name_real_selectors():
         words = attribute[len("data-") :].split("-")
         camel = words[0] + "".join(w.title() for w in words[1:])
         assert attribute in pages or f"dataset.{camel}" in pages, attribute
+
+
+# ---- Follow mode ----
+
+
+def test_follow_satellite_keeps_the_contracts():
+    source = (WEB / "collab-follow.js").read_text(encoding="utf-8")
+    code = source[source.index("(function () {") :]
+    assert "var CC = window.ClipgenCollab;\n  if (!CC) return;" in code
+    for banned in ("innerHTML", "randomUUID", "navigator.clipboard", "Notification("):
+        assert banned not in code, banned
+    assert 'document.addEventListener("keydown"' not in code
+    assert 'register([{ id: "collab.follow", handler: toggle }])' in code
+    # A page change is a full load, so the leader survives in sessionStorage.
+    assert "window.sessionStorage.setItem(STORE_KEY, leaderId)" in code
+    # Drift is fixed by seeking; these players do not preserve pitch.
+    playback = code[code.index("function onPeer(") : code.index("// ---- Wiring ----")]
+    assert "media.seek(" in playback
+    assert "collab-follow.js" in server_utils._COLLAB_SCRIPTS
+
+
+def test_every_collab_hotkey_is_in_the_collab_section():
+    hotkeys = (WEB / "hotkeys.js").read_text(encoding="utf-8")
+    ids = re.findall(r'\{ id: "(collab\.[a-zA-Z]+)", section: "([a-z]+)"', hotkeys)
+    assert sorted(ids) == [
+        ("collab.activity", "collab"),
+        ("collab.comment", "collab"),
+        ("collab.follow", "collab"),
+        ("collab.toggleGhosts", "collab"),
+    ]

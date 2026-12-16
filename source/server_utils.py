@@ -791,6 +791,7 @@ _COLLAB_SCRIPTS: tuple[str, ...] = (
     "collab-ghosts.js",
     "collab-cursors.js",
     "collab-feed.js",
+    "collab-follow.js",
 )
 _COLLAB_STYLES: tuple[str, ...] = ("collab.css", "collab-comments.css")
 

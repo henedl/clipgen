@@ -210,7 +210,8 @@
 
     { id: "collab.comment", section: "collab", group: "", label: "Comment on the focused line or scan", combos: ["Shift+M"] },
     { id: "collab.toggleGhosts", section: "collab", group: "", label: "Show / hide ghosts and cursors", combos: ["Q"] },
-    { id: "collab.activity", section: "collab", group: "", label: "Open the activity feed", combos: ["Shift+U"] }
+    { id: "collab.activity", section: "collab", group: "", label: "Open the activity feed", combos: ["Shift+U"] },
+    { id: "collab.follow", section: "collab", group: "", label: "Follow a colleague / stop following", combos: ["Shift+F"] }
   ];
 
   // ---- Internal state ----
