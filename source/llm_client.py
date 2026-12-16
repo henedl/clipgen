@@ -67,6 +67,8 @@ _SERVER_LOG_TAIL = 12  # lines shown in the terminal when a start fails
 # Resident models before LRU eviction: friction on its own model while summary
 # stays warm.
 _MODELS_MAX = "2"
+# Context tokens per slot; unset, a child takes the model's maximum (262144).
+_CTX_SIZE = "8192"
 
 # Settings → Summaries download catalog; "rank" orders quality for recommend_model.
 SUGGESTED_MODELS: list[dict[str, Any]] = [
@@ -737,6 +739,11 @@ def start_server() -> bool:
             "--no-webui",
             "--models-max",
             _MODELS_MAX,
+            # Tool calls are parsed by the model's own Jinja chat template.
+            "--jinja",
+            # Router children inherit this (checked against a live router).
+            "--ctx-size",
+            _CTX_SIZE,
         ]
         log_path = start_settings.config_json_path(_SERVER_LOG)
         utils.info_print("Starting AI server...")
@@ -821,8 +828,15 @@ def _shutdown_response_socket(resp: Any) -> None:
             pass
 
 
-def _delta_piece(chunk: dict[str, Any]) -> tuple[str, bool]:
-    """Extract (content piece, finish seen) from one SSE chat chunk."""
+def _delta_piece(
+    chunk: dict[str, Any], tool_calls: list[dict[str, Any]] | None = None
+) -> tuple[str, bool]:
+    """Extract (content piece, finish seen) from one SSE chat chunk.
+
+    Tool-call fragments are folded into *tool_calls* by their ``index``: the
+    first fragment carries ``id`` and the function name, later ones append to
+    the ``arguments`` string.
+    """
     choices = chunk.get("choices")
     if not isinstance(choices, list) or not choices:
         return "", False
@@ -830,8 +844,24 @@ def _delta_piece(chunk: dict[str, Any]) -> tuple[str, bool]:
     if not isinstance(choice, dict):
         return "", False
     delta = choice.get("delta")
-    piece = delta.get("content") or "" if isinstance(delta, dict) else ""
-    return piece, choice.get("finish_reason") is not None
+    if not isinstance(delta, dict):
+        return "", choice.get("finish_reason") is not None
+    fragments = delta.get("tool_calls")
+    if tool_calls is not None and isinstance(fragments, list):
+        for fragment in fragments:
+            if not isinstance(fragment, dict):
+                continue
+            index = fragment.get("index")
+            index = index if isinstance(index, int) and index >= 0 else len(tool_calls)
+            while len(tool_calls) <= index:
+                tool_calls.append({"id": "", "name": "", "arguments": ""})
+            call = tool_calls[index]
+            function = fragment.get("function")
+            function = function if isinstance(function, dict) else {}
+            call["id"] = call["id"] or str(fragment.get("id") or "")
+            call["name"] = call["name"] or str(function.get("name") or "")
+            call["arguments"] += str(function.get("arguments") or "")
+    return delta.get("content") or "", choice.get("finish_reason") is not None
 
 
 @profiling.timed("llm.generate")
@@ -839,8 +869,13 @@ def _do_generate(
     body: dict[str, Any],
     cancel_event: threading.Event | None = None,
     on_token: Callable[[str], None] | None = None,
+    tool_calls: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Execute a single streaming /v1/chat/completions request.
+
+    With *tool_calls* (a list to fill), the model's tool calls are collected
+    as ``{id, name, arguments}`` with ``arguments`` still a JSON string, and a
+    turn that only calls tools returns ``""`` instead of failing as empty.
 
     Reads the SSE stream line-by-line, accumulating ``delta.content`` pieces
     until a chunk carries ``finish_reason`` (the completion marker — an EOF
@@ -862,6 +897,9 @@ def _do_generate(
         headers={"Content-Type": "application/json"},
     )
     parts: list[str] = []
+    if tool_calls is not None:
+        # A retried request starts over; drop the failed attempt's fragments.
+        del tool_calls[:]
     done_event = threading.Event()
     watcher: threading.Thread | None = None
     deadline = time.monotonic() + _GENERATE_DEADLINE
@@ -922,7 +960,7 @@ def _do_generate(
                 _fail(f"AI generate failed: {error}")
                 recorded_failure = True
                 break
-            piece, finished = _delta_piece(chunk)
+            piece, finished = _delta_piece(chunk, tool_calls)
             if piece:
                 parts.append(piece)
                 if on_token is not None:
@@ -958,7 +996,7 @@ def _do_generate(
         _fail(f"AI stream ended before completion (model: {body.get('model')})")
         return None
     text = "".join(parts).strip()
-    if not text:
+    if not text and not tool_calls:
         _fail(f"AI returned empty response (model: {body.get('model')})")
         return None
     return text
@@ -968,12 +1006,18 @@ def _generate_with_load_retry(
     body: dict[str, Any],
     cancel_event: threading.Event | None,
     on_token: Callable[[str], None] | None,
+    tool_calls: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Run ``_do_generate``, absorbing 503s while the model instance loads."""
     retry_deadline = time.monotonic() + _LOAD_RETRY_WINDOW
     while True:
         try:
-            return _do_generate(body, cancel_event=cancel_event, on_token=on_token)
+            return _do_generate(
+                body,
+                cancel_event=cancel_event,
+                on_token=on_token,
+                tool_calls=tool_calls,
+            )
         except urllib.error.HTTPError as exc:
             if exc.code != 503 or time.monotonic() >= retry_deadline:
                 raise
@@ -989,11 +1033,12 @@ def _generate_attempt(
     on_token: Callable[[str], None] | None,
     *,
     retried: bool = False,
+    tool_calls: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """One generate try; a first-try connection refusal propagates."""
     suffix = " after retry" if retried else ""
     try:
-        text = _generate_with_load_retry(body, cancel_event, on_token)
+        text = _generate_with_load_retry(body, cancel_event, on_token, tool_calls)
         # Only success clears; None means _do_generate already recorded the reason.
         if text is not None:
             _record_failure(resolved_model, "")  # it works now; forget any mark
@@ -1052,6 +1097,56 @@ def generate(
 
     Returns the generated text string, or None on any failure or cancellation.
     """
+    messages: list[dict[str, Any]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    return _request(messages, model, cancel_event, on_token)
+
+
+def chat(
+    messages: list[dict[str, Any]],
+    *,
+    tools: list[dict[str, Any]] | None = None,
+    model: str | None = None,
+    cancel_event: threading.Event | None = None,
+    on_token: Callable[[str], None] | None = None,
+) -> dict[str, Any] | None:
+    """One model turn over a full conversation, with optional tool calling.
+
+    *messages* and *tools* are passed through in the OpenAI chat shape
+    (``{"type": "function", "function": {name, description, parameters}}``).
+    Returns ``{"content", "tool_calls"}``; each call is ``{id, name,
+    arguments}`` with ``arguments`` parsed to a dict, or ``None`` when the
+    model wrote JSON that does not parse to an object. ``None`` on failure or
+    cancellation, exactly like :func:`generate`.
+    """
+    collected: list[dict[str, Any]] = []
+    text = _request(messages, model, cancel_event, on_token, tools, collected)
+    if text is None:
+        return None
+    for call in collected:
+        try:
+            parsed = json.loads(call["arguments"] or "{}")
+        except ValueError:
+            parsed = None
+        call["arguments"] = parsed if isinstance(parsed, dict) else None
+    return {"content": text, "tool_calls": collected}
+
+
+def _request(
+    messages: list[dict[str, Any]],
+    model: str | None,
+    cancel_event: threading.Event | None,
+    on_token: Callable[[str], None] | None,
+    tools: list[dict[str, Any]] | None = None,
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> str | None:
+    """The request behind :func:`generate` and :func:`chat`.
+
+    Resolves and registers the model, sends the conversation, and on a
+    refused connection starts the server and retries once.
+    """
     if utils.ai_blocked():
         _fail(utils.ai_off_message())
         return None
@@ -1059,10 +1154,6 @@ def generate(
     if not model_file(resolved_model).is_file():
         _materialize_external(resolved_model)
     _ensure_registered(resolved_model)
-    messages: list[dict[str, str]] = []
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
     body: dict[str, Any] = {
         "model": model_name(resolved_model),
         "messages": messages,
@@ -1071,12 +1162,16 @@ def generate(
         # backstop.
         "chat_template_kwargs": {"enable_thinking": False},
     }
+    if tools:
+        body["tools"] = tools
 
     # Whatever an earlier call on this thread left is not this call's reason.
     take_last_error()
 
     try:
-        return _generate_attempt(body, resolved_model, cancel_event, on_token)
+        return _generate_attempt(
+            body, resolved_model, cancel_event, on_token, tool_calls=tool_calls
+        )
     except (urllib.error.URLError, OSError, http.client.HTTPException):
         # Connection refused: start the server and retry once.
         if not start_server():
@@ -1085,7 +1180,12 @@ def generate(
                 _fail("The AI server is not running and would not start.")
             return None
         return _generate_attempt(
-            body, resolved_model, cancel_event, on_token, retried=True
+            body,
+            resolved_model,
+            cancel_event,
+            on_token,
+            retried=True,
+            tool_calls=tool_calls,
         )
 
 
