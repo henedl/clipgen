@@ -213,7 +213,12 @@ def test_agent_finds_supports_and_records_a_finding(served):
     ]
     assert project["sheet"]["loaded"] is True
     assert project["participants"][0]["duration"] == pytest.approx(20, abs=0.5)
-    assert project["participants"][0]["transcript"] == {"segments": 3, "redacted": True}
+    assert project["participants"][0]["transcript"] == {
+        "segments": 3,
+        "redacted": True,
+        "screened": True,
+        "analyses": {},
+    }
 
     # 2. Tune a color query on one frame: read, then aim at the reading.
     rect = {"x": 0.12, "y": 0.12, "w": 0.16, "h": 0.16}
@@ -307,6 +312,28 @@ def test_agent_finds_supports_and_records_a_finding(served):
     hidden = call("find_evidence", participant="P01", start=at, end=at + 5)
     assert event["id"] not in [e["id"] for e in hidden["events"]]
 
+    # The agent writes the summary itself: no local model starts.
+    lines = call("get_transcript", participant="P01")
+    assert [s["segment_id"] for s in lines["segments"]] == ["P01:0", "P01:1", "P01:2"]
+    assert lines["segments"][2]["text"] == "[REDACTED_1] said to wait."
+    summary = (
+        "Could not find export. [REDACTED_1] said to wait.\n- Looked in the toolbar"
+    )
+    written = call(
+        "save_analysis", participant="P01", kind="summary", text=summary, model="e2e-1"
+    )
+    assert len(written["claims"]) == 3
+    call(
+        "save_analysis",
+        participant="P01",
+        kind="citations",
+        citations=[{"claim": 3, "segment_ids": ["P01:1"]}],
+    )
+    assert call("get_analysis", participant="P01")["made_by"] == {
+        "summary": ACTOR,
+        "citations": ACTOR,
+    }
+
     # A second process reaches the same server through --agent.
     code, project = served["cli"]("get_project")
     assert (
@@ -337,6 +364,11 @@ def test_agent_finds_supports_and_records_a_finding(served):
         "segment_id": "P01:0",
         "category": "quote",
     }
+    transcript = saved["transcripts"]["source_transcripts"]["P01"]
+    assert transcript["summary"] == summary
+    assert transcript["citations"][2]["refs"][0]["segment_index"] == 1
+    assert transcript["agent_analyses"]["summary"]["created_by"] == ACTOR
+    assert transcript["agent_analyses"]["summary"]["model"] == "e2e-1"
     (artifact,) = saved["clips"]["artifacts"]
     assert artifact["created_by"] == ACTOR
     assert artifact["file"] == clip_path.name

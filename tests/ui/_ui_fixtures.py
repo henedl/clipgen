@@ -506,6 +506,16 @@ def _seed_transcripts() -> None:
                     ],
                     "language": "en",
                     "model": "base",
+                    # An outside agent's summary; P01's empty panel serves the
+                    # AI-switch journey.
+                    "summary": "The participant found a label confusing.",
+                    "agent_analyses": {
+                        "summary": {
+                            "created_by": "agent:scout",
+                            "model": "scout-1",
+                            "saved_at": "2026-01-05T12:03:00+00:00",
+                        }
+                    },
                 },
             },
             "corrections": [],

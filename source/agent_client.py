@@ -39,6 +39,10 @@ _MCP_INSTRUCTIONS = (
     "seconds. To find something on screen, read describe_detector, tune the "
     "parameters on single frames with read_frame, then start_scan and get_scan. "
     "find_evidence returns what was seen, said and noted in one time window. "
+    "You can write the summary, citations, friction moments and report "
+    "yourself: read get_transcript, then save_analysis, and no local model "
+    "has to start. If get_transcript says the transcript is unchecked for "
+    "personal data, ask the researcher before passing allow_unredacted. "
     "What you create is tagged with your name, and you cannot replace a "
     "researcher's regions or marks."
 )

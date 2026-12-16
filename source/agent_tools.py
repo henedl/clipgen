@@ -4,6 +4,9 @@ Handlers run inside the server process and call the functions the routes call,
 so the blueprints' in-memory manifests stay the only writers. Every transport
 (HTTP, CLI, MCP, the in-app loop) goes through ``call_tool``. Blueprints are
 imported inside handlers, which keeps this module cheap to import.
+
+Transcript text always leaves through the strict redaction view: every known
+detection and study term is a placeholder, whatever the participant's switch.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ _EVENT_KEYS = (
     "region",
     "task_id",
 )
+_LINE_KEYS = ("segment_id", "start", "end", "text", "speaker_name")
 
 _activity: collections.deque[dict[str, Any]] = collections.deque(maxlen=200)
 _activity_lock = threading.Lock()
@@ -267,28 +271,27 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
             and (event.get("time_out") or event.get("time_in", 0.0)) >= start
         ]
     lo, hi = window("transcript")
+    rows = transcripts_server.segments_between(pid, lo, hi, strict=True)
     if "transcript" in kinds:
-        found["transcript"] = [
-            {
-                key: row[key]
-                for key in ("segment_id", "start", "end", "text", "speaker_name")
-            }
-            for row in transcripts_server.segments_between(pid, lo, hi)
-        ]
+        found["transcript"] = [{key: row[key] for key in _LINE_KEYS} for row in rows]
     if "marks" in kinds:
+        # A mark quotes its line: take the strict text, not the page's.
+        shown = {row["segment_id"]: row["text"] for row in rows}
         found["marks"] = [
             {
-                key: mark.get(key)
-                for key in (
-                    "id",
-                    "segment_id",
-                    "category",
-                    "label",
-                    "severity",
-                    "start",
-                    "end",
-                    "text",
-                )
+                **{
+                    key: mark.get(key)
+                    for key in (
+                        "id",
+                        "segment_id",
+                        "category",
+                        "label",
+                        "severity",
+                        "start",
+                        "end",
+                    )
+                },
+                "text": shown.get(mark.get("segment_id"), ""),
             }
             for mark in transcripts_server.marks_for_participant(pid)
             if mark.get("start", 0.0) < hi and mark.get("end", 0.0) > lo
@@ -321,7 +324,10 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
     del actor
     results, counts = transcripts_server.search_segments(
-        args["query"].strip(), args.get("participant", ""), args.get("context", 0)
+        args["query"].strip(),
+        args.get("participant", ""),
+        args.get("context", 0),
+        strict=True,
     )
     states = transcripts_server.transcript_states()
     return {
@@ -331,6 +337,105 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
         "redacted": {pid: bool(states.get(pid, {}).get("redacted")) for pid in counts},
         "results": results[: args.get("limit", 50)],
     }
+
+
+def _transcript_state(pid: str) -> dict[str, Any]:
+    """The participant's transcript state; ApiError when there is none."""
+    import transcripts_server
+
+    state = transcripts_server.transcript_states().get(pid)
+    if state is None:
+        raise ApiError(f"No transcript for {pid}", 404, reason="not_found")
+    return state
+
+
+def _get_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    del actor
+    pid = args["participant"]
+    state = _transcript_state(pid)
+    if not state["screened"] and not args.get("allow_unredacted"):
+        raise ApiError(
+            f"Nothing has checked {pid}'s transcript for personal data. Ask the "
+            "researcher to run redaction in Transcripts, or to agree to send it "
+            "as it is; then pass allow_unredacted.",
+            403,
+            reason="unredacted",
+        )
+    rows = transcripts_server.segments_between(
+        pid, args.get("start", 0.0), args.get("end", float("inf")), strict=True
+    )
+    offset, limit = args.get("offset", 0), args.get("limit", 200)
+    page = rows[offset : offset + limit]
+    result: dict[str, Any] = {
+        "participant": pid,
+        "total": len(rows),
+        "redacted": state["redacted"],
+        "screened": state["screened"],
+        "segments": [{key: row[key] for key in _LINE_KEYS} for row in page],
+    }
+    if offset + limit < len(rows):
+        result["next_offset"] = offset + limit
+    return utils.sanitize_floats(result)
+
+
+def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import redact
+    import thinking_agents
+    import transcripts_server
+
+    del actor
+    pid = args["participant"]
+    made_by = _transcript_state(pid)["analyses"]
+    with transcripts_server._manifest_lock:
+        entry = transcripts_server._manifest["source_transcripts"][pid]
+        ids = [seg.get("id", "") for seg in entry["segments"]]
+        stored = {kind: entry.get(kind) for kind in made_by}
+    # The local model wrote real names; hide them as the transcript does.
+    placeholders = transcripts_server._agent_placeholders(pid, strict=True)
+    stored = redact.scrub_value(stored, placeholders)
+    result: dict[str, Any] = {"participant": pid, "made_by": made_by}
+    if stored.get("summary"):
+        result["summary"] = stored["summary"]
+        # Citations name claims by these numbers, from 1.
+        result["claims"] = thinking_agents._split_summary_sentences(stored["summary"])
+    if stored.get("citations"):
+        result["citations"] = [
+            {
+                "claim": n,
+                "segment_ids": [ids[ref["segment_index"]] for ref in claim["refs"]],
+            }
+            for n, claim in enumerate(stored["citations"], start=1)
+            if claim["refs"]
+        ]
+    if stored.get("friction"):
+        result["friction"] = {
+            "moments": stored["friction"].get("moments", []),
+            "stale": bool(stored["friction"].get("stale")),
+        }
+    if stored.get("report"):
+        result["report"] = stored["report"].get("text", "")
+    return result
+
+
+def _save_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import thinking_agents
+    import transcripts_server
+
+    pid, kind = args["participant"], args["kind"]
+    saved = transcripts_server.save_analysis(
+        pid, kind, args, args.get("model", "").strip(), actor
+    )
+    result: dict[str, Any] = {
+        "participant": pid,
+        "kind": kind,
+        "writes": [{"kind": "analysis", "id": kind, "participant": pid}],
+    }
+    if kind == "summary":
+        # Numbered as citations must name them.
+        result["claims"] = thinking_agents._split_summary_sentences(saved)
+    return result
 
 
 def _start_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -484,7 +589,7 @@ def _add_marks(args: dict[str, Any], actor: str) -> dict[str, Any]:
         )
     known: set[str] = set()
     for pid in {segment_id.split(":", 1)[0] for segment_id in ids}:
-        rows = transcripts_server.segments_between(pid, -1.0, float("inf"))
+        rows = transcripts_server.segments_between(pid, -1.0, float("inf"), True)
         known.update(row["segment_id"] for row in rows)
     unknown = [segment_id for segment_id in ids if segment_id not in known]
     if unknown:
@@ -748,6 +853,135 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _search_transcript,
         "writes": False,
         "tier": "core",
+    },
+    {
+        "name": "get_transcript",
+        "description": (
+            "Reads a participant's transcript lines in order, in pages. Personal "
+            "data found by redaction comes as placeholders."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "start": {**_SECONDS, "description": "Only lines after this second."},
+                "end": {**_SECONDS, "description": "Only lines before this second."},
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Lines to skip; use next_offset.",
+                },
+                "limit": {**_LIMIT, "default": 200},
+                "allow_unredacted": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Send a transcript nothing has checked for personal "
+                        "data. Only after the researcher agrees."
+                    ),
+                },
+            },
+            "participant",
+        ),
+        "handler": _get_transcript,
+        "writes": False,
+        "tier": "extended",
+    },
+    {
+        "name": "get_analysis",
+        "description": (
+            "Returns a participant's stored summary with numbered claims, "
+            "citations, friction moments and report, and who made each."
+        ),
+        "params": _params({"participant": _PARTICIPANT}, "participant"),
+        "handler": _get_analysis,
+        "writes": False,
+        "tier": "extended",
+    },
+    {
+        "name": "save_analysis",
+        "description": (
+            "Stores a summary, citations, friction moments or a report you wrote "
+            "from the transcript, so no local model has to run. Summary first."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "kind": {
+                    "type": "string",
+                    "enum": ["summary", "citations", "friction", "report"],
+                    "description": "What you are saving.",
+                },
+                "text": {
+                    "type": "string",
+                    "description": (
+                        "Summary: a short paragraph, then '- ' bullets. "
+                        "Report: Markdown."
+                    ),
+                },
+                "citations": {
+                    "type": "array",
+                    "description": "Lines that support each summary claim.",
+                    "items": _params(
+                        {
+                            "claim": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": "Claim number from get_analysis.",
+                            },
+                            "segment_ids": {
+                                **_ID_LIST,
+                                "minItems": 1,
+                                "description": "Up to four supporting lines.",
+                            },
+                        },
+                        "claim",
+                        "segment_ids",
+                    ),
+                },
+                "moments": {
+                    "type": "array",
+                    "description": "Friction moments, strongest first; at most five.",
+                    "items": _params(
+                        {
+                            "segment_ids": {
+                                **_ID_LIST,
+                                "minItems": 1,
+                                "description": "The lines of the moment.",
+                            },
+                            "category": {
+                                "type": "string",
+                                "description": (
+                                    "hesitation, confusion, frustration, surprise, "
+                                    "self_correction or help_seeking."
+                                ),
+                            },
+                            "rationale": {
+                                "type": "string",
+                                "description": "One sentence on why.",
+                            },
+                            "score": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                                "description": "Strength, 0 to 1.",
+                            },
+                        },
+                        "segment_ids",
+                        "category",
+                    ),
+                },
+                "model": {
+                    "type": "string",
+                    "description": "Your model's name, shown beside the result.",
+                },
+            },
+            "participant",
+            "kind",
+        ),
+        "handler": _save_analysis,
+        "writes": True,
+        "tier": "extended",
     },
     {
         "name": "add_marks",

@@ -217,6 +217,7 @@
     state.summaryCitations = null;
     state.citationsGenerating = false;
     renderSummary(data.summary);
+    _renderSummaryMaker(data.created_by);
     if (data.citations && data.citations.length > 0) {
       state.summaryCitations = data.citations;
       renderCitations();
@@ -425,7 +426,17 @@
     _renderFrictionHeader();
   }
 
+  // Badge the summary an outside agent wrote; "" clears it.
+  function _renderSummaryMaker(createdBy) {
+    var actions = qs("#summaryActions");
+    var old = actions.querySelector(".agent-badge");
+    if (old) old.remove();
+    var badge = agentBadge(createdBy);
+    if (badge) actions.insertBefore(badge, actions.firstChild);
+  }
+
   function clearSummary() {
+    _renderSummaryMaker("");
     _stopSummaryPoll();
     _stopCitationsPoll();
     qs("#summaryContent").innerHTML = "";
@@ -725,6 +736,8 @@
           state.citationsGenerating = false;
           _stopCitationsPoll();
           renderSummary(newText);
+          // An edited summary is the researcher's own.
+          _renderSummaryMaker("");
           showToast("Summary saved");
         }).catch(function () {
           showToast("Failed to save summary");

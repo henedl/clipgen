@@ -78,13 +78,33 @@ One JSON object on stdout, nothing else. `-o` may be left out when one server is
 
 All times are video seconds. `get_frame` returns a JPEG path (an image over MCP).
 
+## Summaries without a local model
+
+An agent can write the analyses the app's local model would, so that model never starts:
+
+1. `get_transcript` — the lines in order, in pages (`next_offset`).
+2. `save_analysis` with `kind: "summary"` and `text`: a short paragraph, then `- ` bullets.
+   The reply numbers the summary's claims.
+3. Optional, each needs the summary first: `kind: "citations"` (`[{claim, segment_ids}]`),
+   `kind: "friction"` (`moments`, each with `segment_ids`, a `category` and a `rationale`),
+   `kind: "report"` (`text`, Markdown).
+
+`get_analysis` returns what is stored and who made each part. Pass `model` so the app can
+show which model wrote it. After an agent has written for a participant, the app's own
+chain leaves that participant alone; the researcher can still run any pass by hand.
+
 ## Rules
 
 - What an agent creates carries `created_by: "agent:<name>"` and shows a badge in the app.
 - An agent never replaces a region or mark a person made, and cancels only its own scans.
   `add_marks` reports such lines under `skipped`; `save_region` refuses the name.
-- Transcript text comes as the app shows it: with redaction on, names are placeholders.
-  Frames, on-screen text and sheet text are not redacted.
+- Transcript text reaches an agent with every known detection and study term as a
+  placeholder (`[GIVEN_NAME_1]`), even where the researcher chose to see names. Keep the
+  placeholders in what you write. Frames, on-screen text and sheet text are not redacted.
+- `get_transcript` refuses a transcript nothing has checked for personal data. Ask the
+  researcher to run redaction, or to agree; only then pass `allow_unredacted`.
+- An agent replaces only analyses it wrote itself. A researcher's edit or Regenerate makes
+  the result theirs.
 - Do not run `--ss-task` against an output folder a server has open. The server holds the
   manifest in memory and overwrites the CLI's write. Use `start_scan`.
 

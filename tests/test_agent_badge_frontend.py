@@ -11,6 +11,7 @@ _SITES = {
     "screenspace-tasks.js": "task.created_by",
     "screenspace-overlay-interaction.js": ".created_by",
     "transcripts.js": "markObj.created_by",
+    "transcripts-agents.js": "data.created_by",
     "studio-intake.js": "members[mi].created_by",
     "overview-reports.js": "a.created_by",
 }

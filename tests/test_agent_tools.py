@@ -176,6 +176,7 @@ def test_the_local_model_sees_the_core_loop_only():
     assert writers == {
         "start_scan",
         "add_marks",
+        "save_analysis",
         "save_region",
         "cancel_scan",
         "exclude_events",
@@ -285,7 +286,12 @@ def test_get_project_describes_the_open_project(project, tmp_path):
             "id": "P01",
             "has_video": False,
             "in_sheet": True,
-            "transcript": {"segments": 3, "redacted": False},
+            "transcript": {
+                "segments": 3,
+                "redacted": False,
+                "screened": False,
+                "analyses": {},
+            },
         },
         {"id": "P02", "has_video": False, "in_sheet": False, "transcript": None},
     ]
@@ -924,3 +930,331 @@ def test_make_clips_rejects_bad_requests(project, monkeypatch):
     assert (
         "must be one of" in _refusal("make_clips", clips=[span], format="mov").message
     )
+
+
+# ---- Transcript reads and the strict redaction view ----
+
+
+def _detected(text, name):
+    """A segment's stored detection of *name*, as a redaction pass writes it."""
+    import redact
+
+    at = text.index(name)
+    span = {"label": "GIVEN_NAME", "start": at, "end": at + len(name), "score": 0.9}
+    return {"pii": [{**span, "text": name}], "pii_crc": redact.text_crc(text)}
+
+
+def test_get_transcript_asks_before_sending_unchecked_text(project):
+    refusal = _refusal("get_transcript", participant="P01")
+    assert refusal.code == 403
+    assert refusal.fields == {"reason": "unredacted"}
+    assert "allow_unredacted" in refusal.message
+
+    agreed = _call("get_transcript", participant="P01", allow_unredacted=True)
+    assert (agreed["total"], agreed["redacted"], agreed["screened"]) == (
+        3,
+        False,
+        False,
+    )
+    assert agreed["segments"][0] == {
+        "segment_id": "P01:0",
+        "start": 0,
+        "end": 4,
+        "text": "Acme hired Bo",
+        "speaker_name": "",
+    }
+    assert _refusal("get_transcript", participant="P09").fields == {
+        "reason": "not_found"
+    }
+
+
+def test_get_transcript_pages_and_windows(project):
+    transcripts_server._manifest["redact_terms"] = ["acme"]
+
+    first = _call("get_transcript", participant="P01", limit=2)
+    rest = _call(
+        "get_transcript", participant="P01", limit=2, offset=first["next_offset"]
+    )
+    late = _call("get_transcript", participant="P01", start=12, end=30)
+
+    assert [s["segment_id"] for s in first["segments"]] == ["P01:0", "P01:1"]
+    assert (first["total"], first["next_offset"]) == (3, 2)
+    assert [s["segment_id"] for s in rest["segments"]] == ["P01:2"]
+    assert "next_offset" not in rest
+    assert [s["segment_id"] for s in late["segments"]] == ["P01:1", "P01:2"]
+    # A study term counts as a check, and hides the word.
+    assert (first["screened"], first["redacted"]) == (True, True)
+    assert first["segments"][0]["text"] == "[REDACTED_1] hired Bo"
+    json.dumps(first)
+
+
+def test_agents_get_placeholders_even_where_the_researcher_sees_names(project):
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    entry["redaction"] = {"enabled": False}
+    segment = entry["segments"][1]
+    segment["text"] = "Anna says the button is hidden"
+    segment.update(_detected(segment["text"], "Anna"))
+    entry["summary"] = "Anna could not find the button."
+    hidden = "[GIVEN_NAME_1] says the button is hidden"
+
+    # The page still shows the name: the participant's switch is off.
+    (shown,) = transcripts_server.segments_between("P01", 9, 15)
+    assert shown["text"] == "Anna says the button is hidden"
+
+    transcript = _call("get_transcript", participant="P01")
+    evidence = _call("find_evidence", participant="P01", start=9, end=15)
+    search = _call("search_transcript", query="button")
+    analysis = _call("get_analysis", participant="P01")
+
+    assert transcript["redacted"] is True
+    assert transcript["segments"][1]["text"] == hidden
+    assert evidence["transcript"][0]["text"] == hidden
+    assert evidence["marks"][0]["text"] == hidden
+    assert search["results"][0]["text"] == hidden
+    assert _call("search_transcript", query="anna")["total_count"] == 0
+    assert analysis["summary"] == "[GIVEN_NAME_1] could not find the button."
+    assert "Anna" not in json.dumps([transcript, evidence, search, analysis])
+
+
+# ---- Analyses an agent writes ----
+
+
+@pytest.fixture
+def analyses(project, monkeypatch):
+    """The project with manifest writes stubbed; returns P01's transcript entry."""
+    monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
+    return transcripts_server._manifest["source_transcripts"]["P01"]
+
+
+_SUMMARY = "They hunted for the button. It was hidden.\n- Found it late"
+
+
+def test_save_summary_stores_text_and_numbers_its_claims(analyses):
+    result = _call(
+        "save_analysis",
+        participant="P01",
+        kind="summary",
+        text=f"  {_SUMMARY}  ",
+        model="fable-5",
+    )
+
+    assert result == {
+        "participant": "P01",
+        "kind": "summary",
+        "claims": ["They hunted for the button.", "It was hidden.", "Found it late"],
+    }
+    assert analyses["summary"] == _SUMMARY
+    made = analyses["agent_analyses"]["summary"]
+    assert (made["created_by"], made["model"]) == ("agent:test", "fable-5")
+    assert _last_activity()["writes"] == [
+        {"kind": "analysis", "id": "summary", "participant": "P01"}
+    ]
+    assert _call("get_project")["participants"][0]["transcript"]["analyses"] == {
+        "summary": "agent:test"
+    }
+
+
+def test_save_citations_points_claims_at_lines(analyses):
+    _call("save_analysis", participant="P01", kind="summary", text=_SUMMARY)
+
+    _call(
+        "save_analysis",
+        participant="P01",
+        kind="citations",
+        citations=[
+            {"claim": 1, "segment_ids": ["P01:2", "P01:1", "P01:1"]},
+            {"claim": 3, "segment_ids": ["P01:2"]},
+        ],
+    )
+
+    assert analyses["citations"] == [
+        {
+            "sentence": "They hunted for the button.",
+            "refs": [
+                {"start": 10, "end": 14, "segment_index": 1},
+                {"start": 20, "end": 24, "segment_index": 2},
+            ],
+        },
+        {"sentence": "It was hidden.", "refs": []},
+        {
+            "sentence": "Found it late",
+            "refs": [{"start": 20, "end": 24, "segment_index": 2}],
+        },
+    ]
+    read = _call("get_analysis", participant="P01")
+    assert read["made_by"] == {"summary": "agent:test", "citations": "agent:test"}
+    assert read["claims"][2] == "Found it late"
+    assert read["citations"] == [
+        {"claim": 1, "segment_ids": ["P01:1", "P01:2"]},
+        {"claim": 3, "segment_ids": ["P01:2"]},
+    ]
+    json.dumps(read)
+
+
+def test_save_friction_and_report_take_the_apps_shapes(analyses, monkeypatch):
+    import thinking_agents
+
+    monkeypatch.setattr(
+        thinking_agents, "report_source_lines", lambda _pid: (["a", "b"], ["m"])
+    )
+    _call("save_analysis", participant="P01", kind="summary", text=_SUMMARY)
+
+    _call(
+        "save_analysis",
+        participant="P01",
+        kind="friction",
+        model="fable-5",
+        moments=[
+            {
+                "segment_ids": ["P01:1"],
+                "category": "confusion",
+                "rationale": "Cannot see the button.",
+                "score": 0.75,
+            }
+        ],
+    )
+    _call("save_analysis", participant="P01", kind="report", text="## P01\nStruggled.")
+
+    friction = analyses["friction"]
+    assert friction["moments"] == [
+        {
+            "segment_ids": ["P01:1"],
+            "category": "confusion",
+            "rationale": "Cannot see the button.",
+            "score": 0.75,
+        }
+    ]
+    assert (friction["model"], friction["llm_ok"], friction["stale"]) == (
+        "fable-5",
+        True,
+        False,
+    )
+    # The phrase scores stay the app's own, one per line.
+    assert len(friction["segments"]) == 3
+    assert "stats" in friction
+    report = analyses["report"]
+    assert report["text"] == "## P01\nStruggled."
+    # No model named: the agent's own name stands in.
+    assert report["model"] == "agent:test"
+    assert report["sources"] == {"observations": 2, "bookmarks": 1}
+    read = _call("get_analysis", participant="P01")
+    assert read["friction"]["moments"][0]["category"] == "confusion"
+    assert read["report"] == "## P01\nStruggled."
+
+
+@pytest.mark.parametrize(
+    ("args", "fragment"),
+    [
+        ({"kind": "summary"}, "needs text"),
+        ({"kind": "summary", "text": "x" * 20001}, "over 20000"),
+        ({"kind": "citations"}, "at least one claim"),
+        (
+            {
+                "kind": "citations",
+                "citations": [{"claim": 9, "segment_ids": ["P01:1"]}],
+            },
+            "claim 9 is outside 1..3",
+        ),
+        (
+            {
+                "kind": "citations",
+                "citations": [{"claim": 1, "segment_ids": ["P01:9"]}],
+            },
+            "no such transcript lines",
+        ),
+        ({"kind": "friction"}, "needs moments"),
+        (
+            {
+                "kind": "friction",
+                "moments": [{"segment_ids": ["P01:1"], "category": "rage"}],
+            },
+            "category must be one of",
+        ),
+    ],
+)
+def test_save_analysis_rejects_what_the_app_could_not_show(analyses, args, fragment):
+    analyses["summary"] = _SUMMARY
+    analyses["agent_analyses"] = {"summary": {"created_by": "agent:test"}}
+    refusal = _refusal("save_analysis", participant="P01", **args)
+    assert fragment in refusal.message
+    assert refusal.fields == {"reason": "bad_args"}
+    assert "citations" not in analyses and "friction" not in analyses
+
+
+def test_save_analysis_respects_order_ownership_and_running_work(analyses, monkeypatch):
+    early = _refusal(
+        "save_analysis",
+        participant="P01",
+        kind="citations",
+        citations=[{"claim": 1, "segment_ids": ["P01:1"]}],
+    )
+    assert early.fields == {"reason": "needs_summary"}
+    assert (
+        _refusal("save_analysis", participant="P09", kind="summary", text="x").code
+        == 404
+    )
+
+    # A summary the local model or a person wrote is not the agent's to replace.
+    analyses["summary"] = "The app's summary."
+    taken = _refusal("save_analysis", participant="P01", kind="summary", text="mine")
+    assert (taken.code, taken.fields) == (409, {"reason": "not_owner"})
+    assert analyses["summary"] == "The app's summary."
+    assert _call("get_analysis", participant="P01")["made_by"] == {"summary": "app"}
+
+    monkeypatch.setattr(
+        transcripts_server._orchestrator, "is_generating", lambda _p, _k: True
+    )
+    busy = _refusal(
+        "save_analysis",
+        participant="P01",
+        kind="friction",
+        moments=[],
+    )
+    assert busy.fields == {"reason": "busy"}
+
+
+def test_replacing_its_own_summary_drops_what_was_built_on_it(analyses):
+    _call("save_analysis", participant="P01", kind="summary", text=_SUMMARY)
+    _call(
+        "save_analysis",
+        participant="P01",
+        kind="citations",
+        citations=[{"claim": 1, "segment_ids": ["P01:1"]}],
+    )
+    _call("save_analysis", participant="P01", kind="friction", moments=[])
+
+    _call("save_analysis", participant="P01", kind="summary", text="A new take.")
+
+    assert analyses["summary"] == "A new take."
+    # As with Regenerate: citations go, friction is flagged for a re-run.
+    assert "citations" not in analyses
+    assert analyses["friction"]["stale"] is True
+
+
+def test_the_local_chain_leaves_agent_supplied_participants_alone(
+    analyses, monkeypatch
+):
+    monkeypatch.setattr(config, "LLM_SUMMARY_ENABLED", True)
+    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", True)
+
+    def next_key(force=False):
+        agent = transcripts_server._orchestrator.next_eligible("P01", force=force)
+        return agent["key"] if agent else None
+
+    assert next_key() == "summary"
+
+    _call("save_analysis", participant="P01", kind="summary", text=_SUMMARY)
+
+    # Nothing starts by itself; the researcher can still ask for citations.
+    assert next_key() is None
+    assert next_key(force=True) == "citations"
+
+    # Once the summary is the app's again, the chain picks the participant up.
+    analyses["agent_analyses"].pop("summary")
+    assert next_key() == "citations"
+
+
+def test_save_analysis_needs_no_ai_switch(analyses, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    _call("save_analysis", participant="P01", kind="summary", text=_SUMMARY)
+    assert analyses["summary"] == _SUMMARY
