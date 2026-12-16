@@ -54,7 +54,8 @@ def test_badge_style_is_shared_and_token_only():
 def test_topnav_chip_exists_only_while_agents_may_connect():
     source = _read("topnav.js")
     gate = source.index('hasAttribute("data-agent-access")')
-    assert "buildAgentChip()" in source[gate : gate + 120]
+    # The gate also yields to the collaboration feed, which lists agent calls.
+    assert "buildAgentChip()" in source[gate : gate + 320]
     chip = source[source.index("function buildAgentChip") :]
     assert 'makeIconButton("agentBtn", "Agent activity", "octicon/agent-16")' in chip
     # The pages hold no agent token: the chip polls the page's own route.

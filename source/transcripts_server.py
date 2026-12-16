@@ -3490,6 +3490,11 @@ def _merge_completed_results_locked() -> list[str]:
             src[pid] = existing
             _merged_task_ids.add(task["id"])
             merged_pids.append(pid)
+            collab.add_activity(
+                "transcript",
+                "transcript ready",
+                target={"kind": "transcript", "participant": pid},
+            )
             if retranscribed:
                 # Ids are positional; comments follow their time span instead.
                 collab_comments.reanchor_segments(

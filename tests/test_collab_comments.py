@@ -476,3 +476,107 @@ def test_maker_badge_and_forced_dismiss_are_wired():
     assert "agentBadge(markObj.created_by, markObj.author)" in (
         web / "transcripts.js"
     ).read_text(encoding="utf-8")
+
+
+# ---- Activity feed ----
+
+
+def test_feed_merges_comments_resolves_jobs_and_agent_calls(client, monkeypatch):
+    import agent_tools
+
+    first = collab_comments.add_comment(
+        ANNA, LINE, "Why here? @Ben", mentions=[BEN["id"]]
+    )
+    collab_comments.add_comment(BEN, None, "Wrong page.", root=first["id"])
+    collab_comments.set_resolved(first["id"], BEN, True)
+    collab.add_activity(
+        "scan",
+        "color: toolbar finished",
+        owner="Ben",
+        target={"kind": "screenspace-task", "id": "ss_1"},
+    )
+    monkeypatch.setattr(
+        agent_tools,
+        "recent_activity",
+        lambda _since=0: [
+            {
+                "seq": 4,
+                "at": "2000-01-01T00:00:00+00:00",
+                "actor": "agent:probe",
+                "tool": "start_scan",
+                "ok": False,
+            }
+        ],
+    )
+    items = client.get("/collab/api/activity").get_json()["items"]
+    kinds = [item["kind"] for item in items]
+    assert sorted(kinds) == ["agent", "comment", "reply", "resolve", "scan"]
+    # Newest first; the old agent call sinks to the bottom.
+    assert kinds[-1] == "agent"
+    assert [item["ts"] for item in items] == sorted(
+        (i["ts"] for i in items), reverse=True
+    )
+    comment = next(item for item in items if item["kind"] == "comment")
+    assert comment["actor"] == "Anna"
+    assert comment["actor_id"] == ANNA["id"]
+    assert comment["mentions"] == [BEN["id"]]
+    assert comment["target"]["id"] == "P01:1"
+    resolve = next(item for item in items if item["kind"] == "resolve")
+    assert resolve["actor"] == "Ben"
+    agent = items[-1]
+    assert (
+        agent["actor"] == "probe"
+        and agent["text"] == "start_scan"
+        and agent["failed"] is True
+    )
+
+
+def test_activity_is_kept_only_while_sharing_is_on(monkeypatch):
+    collab.add_activity("scan", "ignored")
+    assert collab.recent_activity() == []
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+    collab.set_actor(ANNA)
+    collab.add_activity("scan", "color: toolbar finished")
+    entry = collab.recent_activity()[0]
+    assert (
+        entry["kind"] == "scan"
+        and entry["actor"] == "Anna"
+        and entry["id"].startswith("act_")
+    )
+    assert collab.versions()["activity"] == 1
+    # A study switch is news too.
+    collab.announce_study()
+    assert [e["kind"] for e in collab.recent_activity()] == ["scan", "study"]
+
+
+def test_known_users_are_remembered_for_mentions(client):
+    import collab_server
+
+    collab_server._remember_user(ANNA)
+    collab_server._remember_user(BEN)
+    conn = collab.join(BEN, "tabben01", lambda _m: None)
+    try:
+        users = {
+            u["name"]: u for u in client.get("/collab/api/users").get_json()["users"]
+        }
+    finally:
+        collab.leave(conn)
+    assert users["Anna"]["online"] is False
+    assert users["Ben"]["online"] is True
+    assert users["Ben"]["hue"] == 40
+
+
+def test_feed_replaces_the_agent_chip_and_keeps_its_contracts():
+    web = Path(server.__file__).parent.parent / "assets" / "web"
+    topnav = (web / "topnav.js").read_text(encoding="utf-8")
+    assert (
+        'if (agentAccess && !document.documentElement.hasAttribute("data-collab")) {'
+        in topnav
+    )
+    feed = (web / "collab-feed.js").read_text(encoding="utf-8")
+    code = feed[feed.index("(function () {") :]
+    assert "innerHTML" not in code
+    assert 'register([{ id: "collab.activity", handler: toggle }])' in code
+    assert 'document.addEventListener("keydown"' not in code
+    comments = (web / "collab-comments.js").read_text(encoding="utf-8")
+    assert "mentions: mentionIds(text)" in comments

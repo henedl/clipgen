@@ -21,10 +21,12 @@ from urllib.parse import urlsplit
 import simple_websocket
 from flask import Blueprint, Response, request
 
+import agent_tools
 import collab
 import collab_comments
 import config
 import server_utils
+import start_settings
 from server_utils import ApiError, err, json_endpoint, ok
 
 collab_bp = Blueprint("collab", __name__)
@@ -118,6 +120,96 @@ def api_folders() -> Any:
     return ok(path=str(target), parent=parent, folders=children)
 
 
+_USERS_FILE = "collab_users.json"
+_FEED_LIMIT = 60
+_SNIPPET = 140
+
+
+def _remember_user(user: dict[str, Any]) -> None:
+    """Keep everyone who ever joined this host, for mentions and offline colours."""
+    known = start_settings.load_config_json(_USERS_FILE, default={})
+    known = known if isinstance(known, dict) else {}
+    if known.get(user["id"]) == {"name": user["name"], "hue": user["hue"]}:
+        return
+    known[user["id"]] = {"name": user["name"], "hue": user["hue"]}
+    start_settings.save_config_json(_USERS_FILE, known)
+
+
+@collab_bp.route("/api/users")
+def api_users() -> Any:
+    """Everyone who has joined this host, online or not."""
+    known = start_settings.load_config_json(_USERS_FILE, default={})
+    known = known if isinstance(known, dict) else {}
+    online = {user["id"] for user in collab.users()}
+    return ok(
+        users=[
+            {
+                "id": uid,
+                "name": info.get("name", ""),
+                "hue": info.get("hue", 0),
+                "online": uid in online,
+            }
+            for uid, info in known.items()
+            if isinstance(info, dict)
+        ]
+    )
+
+
+@collab_bp.route("/api/activity")
+def api_activity() -> Any:
+    """What happened lately, newest first: comments, finished jobs, agent calls.
+
+    Comment items come from the stored comments at read time, so they survive a
+    restart and follow redaction and deletion; the rest is in memory.
+    """
+    items: list[dict[str, Any]] = []
+    for comment in collab_comments.read_view(collab_comments.load_comments()):
+        author_id = str(comment.get("created_by") or "").removeprefix("user:")
+        items.append(
+            {
+                "id": comment["id"],
+                "ts": comment.get("created", ""),
+                "kind": "comment" if comment.get("root") == comment["id"] else "reply",
+                "actor": comment.get("author", ""),
+                "actor_id": author_id,
+                "text": str(comment.get("body") or "")[:_SNIPPET],
+                "target": comment.get("target"),
+                "comment": comment["id"],
+                "mentions": comment.get("mentions") or [],
+            }
+        )
+        resolved = comment.get("resolved")
+        if resolved:
+            items.append(
+                {
+                    "id": comment["id"] + ":resolved",
+                    "ts": resolved.get("at", ""),
+                    "kind": "resolve",
+                    "actor": resolved.get("by", ""),
+                    "actor_id": resolved.get("by_id", ""),
+                    "text": str(comment.get("body") or "")[:_SNIPPET],
+                    "target": comment.get("target"),
+                    "comment": comment["id"],
+                }
+            )
+    items.extend(collab.recent_activity())
+    for call in agent_tools.recent_activity(0):
+        items.append(
+            {
+                "id": f"agent_{call['seq']}",
+                "ts": call.get("at", ""),
+                "kind": "agent",
+                "actor": str(call.get("actor", "")).removeprefix("agent:"),
+                "actor_id": "",
+                "text": call.get("tool", ""),
+                "failed": not call.get("ok", True),
+                "target": {"participant": call.get("participant", "")},
+            }
+        )
+    items.sort(key=lambda item: str(item.get("ts") or ""), reverse=True)
+    return ok(items=items[:_FEED_LIMIT])
+
+
 def _commenter() -> dict[str, Any]:
     user = server_utils.current_user()
     if user is None:
@@ -209,6 +301,7 @@ def ws_channel() -> Any:
 
     outbox: queue.Queue = queue.Queue(maxsize=_OUTBOX_SIZE)
     sink = _make_sink(outbox)
+    _remember_user(user)
     conn = collab.join(user, tab, sink)
     sink(collab.state_frame(server_utils.is_local_request(), user))
     writer = threading.Thread(

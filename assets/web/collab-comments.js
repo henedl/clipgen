@@ -23,6 +23,23 @@
 
   var comments = [];
   var listeners = [];
+  // Everyone who ever joined this host; "@Name" in a comment mentions them.
+  var known = [];
+
+  function loadKnown() {
+    apiGet("/collab/api/users").then(function (data) {
+      known = (data && data.users) || [];
+    }).catch(function () { /* mentions are optional */ });
+  }
+
+  function mentionIds(text) {
+    var lower = text.toLowerCase();
+    var ids = [];
+    for (var i = 0; i < known.length; i++) {
+      if (known[i].name && lower.indexOf("@" + known[i].name.toLowerCase()) !== -1) ids.push(known[i].id);
+    }
+    return ids;
+  }
 
   // ---- Store ----
 
@@ -303,11 +320,11 @@
     into.appendChild(body);
     if (open) {
       composer(into, "Reply", "Reply", draft, function (text) {
-        return apiPost("/collab/api/comments", { root: open.root.id, body: text });
+        return apiPost("/collab/api/comments", { root: open.root.id, body: text, mentions: mentionIds(text) });
       });
     } else {
       composer(into, "Add a comment", "Comment", draft, function (text) {
-        return apiPost("/collab/api/comments", { target: target, body: text });
+        return apiPost("/collab/api/comments", { target: target, body: text, mentions: mentionIds(text) });
       });
     }
   }
@@ -531,6 +548,7 @@
     window.addEventListener("resize", place);
     // A line or scan changing can turn a thread into an orphan, or back.
     CC.onTopic(["comments", "transcripts", "screenspace.tasks"], load);
+    CC.onPresence(loadKnown);
     load();
   }
 

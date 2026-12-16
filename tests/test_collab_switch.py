@@ -620,8 +620,9 @@ def test_switching_folders_needs_a_confirm_when_others_are_here(
     assert agreed.status_code == 200
     assert config.INPUT_DIR == str(target)
     # Ben's page is told to reload.
-    assert [f["type"] for f in frames] == ["study"]
-    assert frames[0]["study_seq"] == collab.study_seq()
+    study = [f for f in frames if f["type"] == "study"]
+    assert len(study) == 1
+    assert study[0]["study_seq"] == collab.study_seq()
 
 
 def test_the_same_folders_need_no_confirm(client, ben_connected):

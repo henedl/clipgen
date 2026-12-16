@@ -1274,3 +1274,5 @@ def call_tool(name: str, args: Any, actor: str) -> Any:
         with _activity_lock:
             _activity_seq += 1
             _activity.append({"seq": _activity_seq, **entry})
+        # The collaboration feed lists agent calls too.
+        collab.bump("activity")

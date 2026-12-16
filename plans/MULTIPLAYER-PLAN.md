@@ -45,12 +45,20 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 7 | Conflict protection | Open |
 | 8 | Comments store | Done |
 | 9 | Comments UI | Done |
-| 10 | Activity feed | Open |
+| 10 | Activity feed | Done |
 | 11 | Ghosts | Done |
 | 12 | Cursors | Done |
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 10: the feed is one route merging stored comments, an in-memory ring
+  (`collab.add_activity`: finished or failed scans, ready transcripts, study switches) and
+  agent calls. The button is a bell before the Start button, built in `collab-feed.js`;
+  `topnav.js` only gained the gate that leaves its agent chip out, no `addIconButton` API.
+  Mentions have no autocomplete menu: writing `@Name` is matched against known users when
+  the comment is sent. Agents do not appear in the avatar stack. Agent rows have no deep
+  link (a tool call names no record).
 
 - Phase 6: no signature changes. Creation sites call `collab.author_fields()` themselves
   (the actor is thread-local), and only agents pass `created_by` in, so the #886 skip

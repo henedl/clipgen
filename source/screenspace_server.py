@@ -210,6 +210,39 @@ _manifest_lock = threading.Lock()
 _events_version = 0
 
 
+# Task ids already reported to the activity feed as finished.
+_announced_done: set[str] = set()
+
+
+def _on_task_complete() -> None:
+    """Worker hook: persist, then tell collaborators which scans just ended."""
+    _persist_manifest()
+    if not collab.active() or not _worker:
+        return
+    for task in _worker.get_all_tasks(include_results=False):
+        if task["id"] in _announced_done or task.get("status") not in (
+            screenspace.TASK_STATUS_COMPLETED,
+            screenspace.TASK_STATUS_FAILED,
+        ):
+            continue
+        _announced_done.add(task["id"])
+        ended = (
+            "finished"
+            if task["status"] == screenspace.TASK_STATUS_COMPLETED
+            else "failed"
+        )
+        collab.add_activity(
+            "scan",
+            f"{task.get('name') or task.get('type')} {ended}",
+            owner=task.get("author", ""),
+            target={
+                "kind": "screenspace-task",
+                "id": task["id"],
+                "participant": task.get("participant", ""),
+            },
+        )
+
+
 def task_for_comment(task_id: str) -> dict[str, Any] | None:
     """The task a comment anchors to; None once it is dismissed."""
     task = _worker.get_task(task_id) if _worker else None
@@ -2770,9 +2803,13 @@ def _init_screenspace_state(sheet_context: Any = None) -> None:
     _participant_timeline_cache.clear()
 
     _worker = screenspace.ScreenspaceWorker()
-    _worker.on_task_complete = _persist_manifest
+    _worker.on_task_complete = _on_task_complete
     _worker.on_progress_update = lambda: _notify_sse_clients("progress")
     _worker.restore_tasks(_manifest.get("tasks", []))
+    # Tasks already finished at startup are history, not news.
+    _announced_done.update(
+        t["id"] for t in _worker.get_all_tasks(include_results=False)
+    )
     _worker.start()
 
     # Reclaims a stale empty manifest from an abandoned session; the guarded save deletes when empty.

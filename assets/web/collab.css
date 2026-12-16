@@ -326,3 +326,73 @@ html[data-collab-ghosts-off] [data-collab-focus],
 html[data-collab-ghosts-off] [data-collab-focus] .segment-text {
   outline: none;
 }
+
+/* ---- Activity feed ---- */
+
+.collab-feed-panel {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.collab-feed-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+a.collab-feed-row:hover {
+  background: var(--bg-hover);
+}
+
+.collab-feed-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.collab-feed-top .collab-avatar {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  font-size: 0;
+  outline-width: 1px;
+}
+
+.collab-feed-what {
+  flex: 1;
+  min-width: 0;
+}
+
+.collab-feed-row.is-unread .collab-feed-what {
+  font-weight: 600;
+}
+
+.collab-feed-row.is-mention .collab-feed-what {
+  color: var(--accent);
+}
+
+.collab-feed-row.is-error .collab-feed-what {
+  color: var(--severity-high, var(--fg));
+}
+
+.collab-feed-when,
+.collab-feed-empty {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.collab-feed-empty {
+  padding: var(--space-1-5) var(--space-2-5);
+}
+
+.collab-feed-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fg-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

@@ -219,6 +219,15 @@ def test_a_comment_thread_travels_both_ways(shared: LiveServer, browser: Any) ->
 
         # Ben's line grows a count without a reload, and the thread opens on it.
         ben.wait_for_selector(_COMMENT_BTN + ".has-comments", timeout=_WAIT_MS)
+        # His Activity button lights up and names what happened.
+        ben.wait_for_selector("#activityBtn.has-badge", timeout=_WAIT_MS)
+        ben.click("#activityBtn")
+        ben.wait_for_selector(".collab-feed-row.is-unread", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-feed-row.is-unread .collab-feed-what") == (
+            "Anna Lind commented on P01 \u00b7 0:02"
+        )
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-feed.png"))
+        ben.keyboard.press("Escape")
         ben.click(_COMMENT_BTN)
         ben.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
         assert ben.inner_text(".collab-comment-body") == "Why here?"

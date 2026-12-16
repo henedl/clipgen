@@ -11,6 +11,7 @@ switch on in Settings takes effect for other computers after a restart.
 
 from __future__ import annotations
 
+import collections
 import ipaddress
 import json
 import re
@@ -19,6 +20,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import config
@@ -51,6 +53,9 @@ _conns: dict[tuple[str, str], dict[str, Any]] = {}
 # Closed connections still shown, with the monotonic time they expire.
 _leaving: dict[tuple[str, str], tuple[dict[str, Any], float]] = {}
 _local = threading.local()
+# What happened lately that is not a comment: finished jobs, study switches.
+_activity: collections.deque[dict[str, Any]] = collections.deque(maxlen=200)
+_activity_seq = 0
 
 
 def active() -> bool:
@@ -393,6 +398,7 @@ def announce_study() -> int:
         _study_seq += 1
         seq = _study_seq
         sinks = _sinks_locked()
+    add_activity("study", "opened another study")
     _send(
         sinks,
         {
@@ -411,6 +417,33 @@ def others(user: dict[str, Any] | None) -> list[str]:
         return [u["name"] for u in _users_locked() if not user or u["id"] != user["id"]]
 
 
+def add_activity(kind: str, text: str, **fields: Any) -> None:
+    """Note something for the activity feed; nothing is kept while off."""
+    global _activity_seq
+    if not active():
+        return
+    user = actor()
+    with _lock:
+        _activity_seq += 1
+        entry = {
+            "id": f"act_{_activity_seq}",
+            "ts": datetime.now(UTC).isoformat(),
+            "kind": kind,
+            "text": text,
+            "actor": user["name"] if user else "",
+            "actor_id": user["id"] if user else "",
+            **fields,
+        }
+        _activity.append(entry)
+    bump("activity")
+
+
+def recent_activity() -> list[dict[str, Any]]:
+    """The in-memory activity entries, oldest first."""
+    with _lock:
+        return [dict(entry) for entry in _activity]
+
+
 def versions() -> dict[str, int]:
     """A copy of every topic version bumped since collaboration turned on."""
     with _lock:
@@ -424,4 +457,5 @@ def stop() -> None:
         _versions.clear()
         _conns.clear()
         _leaving.clear()
+        _activity.clear()
     _send(sinks, {"type": "stop"})
