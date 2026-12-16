@@ -29,6 +29,16 @@ observations. The pages are still served, so a person can watch at the printed U
 }
 ```
 
+Claude Code takes the same command on one line (`claude mcp remove clipgen` undoes it):
+
+```bash
+claude mcp add clipgen -- uv run --project /path/to/clipgen /path/to/clipgen/clipgen.py \
+  --mcp -i /path/to/videos -o /path/to/output
+```
+
+Use absolute paths: the client starts the server from its own working directory. Add
+`-s SHEET` for sheet observations.
+
 `--mcp` attaches to the server that has `-o` open. With none running it hosts one for as
 long as the client keeps the pipe open. It will not host beside a server that runs without
 agent access; restart that one with `--serve`.

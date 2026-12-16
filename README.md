@@ -64,6 +64,8 @@ An outside AI agent can work in a study the way you do: tune a Screenspace query
 }
 ```
 
+In Claude Code, the same thing is one command: `claude mcp add clipgen -- uv run --project /path/to/clipgen /path/to/clipgen/clipgen.py --mcp -i /path/to/videos -o /path/to/output`. Use absolute paths, and add `-s` with your sheet to include your observations.
+
 Agent access is off unless you start clipgen with `--mcp` or `--serve`. What an agent creates is marked with its name, and it cannot replace your regions or marks. An agent reads video frames, on-screen text, sheet text and transcripts. Transcripts follow the redaction switch; the rest is sent as it is. [agents/skills/agent/SKILL.md](agents/skills/agent/SKILL.md) has the tool loop and the `--agent` command for scripts.
 
 ## Command line
