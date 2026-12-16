@@ -580,3 +580,142 @@ def test_feed_replaces_the_agent_chip_and_keeps_its_contracts():
     assert 'document.addEventListener("keydown"' not in code
     comments = (web / "collab-comments.js").read_text(encoding="utf-8")
     assert "mentions: mentionIds(text)" in comments
+
+
+# ---- Conflict protection ----
+
+
+def test_revisions_follow_saves_and_name_the_last_editor(monkeypatch):
+    # Solo: no revision moves and nothing is ever stale.
+    assert collab.revise("workflows/b1") == 0
+    assert collab.stale("workflows/b1", 0) is None
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+    assert collab.stale("workflows/b1", 0) is None
+    collab.set_actor(BEN)
+    assert collab.revise("workflows/b1") == 1
+    assert collab.revision("workflows/b1") == 1
+    assert collab.stale("workflows/b1", 1) is None
+    assert collab.stale("workflows/b1", 0) == {"rev": 1, "by": "Ben"}
+    # A save that names no revision (the CLI, an old tab) is never refused.
+    assert collab.stale("workflows/b1", None) is None
+    assert collab.stale("workflows/b1", True) is None
+
+
+def test_a_stale_blueprint_save_is_refused_but_a_pan_is_not(client):
+    created = client.post("/workflows/api/blueprints", json={"name": "Flow"}).get_json()
+    bp_id = created["blueprint"]["id"]
+    listed = client.get("/workflows/api/blueprints").get_json()["blueprints"]
+    assert next(b for b in listed if b["id"] == bp_id)["rev"] == 0
+
+    node = {"id": "n1", "type": "note", "params": {}, "position": {"x": 0, "y": 0}}
+    first = client.put(
+        f"/workflows/api/blueprints/{bp_id}",
+        json={"nodes": [node], "edges": [], "base_rev": 0},
+    )
+    assert first.status_code == 200
+    assert first.get_json()["rev"] == 1
+
+    # Ben still holds revision 0 and saves a different graph.
+    client.set_cookie(collab.COOKIE, BEN_COOKIE)
+    stale = client.put(
+        f"/workflows/api/blueprints/{bp_id}",
+        json={"nodes": [], "edges": [], "base_rev": 0},
+    )
+    assert stale.status_code == 409
+    body = stale.get_json()
+    assert body["reason"] == "stale" and body["rev"] == 1 and body["by"] == "Anna"
+    kept = client.get("/workflows/api/blueprints").get_json()["blueprints"]
+    assert next(b for b in kept if b["id"] == bp_id)["nodes"] == [node]
+
+    # A viewport-only save changes no graph, so it cannot conflict.
+    pan = client.put(
+        f"/workflows/api/blueprints/{bp_id}",
+        json={"viewport": {"x": 5, "y": 5, "zoom": 1}, "base_rev": 0},
+    )
+    assert pan.status_code == 200
+    assert pan.get_json()["rev"] == 1
+    # "Keep mine": the same save, naming the revision the refusal reported.
+    forced = client.put(
+        f"/workflows/api/blueprints/{bp_id}",
+        json={"nodes": [], "edges": [], "base_rev": 1},
+    )
+    assert forced.status_code == 200
+    assert forced.get_json()["rev"] == 2
+
+
+def test_a_solo_blueprint_save_ignores_revisions(client, monkeypatch):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", False)
+    created = client.post("/workflows/api/blueprints", json={"name": "Flow"}).get_json()
+    bp_id = created["blueprint"]["id"]
+    reply = client.put(
+        f"/workflows/api/blueprints/{bp_id}",
+        json={"nodes": [], "edges": [], "base_rev": 9},
+    )
+    assert reply.status_code == 200
+
+
+def test_stale_notes_are_refused(client, monkeypatch):
+    import screenspace_server
+
+    monkeypatch.setattr(screenspace_server, "_participant_exists", lambda _pid: True)
+    monkeypatch.setattr(screenspace_server, "_do_persist", lambda **_kw: None)
+    assert client.get("/screenspace/api/participants/P01/notes").get_json()["rev"] == 0
+    saved = client.put(
+        "/screenspace/api/participants/P01/notes",
+        json={"notes": "Anna's", "base_rev": 0},
+    )
+    assert saved.get_json()["rev"] == 1
+    client.set_cookie(collab.COOKIE, BEN_COOKIE)
+    stale = client.put(
+        "/screenspace/api/participants/P01/notes",
+        json={"notes": "Ben's", "base_rev": 0},
+    )
+    assert stale.status_code == 409
+    assert stale.get_json()["by"] == "Anna"
+    assert (
+        client.get("/screenspace/api/participants/P01/notes").get_json()["notes"]
+        == "Anna's"
+    )
+
+
+def test_offsets_merge_only_the_participants_a_client_changed(client):
+    full = client.put(
+        "/overview/api/convergence/offsets",
+        json={"offsets": {"P01": {"sheet": 3.0}, "P02": {"sheet": 4.0}}},
+    )
+    assert full.get_json()["offsets"] == {"P01": {"sheet": 3.0}, "P02": {"sheet": 4.0}}
+    # Ben's map still has the old P01, but he only touched P02.
+    partial = client.put(
+        "/overview/api/convergence/offsets",
+        json={
+            "offsets": {"P01": {"sheet": 99.0}, "P02": {"sheet": 7.0}},
+            "participants": ["P02"],
+        },
+    )
+    assert partial.get_json()["offsets"] == {
+        "P01": {"sheet": 3.0},
+        "P02": {"sheet": 7.0},
+    }
+    # Clearing a touched participant removes just theirs.
+    cleared = client.put(
+        "/overview/api/convergence/offsets",
+        json={"offsets": {}, "participants": ["P02"]},
+    )
+    assert cleared.get_json()["offsets"] == {"P01": {"sheet": 3.0}}
+
+
+def test_conflict_protection_is_wired_in_the_browser():
+    web = Path(server.__file__).parent.parent / "assets" / "web"
+    workflows = (web / "workflows.js").read_text(encoding="utf-8")
+    assert 'if (bp && typeof bp.rev === "number") body.base_rev = bp.rev;' in workflows
+    assert 'err.body.reason === "stale"' in workflows
+    # A shared blueprint never carries one person's pan to the others.
+    assert (
+        'setStoredUIMapEntry("workflows", "viewports", state.activeBlueprintId, state.viewport);'
+        in workflows
+    )
+    assert "body.viewport = state.viewport;" in workflows
+    notes = (web / "screenspace.js").read_text(encoding="utf-8")
+    assert "body.base_rev = state.notesRev;" in notes
+    convergence = (web / "overview-convergence.js").read_text(encoding="utf-8")
+    assert "body.participants = Object.keys(cvState.dirtyPids);" in convergence

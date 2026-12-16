@@ -474,6 +474,38 @@
 
   presenceListeners.push(renderAvatars);
 
+  // ---- Conflict banner ----
+
+  var conflictEl = null;
+
+  function dismissConflict() {
+    if (conflictEl && conflictEl.parentNode) conflictEl.parentNode.removeChild(conflictEl);
+    conflictEl = null;
+  }
+
+  // Someone saved the same thing first: take theirs, or send mine again.
+  function conflict(opts) {
+    dismissConflict();
+    conflictEl = document.createElement("div");
+    conflictEl.className = "collab-conflict";
+    conflictEl.setAttribute("role", "alert");
+    var text = document.createElement("span");
+    text.textContent = (opts.by || "Someone") + " changed this too.";
+    conflictEl.appendChild(text);
+    [["Load theirs", opts.onReload], ["Keep mine", opts.onKeep]].forEach(function (pair) {
+      var choice = document.createElement("button");
+      choice.type = "button";
+      choice.className = "btn btn-small";
+      choice.textContent = pair[0];
+      choice.addEventListener("click", function () {
+        dismissConflict();
+        if (pair[1]) pair[1]();
+      });
+      conflictEl.appendChild(choice);
+    });
+    document.body.appendChild(conflictEl);
+  }
+
   // ---- Identity dialog ----
 
   var dialogEl = null;
@@ -591,6 +623,7 @@
     onTopic: onTopic,
     settle: settle,
     typing: typing,
+    conflict: conflict,
     connected: function () { return !!socket && socket.readyState === 1; },
     studySeq: function () { return studySeq; },
     setContext: setContext,

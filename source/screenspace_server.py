@@ -383,7 +383,7 @@ def api_participant_notes_get(pid: str) -> FlaskResponse:
     with _manifest_lock:
         entry = _manifest.get("per_participant", {}).get(pid, {})
         notes = entry.get("notes", "")
-    return ok(notes=notes)
+    return ok(notes=notes, rev=collab.revision(f"screenspace.notes/{pid}"))
 
 
 @screenspace_bp.route("/api/participants/<pid>/notes", methods=["PUT"])
@@ -398,12 +398,19 @@ def api_participant_notes_set(pid: str) -> FlaskResponse:
     if len(notes.encode("utf-8")) > _NOTES_MAX_BYTES:
         return err("notes too large", 413)
 
+    doc = f"screenspace.notes/{pid}"
     with _manifest_lock:
+        conflict = collab.stale(doc, data.get("base_rev"))
+        if conflict is not None:
+            return err(
+                "Someone else changed these notes.", 409, reason="stale", **conflict
+            )
         per_participant = _manifest.setdefault("per_participant", {})
         entry = per_participant.setdefault(pid, {})
         entry["notes"] = notes
         _do_persist(drain_events=False)
-    return ok()
+        rev = collab.revise(doc)
+    return ok(rev=rev)
 
 
 @screenspace_bp.route("/api/participants/<pid>/issues")

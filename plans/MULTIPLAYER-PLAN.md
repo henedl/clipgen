@@ -42,7 +42,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 4 | Live sync | Done |
 | 5 | Study switch | Done |
 | 6 | Ownership and attribution | Done |
-| 7 | Conflict protection | Open |
+| 7 | Conflict protection | Done |
 | 8 | Comments store | Done |
 | 9 | Comments UI | Done |
 | 10 | Activity feed | Done |
@@ -51,6 +51,13 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 13 | Follow mode | Done |
 
 ### Changed while building
+
+- Phase 7 (built last): `base_rev` guards the Workflows blueprint save and Screenspace
+  notes. The summary save has no revision check: it is a rare, explicit Save, and the
+  route already refuses while redaction applies. Convergence offsets kept their route and
+  gained a `participants` list (merge only what this client touched) instead of a new
+  per-participant route. A viewport-only blueprint save never conflicts. The conflict
+  banner is `ClipgenCollab.conflict`, used by Workflows; notes use a toast.
 
 - Phase 13: the avatar click follows (it was a plain link to the person's view); there is
   no avatar menu. Follow mirrors page and participant on every presence change and, on

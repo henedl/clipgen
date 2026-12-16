@@ -159,6 +159,8 @@
     inMarker: null,
     outMarker: null,
     restoreMarkersOnEdit: true,
+    // Revision of the notes as loaded; a shared save names it.
+    notesRev: null,
     showConfidenceHistogram: false,
     // Grouped category tool nav (SCREENSPACE_GROUPED_TOOL_NAV). Init true to
     // match the Python default before /api/settings resolves.
@@ -1088,6 +1090,7 @@
       .then(function (data) {
         if (!isCurrent()) return;
         if (!data.ok) return;
+        state.notesRev = typeof data.rev === "number" ? data.rev : null;
         renderInfoNotes(data.notes || "");
       })
       .catch(function () {});
@@ -1386,8 +1389,22 @@
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(function () {
         if (pid !== state.selectedParticipant) return;
-        apiPut("api/participants/" + encodeURIComponent(pid) + "/notes", { notes: value })
-          .catch(function () { showToast("Failed to save notes"); });
+        var body = { notes: value };
+        // The revision these notes were loaded at; sharing refuses a stale save.
+        if (window.ClipgenCollab && typeof state.notesRev === "number") body.base_rev = state.notesRev;
+        apiPut("api/participants/" + encodeURIComponent(pid) + "/notes", body)
+          .then(function (data) {
+            if (data && typeof data.rev === "number") state.notesRev = data.rev;
+          })
+          .catch(function (err) {
+            if (err.body && err.body.reason === "stale") {
+              // Keep what was typed; the next keystroke saves over theirs, knowingly.
+              state.notesRev = err.body.rev;
+              showToast((err.body.by || "Someone") + " edited these notes too. Type to keep yours.");
+              return;
+            }
+            showToast("Failed to save notes");
+          });
       }, 500);
     });
   }

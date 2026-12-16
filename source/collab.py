@@ -56,6 +56,8 @@ _local = threading.local()
 # What happened lately that is not a comment: finished jobs, study switches.
 _activity: collections.deque[dict[str, Any]] = collections.deque(maxlen=200)
 _activity_seq = 0
+# Document key -> name of the person who saved it last.
+_revisers: dict[str, str] = {}
 
 
 def active() -> bool:
@@ -444,6 +446,40 @@ def recent_activity() -> list[dict[str, Any]]:
         return [dict(entry) for entry in _activity]
 
 
+# ---- Document revisions ----
+
+# A document's revision is its own topic version; the study stores nothing.
+
+
+def revision(doc: str) -> int:
+    """The current revision of *doc*; 0 until someone saves it while sharing."""
+    with _lock:
+        return _versions.get(doc, 0)
+
+
+def stale(doc: str, base_rev: Any) -> dict[str, Any] | None:
+    """Who changed *doc* since *base_rev*, or None when the save may proceed.
+
+    A save that names no revision (solo use, the CLI, an old tab) always proceeds.
+    """
+    if not active() or not isinstance(base_rev, int) or isinstance(base_rev, bool):
+        return None
+    with _lock:
+        current = _versions.get(doc, 0)
+        by = _revisers.get(doc, "")
+    return None if base_rev == current else {"rev": current, "by": by}
+
+
+def revise(doc: str) -> int:
+    """Record that the current person saved *doc*; returns its new revision."""
+    if not active():
+        return 0
+    user = actor()
+    with _lock:
+        _revisers[doc] = user["name"] if user else ""
+    return bump(doc)
+
+
 def versions() -> dict[str, int]:
     """A copy of every topic version bumped since collaboration turned on."""
     with _lock:
@@ -458,4 +494,5 @@ def stop() -> None:
         _conns.clear()
         _leaving.clear()
         _activity.clear()
+        _revisers.clear()
     _send(sinks, {"type": "stop"})

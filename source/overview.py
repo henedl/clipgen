@@ -14,6 +14,7 @@ which use the local model and the agent tool registry.
 from __future__ import annotations
 
 import math
+import threading
 from typing import Any, cast
 
 from flask import Blueprint, request
@@ -59,6 +60,10 @@ def _clean_convergence_offsets(raw: object) -> dict[str, dict[str, float]]:
     return cleaned
 
 
+# Serializes the load-merge-save of a partial offsets update.
+_offsets_lock = threading.Lock()
+
+
 def lane_offsets() -> dict[str, dict[str, float]]:
     """Persisted per-lane convergence offsets, as {participant: {source: seconds}}."""
     data = manifest.load_manifest_section("convergence", default={})
@@ -97,10 +102,22 @@ def api_convergence_offsets_put():
         return err("Invalid offsets payload")
 
     cleaned = _clean_convergence_offsets(raw)
-
-    manifest.save_manifest_section(
-        "convergence", {"offsets": cleaned} if cleaned else None
-    )
+    # Only the participants this client touched are replaced; the rest stay stored.
+    changed = data.get("participants")
+    with _offsets_lock:
+        if isinstance(changed, list):
+            merged = lane_offsets()
+            for pid in changed:
+                if not isinstance(pid, str):
+                    continue
+                if pid in cleaned:
+                    merged[pid] = cleaned[pid]
+                else:
+                    merged.pop(pid, None)
+            cleaned = merged
+        manifest.save_manifest_section(
+            "convergence", {"offsets": cleaned} if cleaned else None
+        )
 
     return ok(offsets=cleaned)
 

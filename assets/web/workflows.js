@@ -247,6 +247,9 @@
     state.nodes = bp.nodes || (bp.nodes = []);
     state.edges = bp.edges || (bp.edges = []);
     state.viewport = bp.viewport || (bp.viewport = { x: 0, y: 0, zoom: 1 });
+    // While sharing, each browser keeps its own pan and zoom.
+    var ownView = window.ClipgenCollab ? getStoredUIMapEntry("workflows", "viewports", bp.id) : null;
+    if (ownView) state.viewport = bp.viewport = ownView;
     state.selection = [];
     state.selectedEdge = null;
     if (WF.clearRunPreview) WF.clearRunPreview(); // stale preview classes
@@ -839,6 +842,11 @@
 
   // scheduleSave minus history/validation: a pan must never push an undo step. Settles pending bursts.
   function scheduleViewportSave() {
+    // A shared blueprint must not carry one person's pan to everyone else.
+    if (window.ClipgenCollab) {
+      setStoredUIMapEntry("workflows", "viewports", state.activeBlueprintId, state.viewport);
+      return;
+    }
     cancelSave();
     setSaveStatus("saving");
     _saveTimer = setTimeout(function () {
@@ -861,17 +869,31 @@
       bp.edges = state.edges;
       bp.viewport = state.viewport;
     }
-    return apiPut("api/blueprints/" + encodeURIComponent(id), {
-      name: bp ? bp.name : undefined,
-      nodes: state.nodes,
-      edges: state.edges,
-      viewport: state.viewport,
-    })
-      .then(function () {
+    var body = { name: bp ? bp.name : undefined, nodes: state.nodes, edges: state.edges };
+    if (window.ClipgenCollab) {
+      // The revision this graph was loaded at; a newer one conflicts.
+      if (bp && typeof bp.rev === "number") body.base_rev = bp.rev;
+    } else {
+      body.viewport = state.viewport;
+    }
+    return apiPut("api/blueprints/" + encodeURIComponent(id), body)
+      .then(function (res) {
+        if (bp && res && typeof res.rev === "number") bp.rev = res.rev;
         setSaveStatus("saved");
       })
-      .catch(function () {
+      .catch(function (err) {
         setSaveStatus("error");
+        if (window.ClipgenCollab && err.body && err.body.reason === "stale") {
+          window.ClipgenCollab.conflict({
+            by: err.body.by,
+            onReload: applyRemoteBlueprints,
+            onKeep: function () {
+              if (bp) bp.rev = err.body.rev;
+              flushSave();
+            },
+          });
+          return;
+        }
         showToast("Failed to save blueprint");
       });
   }

@@ -189,6 +189,9 @@ def api_blueprints() -> Any:
     """Return the persisted workflow blueprints."""
     with _manifest_lock:
         blueprints = copy.deepcopy(_manifest.get("blueprints", []))
+    # A save names the revision it loaded, so a concurrent edit is noticed.
+    for blueprint in blueprints:
+        blueprint["rev"] = collab.revision(f"workflows/{blueprint.get('id')}")
     return ok(blueprints=blueprints)
 
 
@@ -223,11 +226,27 @@ def api_blueprints_update(bp_id: str) -> Any:
         blueprint = find_by_id(blueprints, bp_id)
         if blueprint is None:
             return err("Blueprint not found", 404)
+        doc = f"workflows/{bp_id}"
+        # A pan saves the viewport only; that never conflicts with a graph edit.
+        graph_changed = any(
+            key in data and blueprint.get(key) != data[key]
+            for key in ("name", "nodes", "edges")
+        )
+        if graph_changed:
+            conflict = collab.stale(doc, data.get("base_rev"))
+            if conflict is not None:
+                return err(
+                    "Someone else changed this blueprint.",
+                    409,
+                    reason="stale",
+                    **conflict,
+                )
         for key in ("name", "nodes", "edges", "viewport"):
             if key in data:
                 blueprint[key] = data[key]
         _persist_locked()
-    return ok(blueprint=blueprint)
+        rev = collab.revise(doc) if graph_changed else collab.revision(doc)
+    return ok(blueprint=blueprint, rev=rev)
 
 
 @workflows_bp.route("/api/blueprints/<bp_id>", methods=["DELETE"])
