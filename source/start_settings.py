@@ -111,6 +111,48 @@ def remove_config_json(filename: str) -> None:
             pass
 
 
+def _server_record_path(port: int) -> Path:
+    return config_dir() / "servers" / f"{port}.json"
+
+
+def save_server_record(port: int, token: str = "") -> None:
+    """Record a live server so local clients can find its port."""
+    record: dict[str, Any] = {
+        "pid": os.getpid(),
+        "port": port,
+        "started_at": datetime.now(UTC).isoformat(),
+    }
+    if token:
+        record["token"] = token
+    path = _server_record_path(port)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if utils.write_json_atomic(path, record, "server record") is None:
+        return
+    try:
+        # The token grants agent access; keep it to this user.
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def load_server_records() -> list[dict[str, Any]]:
+    """Every recorded server; a record can outlive a crashed process."""
+    records: list[dict[str, Any]] = []
+    for path in sorted((config_dir() / "servers").glob("*.json")):
+        data = _read_json_file(path, "server record")
+        if isinstance(data, dict) and isinstance(data.get("port"), int):
+            records.append(data)
+    return records
+
+
+def remove_server_record(port: int) -> None:
+    """Forget a server that is shutting down."""
+    try:
+        _server_record_path(port).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _defaults() -> dict[str, Any]:
     return {
         "persist_enabled": True,

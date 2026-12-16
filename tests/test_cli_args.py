@@ -216,6 +216,7 @@ def test_web_mode_without_spreadsheet_dispatches_standalone(
         gspread_client=None,
         gspread_client_factory=None,
         worksheet_factory=None,
+        open_browser=True,
     ):
         captured["worksheet"] = worksheet
         captured["default_page"] = default_page
@@ -1386,3 +1387,96 @@ def test_speakers_flag_enables_speaker_attribution(monkeypatch):
         assert config.TRANSCRIBE_SPEAKERS is True
     finally:
         config.TRANSCRIBE_SPEAKERS = original
+
+
+def _capture_server_start(monkeypatch, tmp_path):
+    """main() with every side effect mocked; returns the server-start kwargs."""
+    import config
+    import desktop
+    import server
+
+    captured = _mock_main_side_effects(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", False)
+    monkeypatch.setattr(config, "INPUT_DIR", None)
+    monkeypatch.setattr(config, "OUTPUT_DIR", None)
+    monkeypatch.setattr(server, "start_combined_server", captured.update)
+    monkeypatch.setattr(
+        desktop, "launch", lambda **_kw: pytest.fail("--serve must stay headless")
+    )
+    return captured
+
+
+def test_serve_alone_is_headless_studio_with_agent_access(monkeypatch, tmp_path):
+    import config
+
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--serve", "--port", "9123"])
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 0
+    assert captured["default_page"] == "studio"
+    assert captured["open_browser"] is False
+    assert captured["port"] == 9123
+    assert captured["worksheet"] is None
+    # Nobody is there to pick a sheet: a sheetless serve opens none.
+    assert captured["worksheet_factory"] is None
+    assert config.AGENT_ACCESS_ENABLED is True
+
+
+def test_serve_with_spreadsheet_defers_the_open(monkeypatch, tmp_path):
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "select_worksheet",
+        lambda *_a, **_kw: pytest.fail("--serve must not prompt for a worksheet"),
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["clipgen.py", "--screenspace", "--serve", "-s", "mystudy"]
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 0
+    assert captured["default_page"] == "screenspace"
+    assert captured["open_browser"] is False
+    assert captured["port"] is None
+    assert callable(captured["worksheet_factory"])
+
+
+def test_a_browser_launch_keeps_agent_access_off(monkeypatch, tmp_path):
+    import config
+
+    captured = _capture_server_start(monkeypatch, tmp_path)
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--composer"])
+    monkeypatch.delattr("sys.frozen", raising=False)
+
+    with pytest.raises(SystemExit):
+        cli.main()
+
+    assert captured["open_browser"] is True
+    assert config.AGENT_ACCESS_ENABLED is False
+
+
+def test_relative_paths_resolve_against_the_callers_cwd(monkeypatch, tmp_path):
+    import config
+
+    monkeypatch.setattr(config, "INPUT_DIR", None)
+    monkeypatch.setattr(config, "OUTPUT_DIR", None)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "study.xlsx").write_bytes(b"")
+    args = _base_args(input="videos", output="out", spreadsheet="study.xlsx")
+
+    cli._apply_config_overrides(args, cli_mode=True)
+
+    here = os.path.realpath(tmp_path)
+    assert os.path.realpath(config.INPUT_DIR) == os.path.join(here, "videos")
+    assert os.path.realpath(config.OUTPUT_DIR) == os.path.join(here, "out")
+    assert os.path.realpath(args.spreadsheet) == os.path.join(here, "study.xlsx")
+    # A Google sheet name is no path and stays as typed.
+    named = _base_args(spreadsheet="mystudy")
+    cli._apply_config_overrides(named, cli_mode=True)
+    assert named.spreadsheet == "mystudy"

@@ -41,7 +41,7 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | --- | --- |
 | P0. Baseline-correct sheet times, skill doc fixes | Done |
 | P1. Screenspace param schema | Done |
-| P2. Read-only agent surface, `--serve` | Open |
+| P2. Read-only agent surface, `--serve` | Done |
 | P3. Write tools and provenance | Open |
 | P4. `--agent` CLI and `--mcp` | Open |
 | P5. Visibility and consent UI | Open |
@@ -52,6 +52,7 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 
 ### Changed while building
 
+- P2: `get_scan` moved to P3 beside `start_scan`. Errors carry `reason` (`bad_args`, `unknown_tool`, `tool_failed`, `refused`, `unauthorized`, `agent_access_off`, `http_error`), since `err()` already uses `code` for the HTTP status. `read_frame` checks parameter names and types and drops `required`, so an agent can read a frame before it has a target. `agent_client.py` arrived early with `find_server` only; the marks client is its first caller and no longer falls back to port 8089, so marks never post to a server that has another project open. A record whose port refuses connections is deleted on lookup. `--serve` without `-s` opens no sheet (nobody is there to pick one), and a headless server shuts down cleanly on SIGTERM. `-i`, `-o` and an `.xlsx` `-s` resolve against the caller's cwd for every mode.
 - P1: every tool but multitool is described, including template, shape, scene and timelapse (reference frames by `reference_timestamp`; uploads stay UI-only). Sentinel parameters declare `exclusiveMinimum: 0`, since a `0` silently means "use the setting". Bounds resolve through `minimum_setting` / `maximum_setting` as well as `default_setting`.
 - P0: `utils.cell_time_spans` returns no spans for a column whose baseline is unreadable, without the per-cell warning `convert_clock_pairs_to_relative` prints. The observation row drops `timestamps` and `seconds` for `row` and `spans`.
 

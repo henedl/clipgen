@@ -102,6 +102,8 @@ AI_SWITCH_DEFAULTS: dict[str, bool] = {
 }
 # Set once the Start overlay's first-run question is answered.
 AI_CHOICE_MADE: bool = False
+# On serves the /agent/ tool routes behind a bearer token; --serve turns it on.
+AGENT_ACCESS_ENABLED: bool = False
 # Shown wherever a switch refuses work; keyed by switch kind.
 AI_OFF_MESSAGES: dict[str, str] = {
     "ai": "AI features are off in Settings.",

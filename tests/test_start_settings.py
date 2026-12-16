@@ -358,3 +358,26 @@ def test_config_json_remove_drops_the_tmp_sibling(config_dir):
 def test_config_json_corrupt_file_returns_default(config_dir):
     (config_dir / "thing.json").write_text("{not json", encoding="utf-8")
     assert start_settings.load_config_json("thing.json", default={"x": 2}) == {"x": 2}
+
+
+def test_server_record_round_trip(config_dir):
+    start_settings.save_server_record(9001)
+    start_settings.save_server_record(9002, "secret")
+    (config_dir / "servers" / "junk.json").write_text("{not json", encoding="utf-8")
+
+    first, second = start_settings.load_server_records()
+
+    assert first["port"] == 9001
+    assert "token" not in first
+    assert second["token"] == "secret"
+    assert second["pid"] == start_settings.os.getpid()
+    start_settings.remove_server_record(9001)
+    start_settings.remove_server_record(9001)
+    assert [r["port"] for r in start_settings.load_server_records()] == [9002]
+
+
+@pytest.mark.skipif(start_settings.sys.platform == "win32", reason="POSIX modes")
+def test_server_record_is_private(config_dir):
+    start_settings.save_server_record(9002, "secret")
+    mode = (config_dir / "servers" / "9002.json").stat().st_mode
+    assert mode & 0o777 == 0o600

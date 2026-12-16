@@ -852,7 +852,11 @@ def api_readout(participant: str, timestamp: str) -> FlaskResponse:
     ``{status, score?, passed?, detail?, facts?}`` (see ``explain_frame``).
     """
     ts = parse_number_arg(timestamp, "timestamp")
-    data = require_json_body()
+    return ok(readout=read_frame(participant, ts, require_json_body()))
+
+
+def read_frame(participant: str, ts: float, data: dict[str, Any]) -> dict[str, Any]:
+    """Score and explain the frame at *ts*; *data* is the readout body."""
     task_type, participant, parameters, region_coords = _scoring_request(
         {**data, "participant": participant},
         rect=str(data.get("rect") or ""),
@@ -861,7 +865,7 @@ def api_readout(participant: str, timestamp: str) -> FlaskResponse:
     readout = _score_timeline_frame(
         participant, ts, task_type, parameters, region_coords, explain=True
     )
-    return ok(readout=utils.sanitize_floats(readout))
+    return utils.sanitize_floats(readout)
 
 
 # ---- Video frame extraction ----
@@ -1038,15 +1042,23 @@ def api_video_frame(participant: str, timestamp: str) -> FlaskResponse:
     ``immutable`` ``Cache-Control`` below.
     """
     ts = parse_number_arg(timestamp, "timestamp")
+    jpeg_bytes = frame_jpeg(participant, ts, request.args.get("w", 0, type=int))
+    return Response(
+        jpeg_bytes,
+        mimetype="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400, immutable"},
+    )
 
+
+def frame_jpeg(participant: str, ts: float, width: int = 0) -> bytes:
+    """Cached JPEG of the frame at global *ts*; *width* 0 keeps the source size."""
     # Map the global time into the owning sub-video; single-video is unchanged.
     mapped = _map_participant_time(participant, ts)
     if mapped is None:
-        return err_no_video(participant)
+        raise ApiError(f"No video for participant {participant}", 404)
     video_path, local_ts = mapped
     mtime_ns = mtime_or_zero(video_path)
 
-    width = request.args.get("w", 0, type=int)
     cache_key = (video_path, mtime_ns, round(local_ts, 3), width)
     failure = "Could not extract frame"
 
@@ -1065,12 +1077,8 @@ def api_video_frame(participant: str, timestamp: str) -> FlaskResponse:
 
     jpeg_bytes = _frame_cache.get_or_compute(cache_key, _encode)
     if jpeg_bytes is None:
-        return err(failure)
-    return Response(
-        jpeg_bytes,
-        mimetype="image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400, immutable"},
-    )
+        raise ApiError(failure)
+    return jpeg_bytes
 
 
 @screenspace_bp.route("/api/heatmap-sprite/<filename>")

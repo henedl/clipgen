@@ -591,3 +591,16 @@ def test_start_overlay_asks_once():
     assert 'data-role="ai-choice"' in (WEB / "start-overlay.html").read_text(
         encoding="utf-8"
     )
+
+
+def test_agent_read_frame_refuses_ocr(ai_off):
+    import agent_tools
+
+    with pytest.raises(server_utils.ApiError) as raised:
+        agent_tools.call_tool(
+            "read_frame",
+            {"participant": "P01", "timestamp": 1, "detector": "text"},
+            "agent:test",
+        )
+    assert raised.value.code == 403
+    assert raised.value.fields == {"ai_disabled": "ai", "reason": "refused"}

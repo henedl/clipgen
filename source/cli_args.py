@@ -335,6 +335,17 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         help="Force the web frontend into the default browser, even for a double-clicked bundle",
     )
     viewer_manifest.add_argument(
+        "--serve",
+        action="store_true",
+        help="Serve the web frontend without opening a browser or window, with agent access on (implies --studio when no frontend is given)",
+    )
+    viewer_manifest.add_argument(
+        "--port",
+        type=int,
+        metavar="PORT",
+        help=f"Port for --serve or a browser launch; fails if busy (default: {config.SERVER_PORT}, falling back to a free port)",
+    )
+    viewer_manifest.add_argument(
         "--gallery",
         type=str,
         nargs="?",

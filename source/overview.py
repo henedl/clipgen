@@ -53,6 +53,13 @@ def _clean_convergence_offsets(raw: object) -> dict[str, dict[str, float]]:
     return cleaned
 
 
+def lane_offsets() -> dict[str, dict[str, float]]:
+    """Persisted per-lane convergence offsets, as {participant: {source: seconds}}."""
+    data = manifest.load_manifest_section("convergence", default={})
+    raw = data.get("offsets") if isinstance(data, dict) else None
+    return _clean_convergence_offsets(raw)
+
+
 # Registered before register_static_routes so the catch-all static route cannot shadow it.
 @overview_bp.route("/api/convergence/offsets")
 def api_convergence_offsets_get():
@@ -66,9 +73,7 @@ def api_convergence_offsets_get():
 
     Response: {"ok": true, "offsets": {"P01": {"sheet": 12.5, "screenspace": 12.5}}}
     """
-    data = manifest.load_manifest_section("convergence", default={})
-    raw = data.get("offsets") if isinstance(data, dict) else None
-    return ok(offsets=_clean_convergence_offsets(raw))
+    return ok(offsets=lane_offsets())
 
 
 @overview_bp.route("/api/convergence/offsets", methods=["PUT"])

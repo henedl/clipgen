@@ -2617,6 +2617,103 @@ def api_marks_delete(mark_id: str) -> FlaskResponse:
 # ---- Search ----
 
 
+def _shown_segments(participant: str = "") -> dict[str, list[dict[str, Any]]]:
+    """Reader-view segments per participant: corrected, redacted, speaker-named."""
+    # Snapshot under the lock; a cache-miss correction pass must not stall other
+    # routes.
+    with _manifest_lock:
+        src = _manifest.get("source_transcripts", {})
+        corrections = list(_manifest.get("corrections", []))
+        version_snapshot = _corrections_version
+        segment_snapshots = {
+            pid: list(entry["segments"])
+            for pid, entry in src.items()
+            if entry.get("segments") and participant in ("", pid)
+        }
+        entries_by_pid = {pid: dict(src[pid]) for pid in segment_snapshots}
+        terms = _redact_terms()
+
+    shown: dict[str, list[dict[str, Any]]] = {}
+    for pid, raw_segments in segment_snapshots.items():
+        corrected = _corrected_segments(
+            pid, raw_segments, corrections, version=version_snapshot
+        )
+        entry = entries_by_pid[pid]
+        labels = dict((entry.get("speakers") or {}).get("labels") or {})
+        pii_view = _redacted_view(raw_segments, corrected, entry, terms)
+        rows: list[dict[str, Any]] = []
+        for i, (raw, seg) in enumerate(zip(raw_segments, corrected, strict=True)):
+            speaker = seg.get("speaker", "")
+            rows.append(
+                {
+                    "participant": pid,
+                    "segment_id": raw.get("id", ""),
+                    "start": seg["start"],
+                    "end": seg["end"],
+                    # Match what the page shows, so hidden names stay unfindable.
+                    "text": (
+                        redact.render_text(seg["text"], pii_view[i])
+                        if pii_view is not None
+                        else seg["text"]
+                    ),
+                    "speaker": speaker,
+                    "speaker_name": (
+                        speakers.speaker_display_name(speaker, labels)
+                        if speaker
+                        else ""
+                    ),
+                }
+            )
+        shown[pid] = rows
+    return shown
+
+
+def search_segments(
+    query: str, participant: str = "", context: int = 0
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Case-insensitive hits in the shown text, plus per-participant counts.
+
+    *context* adds that many neighbouring segments as ``before`` / ``after``.
+    """
+    needle = query.lower()
+    results: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for pid, rows in _shown_segments(participant).items():
+        for i, row in enumerate(rows):
+            n = row["text"].lower().count(needle)
+            if not n:
+                continue
+            counts[pid] = counts.get(pid, 0) + n
+            hit = {**row, "count": n}
+            if context > 0:
+                hit["before"] = rows[max(0, i - context) : i]
+                hit["after"] = rows[i + 1 : i + 1 + context]
+            results.append(hit)
+    return results, counts
+
+
+def segments_between(
+    participant: str, start: float, end: float
+) -> list[dict[str, Any]]:
+    """Shown segments of *participant* that overlap ``start..end`` seconds."""
+    rows = _shown_segments(participant).get(participant, [])
+    return [row for row in rows if row["start"] < end and row["end"] > start]
+
+
+def transcript_states() -> dict[str, dict[str, Any]]:
+    """Per transcribed participant: segment count and whether text is redacted."""
+    with _manifest_lock:
+        terms = _redact_terms()
+        return {
+            pid: {
+                "segments": len(entry["segments"]),
+                "redacted": redact.entry_applied(entry, entry["segments"], terms),
+            }
+            for pid, entry in _manifest.get("source_transcripts", {}).items()
+            if entry.get("segments")
+        }
+
+
 @transcripts_bp.route("/api/search")
 def api_search() -> FlaskResponse:
     """Keyword search across all transcribed participants."""
@@ -2628,71 +2725,10 @@ def api_search() -> FlaskResponse:
             results=[],
             counts_by_participant={},
         )
-
-    query_lower = query.lower()
-    results: list[dict[str, Any]] = []
-    counts: dict[str, int] = {}
-
-    # Snapshot under the lock; a cache-miss correction pass must not stall other
-    # routes.
-    with _manifest_lock:
-        src = _manifest.get("source_transcripts", {})
-        corrections = list(_manifest.get("corrections", []))
-        version_snapshot = _corrections_version
-        segment_snapshots = {
-            pid: list(entry["segments"])
-            for pid, entry in src.items()
-            if entry.get("segments")
-        }
-        labels_by_pid = {
-            pid: dict((entry.get("speakers") or {}).get("labels") or {})
-            for pid, entry in src.items()
-        }
-        entries_by_pid = {pid: dict(entry) for pid, entry in src.items()}
-        terms = _redact_terms()
-
-    for pid, raw_segments in segment_snapshots.items():
-        corrected = _corrected_segments(
-            pid, raw_segments, corrections, version=version_snapshot
-        )
-        participant_count = 0
-        pii_view = _redacted_view(raw_segments, corrected, entries_by_pid[pid], terms)
-        for i, (raw, seg) in enumerate(zip(raw_segments, corrected, strict=True)):
-            # Match what the page shows, so hidden names stay unfindable.
-            shown = (
-                redact.render_text(seg["text"], pii_view[i])
-                if pii_view is not None
-                else seg["text"]
-            )
-            n = shown.lower().count(query_lower)
-            if n > 0:
-                participant_count += n
-                speaker = seg.get("speaker", "")
-                results.append(
-                    {
-                        "participant": pid,
-                        "segment_id": raw.get("id", ""),
-                        "start": seg["start"],
-                        "end": seg["end"],
-                        "text": shown,
-                        "count": n,
-                        "speaker": speaker,
-                        "speaker_name": (
-                            speakers.speaker_display_name(
-                                speaker, labels_by_pid.get(pid)
-                            )
-                            if speaker
-                            else ""
-                        ),
-                    }
-                )
-        if participant_count > 0:
-            counts[pid] = participant_count
-
-    total = sum(counts.values())
+    results, counts = search_segments(query)
     return ok(
         query=query,
-        total_count=total,
+        total_count=sum(counts.values()),
         results=results,
         counts_by_participant=counts,
     )

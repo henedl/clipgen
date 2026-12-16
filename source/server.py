@@ -58,6 +58,7 @@ import json
 import os
 import queue
 import re
+import signal
 import socket
 import sys
 import threading
@@ -85,6 +86,7 @@ from flask import (
     send_from_directory,
 )
 from flask.json.provider import DefaultJSONProvider
+from werkzeug.exceptions import HTTPException
 from werkzeug.serving import (
     BaseWSGIServer,
     ThreadedWSGIServer,
@@ -4762,6 +4764,7 @@ def build_combined_app(
     ``Flask`` instance and exercise routes via ``app.test_client()``.
     """
     import composer_server
+    import agent_server
     import overview
     import screenspace_server
     import transcripts_server
@@ -4785,6 +4788,9 @@ def build_combined_app(
     combined.register_blueprint(workflows_server.workflows_bp, url_prefix="/workflows")
     combined.register_blueprint(composer_server.composer_bp, url_prefix="/composer")
     combined.register_blueprint(overview.overview_bp, url_prefix="/overview")
+    combined.register_blueprint(agent_server.agent_bp, url_prefix="/agent")
+    # Agents parse JSON; give them JSON for 404/405/500 too.
+    combined.register_error_handler(HTTPException, agent_server.http_error)
 
     combined.after_request(_set_cache_headers)
     combined.before_request(_reject_cross_origin)
@@ -5146,6 +5152,14 @@ def serve_combined_app(
             srv.server_close()
             raise RuntimeError(boot_state["error"] or "clipgen server build timed out")
 
+    token = ""
+    if config.AGENT_ACCESS_ENABLED:
+        import agent_server
+
+        token = agent_server.issue_token()
+    # Other processes find this server, and its real port, through the record.
+    start_settings.save_server_record(srv.server_port, token)
+
     origin = f"http://127.0.0.1:{srv.server_port}"
     return LiveServer(
         origin=origin,
@@ -5165,6 +5179,7 @@ def stop_combined_app(live: LiveServer) -> None:
     are *module* globals rather than app-scoped, so without this they outlive
     the Flask app and keep polling whatever ``config.INPUT_DIR`` points at next.
     """
+    start_settings.remove_server_record(live.port)
     live.srv.shutdown()
     live.srv.server_close()
     live.thread.join(timeout=10)
@@ -5201,6 +5216,7 @@ def start_combined_server(
     gspread_client: Any = None,
     gspread_client_factory: Any = None,
     worksheet_factory: Any = None,
+    open_browser: bool = True,
 ) -> None:
     """Start a combined Studio + Screenspace + Transcripts server on one port.
 
@@ -5216,7 +5232,13 @@ def start_combined_server(
     Opens the user's default browser once the socket is bound — the tab shows
     the boot page until the background build swaps the real app in — and blocks
     until interrupted. Desktop launches use :func:`serve_combined_app` directly.
+
+    An explicit *port* must be free; only the default falls back to another.
+    ``open_browser=False`` serves headless.
     """
+    if port is not None and not _port_available(port):
+        utils.error_print(f"Port {port} is already in use.")
+        sys.exit(1)
     live = serve_combined_app(
         worksheet=worksheet,
         port=port or config.SERVER_PORT,
@@ -5226,7 +5248,11 @@ def start_combined_server(
         worksheet_factory=worksheet_factory,
     )
     utils.info_print(f"clipgen server running at {live.origin}")
-    webbrowser.open(live.url)
+    if open_browser:
+        webbrowser.open(live.url)
+    else:
+        # A headless server is stopped by SIGTERM; shut down as Ctrl+C does.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         # Join in slices: on Windows a bare join swallows Ctrl+C.
         while live.thread.is_alive():

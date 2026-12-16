@@ -1264,10 +1264,16 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
         config.TITLECARDS_ENABLED = bool(args.titlecards)
     if getattr(args, "filmstrip", None) is not None:
         config.FILMSTRIP_ENABLED = bool(args.filmstrip)
+    # Absolute before main() changes directory: relative paths mean the caller's cwd.
     if getattr(args, "input", None) is not None:
-        config.INPUT_DIR = args.input
+        config.INPUT_DIR = os.path.abspath(args.input)
     if getattr(args, "output", None) is not None:
-        config.OUTPUT_DIR = args.output
+        config.OUTPUT_DIR = os.path.abspath(args.output)
+    sheet_arg = getattr(args, "spreadsheet", None) or ""
+    if _is_excel_spreadsheet_arg(sheet_arg) and os.path.isfile(sheet_arg):
+        args.spreadsheet = os.path.abspath(sheet_arg)
+    if getattr(args, "serve", False):
+        config.AGENT_ACCESS_ENABLED = True
     if getattr(args, "manifest", False):
         config.MANIFEST_ENABLED = True
     if getattr(args, "transcribe", False):
@@ -1339,7 +1345,7 @@ def _use_desktop_window(args: Any) -> bool:
     — a Finder/Explorer double-click. Every other invocation, including every
     explicit CLI run of a frozen binary, keeps the browser behaviour.
     """
-    if getattr(args, "browser", False):
+    if getattr(args, "browser", False) or getattr(args, "serve", False):
         return False
     if getattr(args, "desktop", False):
         return True
@@ -1410,7 +1416,11 @@ def _launch_web_frontend(
 
     import server
 
-    server.start_combined_server(**kw)
+    server.start_combined_server(
+        **kw,
+        port=getattr(args, "port", None),
+        open_browser=not getattr(args, "serve", False),
+    )
 
 
 def _load_manifest_or_exit() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1519,8 +1529,10 @@ def main() -> None:
     if getattr(sys, "frozen", False) and not sys.argv[1:]:
         args.studio = True
 
-    # --desktop / --browser alone name a surface, not a frontend; default to Studio.
-    surface_only = getattr(args, "desktop", False) or getattr(args, "browser", False)
+    # --desktop / --browser / --serve name a surface, not a frontend; default to Studio.
+    surface_only = any(
+        getattr(args, flag, False) for flag in ("desktop", "browser", "serve")
+    )
     if surface_only and _resolve_web_mode(args) is None:
         args.studio = True
 
@@ -1632,14 +1644,17 @@ def main() -> None:
     # Desktop -s launch has no console: defer auth and worksheet selection to the
     # boot thread.
     web_mode = _resolve_web_mode(args)
-    if web_mode is not None and _use_desktop_window(args):
+    serve = getattr(args, "serve", False)
+    if web_mode is not None and (serve or _use_desktop_window(args)):
         profiling.mark("startup.web_dispatch")
+        # A headless serve has nobody to prompt; a sheetless one opens no sheet.
+        sheetless = serve and not getattr(args, "spreadsheet", None)
         _launch_web_frontend(
             args,
             web_mode,
             worksheet=None,
             gspread_client_factory=_try_silent_google_auth,
-            worksheet_factory=_make_worksheet_factory(args),
+            worksheet_factory=None if sheetless else _make_worksheet_factory(args),
         )
         sys.exit(0)
 
