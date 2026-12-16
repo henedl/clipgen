@@ -1048,8 +1048,16 @@ def permanent_sub(
     return pattern, replace
 
 
+# Who made a record stays readable even when their name is redacted in the study.
+_AUTHORSHIP_KEYS = frozenset({"author", "created_by"})
+
+
 def scrub_in_place(value: Any, sub: Callable[[str], str]) -> int:
-    """Run *sub* over every string value inside a JSON-like *value*; count changes."""
+    """Run *sub* over every string value inside a JSON-like *value*; count changes.
+
+    Authorship keys are left alone: a moderator who is named on tape and also
+    works in the study keeps their name on what they made.
+    """
     changed = 0
     stack = [value]
     while stack:
@@ -1061,6 +1069,8 @@ def scrub_in_place(value: Any, sub: Callable[[str], str]) -> int:
         else:
             continue
         for key, child in children:
+            if key in _AUTHORSHIP_KEYS:
+                continue
             if isinstance(child, str):
                 new = sub(child)
                 if new != child:

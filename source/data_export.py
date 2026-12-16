@@ -97,6 +97,23 @@ FRICTION_SEGMENT_COLUMNS: tuple[str, ...] = (
     "markers",
 )
 
+COMMENT_COLUMNS: tuple[str, ...] = (
+    "participant",
+    "target_kind",
+    "target_id",
+    "start",
+    "end",
+    "quote",
+    "thread",
+    "id",
+    "author",
+    "body",
+    "created",
+    "edited",
+    "resolved_by",
+    "resolved_at",
+)
+
 
 # ---- Helpers ------------------------------------------------------------
 
@@ -227,6 +244,65 @@ def build_screenspace_pins(manifest: dict[str, Any]) -> list[dict[str, Any]]:
                     "created_at": pin.get("created_at", ""),
                 }
             )
+    return records
+
+
+def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    """One row per comment, replies included; ``thread`` groups a conversation.
+
+    Bodies and quotes get the participant's placeholders, as on screen: a
+    comment is free text written by someone who saw the real names.
+    """
+    items = [c for c in (manifest.get("items") or []) if isinstance(c, dict)]
+    transcripts = manifest_io.load_manifest_section("transcripts")
+    transcripts = transcripts if isinstance(transcripts, dict) else {}
+    source = transcripts.get("source_transcripts") or {}
+    corrections = _corrections(transcripts)
+    terms = list(transcripts.get("redact_terms") or [])
+    placeholders_by_pid: dict[str, dict[str, str]] = {}
+
+    def placeholders(pid: str) -> dict[str, str]:
+        if pid not in placeholders_by_pid:
+            entry = source.get(pid)
+            view = (
+                _entry_pii(entry, corrections, terms)[2]
+                if isinstance(entry, dict)
+                else None
+            )
+            placeholders_by_pid[pid] = redact.surface_placeholders(view) if view else {}
+        return placeholders_by_pid[pid]
+
+    resolved = {
+        c.get("id"): c.get("resolved") or {}
+        for c in items
+        if c.get("root") == c.get("id")
+    }
+    records: list[dict[str, Any]] = []
+    for comment in items:
+        target = comment.get("target") or {}
+        pid = str(target.get("participant") or "")
+        hidden = placeholders(pid) if pid else {}
+        closed = resolved.get(comment.get("root")) or {}
+        records.append(
+            {
+                "participant": pid,
+                "target_kind": target.get("kind", ""),
+                "target_id": target.get("id", ""),
+                "start": utils.sanitize_floats(target.get("start", "")),
+                "end": utils.sanitize_floats(target.get("end", "")),
+                "quote": redact.scrub_text(
+                    str(target.get("quote") or target.get("name") or ""), hidden
+                ),
+                "thread": comment.get("root", ""),
+                "id": comment.get("id", ""),
+                "author": comment.get("author", ""),
+                "body": redact.scrub_text(str(comment.get("body") or ""), hidden),
+                "created": comment.get("created", ""),
+                "edited": comment.get("edited", ""),
+                "resolved_by": closed.get("by", ""),
+                "resolved_at": closed.get("at", ""),
+            }
+        )
     return records
 
 
@@ -460,6 +536,7 @@ _SURFACES: tuple[tuple[str, _SurfaceBuilder, str, tuple[str, ...]], ...] = (
         "transcripts",
         FRICTION_SEGMENT_COLUMNS,
     ),
+    ("comments", build_comments, "comments", COMMENT_COLUMNS),
 )
 
 

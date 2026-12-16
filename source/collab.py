@@ -317,6 +317,7 @@ TOPIC_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"^/(studio/)?api/settings$", "settings"),
         (r"^/studio/api/manifest/", "clips"),
         (r"^/studio/api/(generate|reel|viewer|gallery)", "studio.jobs"),
+        (r"^/collab/api/comments", "comments"),
     )
 )
 

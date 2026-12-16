@@ -43,7 +43,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 5 | Study switch | Done |
 | 6 | Ownership and attribution | Open |
 | 7 | Conflict protection | Open |
-| 8 | Comments store | Open |
+| 8 | Comments store | Done |
 | 9 | Comments UI | Open |
 | 10 | Activity feed | Open |
 | 11 | Ghosts | Open |
@@ -51,6 +51,17 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Order: comments (8, 9) and ghosts (11, 12) were built before ownership (6) and conflict
+  protection (7), since they are the requested core.
+- Phase 8: the client names only `{kind, id, participant}`; the server fills the line's
+  span, quote and `transcribed_at`, or the task's participant and name, through lookups
+  (`transcripts_server.segment_for_comment`, `screenspace_server.task_for_comment`), so an
+  anchor cannot be forged. A reply reopens a resolved thread. `orphan` is computed at read
+  time for both kinds. Comments carry `created_by: "user:<id>"` + `author`; the shared
+  `collab.author_fields()` helper waits for phase 6, its first caller.
+  `data_export.build_comments` reads the transcripts section itself for placeholders. Not
+  built: a known-users file (mentions keep any well-formed user id until phase 10).
 
 - Phase 5: the confirm is two clicks in the Start overlay (an inline warning naming who is
   here, then the same button), not a dialog: the overlay is already a blocking modal and a

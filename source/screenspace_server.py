@@ -210,6 +210,14 @@ _manifest_lock = threading.Lock()
 _events_version = 0
 
 
+def task_for_comment(task_id: str) -> dict[str, Any] | None:
+    """The task a comment anchors to; None once it is dismissed."""
+    task = _worker.get_task(task_id) if _worker else None
+    if task is None:
+        return None
+    return {"participant": task.get("participant", ""), "name": task.get("name", "")}
+
+
 def _bump_events_version() -> None:
     """Mark manifest events changed. Caller must hold _manifest_lock."""
     global _events_version

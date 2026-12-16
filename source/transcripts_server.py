@@ -79,6 +79,7 @@ from flask import Blueprint, Response, request, send_file, stream_with_context
 
 import agent_loop
 import collab
+import collab_comments
 import config
 import files
 import friction
@@ -757,6 +758,27 @@ def _corrected_segments_with_ids(
             seg["id"] = seg_id
         out.append(seg)
     return out
+
+
+def segment_for_comment(participant: str, segment_id: str) -> dict[str, Any] | None:
+    """The line a comment anchors to, as displayed, with its transcription stamp."""
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant)
+        if not entry:
+            return None
+        raw = list(entry.get("segments") or [])
+        corrections = list(_manifest.get("corrections", []))
+        version = _corrections_version
+        stamp = str(entry.get("transcribed_at") or "")
+    for seg in _corrected_segments_with_ids(participant, raw, corrections, version):
+        if seg.get("id") == segment_id:
+            return {
+                "start": seg.get("start", 0.0),
+                "end": seg.get("end", 0.0),
+                "text": seg.get("text", ""),
+                "transcribed_at": stamp,
+            }
+    return None
 
 
 @transcripts_bp.route("/api/transcript/<participant>")
@@ -3462,10 +3484,25 @@ def _merge_completed_results_locked() -> list[str]:
                     for c in _manifest.get("corrections", [])
                     if (c.get("segment_id") or "").split(":", 1)[0] != pid
                 ]
+            retranscribed = bool(existing.get("segments"))
             existing.update(task["result"])
             src[pid] = existing
             _merged_task_ids.add(task["id"])
             merged_pids.append(pid)
+            if retranscribed:
+                # Ids are positional; comments follow their time span instead.
+                collab_comments.reanchor_segments(
+                    pid,
+                    [
+                        (
+                            f"{pid}:{i}",
+                            float(s.get("start") or 0),
+                            float(s.get("end") or 0),
+                        )
+                        for i, s in enumerate(existing.get("segments") or [])
+                    ],
+                    str(existing.get("transcribed_at") or ""),
+                )
     # Queue completion side effects whichever caller merged (a debounced
     # _do_persist can win).
     _pending_chain_pids.extend(merged_pids)

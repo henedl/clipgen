@@ -22,9 +22,10 @@ import simple_websocket
 from flask import Blueprint, Response, request
 
 import collab
+import collab_comments
 import config
 import server_utils
-from server_utils import err, ok
+from server_utils import ApiError, err, json_endpoint, ok
 
 collab_bp = Blueprint("collab", __name__)
 
@@ -115,6 +116,72 @@ def api_folders() -> Any:
     # Above a shared root there is only the list of roots.
     parent = str(target.parent) if server_utils.path_is_shared(target.parent) else ""
     return ok(path=str(target), parent=parent, folders=children)
+
+
+def _commenter() -> dict[str, Any]:
+    user = server_utils.current_user()
+    if user is None:
+        raise ApiError("Pick a name first.", 400, reason="no_identity")
+    return user
+
+
+@collab_bp.route("/api/comments")
+def api_comments() -> Any:
+    """Comments as shown; ``?participant=`` and ``?kind=`` narrow the list."""
+    participant = request.args.get("participant", "")
+    kind = request.args.get("kind", "")
+    comments = [
+        c
+        for c in collab_comments.load_comments()
+        if (
+            not participant or (c.get("target") or {}).get("participant") == participant
+        )
+        and (not kind or (c.get("target") or {}).get("kind") == kind)
+    ]
+    return ok(comments=collab_comments.read_view(comments))
+
+
+@collab_bp.route("/api/comments", methods=["POST"])
+@json_endpoint
+def api_comments_add() -> Any:
+    """Start a thread (``target`` + ``body``) or reply to one (``root`` + ``body``)."""
+    data = request.get_json(silent=True) or {}
+    comment = collab_comments.add_comment(
+        _commenter(),
+        data.get("target"),
+        data.get("body"),
+        root=str(data.get("root") or ""),
+        mentions=data.get("mentions"),
+    )
+    return ok(comment=collab_comments.read_view([comment])[0])
+
+
+@collab_bp.route("/api/comments/<comment_id>", methods=["PATCH"])
+@json_endpoint
+def api_comments_edit(comment_id: str) -> Any:
+    data = request.get_json(silent=True) or {}
+    comment = collab_comments.edit_comment(
+        comment_id, _commenter(), data.get("body"), data.get("mentions")
+    )
+    return ok(comment=collab_comments.read_view([comment])[0])
+
+
+@collab_bp.route("/api/comments/<comment_id>", methods=["DELETE"])
+@json_endpoint
+def api_comments_delete(comment_id: str) -> Any:
+    collab_comments.delete_comment(comment_id, _commenter())
+    return ok()
+
+
+@collab_bp.route("/api/comments/<comment_id>/resolve", methods=["POST"])
+@json_endpoint
+def api_comments_resolve(comment_id: str) -> Any:
+    """Resolve or reopen a thread: ``{"resolved": bool}``."""
+    data = request.get_json(silent=True) or {}
+    comment = collab_comments.set_resolved(
+        comment_id, _commenter(), bool(data.get("resolved", True))
+    )
+    return ok(comment=collab_comments.read_view([comment])[0])
 
 
 # websocket=True: Werkzeug refuses an upgrade request on any other rule.

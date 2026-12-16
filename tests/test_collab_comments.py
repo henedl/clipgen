@@ -1,0 +1,373 @@
+"""Comment threads: the store, its routes, anchors, redaction and export."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import collab
+import collab_comments
+import config
+import data_export
+import manifest
+import redact
+import server
+from server_utils import ApiError
+
+ANNA = {"id": "00000000000000aa", "name": "Anna", "hue": 200}
+BEN = {"id": "00000000000000bb", "name": "Ben", "hue": 40}
+ANNA_COOKIE = "00000000000000aa.200.Anna"
+BEN_COOKIE = "00000000000000bb.40.Ben"
+
+LINE = {"kind": "transcript-segment", "id": "P01:1", "participant": "P01"}
+SCAN = {"kind": "screenspace-task", "id": "ss_1a2b3c4d"}
+
+
+@pytest.fixture
+def study(monkeypatch, tmp_path):
+    """A tmp output dir and fake lines, tasks and placeholders."""
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
+    state: dict[str, Any] = {
+        "stamp": "2026-01-01T00:00:00",
+        "lines": {
+            "P01:0": (0.0, 2.0, "Hello there."),
+            "P01:1": (2.0, 5.0, "Anna is lost."),
+        },
+        "tasks": {"ss_1a2b3c4d": {"participant": "P02", "name": "color: toolbar"}},
+        "placeholders": {},
+    }
+
+    def segment(pid, seg_id):
+        line = state["lines"].get(seg_id)
+        if pid != "P01" or line is None:
+            return None
+        return {
+            "start": line[0],
+            "end": line[1],
+            "text": line[2],
+            "transcribed_at": state["stamp"],
+        }
+
+    collab_comments.configure(
+        segment=segment,
+        task=lambda task_id: state["tasks"].get(task_id),
+        placeholders=lambda _pid: state["placeholders"],
+    )
+    yield state
+    monkeypatch.setattr(collab_comments, "_segment_lookup", None)
+    monkeypatch.setattr(collab_comments, "_task_lookup", None)
+    monkeypatch.setattr(collab_comments, "_placeholders", None)
+
+
+# ---- Store ----
+
+
+def test_a_thread_starts_on_a_line_with_the_servers_own_anchor(study):
+    comment = collab_comments.add_comment(ANNA, LINE, "  Why here?  ")
+    assert comment["id"].startswith("cmt_")
+    assert comment["root"] == comment["id"]
+    assert comment["body"] == "Why here?"
+    assert comment["created_by"] == "user:00000000000000aa"
+    assert comment["author"] == "Anna"
+    # The client names the line; start, end, quote and stamp come from the server.
+    assert comment["target"] == {
+        "kind": "transcript-segment",
+        "id": "P01:1",
+        "participant": "P01",
+        "start": 2.0,
+        "end": 5.0,
+        "quote": "Anna is lost.",
+        "transcribed_at": "2026-01-01T00:00:00",
+    }
+    assert manifest.load_manifest_section("comments") == {"items": [comment]}
+
+
+def test_a_thread_starts_on_a_scan(study):
+    comment = collab_comments.add_comment(BEN, SCAN, "Threshold looks low.")
+    assert comment["target"] == {
+        "kind": "screenspace-task",
+        "id": "ss_1a2b3c4d",
+        "participant": "P02",
+        "name": "color: toolbar",
+    }
+
+
+@pytest.mark.parametrize(
+    ("target", "body", "code"),
+    [
+        (LINE, "   ", 400),
+        (LINE, "x" * (collab_comments.MAX_BODY + 1), 400),
+        ({"kind": "clip", "id": "c1"}, "hm", 400),
+        ({**LINE, "id": "P01:99"}, "hm", 404),
+        ({**SCAN, "id": "ss_gone"}, "hm", 404),
+        (None, "hm", 400),
+    ],
+)
+def test_bad_comments_are_refused(study, target, body, code):
+    with pytest.raises(ApiError) as caught:
+        collab_comments.add_comment(ANNA, target, body)
+    assert caught.value.code == code
+    assert manifest.load_manifest_section("comments") is None
+
+
+def test_replies_share_the_target_and_reopen_the_thread(study):
+    first = collab_comments.add_comment(ANNA, LINE, "Why here?")
+    collab_comments.set_resolved(first["id"], BEN, True)
+    reply = collab_comments.add_comment(BEN, None, "Wrong page.", root=first["id"])
+    assert reply["root"] == first["id"]
+    assert reply["target"] == first["target"]
+    stored = collab_comments.load_comments()
+    assert "resolved" not in stored[0]
+    # Threads are one level deep.
+    with pytest.raises(ApiError):
+        collab_comments.add_comment(ANNA, None, "Nested.", root=reply["id"])
+
+
+def test_only_the_author_edits_or_deletes(study):
+    comment = collab_comments.add_comment(ANNA, LINE, "Why here?")
+    with pytest.raises(ApiError) as caught:
+        collab_comments.edit_comment(comment["id"], BEN, "Hijacked")
+    assert caught.value.code == 403
+    with pytest.raises(ApiError):
+        collab_comments.delete_comment(comment["id"], BEN)
+    edited = collab_comments.edit_comment(comment["id"], ANNA, "Why at this point?")
+    assert edited["body"] == "Why at this point?"
+    assert edited["edited"]
+    collab_comments.delete_comment(comment["id"], ANNA)
+    # The section disappears with its last comment.
+    assert manifest.load_manifest_section("comments") is None
+
+
+def test_a_thread_with_replies_cannot_lose_its_first_comment(study):
+    first = collab_comments.add_comment(ANNA, LINE, "Why here?")
+    reply = collab_comments.add_comment(BEN, None, "Wrong page.", root=first["id"])
+    with pytest.raises(ApiError) as caught:
+        collab_comments.delete_comment(first["id"], ANNA)
+    assert caught.value.code == 409
+    collab_comments.delete_comment(reply["id"], BEN)
+    collab_comments.delete_comment(first["id"], ANNA)
+
+
+def test_anyone_resolves_a_thread_on_its_first_comment(study):
+    first = collab_comments.add_comment(ANNA, LINE, "Why here?")
+    reply = collab_comments.add_comment(BEN, None, "Wrong page.", root=first["id"])
+    resolved = collab_comments.set_resolved(first["id"], BEN, True)
+    assert resolved["resolved"]["by"] == "Ben"
+    assert "resolved" not in collab_comments.set_resolved(first["id"], ANNA, False)
+    with pytest.raises(ApiError):
+        collab_comments.set_resolved(reply["id"], BEN, True)
+
+
+def test_mentions_keep_only_user_ids(study):
+    comment = collab_comments.add_comment(
+        ANNA, LINE, "@Ben look", mentions=[BEN["id"], BEN["id"], "nope", 7]
+    )
+    assert comment["mentions"] == [BEN["id"]]
+
+
+# ---- Anchors ----
+
+
+def test_reanchor_moves_a_line_comment_by_time_overlap(study):
+    comment = collab_comments.add_comment(ANNA, LINE, "Why here?")
+    # The new transcription split the speech differently: 2.0-5.0 is now line 3.
+    fresh = [
+        ("P01:0", 0.0, 1.0),
+        ("P01:1", 1.0, 1.9),
+        ("P01:2", 1.9, 2.2),
+        ("P01:3", 2.2, 5.5),
+    ]
+    assert collab_comments.reanchor_segments("P01", fresh, "2026-02-02T00:00:00") == 1
+    target = collab_comments.load_comments()[0]["target"]
+    assert target["id"] == "P01:3"
+    assert target["transcribed_at"] == "2026-02-02T00:00:00"
+    # Same stamp again: nothing to move.
+    assert collab_comments.reanchor_segments("P01", fresh, "2026-02-02T00:00:00") == 0
+    assert comment["target"]["quote"] == target["quote"]
+
+
+def test_reanchor_leaves_an_unmatched_comment_as_an_orphan(study):
+    collab_comments.add_comment(ANNA, LINE, "Why here?")
+    fresh = [("P01:0", 0.0, 2.1), ("P01:1", 9.0, 12.0)]
+    assert collab_comments.reanchor_segments("P01", fresh, "2026-02-02T00:00:00") == 0
+    target = collab_comments.load_comments()[0]["target"]
+    # The old stamp stays, so the id never resolves to the wrong new line.
+    assert target["id"] == "P01:1"
+    assert target["transcribed_at"] == "2026-01-01T00:00:00"
+    study["stamp"] = "2026-02-02T00:00:00"
+    shown = collab_comments.read_view(collab_comments.load_comments())[0]
+    assert shown["orphan"] is True
+    assert shown["target"]["quote"] == "Anna is lost."
+
+
+def test_reanchor_ignores_other_participants_and_scans(study):
+    collab_comments.add_comment(BEN, SCAN, "Threshold looks low.")
+    assert collab_comments.reanchor_segments("P02", [("P02:0", 0.0, 9.0)], "x") == 0
+
+
+def test_a_dismissed_scan_keeps_its_thread_as_an_orphan(study):
+    collab_comments.add_comment(BEN, SCAN, "Threshold looks low.")
+    study["tasks"].clear()
+    shown = collab_comments.read_view(collab_comments.load_comments())[0]
+    assert shown["orphan"] is True
+    assert shown["target"]["name"] == "color: toolbar"
+
+
+# ---- Redaction ----
+
+
+def test_read_view_applies_placeholders_and_flags_the_change(study):
+    collab_comments.add_comment(ANNA, LINE, "Anna hesitates here.")
+    collab_comments.add_comment(ANNA, {**LINE, "id": "P01:0"}, "Fine.")
+    plain = collab_comments.read_view(collab_comments.load_comments())
+    assert plain[0]["body"] == "Anna hesitates here."
+    assert "redacted" not in plain[0]
+    study["placeholders"] = {"anna": "[GIVEN_NAME_1]"}
+    shown = collab_comments.read_view(collab_comments.load_comments())
+    assert shown[0]["body"] == "[GIVEN_NAME_1] hesitates here."
+    assert shown[0]["target"]["quote"] == "[GIVEN_NAME_1] is lost."
+    assert shown[0]["redacted"] is True
+    assert shown[1]["redacted"] is False
+    # The stored text is untouched; authorship is never a placeholder.
+    assert collab_comments.load_comments()[0]["body"] == "Anna hesitates here."
+    assert shown[0]["author"] == "Anna"
+
+
+def test_permanent_redaction_rewrites_text_but_keeps_authorship(study):
+    collab_comments.add_comment(ANNA, LINE, "Anna hesitates here.")
+    changed = collab_comments.scrub_strings(lambda text: text.replace("Anna", "[X]"))
+    assert changed == 2
+    stored = collab_comments.load_comments()[0]
+    assert stored["body"] == "[X] hesitates here."
+    assert stored["target"]["quote"] == "[X] is lost."
+    assert stored["author"] == "Anna"
+    assert stored["created_by"] == "user:00000000000000aa"
+
+
+def test_scrub_in_place_skips_authorship_keys_everywhere():
+    record = {
+        "author": "Anna",
+        "created_by": "agent:anna",
+        "label": "Anna",
+        "n": [{"author": "Anna"}],
+    }
+    assert redact.scrub_in_place(record, lambda text: text.replace("Anna", "[X]")) == 1
+    assert record == {
+        "author": "Anna",
+        "created_by": "agent:anna",
+        "label": "[X]",
+        "n": [{"author": "Anna"}],
+    }
+
+
+def test_the_scrub_hook_and_lookups_are_wired():
+    source = Path(server.__file__).read_text(encoding="utf-8")
+    assert "collab_comments.scrub_strings," in source
+    assert "segment=transcripts_server.segment_for_comment" in source
+    assert "task=screenspace_server.task_for_comment" in source
+
+
+# ---- Export ----
+
+
+def test_export_lists_every_comment_with_its_thread(study):
+    first = collab_comments.add_comment(ANNA, LINE, "Why here?")
+    collab_comments.add_comment(BEN, None, "Wrong page.", root=first["id"])
+    collab_comments.set_resolved(first["id"], BEN, True)
+    collab_comments.add_comment(BEN, SCAN, "Threshold looks low.")
+    rows = data_export.build_comments(manifest.load_manifest_section("comments"))
+    assert [r["body"] for r in rows] == [
+        "Why here?",
+        "Wrong page.",
+        "Threshold looks low.",
+    ]
+    assert rows[0]["thread"] == rows[1]["thread"] == first["id"]
+    assert rows[0]["quote"] == "Anna is lost."
+    assert rows[1]["resolved_by"] == "Ben"
+    assert rows[2]["target_kind"] == "screenspace-task"
+    assert rows[2]["quote"] == "color: toolbar"
+    assert set(rows[0]) == set(data_export.COMMENT_COLUMNS)
+    assert (
+        "comments",
+        data_export.build_comments,
+        "comments",
+        data_export.COMMENT_COLUMNS,
+    ) in (data_export._SURFACES)
+
+
+# ---- Routes ----
+
+
+@pytest.fixture(scope="module")
+def combined_app():
+    return server.build_combined_app(worksheet=None, default_page="studio")
+
+
+@pytest.fixture
+def client(combined_app, study, monkeypatch):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+    monkeypatch.setattr(config, "INPUT_DIR", config.OUTPUT_DIR, raising=False)
+    client = combined_app.test_client()
+    client.set_cookie(collab.COOKIE, ANNA_COOKIE)
+    return client
+
+
+def test_routes_run_a_whole_thread(client, monkeypatch):
+    bumped = []
+    monkeypatch.setattr(collab, "bump", lambda topic: bumped.append(topic) or 1)
+    created = client.post(
+        "/collab/api/comments", json={"target": LINE, "body": "Why here?"}
+    )
+    assert created.status_code == 200
+    comment = created.get_json()["comment"]
+    assert comment["author"] == "Anna"
+    assert comment["orphan"] is False
+
+    client.set_cookie(collab.COOKIE, BEN_COOKIE)
+    reply = client.post(
+        "/collab/api/comments", json={"root": comment["id"], "body": "Wrong page."}
+    )
+    assert reply.get_json()["comment"]["author"] == "Ben"
+    refused = client.patch(
+        f"/collab/api/comments/{comment['id']}", json={"body": "Mine now"}
+    )
+    assert refused.status_code == 403
+    resolved = client.post(
+        f"/collab/api/comments/{comment['id']}/resolve", json={"resolved": True}
+    )
+    assert resolved.get_json()["comment"]["resolved"]["by"] == "Ben"
+
+    listed = client.get(
+        "/collab/api/comments", query_string={"participant": "P01"}
+    ).get_json()
+    assert [c["body"] for c in listed["comments"]] == ["Why here?", "Wrong page."]
+    assert (
+        client.get("/collab/api/comments?kind=screenspace-task").get_json()["comments"]
+        == []
+    )
+
+    client.set_cookie(collab.COOKIE, ANNA_COOKIE)
+    blocked = client.delete(f"/collab/api/comments/{comment['id']}")
+    assert blocked.status_code == 409
+    # Every successful write announced the topic; refusals did not.
+    assert bumped == ["comments", "comments", "comments"]
+
+
+def test_writes_need_an_identity(client):
+    client.delete_cookie(collab.COOKIE)
+    reply = client.post(
+        "/collab/api/comments", json={"target": LINE, "body": "Anonymous"}
+    )
+    assert reply.status_code == 400
+    assert reply.get_json()["reason"] == "no_identity"
+
+
+def test_routes_are_absent_while_off(client, monkeypatch):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", False)
+    assert client.get("/collab/api/comments").status_code == 404
+    assert (
+        client.post(
+            "/collab/api/comments", json={"target": LINE, "body": "x"}
+        ).status_code
+        == 404
+    )

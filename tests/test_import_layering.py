@@ -115,6 +115,7 @@ _TREE_LAYERS = {
     "video": 4,
     "spreadsheet": 4,
     "data_export": 4,
+    "collab_comments": 4,
     "llm_client": 4,
     "updater": 4,
     "workflows_runner": 4,

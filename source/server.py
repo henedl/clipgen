@@ -97,6 +97,7 @@ from werkzeug.serving import (
 )
 
 import collab
+import collab_comments
 import config
 import files
 import spreadsheet
@@ -3860,6 +3861,12 @@ def _init_combined_state(
         observation_rows_getter=_sheet_observation_rows,
         participant_marks_getter=transcripts_server.marks_for_participant,
     )
+    # Comments read lines, tasks and redaction through the blueprints that own them.
+    collab_comments.configure(
+        segment=transcripts_server.segment_for_comment,
+        task=screenspace_server.task_for_comment,
+        placeholders=transcripts_server._agent_placeholders,
+    )
     # Same seam: a permanent redaction rewrites every blueprint's in-memory copy.
     transcripts_server.configure_scrub(
         hooks=[
@@ -3867,6 +3874,7 @@ def _init_combined_state(
             workflows_server.scrub_strings,
             composer_server.scrub_strings,
             screenspace_server.scrub_strings,
+            collab_comments.scrub_strings,
         ],
         busy=workflows_server.run_active,
     )
