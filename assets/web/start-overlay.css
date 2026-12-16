@@ -2313,3 +2313,48 @@ html[data-theme="light"] .start-overlay .rail__shimmer::before {
   color: var(--fg-muted);
   font-size: var(--text-sm);
 }
+
+/* ---- Collaboration: switch warning and the guest's shared-folder menu ---- */
+
+.start-overlay .so-switch-warning {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--severity-medium);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font-size: var(--text-sm);
+}
+
+.so-shared-menu {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  max-width: 32rem;
+  overflow-y: auto;
+  z-index: var(--z-toast);
+}
+
+.so-shared-path {
+  padding: var(--space-1) var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.so-shared-item {
+  padding: var(--space-1-5) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.so-shared-item:hover,
+.so-shared-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}

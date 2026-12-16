@@ -139,6 +139,9 @@
 
   var socket = null;
   var stopped = false;
+  // The server's study counter; writes carry it so a stale tab is refused.
+  var studySeq = null;
+  var STUDY_RELOAD_MS = 1500;
   var retryMs = RETRY_MIN_MS;
   var retryTimer = 0;
   var boot = "";
@@ -184,7 +187,16 @@
       if (boot && frame.boot !== boot) { window.location.reload(); return; }
       boot = frame.boot;
       isHost = !!(frame.you && frame.you.is_host);
+      studySeq = frame.study_seq;
       syncVersions(frame.versions || {});
+    }
+    if (frame.type === "study") {
+      studySeq = frame.study_seq;
+      // Someone else switched: this page shows a study that is no longer open.
+      if (frame.origin_tab !== tabId) {
+        showToast((frame.by || "Someone") + " opened another study. Reloading.");
+        window.setTimeout(function () { window.location.reload(); }, STUDY_RELOAD_MS);
+      }
     }
     if (frame.type === "topic") {
       versions[frame.topic] = frame.n;
@@ -562,6 +574,7 @@
     settle: settle,
     typing: typing,
     connected: function () { return !!socket && socket.readyState === 1; },
+    studySeq: function () { return studySeq; },
     setContext: setContext,
     setFocus: setFocus,
     setEditing: setEditing,

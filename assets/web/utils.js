@@ -1294,7 +1294,12 @@ var apiGet = function (path) {
 // Writes name their tab so the collaboration channel can skip its own echo.
 var _apiWriteHeaders = function (json) {
   var headers = json ? { "Content-Type": "application/json" } : {};
-  if (window.ClipgenCollab) headers["X-Clipgen-Tab"] = window.ClipgenCollab.tabId;
+  if (window.ClipgenCollab) {
+    headers["X-Clipgen-Tab"] = window.ClipgenCollab.tabId;
+    // A write from a tab still showing a closed study is refused.
+    var study = window.ClipgenCollab.studySeq();
+    if (study != null) headers["X-Clipgen-Study"] = String(study);
+  }
   return headers;
 };
 

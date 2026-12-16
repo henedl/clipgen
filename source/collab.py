@@ -44,6 +44,8 @@ Sink = Callable[[dict[str, Any]], None]
 
 _lock = threading.Lock()
 _versions: dict[str, int] = {}
+# Counts study switches; a write stamped with an older count is refused.
+_study_seq = 0
 # (user id, tab id) -> live connection record.
 _conns: dict[tuple[str, str], dict[str, Any]] = {}
 # Closed connections still shown, with the monotonic time they expire.
@@ -287,6 +289,7 @@ def state_frame(is_host: bool, user: dict[str, Any]) -> dict[str, Any]:
             "you": {"id": user["id"], "is_host": is_host},
             "users": _users_locked(),
             "versions": dict(_versions),
+            "study_seq": _study_seq,
         }
 
 
@@ -351,6 +354,39 @@ def bump(topic: str) -> int:
             {"type": "topic", "topic": topic, "n": version, "origin_tab": actor_tab()},
         )
     return version
+
+
+def study_seq() -> int:
+    """How many times the open study changed since launch."""
+    return _study_seq
+
+
+def announce_study() -> int:
+    """The open study or its folders changed: every other tab must reload."""
+    global _study_seq
+    if not active():
+        return 0
+    user = actor()
+    with _lock:
+        _study_seq += 1
+        seq = _study_seq
+        sinks = _sinks_locked()
+    _send(
+        sinks,
+        {
+            "type": "study",
+            "study_seq": seq,
+            "by": user["name"] if user else "",
+            "origin_tab": actor_tab(),
+        },
+    )
+    return seq
+
+
+def others(user: dict[str, Any] | None) -> list[str]:
+    """Names of everyone connected except *user*."""
+    with _lock:
+        return [u["name"] for u in _users_locked() if not user or u["id"] != user["id"]]
 
 
 def versions() -> dict[str, int]:

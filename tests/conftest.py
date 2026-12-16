@@ -278,6 +278,24 @@ def _reset_no_input_mode():
 
 
 @pytest.fixture(autouse=True)
+def _reset_collab_state():
+    """Forget collaboration state after every test.
+
+    Topic versions, connections and the study counter are module globals, so a
+    test that bumps or joins would otherwise feed the next one under
+    ``pytest-randomly``.
+    """
+    import collab
+
+    try:
+        yield
+    finally:
+        collab.stop()
+        collab._study_seq = 0
+        collab.set_actor(None)
+
+
+@pytest.fixture(autouse=True)
 def _clear_participant_source():
     """Unset ``_participant_source`` in both blueprints around every test.
 

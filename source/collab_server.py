@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -21,8 +22,9 @@ import simple_websocket
 from flask import Blueprint, Response, request
 
 import collab
+import config
 import server_utils
-from server_utils import err
+from server_utils import err, ok
 
 collab_bp = Blueprint("collab", __name__)
 
@@ -91,6 +93,28 @@ def _write(ws: simple_websocket.Server, outbox: queue.Queue) -> None:
             return
         if done:
             return
+
+
+@collab_bp.route("/api/folders")
+def api_folders() -> Any:
+    """Folders a guest may open: the shared roots, or one shared folder's children."""
+    path = (request.args.get("path") or "").strip()
+    if not path:
+        return ok(path="", parent="", folders=list(config.COLLAB_SHARED_FOLDERS))
+    if not server_utils.path_is_shared(path):
+        return err("That folder is not shared.", 403, reason="not_shared")
+    target = Path(path).expanduser().resolve()
+    try:
+        children = sorted(
+            str(child)
+            for child in target.iterdir()
+            if child.is_dir() and not child.name.startswith(".")
+        )
+    except OSError:
+        return err("Could not read that folder.", 404)
+    # Above a shared root there is only the list of roots.
+    parent = str(target.parent) if server_utils.path_is_shared(target.parent) else ""
+    return ok(path=str(target), parent=parent, folders=children)
 
 
 # websocket=True: Werkzeug refuses an upgrade request on any other rule.

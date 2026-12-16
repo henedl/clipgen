@@ -40,7 +40,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 2 | Shared web helpers | Done |
 | 3 | Channel and presence | Done |
 | 4 | Live sync | Done |
-| 5 | Study switch | Open |
+| 5 | Study switch | Done |
 | 6 | Ownership and attribution | Open |
 | 7 | Conflict protection | Open |
 | 8 | Comments store | Open |
@@ -51,6 +51,14 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 5: the confirm is two clicks in the Start overlay (an inline warning naming who is
+  here, then the same button), not a dialog: the overlay is already a blocking modal and a
+  second one would drop its focus trap. `/api/dirs` asks for the confirm only when a folder
+  really moves. `study` frames carry `by` and `origin_tab`; the switching tab reloads
+  through the overlay as before. The guest folder menu is a small `.cg-menu` in
+  `start-overlay.js`. Host-only controls outside Settings (persist toggles, update tab) are
+  still visible to guests and answer 403.
 
 - Phase 4: request writes announce their topic from one `after_request` hook and a path
   table (`collab.TOPIC_RULES`), not a `bump` at each of the ~50 persist call sites; only

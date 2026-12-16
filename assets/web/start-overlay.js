@@ -62,6 +62,8 @@
     googlePollTimer: null,
     googlePollDeadline: 0,
     confirmInFlight: false,
+    // Set once the person saw who else a switch would move.
+    switchConfirmed: false,
     activeTab: "google",    // 'google' | 'excel' | 'mindnode' | 'none'
     startTab: "open",       // right column: 'open' | 'about' | 'updates'
     changelogLoaded: false,
@@ -487,10 +489,68 @@
 
   // ---- Native folder browse ----
 
+  // ---- Shared folder browse (guests) ----
+
+  // A guest cannot open the host's folder dialog; list what the host shared.
+  var _sharedMenu = null;
+
+  function closeSharedFolders() {
+    if (!_sharedMenu) return;
+    _sharedMenu.parentNode.removeChild(_sharedMenu);
+    _sharedMenu = null;
+    document.removeEventListener("click", _sharedOutsideClick, true);
+  }
+
+  function _sharedOutsideClick(e) {
+    if (_sharedMenu && !_sharedMenu.contains(e.target)) closeSharedFolders();
+  }
+
+  function openSharedFolders(input, btn, path) {
+    apiGet("/collab/api/folders?path=" + encodeURIComponent(path || "")).then(function (r) {
+      closeSharedFolders();
+      var menu = el("div", "so-shared-menu cg-menu");
+      function addItem(label, onPick) {
+        var item = el("button", "so-shared-item", label);
+        item.type = "button";
+        item.addEventListener("click", onPick);
+        menu.appendChild(item);
+      }
+      if (r.path) {
+        menu.appendChild(el("div", "so-shared-path", r.path));
+        addItem("Use this folder", function () {
+          input.value = r.path;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          closeSharedFolders();
+          input.focus();
+        });
+        addItem("Up", function () { openSharedFolders(input, btn, r.parent); });
+      }
+      if (!r.folders.length) {
+        menu.appendChild(el("div", "so-shared-path", r.path ? "No folders inside." : "No folders are shared."));
+      }
+      r.folders.forEach(function (folder) {
+        // Roots show in full; inside one, the last part is enough.
+        var label = r.path ? folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : folder;
+        addItem(label, function () { openSharedFolders(input, btn, folder); });
+      });
+      document.body.appendChild(menu);
+      positionPopoverAnchored(menu, btn.getBoundingClientRect());
+      _sharedMenu = menu;
+      // Deferred so the click that opened it does not close it.
+      setTimeout(function () {
+        if (_sharedMenu === menu) document.addEventListener("click", _sharedOutsideClick, true);
+      }, 0);
+    }).catch(function () { showToast("Could not list shared folders"); });
+  }
+
   function browseFolder(kind) {
     var input = kind === "input" ? els.inputDir : els.outputDir;
     var btn = kind === "input" ? els.inputBrowseBtn : els.outputBrowseBtn;
     if (!input) return;
+    if (document.documentElement.hasAttribute("data-collab-guest")) {
+      openSharedFolders(input, btn, "");
+      return;
+    }
     if (btn) btn.disabled = true;
     var payload = { initial: (input.value || "").trim() };
     apiPost("/api/folder-picker", payload)
@@ -2105,9 +2165,11 @@
 
   // POST JSON. ok needs HTTP ok and body.ok !== false; unparseable bodies fail.
   function postForResult(url, body) {
+    // After the warning step, every switching call says the person agreed.
+    if (state.switchConfirmed) body.confirm = true;
     return fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: _apiWriteHeaders(true),
       body: JSON.stringify(body),
     }).then(function (r) {
       return r.json().then(
@@ -2122,9 +2184,26 @@
     updateConfirmEnabled();
   }
 
+  // Others are in this study: the first click warns, the second switches them too.
+  function warnOthersOnce() {
+    var CC = window.ClipgenCollab;
+    if (!CC || state.switchConfirmed) return false;
+    var people = CC.others();
+    if (!people.length) return false;
+    state.switchConfirmed = true;
+    var names = people.map(function (u) { return u.name; });
+    var warning = el("div", "so-switch-warning");
+    warning.setAttribute("role", "alert");
+    warning.textContent = names.join(", ") + (names.length === 1 ? " is" : " are") +
+      " here. Opening switches them too.";
+    els.confirmBtn.parentNode.insertBefore(warning, els.confirmBtn);
+    return true;
+  }
+
   function confirm() {
     // Re-entry guard: Cmd/Ctrl+Enter bypasses the disabled button and would race _swap_worksheet.
     if (state.confirmInFlight) return;
+    if (warnOthersOnce()) return;
     // An unsettled worksheet field would open the priority tab instead of the dropdown default.
     if (state.worksheetLoading) return;
     state.confirmInFlight = true;

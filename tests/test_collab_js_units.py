@@ -37,6 +37,8 @@ var document = {
 function WebSocket(url) { this.url = url; this.readyState = 1; this.sent = []; sockets.push(this); }
 WebSocket.prototype.send = function (d) { this.sent.push(JSON.parse(d)); };
 WebSocket.prototype.close = function () { this.readyState = 3; if (this.onclose) this.onclose(); };
+var toasts = [];
+function showToast(message) { toasts.push(message); }
 function flush() {
   var due = timers; timers = [];
   due.forEach(function (t) { if (t.fn) t.fn(); });
@@ -185,3 +187,23 @@ def test_a_restarted_server_reloads_the_page():
         """
     )
     assert reloaded == 1
+
+
+def test_another_persons_study_switch_reloads_this_page():
+    result = _run(
+        """
+        var reloads = 0;
+        window.location.reload = function () { reloads++; };
+        state({});
+        frame({ type: "study", study_seq: 4, by: "Ben", origin_tab: CC.tabId });
+        flush();
+        out(reloads);
+        frame({ type: "study", study_seq: 5, by: "Ben", origin_tab: "other1" });
+        flush();
+        out(reloads);
+        out(toasts);
+        out(CC.studySeq());
+        """
+    )
+    # This tab's own switch reloads through the Start overlay instead.
+    assert result == [0, 1, ["Ben opened another study. Reloading."], 5]

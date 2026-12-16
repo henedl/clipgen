@@ -586,3 +586,140 @@ def test_pages_defer_agent_writes_to_the_channel():
         listener = source[source.index('addEventListener("clipgen:agent-write"') :]
         assert "if (window.ClipgenCollab) return;" in listener[:400], name
         assert "window.ClipgenCollab.onTopic(" in source, name
+
+
+# ---- Study switch ----
+
+
+@pytest.fixture
+def ben_connected(collab_on):
+    conn = collab.join(
+        {"id": "00000000000000bb", "name": "Ben", "hue": 40},
+        "tabben01",
+        lambda _m: None,
+    )
+    yield conn
+    collab.stop()
+
+
+def test_switching_folders_needs_a_confirm_when_others_are_here(
+    client, ben_connected, tmp_path
+):
+    target = tmp_path / "other-study"
+    target.mkdir()
+    refused = client.post("/api/dirs", json={"input": str(target)})
+    assert refused.status_code == 409
+    body = refused.get_json()
+    assert body["reason"] == "others_connected"
+    assert body["users"] == ["Ben"]
+    assert config.INPUT_DIR != str(target)
+
+    frames = []
+    ben_connected["sink"] = frames.append
+    agreed = client.post("/api/dirs", json={"input": str(target), "confirm": True})
+    assert agreed.status_code == 200
+    assert config.INPUT_DIR == str(target)
+    # Ben's page is told to reload.
+    assert [f["type"] for f in frames] == ["study"]
+    assert frames[0]["study_seq"] == collab.study_seq()
+
+
+def test_the_same_folders_need_no_confirm(client, ben_connected):
+    reply = client.post("/api/dirs", json={"input": config.INPUT_DIR})
+    assert reply.status_code == 200
+
+
+def test_the_person_switching_is_not_counted_as_other(client, collab_on, tmp_path):
+    target = tmp_path / "other-study"
+    target.mkdir()
+    conn = collab.join(
+        {"id": "00000000000000aa", "name": "Anna", "hue": 200},
+        "tabanna1",
+        lambda _m: None,
+    )
+    try:
+        client.set_cookie(collab.COOKIE, "00000000000000aa.200.Anna")
+        assert client.post("/api/dirs", json={"input": str(target)}).status_code == 200
+    finally:
+        collab.leave(conn)
+        collab.stop()
+
+
+def test_open_and_close_need_a_confirm_too(client, ben_connected):
+    opened = client.post(
+        "/api/spreadsheets/open", json={"type": "google", "id_or_path": "abc"}
+    )
+    assert opened.get_json()["reason"] == "others_connected"
+    closed = client.post("/api/spreadsheets/close", json={})
+    assert closed.get_json()["reason"] == "others_connected"
+
+
+def test_a_write_from_a_stale_study_is_refused(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    current = str(collab.study_seq())
+    fresh = client.put(
+        "/studio/api/settings",
+        json={"settings": {}},
+        headers={"X-Clipgen-Study": current},
+    )
+    assert fresh.status_code == 200
+    collab.announce_study()
+    stale = client.put(
+        "/studio/api/settings",
+        json={"settings": {}},
+        headers={"X-Clipgen-Study": current},
+    )
+    assert stale.status_code == 409
+    assert stale.get_json()["reason"] == "stale_study"
+    # Reads, and writes from clients that send no stamp (the CLI), still pass.
+    assert (
+        client.get("/api/status", headers={"X-Clipgen-Study": current}).status_code
+        == 200
+    )
+    assert client.put("/studio/api/settings", json={"settings": {}}).status_code == 200
+
+
+def test_guest_folder_listing_stays_inside_shared_roots(
+    client, collab_on, monkeypatch, tmp_path
+):
+    shared = tmp_path / "shared"
+    (shared / "study-a" / "raw").mkdir(parents=True)
+    (shared / ".hidden").mkdir()
+    (shared / "notes.txt").write_text("x")
+    monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", [str(shared)])
+
+    roots = client.get("/collab/api/folders", environ_base=REMOTE).get_json()
+    assert roots["folders"] == [str(shared)]
+    assert roots["path"] == ""
+
+    inside = client.get(
+        "/collab/api/folders", query_string={"path": str(shared)}, environ_base=REMOTE
+    ).get_json()
+    assert [Path(f).name for f in inside["folders"]] == ["study-a"]
+    # Above a shared root there is only the list of roots.
+    assert inside["parent"] == ""
+
+    deeper = client.get(
+        "/collab/api/folders",
+        query_string={"path": str(shared / "study-a")},
+        environ_base=REMOTE,
+    ).get_json()
+    assert deeper["parent"] == str(shared.resolve())
+
+    outside = client.get(
+        "/collab/api/folders", query_string={"path": str(tmp_path)}, environ_base=REMOTE
+    )
+    assert outside.status_code == 403
+
+
+def test_folder_listing_is_absent_while_off(client):
+    assert client.get("/collab/api/folders").status_code == 404
+
+
+def test_start_overlay_warns_before_switching_others():
+    source = (WEB / "start-overlay.js").read_text(encoding="utf-8")
+    confirm = source[source.index("  function confirm() {") :]
+    # The warning runs before any folder or spreadsheet call.
+    assert confirm.index("if (warnOthersOnce()) return;") < confirm.index('"/api/dirs"')
+    assert "if (state.switchConfirmed) body.confirm = true;" in source
+    assert 'hasAttribute("data-collab-guest")' in source
