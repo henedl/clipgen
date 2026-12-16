@@ -47,10 +47,20 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 9 | Comments UI | Done |
 | 10 | Activity feed | Open |
 | 11 | Ghosts | Done |
-| 12 | Cursors | Open |
+| 12 | Cursors | Done |
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 12: anchors are a fixed ladder in `collab-cursors.js` (word, line, an item found by
+  one attribute, `<video>` picture, the Workflows world, nearest `id`), not page-registered
+  surfaces. A cursor whose anchor is scrolled out pins to the edge of its scroll container
+  as a name chip; one whose anchor is missing hides (no chip on a tab or pane header).
+  Timelines have no time mapper: the Transcripts timeline is linear, so the `id` fraction is
+  right there, and on the zooming Screenspace and Composer timelines it is approximate.
+  Sends are throttled to one per 50 ms and tweened with a linear transition; the server
+  already keeps only each sender's newest frame. The two-browser test moves a pointer over
+  a line at 1440 px and finds the cursor inside the same line at 1024 px.
 
 - Phase 11: one satellite, `collab-ghosts.js`, with a per-page table of selectors instead of
   a `CC.registerAnchors` API; hubs gained two exports (`TS.videoGlobalTime`,

@@ -238,7 +238,75 @@ a.collab-avatar:focus-visible {
   transform: scale(1);
 }
 
+/* ---- Mouse cursors ---- */
+
+.collab-cursors {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: var(--z-overlay);
+}
+
+.collab-cursor {
+  --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  will-change: transform;
+  /* Samples arrive about 20 times a second; the tween fills the gaps. */
+  transition: transform var(--duration-instant) linear, opacity var(--duration-fast);
+}
+
+.collab-cursor.is-instant {
+  transition: opacity var(--duration-fast);
+}
+
+.collab-cursor.is-hidden {
+  display: none;
+}
+
+.collab-cursor.is-faded {
+  opacity: 0.35;
+}
+
+.collab-cursor-arrow {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  background: var(--collab-color);
+  clip-path: polygon(0 0, 0 82%, 24% 62%, 40% 100%, 54% 94%, 38% 58%, 68% 58%);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4));
+}
+
+.collab-cursor-name {
+  margin-top: var(--space-3);
+  margin-left: calc(var(--space-1) * -1);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--collab-color);
+  color: var(--collab-ink);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Scrolled out of view here: only the name, pinned to the nearest edge. */
+.collab-cursor.is-edge .collab-cursor-arrow {
+  display: none;
+}
+
+.collab-cursor.is-edge .collab-cursor-name {
+  margin: 0;
+  transform: translate(-50%, -50%);
+  opacity: 0.85;
+}
+
 /* Hidden in this browser only; the person stays visible to others. */
+html[data-collab-ghosts-off] .collab-cursors,
 html[data-collab-ghosts-off] .collab-ghost-tag,
 html[data-collab-ghosts-off] .collab-pill-dots,
 html[data-collab-ghosts-off] .collab-playhead {

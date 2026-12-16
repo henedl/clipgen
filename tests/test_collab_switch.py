@@ -819,3 +819,42 @@ def test_ghosts_find_their_items_by_selector():
     ).read_text(encoding="utf-8")
     video = (WEB / "transcripts-video.js").read_text(encoding="utf-8")
     assert "TS.videoGlobalTime = videoGlobalTime;" in video
+
+
+# ---- Cursors ----
+
+
+def test_cursors_never_travel_as_pixels():
+    source = (WEB / "collab-cursors.js").read_text(encoding="utf-8")
+    code = source[source.index("(function () {") :]
+    assert "var CC = window.ClipgenCollab;\n  if (!CC) return;" in code
+    for banned in ("innerHTML", "randomUUID", "navigator.clipboard", "Notification("):
+        assert banned not in code, banned
+    describe = code[code.index("function describe(") : code.index("var lastSent")]
+    # Every payload is an anchor kind plus a position inside it.
+    assert describe.count('k: "') == 6
+    assert "clientX" not in describe and "pageX" not in describe
+    assert "collab-cursors.js" in server_utils._COLLAB_SCRIPTS
+
+
+def test_cursor_anchors_name_real_selectors():
+    source = (WEB / "collab-cursors.js").read_text(encoding="utf-8")
+    block = source[
+        source.index("var ITEM_ANCHORS = [") : source.index(
+            "];", source.index("var ITEM_ANCHORS = [")
+        )
+    ]
+    anchors = re.findall(r'\["(\.[\w-]+)", "(data-[\w-]+)"\]', block)
+    assert len(anchors) >= 6
+    pages = "".join(
+        p.read_text(encoding="utf-8")
+        for p in WEB.glob("*.js")
+        if not p.name.startswith("collab")
+    )
+    for selector, attribute in anchors:
+        # A renamed class or attribute would silently stop a cursor from landing.
+        assert selector[1:] in pages, selector
+        # Pages write it as an attribute or through dataset.
+        words = attribute[len("data-") :].split("-")
+        camel = words[0] + "".join(w.title() for w in words[1:])
+        assert attribute in pages or f"dataset.{camel}" in pages, attribute

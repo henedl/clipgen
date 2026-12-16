@@ -153,6 +153,55 @@ def test_ghosts_show_where_the_other_person_is_and_q_hides_them(
     assert not ben_log.fatal, ben_log.fatal
 
 
+def test_a_cursor_lands_on_the_same_line_in_a_smaller_window(
+    shared: LiveServer, browser: Any
+) -> None:
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1024, "height": 700}
+    )
+    line = '#segmentList .segment-row[data-index="2"]'
+    try:
+        for page in (anna, ben):
+            page.wait_for_function(
+                "() => window.ClipgenCollab && window.ClipgenCollab.others().length === 1",
+                timeout=_WAIT_MS,
+            )
+        # The same line sits at different pixels in the two windows.
+        there = anna.locator(line + " .segment-text").bounding_box()
+        here = ben.locator(line).bounding_box()
+        assert there and here
+        assert abs(there["x"] - here["x"]) > 50
+        anna.mouse.move(there["x"] + 20, there["y"] + there["height"] / 2)
+        anna.mouse.move(there["x"] + 30, there["y"] + there["height"] / 2)
+        ben.wait_for_selector(".collab-cursor:not(.is-hidden)", timeout=_WAIT_MS)
+        ben.wait_for_function(
+            """(line) => {
+              const cursor = document.querySelector('.collab-cursor');
+              const row = document.querySelector(line).getBoundingClientRect();
+              const at = new DOMMatrix(getComputedStyle(cursor).transform);
+              return at.m41 >= row.left && at.m41 <= row.right
+                && at.m42 >= row.top && at.m42 <= row.bottom;
+            }""",
+            arg=line,
+            timeout=_WAIT_MS,
+        )
+        assert ben.inner_text(".collab-cursor-name") == "Anna Lind"
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-cursor.png"))
+
+        # Leaving the window takes the cursor away.
+        anna.mouse.move(-1, -1)
+        anna.evaluate("() => window.dispatchEvent(new Event('blur'))")
+        ben.wait_for_selector(".collab-cursor", state="detached", timeout=_WAIT_MS)
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
 _COMMENT_BTN = '#segmentList .segment-row[data-index="1"] .segment-comment'
 
 
