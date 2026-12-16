@@ -115,13 +115,13 @@ def _segment(segment_id, start, end, text):
     return {"id": segment_id, "start": start, "end": end, "text": text, "words": words}
 
 
-def _call(name, **args):
-    return agent_tools.call_tool(name, args, "agent:test")
+def _call(tool, /, **args):
+    return agent_tools.call_tool(tool, args, "agent:test")
 
 
-def _refusal(name, **args):
+def _refusal(tool, /, **args):
     with pytest.raises(ApiError) as raised:
-        _call(name, **args)
+        _call(tool, **args)
     return raised.value
 
 
@@ -160,8 +160,27 @@ def test_list_tools_is_json_and_filters_by_tier():
     assert "get_frame" in {tool["name"] for tool in everything}
 
 
-def test_p2_tools_only_read():
-    assert not any(tool["writes"] for tool in agent_tools.TOOLS)
+def test_the_local_model_sees_the_core_loop_only():
+    core = [tool["name"] for tool in agent_tools.list_tools("core")]
+    assert core == [
+        "get_project",
+        "describe_detector",
+        "read_frame",
+        "start_scan",
+        "get_scan",
+        "find_evidence",
+        "search_transcript",
+        "add_marks",
+    ]
+    writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
+    assert writers == {
+        "start_scan",
+        "add_marks",
+        "save_region",
+        "cancel_scan",
+        "exclude_events",
+        "make_clips",
+    }
 
 
 # ---- Argument checks ----
@@ -179,6 +198,7 @@ def test_p2_tools_only_read():
         ({"type": "number", "exclusiveMinimum": 0}, 0, "greater than 0"),
         ({"type": "string", "minLength": 1}, "", "must not be empty"),
         ({"type": "array", "minItems": 1}, [], "at least 1 item"),
+        ({"type": "array", "maxItems": 1}, [1, 2], "at most 1 items"),
         ({"type": "array", "items": {"type": "string"}}, ["a", 2], "arguments[1]"),
         ({"type": "object", "required": ["a"]}, {}, "needs 'a'"),
         (
@@ -202,7 +222,9 @@ def test_check_args_rejects(schema, value, fragment):
 
 
 def test_check_args_accepts_valid_values():
-    schema = agent_tools.TOOLS[3]["params"]
+    (schema,) = (
+        tool["params"] for tool in agent_tools.TOOLS if tool["name"] == "find_evidence"
+    )
     agent_tools.check_args(
         schema, {"participant": "P01", "start": 0, "end": 2.5, "kinds": ["marks"]}
     )
@@ -577,3 +599,328 @@ def test_http_errors_are_json_under_the_prefix_only(http):
     elsewhere = client.get("/studio/nothing")
     assert elsewhere.status_code == 404
     assert elsewhere.get_json(silent=True) is None
+
+
+# ---- Write tools ----
+
+
+class _FakeWorker:
+    """Hands out queued-then-completed task copies, like the real worker."""
+
+    def __init__(self, task, reads_until_done=0):
+        self.task = task
+        self.reads_until_done = reads_until_done
+        self.cancelled = []
+
+    def get_task(self, task_id):
+        if task_id != self.task["id"]:
+            return None
+        if self.reads_until_done > 0:
+            self.reads_until_done -= 1
+            return {**self.task, "status": "running", "progress": 0.4}
+        return dict(self.task)
+
+    def cancel(self, task_id):
+        self.cancelled.append(task_id)
+        return self.task["status"] != "completed"
+
+
+@pytest.fixture
+def scan(project, monkeypatch):
+    """A finished scan by agent:test that produced ev_1 and ev_2."""
+    task = {
+        "id": "ss_a",
+        "type": "color",
+        "participant": "P01",
+        "region": "toolbar",
+        "status": "completed",
+        "progress": 1.0,
+        "created_by": "agent:test",
+    }
+    worker = _FakeWorker(task)
+    monkeypatch.setattr(screenspace_server, "_worker", worker)
+    monkeypatch.setattr(screenspace_server, "_persist_manifest", lambda: None)
+    monkeypatch.setattr(screenspace_server, "_do_persist", lambda **_k: None)
+    monkeypatch.setattr(screenspace_server, "_schedule_persist", lambda: None)
+    monkeypatch.setattr(screenspace_server, "_notify_sse_clients", lambda _e: None)
+    monkeypatch.setattr(agent_tools.time, "sleep", lambda _s: None)
+    return worker
+
+
+def _last_activity():
+    return agent_tools.recent_activity()[-1]
+
+
+def test_start_scan_queues_a_tagged_task(project, monkeypatch):
+    seen = []
+
+    def fake_enqueue(body, created_by):
+        seen.append((body, created_by))
+        return {
+            "id": "ss_new",
+            "status": "queued",
+            "name": "Color",
+            "participant": "P01",
+        }
+
+    monkeypatch.setattr(screenspace_server, "enqueue_task", fake_enqueue)
+    target = {"h": 10, "s": 20, "v": 30}
+
+    result = _call(
+        "start_scan",
+        participant="P01",
+        detector="color",
+        region="toolbar",
+        parameters={"target_color": target},
+    )
+    _call(
+        "start_scan",
+        participant="P01",
+        detector="color",
+        parameters={"target_color": target},
+    )
+
+    assert result == {"task_id": "ss_new", "status": "queued", "name": "Color"}
+    assert seen[0] == (
+        {
+            "type": "color",
+            "participant": "P01",
+            "parameters": {"target_color": target},
+            "region": "toolbar",
+        },
+        "agent:test",
+    )
+    assert seen[1][0]["region_ref"] == {"source": "full_frame"}
+    assert _last_activity()["writes"] == [
+        {"kind": "task", "id": "ss_new", "participant": "P01"}
+    ]
+
+
+def test_start_scan_needs_what_the_detector_requires(project, monkeypatch):
+    monkeypatch.setattr(
+        screenspace_server,
+        "enqueue_task",
+        lambda *_a: pytest.fail("a bad scan must not be queued"),
+    )
+    missing = _refusal("start_scan", participant="P01", detector="color")
+    assert "parameters needs 'target_color'" in missing.message
+    assert _refusal("start_scan", participant="P01", detector="multitool").fields == {
+        "reason": "bad_args"
+    }
+    assert "writes" not in _last_activity()
+
+
+def test_get_scan_waits_for_the_end_and_lists_events(scan):
+    scan.reads_until_done = 3
+
+    waiting = _call("get_scan", task_id="ss_a")
+    done = _call("get_scan", task_id="ss_a", wait_seconds=5, limit=1)
+
+    assert waiting == {
+        "task_id": "ss_a",
+        "status": "running",
+        "progress": 0.4,
+        "detector": "color",
+        "participant": "P01",
+        "region": "toolbar",
+    }
+    assert done["status"] == "completed"
+    # ev_1, ev_2 and the excluded ev_4 came from this scan; ev_3 is P02's.
+    assert done["events_total"] == 4
+    assert [event["id"] for event in done["events"]] == ["ev_1"]
+    json.dumps(done)
+    assert _refusal("get_scan", task_id="nope").fields == {"reason": "not_found"}
+
+
+def test_get_scan_reports_a_failure(scan):
+    scan.task.update(status="failed", error="ffmpeg exited 1")
+    result = _call("get_scan", task_id="ss_a")
+    assert result["error"] == "ffmpeg exited 1"
+    assert "events" not in result
+
+
+def test_cancel_scan_only_stops_its_own(scan):
+    scan.task["status"] = "running"
+    assert _call("cancel_scan", task_id="ss_a") == {"task_id": "ss_a"}
+    assert scan.cancelled == ["ss_a"]
+
+    scan.task["created_by"] = "agent:other"
+    assert _refusal("cancel_scan", task_id="ss_a").fields == {"reason": "not_owner"}
+    del scan.task["created_by"]
+    assert _refusal("cancel_scan", task_id="ss_a").code == 403
+    assert scan.cancelled == ["ss_a"]
+
+    scan.task.update(status="completed", created_by="agent:test")
+    assert _refusal("cancel_scan", task_id="ss_a").fields == {"reason": "already_ended"}
+
+
+def test_exclude_events_hides_and_restores(scan):
+    hidden = _call("exclude_events", event_ids=["ev_1", "ev_1", "nope"])
+    assert hidden == {"updated": 1}
+    assert _last_activity()["writes"] == [
+        {"kind": "event", "id": "ev_1"},
+        {"kind": "event", "id": "nope"},
+    ]
+    assert _call("find_evidence", participant="P01", start=9, end=16)["events"] == []
+    _call("exclude_events", event_ids=["ev_1"], excluded=False)
+    found = _call("find_evidence", participant="P01", start=9, end=16)["events"]
+    assert [event["id"] for event in found] == ["ev_1"]
+
+
+def test_save_region_stores_frame_fractions(scan, monkeypatch):
+    monkeypatch.setattr(
+        screenspace_server, "_participant_video_paths", lambda _pid: ["/x/P01.mp4"]
+    )
+    monkeypatch.setattr(
+        agent_tools, "_video_props", lambda _p, _m: {"width": 320, "height": 240}
+    )
+    rect = {"x": 0.25, "y": 0.5, "w": 0.5, "h": 0.25}
+
+    result = _call(
+        "save_region", name=" bar ", participant="P01", rect=rect, description="top bar"
+    )
+
+    assert result == {"name": "bar", "region": rect}
+    stored = screenspace_server._manifest["regions"]["bar"]
+    assert stored["created_by"] == "agent:test"
+    assert (stored["source_width"], stored["source_height"]) == (320, 240)
+    assert stored["description"] == "top bar"
+    assert _last_activity()["writes"] == [{"kind": "region", "id": "bar"}]
+    assert _call("get_project")["regions"]["bar"]["created_by"] == "agent:test"
+
+    # "toolbar" is the researcher's region.
+    taken = _refusal("save_region", name="toolbar", participant="P01", rect=rect)
+    assert taken.fields == {"reason": "not_owner"}
+    assert taken.code == 409
+
+
+@pytest.mark.parametrize(
+    ("rect", "fragment"),
+    [
+        ({"x": 0.1, "y": 0.1, "w": 0, "h": 0.2}, "needs a width and a height"),
+        ({"x": 0.8, "y": 0.1, "w": 0.3, "h": 0.2}, "reaches past the frame"),
+    ],
+)
+def test_save_region_rejects_a_bad_rect(scan, rect, fragment):
+    refusal = _refusal("save_region", name="bar", participant="P01", rect=rect)
+    assert fragment in refusal.message
+    assert refusal.fields == {"reason": "bad_args"}
+
+
+def test_add_marks_tags_new_marks_and_skips_taken_lines(project, monkeypatch):
+    monkeypatch.setattr(transcripts_server, "_schedule_persist", lambda: None)
+
+    result = _call(
+        "add_marks",
+        segment_ids=["P01:1", "P01:2", "P01:2"],
+        category="quote",
+        label="hunting",
+    )
+
+    # m1 on P01:1 is the researcher's; only P01:2 is new.
+    assert [m["segment_id"] for m in result["marked"]] == ["P01:2"]
+    assert result["skipped"] == ["P01:1"]
+    marks = {m["segment_id"]: m for m in transcripts_server._manifest["marks"]}
+    assert marks["P01:1"] == {
+        "id": "m1",
+        "segment_id": "P01:1",
+        "category": "confusion",
+    }
+    assert marks["P01:2"]["created_by"] == "agent:test"
+    assert (marks["P01:2"]["category"], marks["P01:2"]["label"]) == ("quote", "hunting")
+    assert _last_activity()["writes"] == [
+        {"kind": "mark", "id": marks["P01:2"]["id"], "participant": "P01"}
+    ]
+    json.dumps(result)
+
+
+def test_add_marks_refuses_unknown_lines_and_categories(project):
+    unknown = _refusal("add_marks", segment_ids=["P01:1", "P01:9", "P07:0"])
+    assert "P01:9, P07:0" in unknown.message
+    assert unknown.fields == {"reason": "bad_args"}
+    category = _refusal("add_marks", segment_ids=["P01:2"], category="nope")
+    assert "pain_point" in category.message
+    assert len(transcripts_server._manifest["marks"]) == 1
+
+
+def test_get_project_lists_mark_categories(project):
+    categories = _call("get_project")["mark_categories"]
+    assert categories["pain_point"] == "Pain Point"
+    assert set(categories) == set(config.MARK_CATEGORIES)
+
+
+def test_make_clips_maps_spans_to_intake_items(project, monkeypatch, tmp_path):
+    seen = []
+
+    def fake_cut(items, output_format, created_by):
+        seen.append((items, output_format, created_by))
+        made = {
+            "_ok": True,
+            "id": "intake_1",
+            "file": "clip one.mp4",
+            "participant": "P01",
+            "start": 1,
+            "end": 5,
+        }
+        return [made, {"_ok": False, "_error": "No video for P09"}]
+
+    monkeypatch.setattr(server, "cut_intake_items", fake_cut)
+
+    result = _call(
+        "make_clips",
+        format="gif",
+        clips=[
+            {
+                "participant": "P01",
+                "start": 1,
+                "end": 5,
+                "label": " export hunt ",
+                "event_ids": ["ev_1"],
+            },
+            {"participant": "P09", "start": 2, "end": 3, "mark_ids": ["m1"]},
+        ],
+    )
+
+    items, output_format, created_by = seen[0]
+    assert (output_format, created_by) == ("gif", "agent:test")
+    assert items[0] == {
+        "participant": "P01",
+        "start": 1,
+        "end": 5,
+        "event_type": "export hunt",
+        "label": "export hunt",
+        "event_ids": ["ev_1"],
+        "mark_ids": [],
+        "source": "screenspace",
+    }
+    # Marked lines make it a transcript clip, which carries their text.
+    assert (items[1]["source"], items[1]["mark_ids"]) == ("transcript", ["m1"])
+    assert result == {
+        "clips": [
+            {
+                "id": "intake_1",
+                "path": str(tmp_path / "clip one.mp4"),
+                "participant": "P01",
+                "start": 1,
+                "end": 5,
+            }
+        ],
+        "failed": [{"index": 1, "error": "No video for P09"}],
+    }
+    assert _last_activity()["writes"] == [
+        {"kind": "clip", "id": "intake_1", "participant": "P01"}
+    ]
+    json.dumps(result)
+
+
+def test_make_clips_rejects_bad_requests(project, monkeypatch):
+    monkeypatch.setattr(
+        server, "cut_intake_items", lambda *_a: pytest.fail("nothing may be cut")
+    )
+    span = {"participant": "P01", "start": 1, "end": 5}
+    backwards = _refusal("make_clips", clips=[{**span, "end": 1}])
+    assert "clips[0].end must be greater than start" in backwards.message
+    assert "at most 20" in _refusal("make_clips", clips=[span] * 21).message
+    assert (
+        "must be one of" in _refusal("make_clips", clips=[span], format="mov").message
+    )

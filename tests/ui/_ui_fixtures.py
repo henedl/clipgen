@@ -353,6 +353,8 @@ def _seed_screenspace() -> None:
                     "h": 0.20,
                     "source_width": 320,
                     "source_height": 240,
+                    # Agent-made, so the smoke photographs the provenance badge.
+                    "created_by": "agent:scout",
                 }
             },
             # Completed only, never queued/running/paused: an *active* task makes
@@ -383,6 +385,7 @@ def _seed_screenspace() -> None:
                     "error": None,
                     "created_at": "2026-01-05T12:00:00+00:00",
                     "completed_at": "2026-01-05T12:01:00+00:00",
+                    "created_by": "agent:scout",
                 },
             ],
             "events": [
@@ -402,6 +405,7 @@ def _seed_screenspace() -> None:
                     # a task is per-participant).
                     "task_id": "ss-ui-task-1",
                     "region": "toolbar",
+                    "created_by": "agent:scout",
                 },
                 {
                     "id": "ui-evt-2",
@@ -505,7 +509,18 @@ def _seed_transcripts() -> None:
                 },
             },
             "corrections": [],
-            "marks": [],
+            # One agent-made mark; the other lines stay unmarked.
+            "marks": [
+                {
+                    "id": "ui-mark-1",
+                    "segment_id": "P01:1",
+                    "category": "pain_point",
+                    "label": "export hunt",
+                    "severity": None,
+                    "created": "2026-01-05T12:02:00+00:00",
+                    "created_by": "agent:scout",
+                }
+            ],
         },
     )
 

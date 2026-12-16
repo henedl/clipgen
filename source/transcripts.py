@@ -1339,8 +1339,13 @@ def upsert_marks(
     category: str | None,
     label: str | None,
     severity: str | None = None,
+    created_by: str = "",
 ) -> tuple[list[dict[str, Any]], int]:
-    """Mark each segment once in place; None fields keep old values. Returns (touched, created)."""
+    """Mark each segment once in place; None fields keep old values. Returns (touched, created).
+
+    With *created_by* (an agent), new marks carry the tag and a segment someone
+    else marked is left alone and out of ``touched``.
+    """
     existing_by_seg = {m.get("segment_id", ""): m for m in marks}
     now = datetime.now(UTC).isoformat()
     touched: list[dict[str, Any]] = []
@@ -1356,9 +1361,13 @@ def upsert_marks(
                 "severity": severity,
                 "created": now,
             }
+            if created_by:
+                m["created_by"] = created_by
             marks.append(m)
             existing_by_seg[sid] = m
             created += 1
+        elif created_by and m.get("created_by") != created_by:
+            continue
         else:
             for key, value in (
                 ("category", category),

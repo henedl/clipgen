@@ -109,6 +109,7 @@ import utils
 import video
 import viewer
 from server_utils import (
+    ApiError,
     refused,
     MediaCache,
     clip_media_response,
@@ -1161,6 +1162,36 @@ def _generate_intake_clips(
         results=results,
         on_error=lambda _idx, exc: {"_ok": False, "_error": str(exc)},
     )
+    return results
+
+
+def cut_intake_items(
+    items: list[dict[str, Any]], output_format: str = "clip", created_by: str = ""
+) -> list[dict[str, Any]]:
+    """Cut intake items outside a request stream and publish what succeeded.
+
+    Returns one result per item, each with ``_ok`` / ``_error``. Raises
+    ``ApiError`` (409) while another intake generation runs.
+    """
+    global _intake_active
+    with _busy_lock:
+        if _intake_active > 0:
+            raise ApiError("An intake generation is already in progress", 409)
+        _intake_active += 1
+    try:
+        results = _generate_intake_clips(items, output_format, _effective_study())
+        made = [r for r in results if r.get("_ok")]
+        for artifact in made:
+            artifact.pop("_error", None)
+            if created_by:
+                artifact["created_by"] = created_by
+        # _ok stays on the results for the caller; the manifest drops it.
+        _extend_generated_artifacts(
+            [{k: v for k, v in a.items() if k != "_ok"} for a in made]
+        )
+        _save_manifest_quiet()
+    finally:
+        _mark_intake_active(False)
     return results
 
 

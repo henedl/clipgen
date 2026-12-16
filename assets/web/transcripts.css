@@ -1679,6 +1679,11 @@ body {
   pointer-events: auto;
 }
 
+/* The gutter stack ignores the pointer; the badge needs it for its tooltip. */
+.segment-xref-badges .agent-badge {
+  pointer-events: auto;
+}
+
 .segment-xref-badge .xref-badge-icon {
   width: 9px;
   height: 9px;

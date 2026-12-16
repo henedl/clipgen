@@ -1073,11 +1073,13 @@
       html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(seg.id) + '"' + markStyle + markLabel + '></span>';
       html += _sevDotHtml(markObj && markObj.severity);
       html += '<span class="segment-timestamp">' + formatTime(seg.start);
-      // Cross-reference badges in gutter (inside timestamp, positioned at right edge)
+      // Gutter badges sit inside the timestamp, at its right edge.
+      var gutterHtml = "";
+      var madeBy = markObj ? agentBadge(markObj.created_by) : null;
+      if (madeBy) gutterHtml += madeBy.outerHTML;
       if (CLIPGEN_CONFIG.crossReferences) {
         var xref = findOverlapsForSearch(state.selectedParticipant, seg.start, seg.end);
         if (xref.screenspaceEvents.length > 0 || xref.sheetObservations.length > 0) {
-          html += '<span class="segment-xref-badges">';
           if (xref.screenspaceEvents.length > 0) {
             var evTypes = [];
             var evSeen = {};
@@ -1085,15 +1087,15 @@
               var et = xref.screenspaceEvents[ei].event_type || xref.screenspaceEvents[ei].detector;
               if (!evSeen[et]) { evSeen[et] = true; evTypes.push(et); }
             }
-            html += '<span class="segment-xref-badge" style="background:' + XREF_BADGES.screenspace.color + '" data-tooltip="' + escapeHtml(evTypes.join(", ")) + '"><span class="xref-badge-icon" style="' + iconMaskStyle(XREF_BADGES.screenspace.icon) + '"></span></span>';
+            gutterHtml += '<span class="segment-xref-badge" style="background:' + XREF_BADGES.screenspace.color + '" data-tooltip="' + escapeHtml(evTypes.join(", ")) + '"><span class="xref-badge-icon" style="' + iconMaskStyle(XREF_BADGES.screenspace.icon) + '"></span></span>';
           }
           if (xref.sheetObservations.length > 0) {
             var obsTitle = escapeHtml(xref.sheetObservations[0].observation).replace(/"/g, "&quot;");
-            html += '<span class="segment-xref-badge" style="background:' + XREF_BADGES.sheet.color + '" data-tooltip="' + obsTitle + '"><span class="xref-badge-icon" style="' + iconMaskStyle(XREF_BADGES.sheet.icon) + '"></span></span>';
+            gutterHtml += '<span class="segment-xref-badge" style="background:' + XREF_BADGES.sheet.color + '" data-tooltip="' + obsTitle + '"><span class="xref-badge-icon" style="' + iconMaskStyle(XREF_BADGES.sheet.icon) + '"></span></span>';
           }
-          html += '</span>';
         }
       }
+      if (gutterHtml) html += '<span class="segment-xref-badges">' + gutterHtml + '</span>';
       html += '</span>';
       if (spkOn) {
         var prevSpk = i > 0 ? state.segments[i - 1].speaker : null;

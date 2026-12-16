@@ -1955,6 +1955,21 @@ var buildXrefBadges = function (xref, selfSource, selfBadge) {
   return container;
 };
 
+// ---- Agent provenance badge ----
+
+// Badge for created_by "agent:<name>"; null when a person made the record.
+var agentBadge = function (createdBy) {
+  var by = String(createdBy || "");
+  if (by.indexOf("agent:") !== 0) return null;
+  var badge = el("span", "agent-badge");
+  // "Outside" sets it apart from the built-in thinking agents.
+  var label = "Made by the outside agent " + by.slice(6);
+  badge.setAttribute("data-tooltip", label);
+  badge.setAttribute("aria-label", label);
+  badge.appendChild(iconMaskSpan("octicon/agent-16", { className: "agent-badge-icon", basePath: XREF_ICON_BASE }));
+  return badge;
+};
+
 // ---- Filter helpers (artifact grids in viewer) ----
 
 // Sorted unique non-empty values of `field`; opts.trim trims strings first.

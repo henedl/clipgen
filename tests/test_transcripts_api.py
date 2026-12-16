@@ -5560,3 +5560,31 @@ def test_intake_transcript_is_corrected_and_redacted(tr_client, monkeypatch):
         "t0",
         "Hi [GIVEN_NAME_1], see the dashboard",
     )
+
+
+def test_agent_marks_carry_a_tag_and_skip_others(tr_client):
+    marks = transcripts_server._manifest["marks"]
+    marks.append({"id": "m_human", "segment_id": "P01:0", "label": "mine"})
+
+    touched = transcripts_server.add_marks(
+        ["P01:0", "P01:1"], "quote", "agent note", None, "agent:scout"
+    )
+    again = transcripts_server.add_marks(
+        ["P01:1"], None, "second thought", None, "agent:scout"
+    )
+    other = transcripts_server.add_marks(["P01:1"], None, "x", None, "agent:other")
+
+    assert [m["segment_id"] for m in touched] == ["P01:1"]
+    assert touched[0]["created_by"] == "agent:scout"
+    assert marks[0] == {"id": "m_human", "segment_id": "P01:0", "label": "mine"}
+    # Its own mark updates in place; another agent's call leaves it alone.
+    assert again[0]["id"] == touched[0]["id"]
+    assert other == []
+    assert marks[1]["label"] == "second thought"
+    assert marks[1]["category"] == "quote"
+    assert len(marks) == 2
+
+
+def test_a_human_mark_carries_no_tag(tr_client):
+    resp = tr_client.post("/transcripts/api/marks", json={"segment_ids": ["P01:0"]})
+    assert "created_by" not in resp.get_json()["marks"][0]

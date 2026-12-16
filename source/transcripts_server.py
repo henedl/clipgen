@@ -2557,17 +2557,36 @@ def api_marks_add() -> FlaskResponse:
     if not segment_ids:
         return err("segment_ids required")
 
-    category = data.get("category") or None
-    label = data.get("label") or None
-    severity = data.get("severity") or None
+    touched = add_marks(
+        segment_ids,
+        data.get("category") or None,
+        data.get("label") or None,
+        data.get("severity") or None,
+    )
+    return ok(marks=touched)
 
+
+def add_marks(
+    segment_ids: list[str],
+    category: str | None,
+    label: str | None,
+    severity: str | None = None,
+    created_by: str = "",
+) -> list[dict[str, Any]]:
+    """Mark segments and persist; an agent never touches someone else's mark."""
     with _manifest_lock:
         touched, _ = transcripts.upsert_marks(
-            _manifest.setdefault("marks", []), segment_ids, category, label, severity
+            _manifest.setdefault("marks", []),
+            segment_ids,
+            category,
+            label,
+            severity,
+            created_by,
         )
+        touched = [dict(mark) for mark in touched]
 
     _schedule_persist()
-    return ok(marks=touched)
+    return touched
 
 
 @transcripts_bp.route("/api/marks/<mark_id>", methods=["PUT"])

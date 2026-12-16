@@ -852,6 +852,8 @@
     if (a.severity) {
       meta.appendChild(el("span", "rp-clip-sev " + (sev || ""), a.severity));
     }
+    var madeBy = agentBadge(a.created_by);
+    if (madeBy) meta.appendChild(madeBy);
     tile.appendChild(meta);
     if (a.description) tile.setAttribute("data-tooltip", a.description);
     tile.addEventListener("click", function () {

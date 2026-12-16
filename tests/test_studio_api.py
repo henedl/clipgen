@@ -5500,3 +5500,38 @@ def test_settings_put_invalid_key_applies_nothing(client, monkeypatch):
     )
     assert resp.status_code == 400
     assert config.TITLECARD_COLOR == "#000000"
+
+
+def test_cut_intake_items_tags_and_publishes(client, monkeypatch):
+    monkeypatch.setattr(
+        server,
+        "_resolve_intake_video_paths",
+        lambda p, s="": ["/fake/video.mp4"] if p == "P01" else [],
+    )
+    monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
+    saves = []
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: saves.append(1))
+    monkeypatch.setattr(server, "_generated_artifacts", [])
+    item = {"start": 0.0, "end": 5.0, "event_type": "x", "source": "screenspace"}
+
+    results = server.cut_intake_items(
+        [{**item, "participant": "P01"}, {**item, "participant": "Pxx"}],
+        "clip",
+        "agent:scout",
+    )
+
+    assert [r["_ok"] for r in results] == [True, False]
+    assert "No video" in results[1]["_error"]
+    (published,) = server._generated_artifacts
+    assert published["created_by"] == "agent:scout"
+    assert "_ok" not in published
+    assert saves == [1]
+    assert server._intake_active == 0
+
+
+def test_cut_intake_items_refuses_while_another_runs(client, monkeypatch):
+    monkeypatch.setattr(server, "_intake_active", 1)
+    with pytest.raises(server.ApiError) as raised:
+        server.cut_intake_items([{"participant": "P01"}])
+    assert raised.value.code == 409
+    assert server._intake_active == 1
