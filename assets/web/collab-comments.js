@@ -103,14 +103,8 @@
     return authorId(comment) === CC.me().id;
   }
 
-  // Online people carry their colour; others get a stable one from their id.
   function authorHue(comment) {
-    var id = authorId(comment);
-    var people = CC.users();
-    for (var i = 0; i < people.length; i++) {
-      if (people[i].id === id) return people[i].hue;
-    }
-    return id === CC.me().id ? CC.me().hue : parseInt(id.slice(-4) || "0", 16) % 360;
+    return CC.hueFor(authorId(comment));
   }
 
   function targetLabel(target) {

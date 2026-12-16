@@ -541,6 +541,7 @@ def api_pins_create(participant: str) -> FlaskResponse:
         "polarity": polarity,
         "label": label,
         "created_at": datetime.now(UTC).isoformat(),
+        **collab.author_fields(),
     }
     with _manifest_lock:
         pins = _participant_pin_list(participant, create=True)
@@ -1660,9 +1661,11 @@ def save_region(data: dict[str, Any], created_by: str = "") -> dict[str, Any]:
                 409,
                 reason="not_owner",
             )
-        # A human save carries no tag, so the region becomes theirs.
+        # A human save carries no agent tag, so the region becomes theirs.
         if created_by:
             region["created_by"] = created_by
+        else:
+            region.update(collab.author_fields())
         regions[name] = region
         _do_persist(drain_events=False)
 
@@ -2195,6 +2198,8 @@ def enqueue_task(data: dict[str, Any], created_by: str = "") -> dict[str, Any]:
     # Events inherit the tag, so a finding stays traceable to its maker.
     if created_by:
         task["created_by"] = created_by
+    else:
+        task.update(collab.author_fields())
 
     _worker.enqueue(task)
     _schedule_persist()
@@ -2208,6 +2213,10 @@ def api_tasks_cancel(task_id: str) -> FlaskResponse:
     """Cancel or dismiss a task.  ?dismiss=true fully removes the task."""
     if not _worker:
         return err("Worker not initialized", 500)
+    # Someone else queued it: stopping or removing takes a second, explicit ask.
+    owner = collab.owner_refusal(_worker.get_task(task_id) or {})
+    if owner and request.args.get("force") != "1":
+        return err(f"{owner} queued this scan.", 409, reason="not_owner", owner=owner)
     if request.args.get("dismiss") == "true":
         if not _worker.remove_task(task_id):
             return err("Task not found", 404)

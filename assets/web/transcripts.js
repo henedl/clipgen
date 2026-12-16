@@ -1140,7 +1140,7 @@
       html += '<span class="segment-timestamp">' + formatTime(seg.start);
       // Gutter badges sit inside the timestamp, at its right edge.
       var gutterHtml = "";
-      var madeBy = markObj ? agentBadge(markObj.created_by) : null;
+      var madeBy = markObj ? agentBadge(markObj.created_by, markObj.author) : null;
       if (madeBy) gutterHtml += madeBy.outerHTML;
       if (CLIPGEN_CONFIG.crossReferences) {
         var xref = findOverlapsForSearch(state.selectedParticipant, seg.start, seg.end);

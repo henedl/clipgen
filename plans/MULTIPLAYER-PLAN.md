@@ -41,7 +41,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 3 | Channel and presence | Done |
 | 4 | Live sync | Done |
 | 5 | Study switch | Done |
-| 6 | Ownership and attribution | Open |
+| 6 | Ownership and attribution | Done |
 | 7 | Conflict protection | Open |
 | 8 | Comments store | Done |
 | 9 | Comments UI | Done |
@@ -51,6 +51,18 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 6: no signature changes. Creation sites call `collab.author_fields()` themselves
+  (the actor is thread-local), and only agents pass `created_by` in, so the #886 skip
+  rules needed no prefix check. Stamped: marks, line corrections, Screenspace tasks,
+  regions and pins, Composer cuts and annotations. Not stamped: clips and reels (their
+  generators run after the request context is gone; the author would have to be captured
+  at route entry and threaded through the pipeline). Ownership: a scan someone else queued
+  needs `force=1` to cancel or dismiss (second click on the card), and a busy Studio slot
+  names its starter in the refusal text. Not built: a jobs list in the channel, owners on
+  transcription, export, Workflows and remux jobs, a Mine filter, and export columns.
+  `agentBadge` kept its name and gained an `author` argument instead of becoming
+  `makerBadge`, so the #886 call sites and tests stand.
 
 - Phase 12: anchors are a fixed ladder in `collab-cursors.js` (word, line, an item found by
   one attribute, `<video>` picture, the Workflows world, nearest `id`), not page-registered

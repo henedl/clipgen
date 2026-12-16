@@ -1166,7 +1166,8 @@
       dot.style.background = color;
       chip.appendChild(dot);
       chip.appendChild(document.createTextNode(name));
-      var madeBy = agentBadge((state.regions[name] || {}).created_by);
+      var made = state.regions[name] || {};
+      var madeBy = agentBadge(made.created_by, made.author);
       if (madeBy) chip.appendChild(madeBy);
       chip.addEventListener("click", function (e) {
         if (state.regionSuppressNextClick) {

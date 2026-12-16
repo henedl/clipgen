@@ -177,6 +177,8 @@ _busy_slots: dict[str, bool] = {
     "timeline_viewer": False,
     "gallery": False,
 }
+# Who started the job in each slot, for the refusal another person sees.
+_busy_users: dict[str, str] = {}
 # Claim token per slot; a stale release must not drop a successor's claim.
 _busy_owners: dict[str, str | None] = dict.fromkeys(_busy_slots)
 # Intake runs alongside generate, so it has its own claim, not a busy slot.
@@ -311,7 +313,14 @@ def _try_claim_busy(slot: str) -> str | None:
         _busy_slots[slot] = True
         token = uuid.uuid4().hex
         _busy_owners[slot] = token
+        _busy_users[slot] = (collab.actor() or {}).get("name", "")
         return token
+
+
+def _busy_message(slot: str, message: str) -> str:
+    """*message*, naming the collaborator who holds *slot* when one does."""
+    name = _busy_users.get(slot, "")
+    return f"{message} (started by {name})" if name else message
 
 
 def _positive_int(raw: Any) -> int | None:
@@ -1657,7 +1666,9 @@ def api_generate() -> FlaskResponse:
 
     token = _try_claim_busy("generate")
     if token is None:
-        return err("A clip generation is already in progress", 409)
+        return err(
+            _busy_message("generate", "A clip generation is already in progress"), 409
+        )
     # Clear before the sheet fetch, so a Cancel during it still counts.
     _generate_cancel_event.clear()
 
@@ -1943,7 +1954,7 @@ def api_reel() -> FlaskResponse:
 
     token = _try_claim_busy("reel")
     if token is None:
-        return err("A reel build is already in progress", 409)
+        return err(_busy_message("reel", "A reel build is already in progress"), 409)
     # Clear before the sheet fetch, so a Cancel during it still counts.
     _reel_cancel_event.clear()
 
@@ -2089,7 +2100,12 @@ def api_timeline_viewer() -> FlaskResponse:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
     if not _try_claim_busy("timeline_viewer"):
-        return err("A timeline viewer build is already in progress.", 409)
+        return err(
+            _busy_message(
+                "timeline_viewer", "A timeline viewer build is already in progress"
+            ),
+            409,
+        )
 
     try:
         _timeline_viewer_cancel_event.clear()
@@ -2204,7 +2220,9 @@ def api_gallery() -> FlaskResponse:
         return err(f"Invalid format: {output_format}")
 
     if not _try_claim_busy("gallery"):
-        return err("A gallery build is already in progress.", 409)
+        return err(
+            _busy_message("gallery", "A gallery build is already in progress"), 409
+        )
 
     try:
         interval = _positive_int(interval) or config.GALLERY_INTERVAL_SECONDS
@@ -2908,7 +2926,7 @@ def api_reel_direct() -> FlaskResponse:
 
     token = _try_claim_busy("reel")
     if token is None:
-        return err("A reel build is already in progress", 409)
+        return err(_busy_message("reel", "A reel build is already in progress"), 409)
 
     _reel_cancel_event.clear()
     _reset_reel_job_state("reel-direct")

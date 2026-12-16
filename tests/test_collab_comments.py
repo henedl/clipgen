@@ -371,3 +371,108 @@ def test_routes_are_absent_while_off(client, monkeypatch):
         ).status_code
         == 404
     )
+
+
+# ---- Attribution and ownership ----
+
+
+def test_author_fields_follow_the_actor():
+    assert collab.author_fields() == {}
+    collab.set_actor(ANNA)
+    assert collab.author_fields() == {
+        "created_by": "user:00000000000000aa",
+        "author": "Anna",
+    }
+
+
+def test_a_persons_mark_carries_their_name_and_agents_leave_it_alone():
+    import transcripts
+
+    marks: list[dict[str, Any]] = []
+    collab.set_actor(ANNA)
+    transcripts.upsert_marks(marks, ["P01:1"], "quote", None)
+    assert marks[0]["created_by"] == "user:00000000000000aa"
+    assert marks[0]["author"] == "Anna"
+    # An agent never touches a mark it did not make.
+    touched, created = transcripts.upsert_marks(
+        marks, ["P01:1", "P01:2"], "insight", None, created_by="agent:probe"
+    )
+    assert created == 1
+    assert [m["segment_id"] for m in touched] == ["P01:2"]
+    assert marks[0]["category"] == "quote"
+    assert marks[1]["created_by"] == "agent:probe"
+    assert "author" not in marks[1]
+    # Another person may still change it: people stay last-write-wins.
+    collab.set_actor(BEN)
+    transcripts.upsert_marks(marks, ["P01:1"], "pain_point", None)
+    assert marks[0]["category"] == "pain_point"
+    assert marks[0]["author"] == "Anna"
+
+
+def test_solo_marks_carry_no_author():
+    import transcripts
+
+    marks: list[dict[str, Any]] = []
+    transcripts.upsert_marks(marks, ["P01:1"], "quote", None)
+    assert "created_by" not in marks[0]
+    assert "author" not in marks[0]
+
+
+def test_owner_refusal_names_only_another_person():
+    theirs = {"created_by": "user:00000000000000bb", "author": "Ben"}
+    assert collab.owner_refusal(theirs) == ""
+    collab.set_actor(ANNA)
+    assert collab.owner_refusal(theirs) == "Ben"
+    assert (
+        collab.owner_refusal({"created_by": "user:00000000000000aa", "author": "Anna"})
+        == ""
+    )
+    # Agent-made and unsigned records have no person to ask.
+    assert collab.owner_refusal({"created_by": "agent:probe"}) == ""
+    assert collab.owner_refusal({}) == ""
+
+
+def test_a_busy_slot_names_who_started_the_job(monkeypatch):
+    monkeypatch.setitem(server._busy_slots, "reel", False)
+    collab.set_actor(BEN)
+    token = server._try_claim_busy("reel")
+    try:
+        assert server._busy_message("reel", "A reel build is already in progress") == (
+            "A reel build is already in progress (started by Ben)"
+        )
+    finally:
+        server._release_busy("reel", token)
+    collab.set_actor(None)
+    token = server._try_claim_busy("reel")
+    try:
+        assert server._busy_message("reel", "Busy") == "Busy"
+    finally:
+        server._release_busy("reel", token)
+
+
+def test_creation_sites_stamp_the_author():
+    root = Path(server.__file__).parent
+    for name, count in (
+        ("transcripts.py", 1),
+        ("transcripts_server.py", 1),
+        ("screenspace_server.py", 3),
+        ("composer_server.py", 2),
+    ):
+        source = (root / name).read_text(encoding="utf-8")
+        assert source.count("collab.author_fields()") == count, name
+    screenspace = (root / "screenspace_server.py").read_text(encoding="utf-8")
+    assert 'reason="not_owner", owner=owner' in screenspace
+    assert 'request.args.get("force") != "1"' in screenspace
+
+
+def test_maker_badge_and_forced_dismiss_are_wired():
+    web = Path(server.__file__).parent.parent / "assets" / "web"
+    utils_js = (web / "utils.js").read_text(encoding="utf-8")
+    assert "return window.ClipgenCollab.makerEl(by.slice(5), author);" in utils_js
+    tasks = (web / "screenspace-tasks.js").read_text(encoding="utf-8")
+    assert "agentBadge(task.created_by, task.author)" in tasks
+    assert '"&force=1"' in tasks
+    assert 'err.body.reason === "not_owner"' in tasks
+    assert "agentBadge(markObj.created_by, markObj.author)" in (
+        web / "transcripts.js"
+    ).read_text(encoding="utf-8")

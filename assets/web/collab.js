@@ -413,6 +413,24 @@
     return node;
   }
 
+  // Online people carry their colour; others get a stable one from their id.
+  function hueFor(userId) {
+    if (userId === me.id) return me.hue;
+    for (var i = 0; i < users.length; i++) {
+      if (users[i].id === userId) return users[i].hue;
+    }
+    return parseInt(String(userId).slice(-4) || "0", 16) % 360;
+  }
+
+  // A small avatar saying who made a record.
+  function makerEl(userId, name) {
+    var badge = avatarEl({ name: name, hue: hueFor(userId) });
+    badge.classList.add("collab-maker");
+    badge.setAttribute("data-tooltip", "Made by " + name);
+    badge.setAttribute("aria-label", "Made by " + name);
+    return badge;
+  }
+
   var stackEl = null;
 
   function renderAvatars() {
@@ -589,6 +607,8 @@
     setIdentity: setIdentity,
     buildIdentityForm: buildIdentityForm,
     avatarEl: avatarEl,
+    hueFor: hueFor,
+    makerEl: makerEl,
     describe: describe,
   };
 

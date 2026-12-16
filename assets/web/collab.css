@@ -130,6 +130,15 @@ a.collab-avatar:focus-visible {
   box-shadow: var(--shadow-focus);
 }
 
+/* ---- Maker badge: who made a mark, scan or region ---- */
+
+.collab-maker {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  font-size: 0;
+  outline-width: 1px;
+}
+
 /* ---- Ghosts: who is on which line, scan, cut or node ---- */
 
 .collab-ghost-tag {

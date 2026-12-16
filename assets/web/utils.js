@@ -2019,9 +2019,12 @@ var buildXrefBadges = function (xref, selfSource, selfBadge) {
 
 // ---- Agent provenance badge ----
 
-// Badge for created_by "agent:<name>"; null when a person made the record.
-var agentBadge = function (createdBy) {
+// Maker badge: an agent's icon, or a collaborator's avatar while sharing is on.
+var agentBadge = function (createdBy, author) {
   var by = String(createdBy || "");
+  if (by.indexOf("user:") === 0 && author && window.ClipgenCollab) {
+    return window.ClipgenCollab.makerEl(by.slice(5), author);
+  }
   if (by.indexOf("agent:") !== 0) return null;
   var badge = el("span", "agent-badge");
   // "Outside" sets it apart from the built-in thinking agents.

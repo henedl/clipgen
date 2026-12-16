@@ -57,6 +57,7 @@ from typing import Any
 from flask import Blueprint, request, send_file
 
 import composer_render
+import collab
 import config
 import files
 import pipeline
@@ -282,6 +283,7 @@ def api_cut_create() -> Any:
         "end": end,
         "label": str(data.get("label", "")),
         "createdAt": datetime.now(UTC).isoformat(),
+        **collab.author_fields(),
     }
     with _manifest_lock:
         _manifest.setdefault("cuts", []).append(cut)
@@ -543,6 +545,7 @@ def api_annotation_create() -> Any:
         "geometry": geometry,
         "style": _sanitize_annotation_style(data.get("style")),
         "createdAt": datetime.now(UTC).isoformat(),
+        **collab.author_fields(),
     }
     with _manifest_lock:
         _manifest.setdefault("annotations", []).append(annotation)

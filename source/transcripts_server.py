@@ -700,6 +700,7 @@ def _new_correction(frm: str, to: str) -> dict[str, Any]:
         "from": frm,
         "to": to,
         "created": datetime.now(UTC).isoformat(),
+        **collab.author_fields(),
     }
 
 

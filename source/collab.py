@@ -147,6 +147,27 @@ def actor() -> dict[str, Any] | None:
     return getattr(_local, "user", None)
 
 
+def author_fields() -> dict[str, str]:
+    """``created_by`` and ``author`` for a record the current person makes.
+
+    Empty outside a collaborator's request (solo use, the CLI, workers, agents),
+    so those records carry no author, as before.
+    """
+    user = actor()
+    if not user:
+        return {}
+    return {"created_by": f"user:{user['id']}", "author": user["name"]}
+
+
+def owner_refusal(record: dict[str, Any]) -> str:
+    """The other person's name when *record* is theirs to stop; "" when it is not."""
+    user = actor()
+    owner = str(record.get("created_by") or "")
+    if not user or not owner.startswith("user:") or owner == f"user:{user['id']}":
+        return ""
+    return str(record.get("author") or "someone else")
+
+
 def actor_tab() -> str:
     """The browser tab behind the current request, so it can skip its own echo."""
     return getattr(_local, "tab", "")
