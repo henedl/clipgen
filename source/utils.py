@@ -214,12 +214,12 @@ console = Console(theme=_CLIPGEN_THEME, highlight=False) if RICH_AVAILABLE else 
 
 def _use_rich() -> bool:
     """Check if Rich output should be used."""
-    return RICH_AVAILABLE and console is not None and config.RICH_COLORS
+    return RICH_AVAILABLE and console is not None and config.RICH_OUTPUT
 
 
 def use_progress() -> bool:
     """Check if Rich progress bars should be used."""
-    return RICH_AVAILABLE and console is not None and config.RICH_PROGRESS
+    return _use_rich()
 
 
 # ---- Print functions ----
@@ -273,7 +273,7 @@ def _styled_print(
             for detail in details:
                 content.append(f"\n  {detail}", style=details_style)
 
-        if panel_border_style and config.RICH_PANELS:
+        if panel_border_style:
             console.print(
                 Panel(content, border_style=panel_border_style, padding=(0, 1))
             )

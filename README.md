@@ -44,7 +44,7 @@ Two optional rows: a `Baseline time` row converts clock timestamps (e.g. `09:12:
 
 ### Local AI (optional)
 
-Transcript summaries and Overview reports run on a local LLM via [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`. Models download on first use, with your confirmation, and models you already have installed are reused automatically. Settings → Summaries lists a few suggested models. Transcription itself does not need the AI server.
+Transcript summaries and Overview reports run on a local LLM via [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`. Models download on first use, with your confirmation, and models you already have installed are reused automatically. Settings → Models lists a few suggested models and sets which one each task uses. Transcription itself does not need the AI server.
 
 Overview → Investigate lets you ask the local model a question about the study ("Who had trouble finding export, and what did they say?"). It searches transcripts, your observations and the video with tools and answers with the moments that support it. Larger models do this more reliably.
 

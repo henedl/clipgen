@@ -679,9 +679,9 @@ FRICTION_CANDIDATE_LIMIT: int = 15  # top-N scored segments fed to the LLM stage
 FRICTION_MOMENT_LIMIT: int = 5  # number of moments the LLM returns
 
 # ── Rich Output ──────────────────────────────────────────────────────
-RICH_COLORS: bool = True  # Enable/disable colored output (set False for piped output)
-RICH_PANELS: bool = True  # Use bordered panels for errors/warnings/success messages
-RICH_PROGRESS: bool = True  # Show progress bars during batch/reel processing
+RICH_OUTPUT: bool = (
+    True  # Colors, panels and progress bars (set False for piped output)
+)
 
 # ── Settings Metadata ────────────────────────────────────────────────
 # CLI-only settings; STUDIO_SETTINGS entries carry their own description.
@@ -1119,7 +1119,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "ai": "ai",
         "group": "AI Summary",
         "type": "bool",
-        "description": "Auto-detect friction moments after the summary completes. Disable to keep friction manual-only (the per-participant Run/Re-run friction button still works). Uses the AI summary model.",
+        "description": "Auto-detect friction moments after the summary completes. Disable to keep friction manual-only (the per-participant Run/Re-run friction button still works).",
     },
     "LLM_REPORT_ENABLED": {
         "tab": "Summaries",
@@ -1128,43 +1128,44 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "bool",
         "description": "Auto-generate a per-participant mini-report after the summary completes. Off by default: generate reports from the Overview page's Reports tab instead.",
     },
+    # model_slot entries render as role tiles in Settings → Models.
     "LLM_SUMMARY_MODEL": {
-        "tab": "Summaries",
+        "tab": "Models",
         "ai": "ai",
-        "group": "AI Summary",
-        "type": "model_select",
+        "group": "Models",
+        "type": "model_slot",
         "provider": "llm",
-        "description": "AI model for transcript summaries, citation linking, and friction detection. A Hugging Face ref (user/repo:QUANT) or a downloaded model name. Models already in the llama.cpp cache, HF cache, or Ollama are reused automatically.",
+        "description": "AI model for transcript summaries and citation linking.",
     },
     "LLM_FRICTION_MODEL": {
-        "tab": "Summaries",
+        "tab": "Models",
         "ai": "ai",
-        "group": "AI Summary",
-        "type": "model_select",
+        "group": "Models",
+        "type": "model_slot",
         "provider": "llm",
-        # Blank value inherits LLM_SUMMARY_MODEL; surfaced as this option.
+        # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
         "emptyLabel": "Same as summary model",
-        "description": "AI model for friction-moment detection. Leave as 'Same as summary model' to reuse the summary model, or pick a different installed model.",
+        "description": "AI model for friction-moment detection.",
     },
     "LLM_REPORT_MODEL": {
-        "tab": "Summaries",
+        "tab": "Models",
         "ai": "ai",
-        "group": "AI Summary",
-        "type": "model_select",
+        "group": "Models",
+        "type": "model_slot",
         "provider": "llm",
-        # Blank value inherits LLM_SUMMARY_MODEL; surfaced as this option.
+        # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
         "emptyLabel": "Same as summary model",
-        "description": "AI model for mini-report generation. Leave as 'Same as summary model' to reuse the summary model, or pick a different installed model.",
+        "description": "AI model for mini-report generation.",
     },
     "LLM_INVESTIGATE_MODEL": {
-        "tab": "Summaries",
+        "tab": "Models",
         "ai": "ai",
-        "group": "AI Summary",
-        "type": "model_select",
+        "group": "Models",
+        "type": "model_slot",
         "provider": "llm",
-        # Blank value inherits LLM_SUMMARY_MODEL; surfaced as this option.
+        # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
         "emptyLabel": "Same as summary model",
-        "description": "AI model for Overview investigations, which call tools. Larger models use tools more reliably; models under about 4B parameters often go wrong.",
+        "description": "AI model for Overview investigations, which call tools. Larger models use tools more reliably.",
     },
     "LLM_BASE_URL": {
         "tab": "Summaries",
@@ -1351,22 +1352,10 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "bool",
         "description": "Warn when a source recording is a fragmented MP4 that browsers cannot seek (OBS 'fragmented recording'), and offer a one-click remux to fix it.",
     },
-    "RICH_COLORS": {
-        "tab": "CLI",
-        "group": "Terminal Output",
+    "RICH_OUTPUT": {
+        "tab": "General",
+        "group": "Terminal",
         "type": "bool",
-        "description": "Use colored terminal output via Rich library.",
-    },
-    "RICH_PANELS": {
-        "tab": "CLI",
-        "group": "Terminal Output",
-        "type": "bool",
-        "description": "Show bordered panels for error, warning, and success messages.",
-    },
-    "RICH_PROGRESS": {
-        "tab": "CLI",
-        "group": "Terminal Output",
-        "type": "bool",
-        "description": "Display progress bars during batch and reel processing.",
+        "description": "Use colors, panels and progress bars in the terminal.",
     },
 }

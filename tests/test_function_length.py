@@ -48,7 +48,6 @@ KNOWN_LONG: dict[str, int] = {
     "assets/web/screenspace-timeline.js::initTimeline": 162,
     "assets/web/screenspace-timeline.js::renderTimelineImpl": 212,
     "assets/web/screenspace.js::initKeyboard": 176,
-    "assets/web/settings-modal.js::_buildLlmModelsBlock": 208,
     "assets/web/start-overlay.js::bind": 161,
     "assets/web/studio-generate.js::onGenerate": 204,
     "assets/web/studio-trim.js::openTrimPopover": 181,

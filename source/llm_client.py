@@ -70,7 +70,7 @@ _MODELS_MAX = "2"
 # Context tokens per slot; unset, a child takes the model's maximum (262144).
 _CTX_SIZE = "8192"
 
-# Settings → Summaries download catalog; "rank" orders quality for recommend_model.
+# Settings → Models download catalog; "rank" orders quality for recommend_model.
 SUGGESTED_MODELS: list[dict[str, Any]] = [
     {
         "name": "unsloth/Qwen3.5-2B-GGUF:Q4_K_M",

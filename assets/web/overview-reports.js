@@ -150,7 +150,7 @@
     var agents = o.agents || [];
     for (var i = 0; i < agents.length; i++) {
       if (agents[i].key === "report" && agents[i].installed === false) {
-        return "AI model " + agents[i].model + " is not downloaded — download it from the Transcripts page, or pick another in Settings → Summaries.";
+        return "AI model " + agents[i].model + " is not downloaded — download it from the Transcripts page, or pick another in Settings → Models.";
       }
     }
     return null;
