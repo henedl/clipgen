@@ -184,6 +184,12 @@
       if (boot && frame.boot !== boot) { window.location.reload(); return; }
       boot = frame.boot;
       isHost = !!(frame.you && frame.you.is_host);
+      syncVersions(frame.versions || {});
+    }
+    if (frame.type === "topic") {
+      versions[frame.topic] = frame.n;
+      // This tab's own write is already on screen.
+      if (frame.origin_tab !== tabId) noteTopic(frame.topic);
     }
     if (frame.type === "state" || frame.type === "users") {
       users = frame.users || [];
@@ -200,6 +206,82 @@
       try { handlers[i](frame); } catch (err) {
         if (window.console && console.error) console.error("collab " + frame.type + " handler failed:", err);
       }
+    }
+  }
+
+  // ---- Topic bus ----
+
+  // Pages subscribe to topics; a change elsewhere calls them back, coalesced.
+  var COALESCE_MS = 150;
+  var BUSY_RETRY_MS = 1000;
+  var versions = {};
+  var haveVersions = false;
+  var subs = [];
+
+  // After a reconnect, every topic that moved while offline counts as changed.
+  function syncVersions(fresh) {
+    if (haveVersions) {
+      for (var topic in fresh) {
+        if (Object.prototype.hasOwnProperty.call(fresh, topic) && fresh[topic] !== versions[topic]) {
+          noteTopic(topic);
+        }
+      }
+    }
+    versions = fresh;
+    haveVersions = true;
+  }
+
+  function noteTopic(topic) {
+    for (var i = 0; i < subs.length; i++) {
+      var sub = subs[i];
+      if (!sub.topics[topic]) continue;
+      if (!sub.pending) sub.pending = {};
+      sub.pending[topic] = true;
+      scheduleSub(sub, COALESCE_MS);
+    }
+  }
+
+  function scheduleSub(sub, delay) {
+    if (sub.timer) return;
+    sub.timer = window.setTimeout(function () {
+      sub.timer = 0;
+      runSub(sub);
+    }, delay);
+  }
+
+  function runSub(sub) {
+    if (!sub.pending) return;
+    // A refresh must not destroy what the person is doing; try again shortly.
+    if (sub.busy && sub.busy()) { scheduleSub(sub, BUSY_RETRY_MS); return; }
+    var changed = sub.pending;
+    sub.pending = null;
+    try { sub.fn(changed); } catch (err) {
+      if (window.console && console.error) console.error("collab topic handler failed:", err);
+    }
+  }
+
+  // fn(changed) hears a map of the topics that moved; opts.busy() defers it.
+  function onTopic(topics, fn, opts) {
+    var map = {};
+    for (var i = 0; i < topics.length; i++) map[topics[i]] = true;
+    subs.push({ topics: map, fn: fn, busy: (opts && opts.busy) || null, pending: null, timer: 0 });
+  }
+
+  // True while the person types in a field; a busy() guard for most pages.
+  function typing() {
+    var node = document.activeElement;
+    if (!node || node === document.body) return false;
+    var tag = node.tagName;
+    if (tag === "TEXTAREA" || node.isContentEditable) return true;
+    return tag === "INPUT" && !/^(checkbox|radio|button|range|color)$/.test(node.type || "");
+  }
+
+  // A page calls this when a drag or edit ends, to replay parked refreshes now.
+  function settle() {
+    for (var i = 0; i < subs.length; i++) {
+      if (!subs[i].pending) continue;
+      if (subs[i].timer) { window.clearTimeout(subs[i].timer); subs[i].timer = 0; }
+      runSub(subs[i]);
     }
   }
 
@@ -476,6 +558,10 @@
       if (!messageHandlers[type]) messageHandlers[type] = [];
       messageHandlers[type].push(fn);
     },
+    onTopic: onTopic,
+    settle: settle,
+    typing: typing,
+    connected: function () { return !!socket && socket.readyState === 1; },
     setContext: setContext,
     setFocus: setFocus,
     setEditing: setEditing,

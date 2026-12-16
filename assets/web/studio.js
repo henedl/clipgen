@@ -987,6 +987,23 @@
       .catch(function () { /* transient errors — keep timer running */ });
   }
 
+  // Someone else cut clips, changed the sheet or stashes, or fed an intake source.
+  if (window.ClipgenCollab) {
+    window.ClipgenCollab.onTopic(
+      ["clips", "sheet", "stashes", "studio.jobs", "screenspace.events", "marks", "composer"],
+      function (changed) {
+        if (changed["studio.jobs"]) pollJobStatus();
+        if (changed.clips) loadManifestState(false);
+        if (changed.sheet) loadSheetData();
+        if (changed.stashes) loadStashes();
+        if (changed["screenspace.events"]) refreshScreenspaceIntake();
+        if (changed.marks) refreshTranscriptIntake();
+        if (changed.composer) refreshComposerIntake();
+      },
+      { busy: function () { return window.ClipgenCollab.typing(); } }
+    );
+  }
+
   function startJobStatusPoll() {
     if (state.jobStatusPoller) return;
     // runImmediately is false: the first poll fires after one interval (1s).

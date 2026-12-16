@@ -29,6 +29,7 @@ from typing import Any
 
 from flask import Blueprint, Response, request
 
+import collab
 import config
 import profiling
 import redact
@@ -473,6 +474,7 @@ def _persist_run(snapshot: dict[str, Any] | None) -> None:
     """Upsert a run snapshot into the manifest history (capped, most-recent kept)."""
     if not snapshot:
         return
+    collab.bump("workflows.runs")
     with _manifest_lock:
         runs = _manifest.setdefault("runs", [])
         idx = next(

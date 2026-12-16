@@ -33,6 +33,8 @@ def live(monkeypatch, tmp_path):
     monkeypatch.setattr(utils, "preload_vision_libs_quietly", lambda **_kw: None)
     monkeypatch.setattr(manifest, "sweep_stale_temp_artifacts", lambda: None)
     live = server.serve_combined_app(port=0, block_until_ready=True)
+    # The build itself bumps topics; start each test from a clean slate.
+    collab.stop()
     yield live
     collab.stop()
     server.stop_combined_app(live)
@@ -104,8 +106,15 @@ def test_presence_reaches_everyone_and_peer_frames_stay_in_the_room(live):
         while not tabs_settled(_next(anna, "users")):
             pass
 
-        # Different pages: a cursor stays home.
+        # Different pages: a cursor stays home. The focus after it is the marker.
         anna.send(json.dumps({"cur": {"a": "seg:P01:1", "x": 0.5, "y": 0.5}}))
+        anna.send(json.dumps({"focus": {"k": "seg", "id": "P01:1"}}))
+
+        def anna_focused(frame):
+            return any(t.get("focus") for u in frame["users"] for t in u["tabs"])
+
+        while not anna_focused(_next(ben, "users")):
+            pass
         ben.send(json.dumps({"ctx": {"page": "transcripts", "pid": "P01"}}))
         while not all(
             t["ctx"] and t["ctx"]["page"] == "transcripts"

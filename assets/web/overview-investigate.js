@@ -239,5 +239,7 @@
   window.addEventListener("pagehide", function () { poller.stop(); });
 
   window.ClipgenOverview.investigateActivate = activate;
+  // A collaborator's investigation started or finished.
+  window.ClipgenOverview.investigateReload = load;
   window.ClipgenOverview.investigateDeactivate = deactivate;
 })();

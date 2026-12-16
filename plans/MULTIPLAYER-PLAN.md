@@ -39,7 +39,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 1 | Switch and hosting | Done |
 | 2 | Shared web helpers | Done |
 | 3 | Channel and presence | Done |
-| 4 | Live sync | Open |
+| 4 | Live sync | Done |
 | 5 | Study switch | Open |
 | 6 | Ownership and attribution | Open |
 | 7 | Conflict protection | Open |
@@ -51,6 +51,18 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 4: request writes announce their topic from one `after_request` hook and a path
+  table (`collab.TOPIC_RULES`), not a `bump` at each of the ~50 persist call sites; only
+  work that outlives its response bumps by hand. Topics are study-wide, with no
+  per-participant suffix: a refetch is cheap and the client coalesces. Added
+  `transcripts.tasks`, `studio.jobs` and `workflows.runs` so another browser starts its job
+  poller; there is no `jobs` list in the channel yet (phase 6). Transcripts reloads the
+  transcript for a `marks` change (the path #886 already used) instead of a new
+  `refreshMarks()`. A parked refresh retries every second, so pages need no `settle()` call;
+  it exists for an immediate replay. Workflows skips a remote graph equal to its own, so
+  another person's pan does not reset undo; the viewport split is still phase 7.
+  `tests/ui/test_ui_collab.py` runs two browser contexts and proves a mark travels.
 
 - Phase 3: the WebSocket spike passed. `simple-websocket` takes the socket through the boot
   dispatcher and `QuietWSGIRequestHandler`; the rule needs `websocket=True`, or Werkzeug

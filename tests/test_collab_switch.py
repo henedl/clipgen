@@ -7,6 +7,7 @@ the host's dialogs, updater or model store, and only opens shared folders.
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -505,3 +506,83 @@ def test_hubs_report_their_participant():
         assert "window.ClipgenCollab.setContext({ pid: pid })" in source, name
     workflows = (WEB / "workflows.js").read_text(encoding="utf-8")
     assert "window.ClipgenCollab.setContext({ bp: bp.id })" in workflows
+
+
+# ---- Live sync ----
+
+
+@pytest.mark.parametrize(
+    ("path", "topic"),
+    [
+        ("/transcripts/api/marks", "marks"),
+        ("/transcripts/api/marks/m_1", "marks"),
+        ("/transcripts/api/agent/summary/P01", "transcripts.analysis"),
+        ("/transcripts/api/transcribe", "transcripts.tasks"),
+        ("/transcripts/api/models/llm/download", ""),
+        ("/transcripts/api/corrections", "transcripts"),
+        ("/transcripts/api/transcript/P01/segment", "transcripts"),
+        ("/screenspace/api/regions", "screenspace.regions"),
+        ("/screenspace/api/stashes/s1/restore", "screenspace.regions"),
+        ("/screenspace/api/events/ev_1/exclude", "screenspace.events"),
+        ("/screenspace/api/participants/P01/notes", "screenspace.notes"),
+        ("/screenspace/api/tasks", "screenspace.tasks"),
+        ("/composer/api/cuts", "composer"),
+        ("/composer/api/ui", ""),
+        ("/workflows/api/blueprints/b1", "workflows"),
+        ("/workflows/api/runs", "workflows.runs"),
+        ("/overview/api/convergence/offsets", "convergence"),
+        ("/overview/api/investigations", "investigations"),
+        ("/studio/api/stashes", "stashes"),
+        ("/studio/api/settings", "settings"),
+        ("/api/settings", "settings"),
+        ("/studio/api/generate", "studio.jobs"),
+        ("/api/status", ""),
+    ],
+)
+def test_topic_rules(path, topic):
+    assert collab.topic_for(path) == topic
+
+
+def test_every_agent_write_kind_has_a_topic():
+    source = (Path(server.__file__).parent / "agent_tools.py").read_text(
+        encoding="utf-8"
+    )
+    kinds = set(re.findall(r'"kind": "([a-z_-]+)"', source))
+    assert kinds
+    assert kinds <= set(collab.WRITE_TOPICS)
+
+
+def test_successful_writes_announce_their_topic(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    seen = []
+    monkeypatch.setattr(collab, "bump", lambda topic: seen.append(topic) or 1)
+    client.get("/studio/api/settings")
+    assert seen == []
+    client.put("/studio/api/settings", json={"settings": {}})
+    assert seen == ["settings"]
+    # A refused write changed nothing.
+    client.put("/studio/api/settings", json={"settings": "nope"})
+    assert seen == ["settings"]
+
+
+def test_solo_writes_announce_nothing(client, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    seen = []
+    monkeypatch.setattr(collab, "bump", lambda topic: seen.append(topic) or 1)
+    client.put("/studio/api/settings", json={"settings": {}})
+    assert seen == []
+
+
+def test_writes_name_their_tab():
+    source = (WEB / "utils.js").read_text(encoding="utf-8")
+    assert 'headers["X-Clipgen-Tab"] = window.ClipgenCollab.tabId' in source
+    # Every JSON write wrapper goes through the shared header builder.
+    assert source.count("headers: _apiWriteHeaders(") == 4
+
+
+def test_pages_defer_agent_writes_to_the_channel():
+    for name in ("transcripts.js", "screenspace.js"):
+        source = (WEB / name).read_text(encoding="utf-8")
+        listener = source[source.index('addEventListener("clipgen:agent-write"') :]
+        assert "if (window.ClipgenCollab) return;" in listener[:400], name
+        assert "window.ClipgenCollab.onTopic(" in source, name

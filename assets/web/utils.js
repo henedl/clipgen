@@ -1291,11 +1291,18 @@ var apiGet = function (path) {
   return fetch(path).then(_apiJson);
 };
 
+// Writes name their tab so the collaboration channel can skip its own echo.
+var _apiWriteHeaders = function (json) {
+  var headers = json ? { "Content-Type": "application/json" } : {};
+  if (window.ClipgenCollab) headers["X-Clipgen-Tab"] = window.ClipgenCollab.tabId;
+  return headers;
+};
+
 var _apiSend = function (method) {
   return function (path, body) {
     return fetch(path, {
       method: method,
-      headers: { "Content-Type": "application/json" },
+      headers: _apiWriteHeaders(true),
       body: JSON.stringify(body),
     }).then(_apiJson);
   };
@@ -1306,7 +1313,7 @@ var apiPut = _apiSend("PUT");
 var apiPatch = _apiSend("PATCH");
 
 var apiDelete = function (path) {
-  return fetch(path, { method: "DELETE" }).then(_apiJson);
+  return fetch(path, { method: "DELETE", headers: _apiWriteHeaders(false) }).then(_apiJson);
 };
 
 // Blob variants for image/media routes (frame thumbnails, preview renders).
@@ -1320,7 +1327,7 @@ var apiGetBlob = function (path) {
 var apiPostBlob = function (path, body) {
   return fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: _apiWriteHeaders(true),
     body: JSON.stringify(body),
   }).then(function (r) {
     if (!r.ok) throw new Error("Server error " + r.status);
@@ -1560,7 +1567,7 @@ var apiPostNDJSON = function (path, body, opts) {
   opts = opts || {};
   return fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: _apiWriteHeaders(true),
     body: JSON.stringify(body),
     signal: opts.signal,
   }).then(function (r) {

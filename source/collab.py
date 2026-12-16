@@ -292,6 +292,50 @@ def state_frame(is_host: bool, user: dict[str, Any]) -> dict[str, Any]:
 
 # ---- Topic versions ----
 
+# A mutating request whose path matches announces the topic; first match wins.
+TOPIC_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern), topic)
+    for pattern, topic in (
+        (r"^/transcripts/api/marks", "marks"),
+        (r"^/transcripts/api/agent/", "transcripts.analysis"),
+        (r"^/transcripts/api/transcribe", "transcripts.tasks"),
+        (r"^/transcripts/api/models", ""),
+        (r"^/transcripts/api/", "transcripts"),
+        (r"^/screenspace/api/(regions|stashes)", "screenspace.regions"),
+        (r"^/screenspace/api/events", "screenspace.events"),
+        (r"^/screenspace/api/participants/[^/]+/(notes|pins)", "screenspace.notes"),
+        (r"^/screenspace/api/tasks", "screenspace.tasks"),
+        (r"^/composer/api/(cuts|trims|annotations)", "composer"),
+        (r"^/workflows/api/(blueprints|stashes)", "workflows"),
+        (r"^/workflows/api/(runs|batches)", "workflows.runs"),
+        (r"^/overview/api/convergence", "convergence"),
+        (r"^/overview/api/investigations", "investigations"),
+        (r"^/studio/api/(stashes|artifact-stashes)", "stashes"),
+        (r"^/(studio/)?api/settings$", "settings"),
+        (r"^/studio/api/manifest/", "clips"),
+        (r"^/studio/api/(generate|reel|viewer|gallery)", "studio.jobs"),
+    )
+)
+
+# What an agent wrote (the ``kind`` in its activity entry) to the topic it changes.
+WRITE_TOPICS = {
+    "mark": "marks",
+    "region": "screenspace.regions",
+    "task": "screenspace.tasks",
+    "event": "screenspace.events",
+    "analysis": "transcripts.analysis",
+    "clip": "clips",
+    "finding": "investigations",
+}
+
+
+def topic_for(path: str) -> str:
+    """The topic a successful write to *path* changes; "" when none."""
+    for pattern, topic in TOPIC_RULES:
+        if pattern.search(path):
+            return topic
+    return ""
+
 
 def bump(topic: str) -> int:
     """Advance *topic*'s version and tell every tab; 0 and no work while off."""

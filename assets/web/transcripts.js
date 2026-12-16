@@ -989,8 +989,37 @@
     });
   }
 
+  // Someone else changed this study: refetch what moved, never mid-edit.
+  if (window.ClipgenCollab) {
+    window.ClipgenCollab.onTopic(
+      ["marks", "transcripts", "transcripts.analysis", "transcripts.tasks", "screenspace.events", "sheet"],
+      function (changed) {
+        var pid = state.selectedParticipant;
+        if (changed["transcripts.tasks"]) { pollTaskStatus(); startPolling(); }
+        if (changed["screenspace.events"] || changed.sheet) loadCrossRefData();
+        if (changed.transcripts) loadParticipants();
+        if (!pid) return;
+        if (changed.marks || changed.transcripts) loadTranscript(pid);
+        if (changed["transcripts.analysis"]) {
+          loadSummary(pid);
+          loadFriction(pid);
+        }
+      },
+      {
+        busy: function () {
+          var popover = qs("#markPopover");
+          return !!state.editingTextEl ||
+            state.streamingParticipant === state.selectedParticipant ||
+            !!(popover && !popover.classList.contains("hidden"));
+        },
+      }
+    );
+  }
+
   // An outside agent marked lines or wrote an analysis for the open participant.
   document.addEventListener("clipgen:agent-write", function (e) {
+    // The collaboration channel carries agent writes as topics.
+    if (window.ClipgenCollab) return;
     var pid = state.selectedParticipant;
     // A streaming transcript repaints itself; a reload would fight it.
     if (!pid || state.streamingParticipant === pid) return;

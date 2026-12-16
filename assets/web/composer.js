@@ -471,6 +471,35 @@
     renderTimeline();
   }
 
+  // Someone else changed cuts, trims or annotations; local status and ui stay.
+  function reloadManifest() {
+    apiGet("api/manifest").then(function (data) {
+      if (!data.ok || !data.manifest) return;
+      var status = {};
+      state.cuts.forEach(function (c) { if (c._genStatus) status[c.id] = c._genStatus; });
+      state.cuts = data.manifest.cuts || [];
+      state.cuts.forEach(function (c) { if (status[c.id]) c._genStatus = status[c.id]; });
+      state.trims = data.manifest.trims || {};
+      state.annotations = data.manifest.annotations || [];
+      refreshCutViews();
+      renderAnnotations();
+      // Marker lanes overlay the trims.
+      if (state.participant) loadMarkers(state.participant);
+    }).catch(function () {});
+  }
+
+  if (window.ClipgenCollab) {
+    window.ClipgenCollab.onTopic(["composer"], reloadManifest, {
+      busy: function () {
+        return state.dragging || window.ClipgenCollab.typing() ||
+          !!(CO.annotationGesture && CO.annotationGesture());
+      },
+    });
+    window.ClipgenCollab.onTopic(["marks", "screenspace.events", "sheet", "convergence"], function () {
+      if (state.participant) loadMarkers(state.participant);
+    }, { busy: function () { return state.dragging; } });
+  }
+
   function applyCreate(cutData) {
     return apiPost("api/cuts", {
       participant: cutData.participant,

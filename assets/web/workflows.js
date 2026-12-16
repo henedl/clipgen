@@ -270,6 +270,55 @@
     }
   }
 
+  // Someone else edited this blueprint: take their graph, keep this pan and zoom.
+  function applyRemoteGraph(bp) {
+    state.nodes = bp.nodes || (bp.nodes = []);
+    state.edges = bp.edges || (bp.edges = []);
+    bp.viewport = state.viewport;
+    var alive = {};
+    state.nodes.forEach(function (n) { alive[n.id] = true; });
+    state.selection = state.selection.filter(function (id) { return alive[id]; });
+    state.selectedEdge = null;
+    if (WF.clearRunPreview) WF.clearRunPreview();
+    // Undo steps hold whole graphs; replaying one would revert their edit.
+    resetHistory();
+    if (WF.renderAllNodes) WF.renderAllNodes();
+    if (WF.refreshValidation) WF.refreshValidation();
+  }
+
+  // Refetch the blueprint list; adopt the active one's graph when it differs.
+  function applyRemoteBlueprints() {
+    apiGet("api/blueprints").then(function (res) {
+      var list = (res && res.blueprints) || [];
+      if (!list.length) return;
+      var remote = findById(list, state.activeBlueprintId);
+      state.blueprints = list;
+      populateSelect();
+      if (!remote) { openBlueprint(list[0]); return; }
+      var sel = qs("#wfBlueprintSelect");
+      if (sel) sel.value = remote.id;
+      var theirs = JSON.stringify([remote.nodes || [], remote.edges || []]);
+      if (theirs === JSON.stringify([state.nodes, state.edges])) {
+        // Same graph (a rename or their pan): keep the live arrays.
+        remote.nodes = state.nodes;
+        remote.edges = state.edges;
+        remote.viewport = state.viewport;
+        return;
+      }
+      applyRemoteGraph(remote);
+    }).catch(function () {});
+  }
+
+  if (window.ClipgenCollab) {
+    // An unsaved local edit waits; its save then wins (last write).
+    window.ClipgenCollab.onTopic(["workflows"], applyRemoteBlueprints, {
+      busy: function () { return !!_saveTimer || window.ClipgenCollab.typing(); },
+    });
+    window.ClipgenCollab.onTopic(["workflows.runs"], function () {
+      if (WF.refreshRuns) WF.refreshRuns();
+    });
+  }
+
   function adoptBlueprint(bp) {
     state.blueprints.push(bp);
     populateSelect();

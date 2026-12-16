@@ -69,6 +69,7 @@ from typing import Any, cast
 
 from flask import Blueprint, Response, request, send_file
 
+import collab
 import config
 import files
 import redact
@@ -213,6 +214,7 @@ def _bump_events_version() -> None:
     """Mark manifest events changed. Caller must hold _manifest_lock."""
     global _events_version
     _events_version += 1
+    collab.bump("screenspace.events")
 
 
 def _notify_sse_clients(event_type: str = "update") -> None:

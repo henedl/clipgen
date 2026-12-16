@@ -78,6 +78,7 @@ from typing import Any
 from flask import Blueprint, Response, request, send_file, stream_with_context
 
 import agent_loop
+import collab
 import config
 import files
 import friction
@@ -689,6 +690,7 @@ def _bump_corrections_version() -> None:
         _corrections_version += 1
         _corrected_cache.clear()
         _friction_cache.clear()
+    collab.bump("transcripts")
 
 
 def _new_correction(frm: str, to: str) -> dict[str, Any]:
@@ -3902,6 +3904,7 @@ class AgentOrchestrator:
                             committed = True
                 if committed:
                     _persist_manifest()
+                    collab.bump("transcripts.analysis")
                     # Auto-advance is always force=False, so a regenerate never
                     # cross-triggers a disabled sibling.
                     self.run_chain(participant, force=False, skip=chain_skip)

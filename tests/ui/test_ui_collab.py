@@ -1,0 +1,131 @@
+"""Two browsers in one study: presence and live sync, end to end.
+
+Each person is a separate browser context (its own cookies and storage) at a
+different window size, both on the session's live server with sharing forced
+on for the test. Kept apart from the six click-through journeys on purpose:
+those are capped, and this needs two pages at once.
+
+Same double opt-in as the smoke: ``norecursedirs`` excludes the directory and
+the module gate below refuses to run without ``CLIPGEN_UI_CHECK=1``.
+"""
+
+import json
+import os
+import urllib.request
+from typing import Any
+
+import pytest
+
+if os.environ.get("CLIPGEN_UI_CHECK") != "1":
+    pytest.skip(
+        "The UI collaboration harness is opt-in. Run the /ui-check skill, or:\n"
+        "  CLIPGEN_UI_CHECK=1 uv run --extra dev --extra ui pytest "
+        "-c tests/pytest.ini tests/ui/test_ui_collab.py -p no:randomly",
+        allow_module_level=True,
+    )
+
+import _ui_fixtures
+import _ui_pages
+import _ui_session
+from _ui_pages import PageLog
+from _ui_server import LiveServer
+
+import collab
+import config
+
+pytestmark = pytest.mark.ui
+
+_WAIT_MS = 15_000
+_PEOPLE = {
+    "anna": {"id": "00000000000000aa", "name": "Anna Lind", "hue": 210},
+    "ben": {"id": "00000000000000bb", "name": "Ben Karlsson", "hue": 30},
+}
+# The fixture's third line is unmarked, so marking it is a visible change.
+_MARK_DOT = '#segmentList .segment-row[data-index="2"] .segment-mark'
+
+
+def _api(live: LiveServer, path: str, method: str = "GET") -> Any:
+    request = urllib.request.Request(live.origin + path, method=method)
+    with urllib.request.urlopen(request, timeout=10) as reply:
+        return json.loads(reply.read())
+
+
+@pytest.fixture
+def shared(live_server: LiveServer) -> Any:
+    """Sharing on for one test; marks it made are removed afterwards."""
+    before = {m["id"] for m in _api(live_server, "/transcripts/api/marks")["marks"]}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(config, "COLLAB_FORCED", True)
+        yield live_server
+        collab.stop()
+    for mark in _api(live_server, "/transcripts/api/marks")["marks"]:
+        if mark["id"] not in before:
+            _api(live_server, f"/transcripts/api/marks/{mark['id']}", "DELETE")
+
+
+def _open(browser: Any, live: LiveServer, who: str, viewport: dict[str, int]) -> Any:
+    context = _ui_session.new_context(browser, viewport=viewport)
+    context.add_init_script(
+        "localStorage.setItem('clipgen-collab', "
+        + json.dumps(json.dumps(_PEOPLE[who]))
+        + ");"
+    )
+    page = context.new_page()
+    log = PageLog()
+    _ui_pages.wire_listeners(page, log)
+    page.goto(f"{live.origin}/transcripts/#P01")
+    page.wait_for_selector("#segmentList .segment-row", timeout=_WAIT_MS)
+    return context, page, log
+
+
+def test_two_people_see_each_other_and_a_mark_travels(
+    shared: LiveServer, browser: Any
+) -> None:
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1024, "height": 700}
+    )
+    try:
+        for page in (anna, ben):
+            page.wait_for_function(
+                "() => window.ClipgenCollab && window.ClipgenCollab.others().length === 1",
+                timeout=_WAIT_MS,
+            )
+        # Each top bar shows the other person, and where they are.
+        tooltip = anna.get_attribute(".collab-avatars .collab-avatar", "data-tooltip")
+        assert tooltip == "Ben Karlsson — Transcripts · P01"
+        assert ben.inner_text(".collab-avatars .collab-avatar") == "AL"
+
+        assert "marked" not in (ben.get_attribute(_MARK_DOT, "class") or "")
+        anna.click(_MARK_DOT)
+        # No reload, no poll: the change notice makes the other page refetch.
+        ben.wait_for_selector(_MARK_DOT + ".marked", timeout=_WAIT_MS)
+
+        anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-anna.png"))
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-ben.png"))
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
+def test_a_solo_page_loads_nothing_collaborative(
+    live_server: LiveServer, browser_context: Any
+) -> None:
+    page = browser_context.new_page()
+    requested: list[str] = []
+    page.on("request", lambda request: requested.append(request.url))
+    try:
+        page.goto(f"{live_server.origin}/transcripts/")
+        page.wait_for_selector("#segmentList .segment-row", timeout=_WAIT_MS)
+        assert page.evaluate("() => typeof window.ClipgenCollab") == "undefined"
+        assert (
+            page.evaluate("() => document.documentElement.hasAttribute('data-collab')")
+            is False
+        )
+        assert not [url for url in requested if "collab" in url]
+    finally:
+        page.close()

@@ -45,6 +45,11 @@ CLIPGEN_UI_CHECK=1 uv run --extra dev --extra ui pytest -c tests/pytest.ini \
 makes failure output harder to read. Cold run ~45 s (ffmpeg encodes the fixture
 videos once), warm ~30 s — the boot smoke plus the six journeys.
 
+`tests/ui/test_ui_collab.py` runs with the rest: two browser contexts in one study with
+sharing forced on (presence, and a mark made in one page appearing in the other), plus a
+solo page that must request nothing collaborative. Its screenshots are `collab-anna.png`
+and `collab-ben.png`.
+
 ## 3. Inspect — actually look at the screenshots
 
 ```

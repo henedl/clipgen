@@ -356,6 +356,7 @@ def _extend_generated_artifacts(artifacts: list[dict[str, Any]]) -> None:
     ids = {a.get("id") for a in artifacts if a.get("id")}
     with _generated_output_lock:
         superseded = [a for a in _generated_artifacts if a.get("id") in ids]
+        collab.bump("clips")
         if superseded:
             _generated_artifacts[:] = [
                 a for a in _generated_artifacts if a.get("id") not in ids
@@ -375,6 +376,7 @@ def _extend_generated_reels(reels: list[dict[str, Any]]) -> None:
         return
     with _generated_output_lock:
         _generated_reels.extend(reels)
+    collab.bump("clips")
 
 
 def _release_busy(slot: str, token: str | None = None) -> None:
@@ -703,6 +705,7 @@ def _set_sheet_context(ctx: spreadsheet.SheetContext | None) -> None:
         _sheet_context = ctx
         _sheet_payload_cache = None
         _sheet_version = max(_sheet_version + 1, time.time_ns() // 1_000_000)
+    collab.bump("sheet")
 
 
 def _sheet_observation_rows() -> list[dict[str, Any]]:
@@ -3689,6 +3692,23 @@ def _forget_actor(_exc: BaseException | None = None) -> None:
     collab.set_actor(None)
 
 
+def _announce_change(response):
+    """after_request hook: tell other browsers which topic a write changed.
+
+    Streamed and background work finishes after its response; those sites
+    bump for themselves (clips, finished transcriptions, scan events).
+    """
+    if (
+        collab.active()
+        and request.method in _STATE_CHANGING_METHODS
+        and response.status_code < 400
+    ):
+        topic = collab.topic_for(request.path)
+        if topic:
+            collab.bump(topic)
+    return response
+
+
 def _reject_cross_origin() -> FlaskResponse | None:
     """before_request hook: refuse state changes from another origin.
 
@@ -5013,6 +5033,7 @@ def build_combined_app(
     combined.register_error_handler(HTTPException, agent_server.http_error)
 
     combined.after_request(_set_cache_headers)
+    combined.after_request(_announce_change)
     combined.before_request(_gate_remote)
     combined.before_request(_name_actor)
     combined.teardown_request(_forget_actor)

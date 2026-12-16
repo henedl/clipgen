@@ -3173,13 +3173,27 @@
 
     loadTasks();
 
+    // Someone else changed regions, the queue or results: refetch, never mid-gesture.
+    if (window.ClipgenCollab) {
+      window.ClipgenCollab.onTopic(["screenspace.regions"], loadRegions, { busy: _regionGestureActive });
+      window.ClipgenCollab.onTopic(["screenspace.tasks", "screenspace.events"], loadTasks);
+    }
+
     // An outside agent saved a region or queued a scan: show it without a reload.
     document.addEventListener("clipgen:agent-write", function (e) {
+      // The collaboration channel carries agent writes as topics.
+      if (window.ClipgenCollab) return;
       var kinds = e.detail.kinds;
       if (kinds.region) loadRegions();
       if (kinds.task || kinds.event) loadTasks();
     });
   });
+
+  // True while a region is being drawn, moved, resized or named.
+  function _regionGestureActive() {
+    return !!(state.draggingRegion || state.resizingRegion || state.drawingRegion ||
+      state.drawingLasso || state.wandDragging || state.shapeDraw || state.pendingRegion);
+  }
 
   function loadRegions() {
     apiGet("api/regions")
