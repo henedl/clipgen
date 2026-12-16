@@ -10,6 +10,7 @@ The one tools->multitool edge (``MultitoolTool.scan`` -> ``scan_multitool``) is 
 function-local import, keeping the module graph acyclic.
 """
 
+import copy
 import functools
 import math
 from collections.abc import Callable
@@ -52,6 +53,8 @@ from screenspace_primitives import (
     saliency_kwargs_from_params,
 )
 from screenspace_ocr import (
+    _OCR_LANG_TO_MODEL,
+    _VALID_OPERATORS,
     _ocr_input_size,
     _ocr_region_readings,
     _score_numbers_readings,
@@ -470,6 +473,108 @@ def _match_boxes(
     ]
 
 
+# JSON-Schema fragments for task parameters; "*_setting" keys name config values.
+_SHARED_PARAM_SCHEMA: dict[str, dict[str, Any]] = {
+    "interval": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "Seconds between sampled frames.",
+    },
+    "start_seconds": {
+        "type": "number",
+        "minimum": 0,
+        "default": 0,
+        "description": "Scan start, in video seconds.",
+    },
+    "end_seconds": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "Scan end, in video seconds; omit for the whole video.",
+    },
+    "event_label": {
+        "type": "string",
+        "description": "Label for the events this scan creates.",
+    },
+    "detect_first": {
+        "type": "boolean",
+        "default": False,
+        "description": "Stop at the first match.",
+    },
+}
+_FAST_SCAN_PARAM: dict[str, Any] = {
+    "type": "string",
+    "enum": ["normal", "fast"],
+    "default": "normal",
+    "description": "Fast trades accuracy for speed.",
+}
+_CONSECUTIVE_PARAM: dict[str, Any] = {
+    "type": "integer",
+    "minimum": 1,
+    "maximum_setting": "SCREENSPACE_REQUIRE_CONSECUTIVE_MAX",
+    "default": 1,
+    "description": "Consecutive matching samples needed for a hit.",
+}
+_REFERENCE_PARAM: dict[str, Any] = {
+    "type": "number",
+    "minimum": 0,
+    "description": "Video second of the reference frame.",
+}
+_REFERENCE_REGION_PARAM: dict[str, Any] = {
+    "type": "string",
+    "description": "Region to cut the reference from; defaults to the scan region.",
+}
+_MATCH_RANGE_PARAMS: dict[str, dict[str, Any]] = {
+    "min_matches": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 1,
+        "description": "Fewest matches a frame needs.",
+    },
+    "max_matches": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Most matches a frame may hold; 0 means no cap.",
+    },
+}
+_OCR_PARAMS: dict[str, dict[str, Any]] = {
+    "ocr_confidence_threshold": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default_setting": "SCREENSPACE_OCR_MIN_CONFIDENCE",
+        "description": "Lowest OCR confidence a line needs.",
+    },
+    "ocr_preprocess": {
+        "type": "boolean",
+        "default": False,
+        "description": "Upscale and sharpen small text before reading.",
+    },
+    "languages": {
+        "type": "array",
+        "minItems": 1,
+        "items": {"type": "string", "enum": list(_OCR_LANG_TO_MODEL)},
+        "default": ["en"],
+        "description": "Languages to read.",
+    },
+    "require_consecutive": _CONSECUTIVE_PARAM,
+}
+
+
+def _hsv_param(description: str) -> dict[str, Any]:
+    """Schema for an OpenCV HSV triple."""
+    return {
+        "type": "object",
+        "description": description,
+        "properties": {
+            "h": {"type": "number", "minimum": 0, "maximum": 180},
+            "s": {"type": "number", "minimum": 0, "maximum": 255},
+            "v": {"type": "number", "minimum": 0, "maximum": 255},
+        },
+        "required": ["h", "s", "v"],
+    }
+
+
 class AnalysisTool:
     """Base class for screenspace analysis tools.
 
@@ -511,6 +616,14 @@ class AnalysisTool:
     preview_args: ClassVar[tuple[tuple[str, str, str], ...]] = ()
     # Runs a learned model (OCR); the AI switch blocks it.
     uses_ai: ClassVar[bool] = False
+    # JSON-Schema properties for the task parameters; empty means undescribed.
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {}
+    required_params: ClassVar[tuple[str, ...]] = ()
+    # scan_defaults keys the server fills in; clients never send them.
+    internal_params: ClassVar[tuple[str, ...]] = ()
+    shared_params: ClassVar[tuple[str, ...]] = tuple(_SHARED_PARAM_SCHEMA)
+    # Setting behind the sampling interval when scan_interval_default is 0.
+    interval_setting: ClassVar[str] = "SCREENSPACE_DEFAULT_INTERVAL"
 
     def check_frame(
         self,
@@ -622,6 +735,27 @@ class ColorTool(AnalysisTool):
         "color_mode": "average",
         "min_coverage": 0.0,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "target_color": _hsv_param("Color to find, in OpenCV HSV."),
+        "tolerance": {
+            **_hsv_param("Allowed distance from the target, per channel."),
+            "default": {"h": 10, "s": 50, "v": 50},
+        },
+        "color_mode": {
+            "type": "string",
+            "enum": ["average", "presence"],
+            "default": "average",
+            "description": "Match the region's average color, or the color anywhere in it.",
+        },
+        "min_coverage": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0,
+            "description": "Presence mode: smallest matching share of the region.",
+        },
+    }
+    required_params = ("target_color",)
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -688,6 +822,23 @@ class ChangeTool(AnalysisTool):
         "noise_threshold": 0,
         "require_consecutive": 1,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_CHANGE_RATIO_THRESHOLD",
+            "description": "Smallest share of changed pixels that counts.",
+        },
+        "noise_threshold": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 255,
+            "default_setting": "SCREENSPACE_NOISE_THRESHOLD",
+            "description": "Per-pixel difference ignored as noise.",
+        },
+        "require_consecutive": _CONSECUTIVE_PARAM,
+    }
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -726,6 +877,18 @@ class SimilarityTool(AnalysisTool):
         "reference_frame": None,
         "threshold": 0,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "reference_timestamp": _REFERENCE_PARAM,
+        "threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_SSIM_THRESHOLD",
+            "description": "Lowest similarity score that counts.",
+        },
+    }
+    required_params = ("reference_timestamp",)
+    internal_params = ("reference_frame",)
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -763,6 +926,28 @@ class TextTool(AnalysisTool):
         "require_consecutive": 1,
         "languages": None,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "search_string": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text to find.",
+        },
+        "fuzzy_threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_OCR_FUZZY_THRESHOLD",
+            "description": "Lowest fuzzy-match score that counts.",
+        },
+        "ocr_normalize": {
+            "type": "string",
+            "enum": ["off", "digits", "letters"],
+            "default": "off",
+            "description": "Fold look-alike glyphs toward digits or letters.",
+        },
+        **_OCR_PARAMS,
+    }
+    required_params = ("search_string",)
 
     def _scan_kwargs(self, params):
         kwargs = super()._scan_kwargs(params)
@@ -814,6 +999,27 @@ class NumbersTool(AnalysisTool):
         "require_consecutive": 1,
         "languages": None,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "operator": {
+            "type": "string",
+            "enum": list(_VALID_OPERATORS),
+            "description": "Comparison applied to each number read.",
+        },
+        "target_value": {
+            "type": "number",
+            "default": 0,
+            "description": "Value to compare against; unused by range.",
+        },
+        "range_min": {"type": "number", "description": "Range operator: lower bound."},
+        "range_max": {"type": "number", "description": "Range operator: upper bound."},
+        "integers_only": {
+            "type": "boolean",
+            "default": False,
+            "description": "Ignore numbers with a decimal part.",
+        },
+        **_OCR_PARAMS,
+    }
+    required_params = ("operator",)
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -850,6 +1056,26 @@ class TemplateTool(AnalysisTool):
     preview_float_args = ("template_scale",)
     fast_scan_extra_opts: ClassVar[dict[str, Any]] = {"template_downscale": True}
     score_key = "best_score"
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "reference_timestamp": _REFERENCE_PARAM,
+        "reference_region": _REFERENCE_REGION_PARAM,
+        "threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_TEMPLATE_MATCH_THRESHOLD",
+            "description": "Lowest correlation score that counts.",
+        },
+        "template_scale": {
+            "type": "number",
+            "minimum_setting": "SCREENSPACE_TEMPLATE_SCALE_MIN",
+            "maximum_setting": "SCREENSPACE_TEMPLATE_SCALE_MAX",
+            "default": 1.0,
+            "description": "Resize factor applied to the template.",
+        },
+        **_MATCH_RANGE_PARAMS,
+    }
+    required_params = ("reference_timestamp",)
 
     def _find_matches(self, frame, region, params, threshold):
         """``(peak, matches at or over threshold)``; None when unevaluable.
@@ -986,6 +1212,58 @@ class ShapeTool(AnalysisTool):
     )
     fast_scan_extra_opts: ClassVar[dict[str, Any]] = {"template_downscale": True}
     score_key = "best_score"
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "reference_timestamp": _REFERENCE_PARAM,
+        "reference_region": _REFERENCE_REGION_PARAM,
+        "threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_SHAPE_MATCH_THRESHOLD",
+            "description": "Lowest edge-match score that counts.",
+        },
+        "scale_min": {
+            "type": "number",
+            "minimum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MIN",
+            "maximum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MAX",
+            "default_setting": "SCREENSPACE_SHAPE_SCALE_MIN",
+            "description": "Smallest scale tried.",
+        },
+        "scale_max": {
+            "type": "number",
+            "minimum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MIN",
+            "maximum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MAX",
+            "default_setting": "SCREENSPACE_SHAPE_SCALE_MAX",
+            "description": "Largest scale tried.",
+        },
+        "scale_steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum_setting": "SCREENSPACE_SHAPE_SCALE_STEPS_MAX",
+            "default_setting": "SCREENSPACE_SHAPE_SCALE_STEPS",
+            "description": "Scales tried between the two ends.",
+        },
+        "scale_y_min": {
+            "type": "number",
+            "minimum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MIN",
+            "maximum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MAX",
+            "description": "Smallest vertical scale; setting it unlinks the axes.",
+        },
+        "scale_y_max": {
+            "type": "number",
+            "minimum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MIN",
+            "maximum_setting": "SCREENSPACE_SHAPE_SCALE_LIMIT_MAX",
+            "description": "Largest vertical scale.",
+        },
+        "scale_y_steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum_setting": "SCREENSPACE_SHAPE_SCALE_STEPS_MAX",
+            "description": "Vertical scales tried.",
+        },
+        **_MATCH_RANGE_PARAMS,
+    }
+    required_params = ("reference_timestamp",)
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -1097,6 +1375,15 @@ class FlowTool(AnalysisTool):
         "magnitude_threshold": 0,
         "require_consecutive": 1,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "magnitude_threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default_setting": "SCREENSPACE_FLOW_MAGNITUDE_THRESHOLD",
+            "description": "Smallest mean motion, in pixels, that counts.",
+        },
+        "require_consecutive": _CONSECUTIVE_PARAM,
+    }
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -1128,6 +1415,35 @@ class SceneTool(AnalysisTool):
         "reference_scenes": None,
         "threshold": 0,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "scene_references": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Named reference frames to classify against.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "minLength": 1},
+                    "timestamp": {"type": "number", "minimum": 0},
+                    "threshold": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1,
+                    },
+                },
+                "required": ["name", "timestamp"],
+            },
+        },
+        "threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_SCENE_SIMILARITY_THRESHOLD",
+            "description": "Lowest similarity score that counts.",
+        },
+    }
+    required_params = ("scene_references",)
+    internal_params = ("reference_scenes",)
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -1212,6 +1528,20 @@ class InactivityTool(AnalysisTool):
         "threshold": 0,
         "min_duration": 0.0,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "threshold": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "default_setting": "SCREENSPACE_INACTIVITY_PHASH_THRESHOLD",
+            "description": "Largest frame-hash distance still read as unchanged.",
+        },
+        "min_duration": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default_setting": "SCREENSPACE_INACTIVITY_MIN_DURATION",
+            "description": "Shortest still span reported, in seconds.",
+        },
+    }
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -1244,6 +1574,27 @@ class BoundaryTool(AnalysisTool):
         "threshold": 0,
         "min_gap": 0.0,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "threshold": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "default_setting": "SCREENSPACE_BOUNDARY_PHASH_THRESHOLD",
+            "description": "Smallest frame-hash distance that starts a new scene.",
+        },
+        "min_gap": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default_setting": "SCREENSPACE_BOUNDARY_MIN_GAP_SECONDS",
+            "description": "Seconds to wait before another boundary may fire.",
+        },
+        "metric": {
+            "type": "string",
+            "enum": ["phash", "scene", "hybrid"],
+            "default_setting": "SCREENSPACE_BOUNDARY_METRIC",
+            "description": "What marks a boundary: frame hash, scene fingerprint, or both.",
+        },
+    }
+    interval_setting = "SCREENSPACE_BOUNDARY_INTERVAL"
 
     def _scan_kwargs(self, params):
         kwargs = super()._scan_kwargs(params)
@@ -1273,6 +1624,53 @@ class AttentionTool(AnalysisTool):
         "shift_threshold": 0.0,
         "ema_alpha": 0.0,
     }
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "shift_threshold": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_ATTENTION_SHIFT_THRESHOLD",
+            "description": "Distance the attention peak must jump, as a frame fraction.",
+        },
+        "ema_alpha": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_ATTENTION_EMA_ALPHA",
+            "description": "Temporal smoothing; 1 means none.",
+        },
+        "weight_spectral": {
+            "type": "number",
+            "minimum": 0,
+            "default_setting": "SCREENSPACE_ATTENTION_WEIGHT_SPECTRAL",
+            "description": "Spectral-residual channel weight.",
+        },
+        "weight_contrast": {
+            "type": "number",
+            "minimum": 0,
+            "default_setting": "SCREENSPACE_ATTENTION_WEIGHT_CONTRAST",
+            "description": "Contrast channel weight.",
+        },
+        "weight_motion": {
+            "type": "number",
+            "minimum": 0,
+            "default_setting": "SCREENSPACE_ATTENTION_WEIGHT_MOTION",
+            "description": "Motion channel weight.",
+        },
+        "weight_face": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Face channel weight; 0 turns the channel off.",
+        },
+        "center_bias": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default_setting": "SCREENSPACE_ATTENTION_CENTER_BIAS",
+            "description": "Strength of the pull toward the frame center.",
+        },
+    }
+    interval_setting = "SCREENSPACE_ATTENTION_INTERVAL"
 
     def _scan_kwargs(self, params):
         kwargs = super()._scan_kwargs(params)
@@ -1285,6 +1683,27 @@ class TimelapseTool(AnalysisTool):
     name = "timelapse"
     # Own sample_interval and a media-file output; fast scan and Viewer detector entries don't apply.
     supports_fast_scan = False
+    param_schema: ClassVar[dict[str, dict[str, Any]]] = {
+        "speedup_factor": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 10.0,
+            "description": "How many times faster than real time.",
+        },
+        "sample_interval": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0,
+            "description": "Seconds between kept frames; 0 keeps every frame.",
+        },
+        "output_format": {
+            "type": "string",
+            "enum": ["mp4", "gif"],
+            "default": "mp4",
+            "description": "Output file type.",
+        },
+    }
+    shared_params = ("start_seconds", "end_seconds")
 
     def scan(
         self,
@@ -1393,6 +1812,38 @@ TOOLS: dict[str, AnalysisTool] = {
 }
 
 
+def tool_param_schema(tool: AnalysisTool) -> dict[str, Any] | None:
+    """JSON Schema for a tool's task parameters; None when undescribed.
+
+    Settings are read per call, so a changed default shows at once.
+    """
+    if not tool.param_schema:
+        return None
+    properties: dict[str, dict[str, Any]] = {}
+    for name, spec in tool.param_schema.items():
+        resolved: dict[str, Any] = {}
+        for key, value in spec.items():
+            if key.endswith("_setting"):
+                resolved[key.removesuffix("_setting")] = getattr(config, value)
+            else:
+                resolved[key] = copy.deepcopy(value)
+        properties[name] = resolved
+    for name in tool.shared_params:
+        properties[name] = dict(_SHARED_PARAM_SCHEMA[name])
+    if "interval" in properties:
+        properties["interval"]["default"] = tool.scan_interval_default or getattr(
+            config, tool.interval_setting
+        )
+    if tool.supports_fast_scan:
+        properties["scan_mode"] = dict(_FAST_SCAN_PARAM)
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(tool.required_params),
+        "additionalProperties": False,
+    }
+
+
 def tool_catalog() -> dict[str, dict[str, Any]]:
     """Per-tool client facts for /api/tools; the frontend derives its pickers from it."""
     return {
@@ -1402,6 +1853,7 @@ def tool_catalog() -> dict[str, dict[str, Any]]:
             "has_confidence": tool.has_confidence,
             "score_key": tool.score_key,
             "ai": tool.uses_ai,
+            "params": tool_param_schema(tool),
         }
         for name, tool in TOOLS.items()
     }

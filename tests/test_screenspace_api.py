@@ -4321,3 +4321,12 @@ def test_tools_catalog_mirrors_the_registry(client):
     assert not tools["timelapse"]["has_confidence"]
     assert not tools["color"]["has_confidence"]
     assert tools["boundary"]["has_confidence"]
+
+
+def test_tools_catalog_serves_param_schemas(client):
+    tools = client.get("/screenspace/api/tools").get_json()["tools"]
+    color = tools["color"]["params"]
+    assert color["required"] == ["target_color"]
+    assert color["additionalProperties"] is False
+    assert color["properties"]["tolerance"]["default"] == {"h": 10, "s": 50, "v": 50}
+    assert tools["multitool"]["params"] is None

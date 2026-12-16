@@ -40,7 +40,7 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | Phase | Status |
 | --- | --- |
 | P0. Baseline-correct sheet times, skill doc fixes | Done |
-| P1. Screenspace param schema | Open |
+| P1. Screenspace param schema | Done |
 | P2. Read-only agent surface, `--serve` | Open |
 | P3. Write tools and provenance | Open |
 | P4. `--agent` CLI and `--mcp` | Open |
@@ -52,6 +52,7 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 
 ### Changed while building
 
+- P1: every tool but multitool is described, including template, shape, scene and timelapse (reference frames by `reference_timestamp`; uploads stay UI-only). Sentinel parameters declare `exclusiveMinimum: 0`, since a `0` silently means "use the setting". Bounds resolve through `minimum_setting` / `maximum_setting` as well as `default_setting`.
 - P0: `utils.cell_time_spans` returns no spans for a column whose baseline is unreadable, without the per-cell warning `convert_clock_pairs_to_relative` prints. The observation row drops `timestamps` and `seconds` for `row` and `spans`.
 
 ## Tool set (v1)
