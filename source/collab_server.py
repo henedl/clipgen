@@ -1,0 +1,158 @@
+"""Collaboration blueprint at ``/collab/``: the live channel between browsers.
+
+Every route answers 404 while collaboration is off. ``/collab/ws`` upgrades to a
+WebSocket (one per browser tab) that carries presence both ways and change
+notices from the server; the state lives in ``collab``, which stays Flask-free.
+
+The WSGI server here is Werkzeug's threaded dev server, so each socket holds its
+request thread for the read loop, plus one writer thread that drains a bounded
+queue. Only that writer sends, which keeps frames from interleaving.
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import threading
+from typing import Any
+from urllib.parse import urlsplit
+
+import simple_websocket
+from flask import Blueprint, Response, request
+
+import collab
+import server_utils
+from server_utils import err
+
+collab_bp = Blueprint("collab", __name__)
+
+_OUTBOX_SIZE = 256
+_MAX_MESSAGE_BYTES = 64 * 1024
+# Idle sockets are pinged so a dead peer is noticed and dropped.
+_PING_SECONDS = 25
+
+
+@collab_bp.before_request
+def _require_active() -> Any:
+    if not collab.active():
+        return err("Not found", 404)
+    return None
+
+
+class _SocketDone(Response):
+    """The reply after a socket closed: Werkzeug writes it to nobody."""
+
+
+def _make_sink(outbox: queue.Queue) -> collab.Sink:
+    def sink(message: dict[str, Any]) -> None:
+        try:
+            outbox.put_nowait(message)
+        except queue.Full:
+            # A stalled tab loses its oldest frame; a reconnect resyncs it.
+            try:
+                outbox.get_nowait()
+                outbox.put_nowait(message)
+            except (queue.Empty, queue.Full):
+                pass
+
+    return sink
+
+
+def _coalesce(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep only each sender's newest peer frame; everything else stays in order."""
+    newest: dict[tuple[Any, Any], int] = {}
+    for index, message in enumerate(messages):
+        if message.get("type") == "peer":
+            newest[(message.get("id"), message.get("tab"))] = index
+    return [
+        message
+        for index, message in enumerate(messages)
+        if message.get("type") != "peer"
+        or newest[(message.get("id"), message.get("tab"))] == index
+    ]
+
+
+def _write(ws: simple_websocket.Server, outbox: queue.Queue) -> None:
+    """Writer thread: send queued frames until the sentinel or a closed socket."""
+    while True:
+        batch = [outbox.get()]
+        while True:
+            try:
+                batch.append(outbox.get_nowait())
+            except queue.Empty:
+                break
+        done = None in batch
+        try:
+            for message in _coalesce([m for m in batch if m is not None]):
+                ws.send(json.dumps(message, separators=(",", ":")))
+                if message.get("type") == "stop":
+                    done = True
+        except (simple_websocket.ConnectionClosed, OSError):
+            return
+        if done:
+            return
+
+
+# websocket=True: Werkzeug refuses an upgrade request on any other rule.
+@collab_bp.route("/ws", websocket=True)
+def ws_channel() -> Any:
+    """Upgrade to the live channel; ``?tab=`` names the browser tab."""
+    # The cross-origin hook covers writes only, so the handshake checks itself.
+    origin = request.headers.get("Origin")
+    if origin and urlsplit(origin).netloc != request.host:
+        return err("Cross-origin request refused", 403)
+    user = server_utils.current_user()
+    if user is None:
+        return err("Pick a name first.", 400, reason="no_identity")
+    tab = request.args.get("tab", "")
+    if not collab.valid_tab(tab):
+        return err("Bad tab id", 400)
+    try:
+        ws = simple_websocket.Server.accept(
+            request.environ,
+            ping_interval=_PING_SECONDS,
+            max_message_size=_MAX_MESSAGE_BYTES,
+        )
+    except (RuntimeError, simple_websocket.ConnectionError):
+        return err("Expected a WebSocket upgrade", 400)
+
+    outbox: queue.Queue = queue.Queue(maxsize=_OUTBOX_SIZE)
+    sink = _make_sink(outbox)
+    conn = collab.join(user, tab, sink)
+    sink(collab.state_frame(server_utils.is_local_request(), user))
+    writer = threading.Thread(
+        target=_write, args=(ws, outbox), daemon=True, name="clipgen-collab-writer"
+    )
+    writer.start()
+    try:
+        while True:
+            raw = ws.receive()
+            try:
+                patch = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(patch, dict):
+                collab.update(conn, patch)
+    except (simple_websocket.ConnectionClosed, OSError):
+        pass
+    finally:
+        collab.leave(conn)
+        sink_done(outbox)
+        try:
+            ws.close()
+        except (simple_websocket.ConnectionClosed, OSError):
+            pass
+    return _SocketDone()
+
+
+def sink_done(outbox: queue.Queue) -> None:
+    """Wake the writer with its stop sentinel, making room if the queue is full."""
+    while True:
+        try:
+            outbox.put_nowait(None)
+            return
+        except queue.Full:
+            try:
+                outbox.get_nowait()
+            except queue.Empty:
+                pass

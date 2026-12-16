@@ -979,6 +979,8 @@
   // Clear the whole frame/overlay/playback pipeline so nothing leaks between participants;
   // version bumps drop in-flight loads.
   function selectParticipant(pid, initialTimestamp) {
+    // Tell collaborators which participant this tab shows.
+    if (window.ClipgenCollab) window.ClipgenCollab.setContext({ pid: pid });
     var participantRequestVersion = ++_participantRequestVersion;
     // False once another participant is selected; stale responses bail.
     function isCurrent() {

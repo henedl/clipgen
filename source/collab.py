@@ -12,15 +12,43 @@ switch on in Settings takes effect for other computers after a restart.
 from __future__ import annotations
 
 import ipaddress
+import json
+import re
 import socket
 import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from typing import Any
 
 import config
 
 _WILDCARD_HOSTS = frozenset({"0.0.0.0", "::"})
 
+# The browser writes this cookie itself: ``<id>.<hue>.<url-encoded name>``.
+COOKIE = "clipgen_user"
+_USER_ID = re.compile(r"^[0-9a-f]{16}$")
+_TAB_ID = re.compile(r"^[0-9a-z]{6,32}$")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
+
+# Fields a client may set on its own presence; everyone sees them.
+_PRESENCE_FIELDS = ("ctx", "focus", "editing", "away")
+# High-rate fields relayed only to people on the same page and participant.
+_PEER_FIELDS = ("cur", "ghost", "play", "view")
+_MAX_FIELD_JSON = 2000
+
+# Changes when the server restarts; a client that sees a new value reloads.
+BOOT = str(time.time_ns())
+
+Sink = Callable[[dict[str, Any]], None]
+
 _lock = threading.Lock()
 _versions: dict[str, int] = {}
+# (user id, tab id) -> live connection record.
+_conns: dict[tuple[str, str], dict[str, Any]] = {}
+# Closed connections still shown, with the monotonic time they expire.
+_leaving: dict[tuple[str, str], tuple[dict[str, Any], float]] = {}
+_local = threading.local()
 
 
 def active() -> bool:
@@ -83,13 +111,202 @@ def share_urls(port: int) -> list[str]:
     return [f"http://{address}:{port}/" for address in hosts]
 
 
+# ---- Identity ----
+
+
+def parse_identity(cookie: str) -> dict[str, Any] | None:
+    """Read the identity cookie into ``{id, name, hue}``; None when malformed."""
+    parts = (cookie or "").split(".", 2)
+    if len(parts) != 3:
+        return None
+    user_id, hue, raw_name = parts
+    if not _USER_ID.match(user_id) or not hue.isdigit() or int(hue) > 359:
+        return None
+    name = _CONTROL_CHARS.sub(" ", urllib.parse.unquote(raw_name))
+    name = " ".join(name.split())[: config.COLLAB_NAME_MAX_LEN]
+    if not name:
+        return None
+    return {"id": user_id, "name": name, "hue": int(hue)}
+
+
+def valid_tab(tab: str) -> bool:
+    """True for a tab id the client minted: 6-32 lowercase letters and digits."""
+    return bool(_TAB_ID.match(tab or ""))
+
+
+def set_actor(user: dict[str, Any] | None, tab: str = "") -> None:
+    """Name who the current thread acts for; request hooks set and clear it."""
+    _local.user = user
+    _local.tab = tab if valid_tab(tab) else ""
+
+
+def actor() -> dict[str, Any] | None:
+    """The person behind the current request; None for the CLI, workers and solo use."""
+    return getattr(_local, "user", None)
+
+
+def actor_tab() -> str:
+    """The browser tab behind the current request, so it can skip its own echo."""
+    return getattr(_local, "tab", "")
+
+
+# ---- Presence ----
+
+
+def _room(conn: dict[str, Any]) -> str:
+    ctx = conn.get("ctx") or {}
+    return f"{ctx.get('page', '')}/{ctx.get('pid', '')}"
+
+
+def _users_locked() -> list[dict[str, Any]]:
+    """Everyone connected or just gone, one entry per person with their tabs."""
+    now = time.monotonic()
+    records = list(_conns.values())
+    records += [conn for conn, expires in _leaving.values() if expires > now]
+    users: dict[str, dict[str, Any]] = {}
+    for conn in records:
+        user = conn["user"]
+        entry = users.setdefault(user["id"], {**user, "tabs": []})
+        # The newest cookie wins when a person renamed themselves.
+        entry.update(user)
+        entry["tabs"].append(
+            {"tab": conn["tab"], **{name: conn.get(name) for name in _PRESENCE_FIELDS}}
+        )
+    return list(users.values())
+
+
+def users() -> list[dict[str, Any]]:
+    """Everyone connected right now, with what each of their tabs shows."""
+    with _lock:
+        return _users_locked()
+
+
+def _sinks_locked(
+    room: str | None = None, skip: dict[str, Any] | None = None
+) -> list[Sink]:
+    return [
+        conn["sink"]
+        for conn in _conns.values()
+        if conn is not skip and (room is None or _room(conn) == room)
+    ]
+
+
+def _send(sinks: list[Sink], message: dict[str, Any]) -> None:
+    # A sink only enqueues and never raises; the socket's writer does the I/O.
+    for sink in sinks:
+        sink(message)
+
+
+def _announce_users() -> None:
+    with _lock:
+        message = {"type": "users", "users": _users_locked()}
+        sinks = _sinks_locked()
+    _send(sinks, message)
+
+
+def join(user: dict[str, Any], tab: str, sink: Sink) -> dict[str, Any]:
+    """Register a tab's socket and tell everyone; returns its connection record."""
+    key = (user["id"], tab)
+    conn: dict[str, Any] = {"user": user, "tab": tab, "sink": sink}
+    with _lock:
+        # A page navigation reconnects within the grace: carry its context over.
+        previous = _conns.get(key) or (_leaving.pop(key, (None, 0.0))[0])
+        for name in _PRESENCE_FIELDS:
+            conn[name] = previous.get(name) if previous else None
+        _conns[key] = conn
+    _announce_users()
+    return conn
+
+
+def leave(conn: dict[str, Any]) -> None:
+    """Drop a closed socket; its avatar lingers for the grace period."""
+    key = (conn["user"]["id"], conn["tab"])
+    grace = config.COLLAB_LEAVE_GRACE_SECONDS
+    with _lock:
+        # A newer socket for the same tab already replaced this one.
+        if _conns.get(key) is not conn:
+            return
+        del _conns[key]
+        _leaving[key] = (conn, time.monotonic() + grace)
+    timer = threading.Timer(grace + 0.05, _expire_leaving)
+    timer.daemon = True
+    timer.name = "clipgen-collab-leave"
+    timer.start()
+
+
+def _expire_leaving() -> None:
+    now = time.monotonic()
+    with _lock:
+        gone = [key for key, (_, expires) in _leaving.items() if expires <= now]
+        for key in gone:
+            del _leaving[key]
+    if gone:
+        _announce_users()
+
+
+def _small(value: Any) -> bool:
+    try:
+        return len(json.dumps(value)) <= _MAX_FIELD_JSON
+    except (TypeError, ValueError):
+        return False
+
+
+def update(conn: dict[str, Any], patch: dict[str, Any]) -> None:
+    """Apply a client's presence patch and pass it on to whoever should see it."""
+    changed = False
+    peer: dict[str, Any] = {}
+    with _lock:
+        for name in _PRESENCE_FIELDS:
+            if name in patch and _small(patch[name]) and conn.get(name) != patch[name]:
+                conn[name] = patch[name]
+                changed = True
+        for name in _PEER_FIELDS:
+            if name in patch and _small(patch[name]):
+                peer[name] = patch[name]
+        sinks = _sinks_locked(_room(conn), skip=conn) if peer else []
+    if changed:
+        _announce_users()
+    if peer:
+        message = {
+            "type": "peer",
+            "id": conn["user"]["id"],
+            "tab": conn["tab"],
+            "now": time.time(),
+            **peer,
+        }
+        _send(sinks, message)
+
+
+def state_frame(is_host: bool, user: dict[str, Any]) -> dict[str, Any]:
+    """The first frame on a socket: who is here and every topic version."""
+    with _lock:
+        return {
+            "type": "state",
+            "boot": BOOT,
+            "now": time.time(),
+            "you": {"id": user["id"], "is_host": is_host},
+            "users": _users_locked(),
+            "versions": dict(_versions),
+        }
+
+
+# ---- Topic versions ----
+
+
 def bump(topic: str) -> int:
-    """Advance *topic*'s version and return it; 0 and no work while off."""
+    """Advance *topic*'s version and tell every tab; 0 and no work while off."""
     if not active():
         return 0
     with _lock:
         _versions[topic] = _versions.get(topic, 0) + 1
-        return _versions[topic]
+        version = _versions[topic]
+        sinks = _sinks_locked()
+    if sinks:
+        _send(
+            sinks,
+            {"type": "topic", "topic": topic, "n": version, "origin_tab": actor_tab()},
+        )
+    return version
 
 
 def versions() -> dict[str, int]:
@@ -99,6 +316,10 @@ def versions() -> dict[str, int]:
 
 
 def stop() -> None:
-    """Forget live state; called when the switch turns off."""
+    """Forget live state and hang up; called when the switch turns off."""
     with _lock:
+        sinks = _sinks_locked()
         _versions.clear()
+        _conns.clear()
+        _leaving.clear()
+    _send(sinks, {"type": "stop"})

@@ -440,3 +440,68 @@ def test_copy_goes_through_the_fallback_helper():
         # A shared server is plain http, where navigator.clipboard is undefined.
         assert "navigator.clipboard" not in source, name
         assert "clipgenCopyText(" in source, name
+
+
+# ---- Browser side ----
+
+
+def test_collab_script_stays_out_of_static_pages():
+    for page in (*LIVE_PAGES, "viewer", "gallery", "timeline-viewer"):
+        html = (WEB / f"{page}.html").read_text(encoding="utf-8")
+        # Only the marker expansion may load it, so solo pages never request it.
+        assert "collab.js" not in html, page
+        assert "collab.css" not in html, page
+
+
+def test_collab_script_keeps_its_contracts():
+    source = (WEB / "collab.js").read_text(encoding="utf-8")
+    assert 'hasAttribute("data-collab")) return;' in source
+    # The header comment names the banned APIs; check the code below it.
+    source = source[source.index("(function () {") :]
+    # Names come from other people; plain http has no secure-context APIs.
+    for banned in ("innerHTML", "randomUUID", "navigator.clipboard", "Notification("):
+        assert banned not in source, banned
+    assert "window.ClipgenCollab = {" in source
+
+
+def test_shared_page_links_the_collab_styles(monkeypatch, collab_on):
+    assert 'href="collab.css"' in server_utils.render_index_html(WEB, "studio.html")
+    monkeypatch.setattr(config, "COLLAB_ENABLED", False)
+    assert "collab.css" not in server_utils.render_index_html(WEB, "studio.html")
+
+
+@pytest.mark.parametrize(
+    ("cookie", "expected"),
+    [
+        (
+            "00000000000000aa.200.Anna",
+            {"id": "00000000000000aa", "name": "Anna", "hue": 200},
+        ),
+        (
+            "00000000000000aa.0.Ben%20K.",
+            {"id": "00000000000000aa", "name": "Ben K.", "hue": 0},
+        ),
+        ("00000000000000aa.200.%20%20", None),
+        ("00000000000000aa.360.Anna", None),
+        ("short.200.Anna", None),
+        ("00000000000000aa.200", None),
+        ("", None),
+    ],
+)
+def test_identity_cookie_parsing(cookie, expected):
+    assert collab.parse_identity(cookie) == expected
+
+
+def test_identity_name_is_cleaned_and_capped():
+    parsed = collab.parse_identity("00000000000000aa.10." + "A%0A%09b" + "x" * 80)
+    assert parsed is not None
+    assert parsed["name"].startswith("A bx")
+    assert len(parsed["name"]) == config.COLLAB_NAME_MAX_LEN
+
+
+def test_hubs_report_their_participant():
+    for name in ("transcripts.js", "screenspace.js", "composer.js"):
+        source = (WEB / name).read_text(encoding="utf-8")
+        assert "window.ClipgenCollab.setContext({ pid: pid })" in source, name
+    workflows = (WEB / "workflows.js").read_text(encoding="utf-8")
+    assert "window.ClipgenCollab.setContext({ bp: bp.id })" in workflows

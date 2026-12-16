@@ -1186,6 +1186,26 @@
     return row;
   }
 
+  // This browser's name and colour; kept in the browser, not in server settings.
+  function _buildCollabIdentityBlock() {
+    var wrap = el("div", "settings-collab-identity");
+    wrap.appendChild(el("div", "settings-group-label", "You"));
+    var row = el("div", "settings-row settings-row-stacked");
+    var labelDiv = el("div", "settings-label");
+    labelDiv.appendChild(el("div", "settings-label-name", "Name and colour"));
+    labelDiv.appendChild(el("div", "settings-label-desc", "What others in this study see for you. Saved in this browser."));
+    row.appendChild(labelDiv);
+    var control = el("div", "settings-control");
+    control.appendChild(window.ClipgenCollab.buildIdentityForm(function (name, hue) {
+      window.ClipgenCollab.setIdentity(name, hue);
+      _setStatus("Saved");
+      setTimeout(function () { _setStatus(""); }, 2000);
+    }, "Save"));
+    row.appendChild(control);
+    wrap.appendChild(row);
+    return wrap;
+  }
+
   // Shared folders: one path per line, typed or picked, with remove.
   function _buildFolderListRow(s) {
     var guest = document.documentElement.hasAttribute("data-collab-guest");
@@ -2184,6 +2204,7 @@
 
       if (slots.length) panel.appendChild(_buildModelsBlock(slots));
       if (name === "Transcription") panel.appendChild(_buildRedactModelBlock());
+      if (name === "Collaboration" && window.ClipgenCollab) panel.appendChild(_buildCollabIdentityBlock());
 
       var resetTabBtn = el("button", "btn btn-small settings-tab-reset", "Reset this page");
       resetTabBtn.type = "button";

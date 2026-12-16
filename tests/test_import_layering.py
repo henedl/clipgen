@@ -138,6 +138,7 @@ _TREE_LAYERS = {
     "composer_server": 7,
     "overview": 7,
     "agent_server": 7,
+    "collab_server": 7,
     "server": 8,
     "cli": 8,
     "desktop": 9,

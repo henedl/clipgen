@@ -768,6 +768,8 @@
   }
 
   function selectParticipant(pid) {
+    // Tell collaborators which participant this tab shows.
+    if (window.ClipgenCollab) window.ClipgenCollab.setContext({ pid: pid });
     state.participantReqVer++;
     _stopSummaryPoll();
     _stopCitationsPoll();

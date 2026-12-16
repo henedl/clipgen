@@ -348,6 +348,8 @@
   function selectParticipant(pid) {
     var p = findParticipant(pid);
     if (!p) return;
+    // Tell collaborators which participant this tab shows.
+    if (window.ClipgenCollab) window.ClipgenCollab.setContext({ pid: pid });
     // Fragmented-MP4 warning + remux action, above the timeline.
     if (window.clipgenMediaBanner) {
       window.clipgenMediaBanner.show(qs("#coTimelineSection"), p);

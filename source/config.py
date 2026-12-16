@@ -114,6 +114,10 @@ COLLAB_FORCED: bool = False
 COLLAB_SHARED_FOLDERS: list[str] = []
 # Address the server binds: --host, else the saved switch, else loopback.
 BIND_HOST: str = "127.0.0.1"
+# Longest display name a collaborator may pick.
+COLLAB_NAME_MAX_LEN: int = 32
+# A closed socket keeps its avatar this long; page navigations reconnect sooner.
+COLLAB_LEAVE_GRACE_SECONDS: float = 8.0
 # Settings only a browser on the host machine may change.
 HOST_ONLY_SETTINGS: frozenset[str] = frozenset(
     {"COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS", "AGENT_ACCESS_ENABLED"}

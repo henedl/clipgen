@@ -38,7 +38,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 |---|---|---|
 | 1 | Switch and hosting | Done |
 | 2 | Shared web helpers | Done |
-| 3 | Channel and presence | Open |
+| 3 | Channel and presence | Done |
 | 4 | Live sync | Open |
 | 5 | Study switch | Open |
 | 6 | Ownership and attribution | Open |
@@ -51,6 +51,17 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 13 | Follow mode | Open |
 
 ### Changed while building
+
+- Phase 3: the WebSocket spike passed. `simple-websocket` takes the socket through the boot
+  dispatcher and `QuietWSGIRequestHandler`; the rule needs `websocket=True`, or Werkzeug
+  answers an upgrade request with 400 before any hook runs. Tested in-process with real
+  clients (`tests/test_collab_server.py`); the frozen bundle and WKWebView are untested.
+  Presence changes send the whole `users` list (small, and simpler than deltas), not
+  `presence` / `leave` frames. `state` carries no `jobs` or `study_seq` yet (phases 5 and 6).
+  Everyone is asked for a name once, the host included. Avatars link to the person's view;
+  the Follow menu comes in phase 13 and pill dots in phase 11. `collab.css` is linked from
+  the head only while on. The tab id lives in sessionStorage, so it survives navigation
+  and the server carries the tab's context over a reconnect.
 
 - Phase 2: `clipgenParseHash` / `clipgenBuildHash` carry participant, `tab`, `seg`, `task`,
   `c` and `t`; `clipgenHashParticipant` and `clipgenHashTab` now read through the parser, so

@@ -92,6 +92,13 @@ def is_local_request() -> bool:
     return address is None or collab.is_loopback(address)
 
 
+def current_user() -> dict[str, Any] | None:
+    """The collaborator behind this request, from the cookie its browser set."""
+    if not collab.active() or not has_request_context():
+        return None
+    return collab.parse_identity(request.cookies.get(collab.COOKIE, ""))
+
+
 def host_only_refusal():
     """403 envelope for an action that acts on the host machine itself."""
     return err("Only available on the host computer.", 403, reason="host_only")
@@ -778,7 +785,7 @@ _HEAD_MARKER = "<!-- CLIPGEN_HEAD_HERE -->"
 # Replaced by the collaboration scripts while the switch is on, else removed.
 _COLLAB_MARKER = "<!-- CLIPGEN_COLLAB_HERE -->"
 # Collaboration scripts in load order; solo pages never request them.
-_COLLAB_SCRIPTS: tuple[str, ...] = ()
+_COLLAB_SCRIPTS: tuple[str, ...] = ("collab.js",)
 
 # "<path>|<variant>" -> (index mtime, head mtime, variant, html); variant is chrome
 # plus switch flags.
@@ -878,6 +885,8 @@ def render_index_html(assets_dir: Path, index_html: str) -> str:
             if desktop_chrome:
                 head += _desktop_chrome_head(desktop_chrome)
             head += ai_head
+            if collab.active():
+                head += '\n  <link rel="stylesheet" href="collab.css">'
             html = html.replace(_HEAD_MARKER, head)
             try:
                 head_mtime_used = head_path.stat().st_mtime_ns

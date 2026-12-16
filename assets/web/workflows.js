@@ -242,6 +242,8 @@
     if (WF.cancelConnect) WF.cancelConnect();
     flushSave();
     state.activeBlueprintId = bp.id;
+    // Tell collaborators which blueprint this tab shows.
+    if (window.ClipgenCollab) window.ClipgenCollab.setContext({ bp: bp.id });
     state.nodes = bp.nodes || (bp.nodes = []);
     state.edges = bp.edges || (bp.edges = []);
     state.viewport = bp.viewport || (bp.viewport = { x: 0, y: 0, zoom: 1 });

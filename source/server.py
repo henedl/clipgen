@@ -3676,6 +3676,19 @@ def _gate_remote() -> FlaskResponse | None:
     return None
 
 
+def _name_actor() -> None:
+    """before_request hook: note who acts, for attribution and echo suppression."""
+    if collab.active():
+        collab.set_actor(
+            server_utils.current_user(), request.headers.get("X-Clipgen-Tab", "")
+        )
+
+
+def _forget_actor(_exc: BaseException | None = None) -> None:
+    """teardown_request hook: request threads are reused, so clear the actor."""
+    collab.set_actor(None)
+
+
 def _reject_cross_origin() -> FlaskResponse | None:
     """before_request hook: refuse state changes from another origin.
 
@@ -4970,6 +4983,7 @@ def build_combined_app(
     """
     import composer_server
     import agent_server
+    import collab_server
     import overview
     import screenspace_server
     import transcripts_server
@@ -4994,11 +5008,14 @@ def build_combined_app(
     combined.register_blueprint(composer_server.composer_bp, url_prefix="/composer")
     combined.register_blueprint(overview.overview_bp, url_prefix="/overview")
     combined.register_blueprint(agent_server.agent_bp, url_prefix="/agent")
+    combined.register_blueprint(collab_server.collab_bp, url_prefix="/collab")
     # Agents parse JSON; give them JSON for 404/405/500 too.
     combined.register_error_handler(HTTPException, agent_server.http_error)
 
     combined.after_request(_set_cache_headers)
     combined.before_request(_gate_remote)
+    combined.before_request(_name_actor)
+    combined.teardown_request(_forget_actor)
     combined.before_request(_reject_cross_origin)
     combined.before_request(_profile_request_start)
     combined.after_request(_profile_request_end)
