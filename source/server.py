@@ -3887,7 +3887,7 @@ def _init_combined_state(
     )
     # Comments read lines, tasks and redaction through the blueprints that own them.
     collab_comments.configure(
-        segment=transcripts_server.segment_for_comment,
+        segments=transcripts_server.comment_segments,
         task=screenspace_server.task_for_comment,
         placeholders=transcripts_server._agent_placeholders,
     )

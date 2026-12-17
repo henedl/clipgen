@@ -32,6 +32,16 @@
     }).catch(function () { /* mentions are optional */ });
   }
 
+  var onlineKey = null;
+
+  // Presence fires on every focus move; the roster changes when someone joins.
+  function knownIfChanged() {
+    var ids = CC.users().map(function (u) { return u.id; }).sort().join(",");
+    if (ids === onlineKey) return;
+    onlineKey = ids;
+    loadKnown();
+  }
+
   function mentionIds(text) {
     var lower = text.toLowerCase();
     var ids = [];
@@ -50,7 +60,37 @@
     }).catch(function () { /* keep what is shown */ });
   }
 
+  // "kind|id" -> { open, any }: comments in open threads, and whether any exist.
+  var counts = {};
+  // kind -> unresolved threads, orphans included, for the page-level button.
+  var openThreads = {};
+
+  // One pass over the comments, so painting a row is a lookup.
+  function indexCounts() {
+    counts = {};
+    openThreads = {};
+    var resolved = {};
+    var i, c, t;
+    for (i = 0; i < comments.length; i++) {
+      c = comments[i];
+      if (c.id !== c.root) continue;
+      resolved[c.id] = !!c.resolved;
+      t = c.target || {};
+      if (!c.resolved) openThreads[t.kind] = (openThreads[t.kind] || 0) + 1;
+    }
+    for (i = 0; i < comments.length; i++) {
+      c = comments[i];
+      // An orphan's id may name a different line now, so it counts nowhere.
+      if (c.orphan || !Object.prototype.hasOwnProperty.call(resolved, c.root)) continue;
+      t = c.target || {};
+      var key = t.kind + "|" + t.id;
+      if (!counts[key]) counts[key] = { open: 0, any: true };
+      if (!resolved[c.root]) counts[key].open++;
+    }
+  }
+
   function changed() {
+    indexCounts();
     decorate();
     if (popover) renderPopover();
     for (var i = 0; i < listeners.length; i++) listeners[i]();
@@ -87,16 +127,12 @@
 
   // Comments in threads that are still open on this line or task.
   function openCount(kind, id) {
-    var list = threads(onTarget(kind, id));
-    var n = 0;
-    for (var i = 0; i < list.length; i++) {
-      if (!list[i].root.resolved) n += 1 + list[i].replies.length;
-    }
-    return n;
+    var entry = counts[kind + "|" + id];
+    return entry ? entry.open : 0;
   }
 
   function hasThreads(kind, id) {
-    return threads(onTarget(kind, id)).length > 0;
+    return !!counts[kind + "|" + id];
   }
 
   // ---- Small DOM helpers ----
@@ -482,10 +518,7 @@
       });
       host.parentNode.insertBefore(listBtn, host.nextSibling);
     }
-    var kind = pageKind();
-    var all = threads(function (c) { return (c.target || {}).kind === kind; });
-    var n = 0;
-    for (var i = 0; i < all.length; i++) if (!all[i].root.resolved) n++;
+    var n = openThreads[pageKind()] || 0;
     listBtn.querySelector(".collab-count").textContent = n ? String(n) : "";
     listBtn.classList.toggle("has-comments", n > 0);
   }
@@ -548,7 +581,8 @@
     window.addEventListener("resize", place);
     // A line or scan changing can turn a thread into an orphan, or back.
     CC.onTopic(["comments", "transcripts", "screenspace.tasks"], load);
-    CC.onPresence(loadKnown);
+    knownIfChanged();
+    CC.onPresence(knownIfChanged);
     load();
   }
 

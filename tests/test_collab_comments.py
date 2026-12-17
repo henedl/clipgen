@@ -35,21 +35,25 @@ def study(monkeypatch, tmp_path):
         },
         "tasks": {"ss_1a2b3c4d": {"participant": "P02", "name": "color: toolbar"}},
         "placeholders": {},
+        "segment_calls": 0,
     }
 
-    def segment(pid, seg_id):
-        line = state["lines"].get(seg_id)
-        if pid != "P01" or line is None:
-            return None
+    def segments(pid):
+        state["segment_calls"] += 1
+        if pid != "P01":
+            return {}
         return {
-            "start": line[0],
-            "end": line[1],
-            "text": line[2],
-            "transcribed_at": state["stamp"],
+            seg_id: {
+                "start": line[0],
+                "end": line[1],
+                "text": line[2],
+                "transcribed_at": state["stamp"],
+            }
+            for seg_id, line in state["lines"].items()
         }
 
     collab_comments.configure(
-        segment=segment,
+        segments=segments,
         task=lambda task_id: state["tasks"].get(task_id),
         placeholders=lambda _pid: state["placeholders"],
     )
@@ -263,8 +267,45 @@ def test_scrub_in_place_skips_authorship_keys_everywhere():
 def test_the_scrub_hook_and_lookups_are_wired():
     source = Path(server.__file__).read_text(encoding="utf-8")
     assert "collab_comments.scrub_strings," in source
-    assert "segment=transcripts_server.segment_for_comment" in source
+    assert "segments=transcripts_server.comment_segments" in source
     assert "task=screenspace_server.task_for_comment" in source
+
+
+def test_read_view_fetches_lines_once_per_participant(study):
+    for seg_id in ("P01:0", "P01:1", "P01:0", "P01:1"):
+        collab_comments.add_comment(ANNA, {**LINE, "id": seg_id}, "Note.")
+    comments = collab_comments.load_comments()
+    study["segment_calls"] = 0
+    shown = collab_comments.read_view(comments)
+    assert study["segment_calls"] == 1
+    assert [c["orphan"] for c in shown] == [False] * 4
+    # The feed never shows the flag, so it skips the lookup.
+    study["segment_calls"] = 0
+    assert "orphan" not in collab_comments.read_view(comments, orphans=False)[0]
+    assert study["segment_calls"] == 0
+
+
+def test_the_feed_scrubs_only_the_rows_it_shows(client, study, monkeypatch):
+    import collab_server
+
+    monkeypatch.setattr(collab_server, "_FEED_LIMIT", 2)
+    study["placeholders"] = {"anna": "[GIVEN_NAME_1]"}
+    for n in range(5):
+        collab_comments.add_comment(ANNA, LINE, f"Anna note {n}")
+    seen = []
+    real = collab_comments.read_view
+    monkeypatch.setattr(
+        collab_comments,
+        "read_view",
+        lambda comments, **kw: seen.append(len(comments)) or real(comments, **kw),
+    )
+    items = client.get("/collab/api/activity").get_json()["items"]
+    assert seen == [2]
+    assert [item["text"] for item in items] == [
+        "[GIVEN_NAME_1] note 4",
+        "[GIVEN_NAME_1] note 3",
+    ]
+    assert items[0]["target"]["quote"] == "[GIVEN_NAME_1] is lost."
 
 
 # ---- Export ----

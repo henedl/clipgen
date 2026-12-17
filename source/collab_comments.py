@@ -49,21 +49,21 @@ _USER_ID = re.compile(r"^[0-9a-f]{16}$")
 
 _lock = threading.Lock()
 
-# Set by server.py; each answers None when the target is gone.
-_segment_lookup: Callable[[str, str], dict[str, Any] | None] | None = None
+# Set by server.py: a participant's lines by id, and one task or None when gone.
+_segment_lookup: Callable[[str], dict[str, dict[str, Any]]] | None = None
 _task_lookup: Callable[[str], dict[str, Any] | None] | None = None
 _placeholders: Callable[[str], dict[str, str]] | None = None
 
 
 def configure(
     *,
-    segment: Callable[[str, str], dict[str, Any] | None],
+    segments: Callable[[str], dict[str, dict[str, Any]]],
     task: Callable[[str], dict[str, Any] | None],
     placeholders: Callable[[str], dict[str, str]],
 ) -> None:
     """Wire the lookups that live in the Transcripts and Screenspace blueprints."""
     global _segment_lookup, _task_lookup, _placeholders
-    _segment_lookup = segment
+    _segment_lookup = segments
     _task_lookup = task
     _placeholders = placeholders
 
@@ -114,7 +114,8 @@ def _resolve_target(target: Any) -> dict[str, Any]:
     target_id = str(target.get("id") or "")
     if target["kind"] == "transcript-segment":
         participant = str(target.get("participant") or "")
-        found = _segment_lookup(participant, target_id) if _segment_lookup else None
+        lines = _segment_lookup(participant) if _segment_lookup else {}
+        found = lines.get(target_id)
         if found is None:
             raise ApiError("That line no longer exists.", 404)
         return {
@@ -287,14 +288,19 @@ def scrub_strings(sub: Callable[[str], str]) -> int:
         return changed
 
 
-def read_view(comments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def read_view(
+    comments: list[dict[str, Any]], orphans: bool = True
+) -> list[dict[str, Any]]:
     """Comments as a page shows them: placeholders applied, orphans flagged.
 
     A body is free text written by someone who saw the real names, so it gets
     the same read-time placeholders as agent output. ``redacted`` marks a comment
     whose shown text differs from the stored one; editing that is refused.
+    Placeholders and lines are fetched once per participant. ``orphans=False``
+    skips the orphan flag for readers that never show it.
     """
     by_participant: dict[str, dict[str, str]] = {}
+    lines_by_participant: dict[str, dict[str, dict[str, Any]]] = {}
     view: list[dict[str, Any]] = []
     for comment in comments:
         shown = dict(comment)
@@ -314,8 +320,13 @@ def read_view(comments: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 shown["body"] = body
                 if "quote" in target:
                     target["quote"] = quote
+        if not orphans:
+            view.append(shown)
+            continue
         if target.get("kind") == "transcript-segment" and _segment_lookup is not None:
-            live = _segment_lookup(participant, str(target.get("id") or ""))
+            if participant not in lines_by_participant:
+                lines_by_participant[participant] = _segment_lookup(participant)
+            live = lines_by_participant[participant].get(str(target.get("id") or ""))
             shown["orphan"] = live is None or str(
                 live.get("transcribed_at") or ""
             ) != str(target.get("transcribed_at") or "")

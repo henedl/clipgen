@@ -106,14 +106,14 @@ def test_presence_reaches_everyone_and_peer_frames_stay_in_the_room(live):
         while not tabs_settled(_next(anna, "users")):
             pass
 
-        # Different pages: a cursor stays home. The focus after it is the marker.
+        # Different pages: a cursor stays home. The away flag after it is the marker.
         anna.send(json.dumps({"cur": {"a": "seg:P01:1", "x": 0.5, "y": 0.5}}))
-        anna.send(json.dumps({"focus": {"k": "seg", "id": "P01:1"}}))
+        anna.send(json.dumps({"away": True}))
 
-        def anna_focused(frame):
-            return any(t.get("focus") for u in frame["users"] for t in u["tabs"])
+        def anna_away(frame):
+            return any(t.get("away") for u in frame["users"] for t in u["tabs"])
 
-        while not anna_focused(_next(ben, "users")):
+        while not anna_away(_next(ben, "users")):
             pass
         ben.send(json.dumps({"ctx": {"page": "transcripts", "pid": "P01"}}))
         while not all(
@@ -189,3 +189,30 @@ def test_plain_requests_cannot_reach_the_socket_route(live):
     with pytest.raises(urllib.error.HTTPError) as caught:
         urllib.request.urlopen(request, timeout=5)
     assert caught.value.code == 400
+
+
+def test_a_batch_merges_one_senders_peer_frames():
+    import collab_server
+
+    def peer(tab, **fields):
+        return {"type": "peer", "id": "u1", "tab": tab, **fields}
+
+    pause = peer("t1", play={"t": 4.0, "playing": False}, now=1)
+    batch = [
+        pause,
+        {"type": "topic", "topic": "marks", "n": 1},
+        peer("t1", cur={"k": "seg", "x": 0.1}, now=2),
+        peer("t2", cur={"k": "seg", "x": 0.9}, now=3),
+        peer("t1", cur={"k": "seg", "x": 0.2}, now=4),
+    ]
+    out = collab_server._coalesce(batch)
+    assert [m["type"] for m in out] == ["topic", "peer", "peer"]
+    merged = out[2]
+    # The pause survives the cursor moves queued behind it; the newest cursor wins.
+    assert merged["play"] == {"t": 4.0, "playing": False}
+    assert merged["cur"] == {"k": "seg", "x": 0.2}
+    assert merged["now"] == 4
+    assert out[1]["tab"] == "t2"
+    # The queued dicts are shared with other writers and must stay untouched.
+    assert "cur" not in pause
+    assert merged is not batch[4]

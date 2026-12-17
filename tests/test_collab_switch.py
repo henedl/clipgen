@@ -518,6 +518,10 @@ def test_hubs_report_their_participant():
         ("/transcripts/api/marks/m_1", "marks"),
         ("/transcripts/api/agent/summary/P01", "transcripts.analysis"),
         ("/transcripts/api/transcribe", "transcripts.tasks"),
+        ("/transcripts/api/embed-subtitles", ""),
+        ("/transcripts/api/normalize-audio/cancel", ""),
+        ("/transcripts/api/transcribe/warmup", ""),
+        ("/transcripts/api/transcribe/t_1", "transcripts.tasks"),
         ("/transcripts/api/models/llm/download", ""),
         ("/transcripts/api/corrections", "transcripts"),
         ("/transcripts/api/transcript/P01/segment", "transcripts"),
@@ -1045,3 +1049,95 @@ def test_scans_finished_while_solo_are_not_news_later(monkeypatch):
     )
     screenspace_server._on_task_complete()
     assert [e["text"] for e in collab.recent_activity()] == ["new failed"]
+
+
+# ---- Performance pass ----
+
+
+def test_a_focus_change_reaches_only_the_room(collab_on):
+    frames = {"anna": [], "ben": [], "cho": []}
+    anna = collab.join(
+        {"id": "00000000000000aa", "name": "Anna", "hue": 1},
+        "tabanna1",
+        frames["anna"].append,
+    )
+    ben = collab.join(
+        {"id": "00000000000000bb", "name": "Ben", "hue": 2},
+        "tabben01",
+        frames["ben"].append,
+    )
+    cho = collab.join(
+        {"id": "00000000000000cc", "name": "Cho", "hue": 3},
+        "tabcho01",
+        frames["cho"].append,
+    )
+    collab.update(anna, {"ctx": {"page": "transcripts", "pid": "P01"}})
+    collab.update(ben, {"ctx": {"page": "transcripts", "pid": "P01"}})
+    collab.update(cho, {"ctx": {"page": "studio"}})
+    for seen in frames.values():
+        seen.clear()
+
+    # Focus moves with a playing video: the room hears it, Studio does not.
+    collab.update(anna, {"focus": {"k": "seg", "id": "P01:4"}})
+    assert [f["type"] for f in frames["ben"]] == ["users"]
+    assert [f["type"] for f in frames["anna"]] == ["users"]
+    assert frames["cho"] == []
+
+    # Entering the room brings the full list, focus included.
+    collab.update(cho, {"ctx": {"page": "transcripts", "pid": "P01"}})
+    tabs = {t["tab"]: t for u in frames["cho"][-1]["users"] for t in u["tabs"]}
+    assert tabs["tabanna1"]["focus"] == {"k": "seg", "id": "P01:4"}
+    # Where someone is still reaches everyone.
+    assert [f["type"] for f in frames["ben"]][-1] == "users"
+
+
+def test_ghost_playheads_tick_on_a_timer_not_every_frame():
+    source = (WEB / "collab-ghosts.js").read_text(encoding="utf-8")
+    draw = source[
+        source.index("  function drawPlays() {") : source.index(
+            "  function wireMedia() {"
+        )
+    ]
+    assert "window.setTimeout(" in draw and "PLAY_TICK_MS" in draw
+    assert "requestAnimationFrame" not in draw
+    # Departed tabs are pruned on presence, not looked up on every tick.
+    assert "userForTab" not in draw
+    assert "if (!cfg || document.hidden) return;" in source
+
+
+def test_cursors_skip_work_nobody_sees_and_batch_their_layout():
+    source = (WEB / "collab-cursors.js").read_text(encoding="utf-8")
+    flush = source[
+        source.index("  function flushPointer() {") : source.index(
+            "  function onPointerMove("
+        )
+    ]
+    assert flush.index("!CC.hasRoomPeer()") < flush.index("elementFromPoint")
+    # One frame: every read first, then every write.
+    queue = source[
+        source.index("  function queuePlace(") : source.index("  function onPeer(")
+    ]
+    assert queue.index("measure(") < queue.index("apply(")
+    assert (
+        "getComputedStyle"
+        not in source[
+            source.index("  function clipRect(") : source.index(
+                "  // ---- Receiver: cursor elements"
+            )
+        ]
+    )
+    assert "new WeakMap()" in source
+
+
+def test_comment_counts_come_from_one_index():
+    source = (WEB / "collab-comments.js").read_text(encoding="utf-8")
+    count = source[
+        source.index("  function openCount(") : source.index(
+            "  // ---- Small DOM helpers"
+        )
+    ]
+    assert "threads(" not in count
+    assert "indexCounts();\n    decorate();" in source
+    # The roster is refetched when who is online changes, not on every presence frame.
+    assert "CC.onPresence(knownIfChanged);" in source
+    assert "CC.onPresence(loadKnown)" not in source

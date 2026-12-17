@@ -52,6 +52,7 @@
   var FOCUS_POLL_MS = 400;
   var PLAY_BEAT_MS = 2000;
   var PLAY_STALE_MS = 15000;
+  var PLAY_TICK_MS = 250;
 
   var cfg = ITEMS[CC.page] || null;
 
@@ -74,7 +75,8 @@
   // ---- Focus and editing: send mine ----
 
   function reportFocus() {
-    if (!cfg) return;
+    // A hidden tab's selection is nobody's news.
+    if (!cfg || document.hidden) return;
     var root = document.querySelector(cfg.root);
     if (!root) return;
     var focused = root.querySelector(cfg.focused);
@@ -187,9 +189,9 @@
     },
   };
   var media = MEDIA[CC.page] || null;
-  // tab id -> { t, playing, rate, at (local ms), user }
+  // tab id -> { t, playing, rate, at (local ms), user, marker }
   var plays = {};
-  var playRaf = 0;
+  var playTimer = 0;
 
   function sendPlay() {
     if (!media) return;
@@ -210,16 +212,32 @@
     if (!media || !frame.play) return;
     var user = userForTab(frame.tab);
     if (!user) return;
+    var before = plays[frame.tab];
     plays[frame.tab] = {
       t: Number(frame.play.t) || 0,
       playing: !!frame.play.playing,
       rate: Number(frame.play.rate) || 1,
       at: Date.now(),
       user: user,
+      marker: before ? before.marker : null,
     };
     drawPlays();
   }
 
+  function forgetPlay(tab) {
+    var marker = plays[tab].marker;
+    if (marker && marker.parentNode) marker.parentNode.removeChild(marker);
+    delete plays[tab];
+  }
+
+  // Presence changed: drop the playheads of tabs that left this room.
+  function prunePlays() {
+    for (var tab in plays) {
+      if (Object.prototype.hasOwnProperty.call(plays, tab) && !userForTab(tab)) forgetPlay(tab);
+    }
+  }
+
+  // Runs on a slow timer: a playhead moves well under a pixel a second.
   function drawPlays() {
     var strip = document.querySelector(media.strip);
     if (!strip) return;
@@ -229,31 +247,30 @@
     for (var tab in plays) {
       if (!Object.prototype.hasOwnProperty.call(plays, tab)) continue;
       var play = plays[tab];
-      var marker = strip.querySelector('.collab-playhead[data-tab="' + tab + '"]');
-      // A playing ghost that stopped reporting has left or lost its socket.
-      var gone = !userForTab(tab) || (play.playing && now - play.at > PLAY_STALE_MS);
-      if (gone || duration <= 0) {
-        if (marker) marker.parentNode.removeChild(marker);
-        if (gone) delete plays[tab];
+      // A playing ghost that stopped reporting has lost its socket.
+      if (play.playing && now - play.at > PLAY_STALE_MS) { forgetPlay(tab); continue; }
+      var marker = play.marker;
+      if (duration <= 0) {
+        if (marker && marker.parentNode) marker.parentNode.removeChild(marker);
         continue;
       }
-      if (!marker) {
-        marker = document.createElement("div");
+      if (!marker || marker.parentNode !== strip) {
+        marker = play.marker = document.createElement("div");
         marker.className = "collab-playhead";
         marker.setAttribute("data-tab", tab);
+        marker.style.setProperty("--collab-hue", String(play.user.hue));
         strip.appendChild(marker);
       }
       var t = play.t + (play.playing ? ((now - play.at) / 1000) * play.rate : 0);
-      marker.style.setProperty("--collab-hue", String(play.user.hue));
       marker.style.left = Math.max(0, Math.min(100, (t / duration) * 100)) + "%";
-      marker.setAttribute("data-tooltip", play.user.name + " · " + formatTime(Math.min(t, duration)));
+      marker.setAttribute("data-tooltip", play.user.name + " \u00b7 " + formatTime(Math.min(t, duration)));
       if (play.playing) moving = true;
     }
-    if (moving && !playRaf) {
-      playRaf = window.requestAnimationFrame(function () {
-        playRaf = 0;
+    if (moving && !playTimer) {
+      playTimer = window.setTimeout(function () {
+        playTimer = 0;
         drawPlays();
-      });
+      }, PLAY_TICK_MS);
     }
   }
 
@@ -316,6 +333,7 @@
     paintFocus();
     paintPills();
     if (media) {
+      prunePlays();
       drawPlays();
       // Someone just arrived: tell them where this playhead is.
       var peer = CC.hasRoomPeer();

@@ -761,25 +761,30 @@ def _corrected_segments_with_ids(
     return out
 
 
-def segment_for_comment(participant: str, segment_id: str) -> dict[str, Any] | None:
-    """The line a comment anchors to, as displayed, with its transcription stamp."""
+def comment_segments(participant: str) -> dict[str, dict[str, Any]]:
+    """Every line a comment can anchor to, by id, as displayed, with the stamp.
+
+    One map per participant, so a reader with many comments walks the transcript
+    once instead of once per comment.
+    """
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(participant)
         if not entry:
-            return None
+            return {}
         raw = list(entry.get("segments") or [])
         corrections = list(_manifest.get("corrections", []))
         version = _corrections_version
         stamp = str(entry.get("transcribed_at") or "")
-    for seg in _corrected_segments_with_ids(participant, raw, corrections, version):
-        if seg.get("id") == segment_id:
-            return {
-                "start": seg.get("start", 0.0),
-                "end": seg.get("end", 0.0),
-                "text": seg.get("text", ""),
-                "transcribed_at": stamp,
-            }
-    return None
+    return {
+        seg["id"]: {
+            "start": seg.get("start", 0.0),
+            "end": seg.get("end", 0.0),
+            "text": seg.get("text", ""),
+            "transcribed_at": stamp,
+        }
+        for seg in _corrected_segments_with_ids(participant, raw, corrections, version)
+        if seg.get("id")
+    }
 
 
 @transcripts_bp.route("/api/transcript/<participant>")

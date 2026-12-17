@@ -141,6 +141,8 @@
   function flushPointer() {
     sendTimer = 0;
     if (!pending) return;
+    // Nobody would see it: skip the hit test and the layout reads.
+    if (document.hidden || !CC.hasRoomPeer()) { pending = null; return; }
     var payload = describe(document.elementFromPoint(pending.x, pending.y), pending.x, pending.y);
     pending = null;
     lastSent = Date.now();
@@ -198,20 +200,33 @@
     return { x: rect.left + cur.x * rect.width, y: rect.top + cur.y * rect.height, anchor: node };
   }
 
-  // The visible box an anchor can be seen through: its scroll container, in the window.
-  function clipRect(anchor) {
-    var left = 0, top = 0, right = window.innerWidth, bottom = window.innerHeight;
+  // Anchor element -> the ancestors that can clip it. Overflow rarely changes.
+  var scrollers = new WeakMap();
+
+  function clippingAncestors(anchor) {
+    var found = scrollers.get(anchor);
+    if (found) return found;
+    found = [];
     var node = anchor.parentElement;
     while (node && node !== document.body) {
       var style = window.getComputedStyle(node);
-      if (/(auto|scroll|hidden)/.test(style.overflowY + style.overflowX)) {
-        var box = node.getBoundingClientRect();
-        left = Math.max(left, box.left);
-        top = Math.max(top, box.top);
-        right = Math.min(right, box.right);
-        bottom = Math.min(bottom, box.bottom);
-      }
+      if (/(auto|scroll|hidden)/.test(style.overflowY + style.overflowX)) found.push(node);
       node = node.parentElement;
+    }
+    scrollers.set(anchor, found);
+    return found;
+  }
+
+  // The visible box an anchor can be seen through: its scroll containers, in the window.
+  function clipRect(anchor) {
+    var left = 0, top = 0, right = window.innerWidth, bottom = window.innerHeight;
+    var boxes = clippingAncestors(anchor);
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i].getBoundingClientRect();
+      left = Math.max(left, box.left);
+      top = Math.max(top, box.top);
+      right = Math.min(right, box.right);
+      bottom = Math.min(bottom, box.bottom);
     }
     return { left: left, top: top, right: right, bottom: bottom };
   }
@@ -249,22 +264,50 @@
     delete cursors[tabId];
   }
 
-  function place(tabId, instant) {
-    var cursor = cursors[tabId];
-    if (!cursor) return;
+  // Layout reads only: where a cursor belongs now, or null when it has no place.
+  function measure(cursor) {
     var spot = cursor.cur ? locate(cursor.cur) : null;
-    if (!spot) {
-      cursor.el.classList.add("is-hidden");
-      return;
-    }
+    if (!spot) return null;
     var clip = clipRect(spot.anchor);
     var x = Math.max(clip.left, Math.min(clip.right, spot.x));
     var y = Math.max(clip.top, Math.min(clip.bottom, spot.y));
-    var clamped = x !== spot.x || y !== spot.y;
+    return { x: x, y: y, clamped: x !== spot.x || y !== spot.y };
+  }
+
+  // Style writes only.
+  function apply(cursor, at, instant) {
+    if (!at) {
+      cursor.el.classList.add("is-hidden");
+      return;
+    }
     cursor.el.classList.remove("is-hidden");
-    cursor.el.classList.toggle("is-edge", clamped);
+    cursor.el.classList.toggle("is-edge", at.clamped);
     cursor.el.classList.toggle("is-instant", !!instant);
-    cursor.el.style.transform = "translate(" + Math.round(x) + "px, " + Math.round(y) + "px)";
+    cursor.el.style.transform = "translate(" + Math.round(at.x) + "px, " + Math.round(at.y) + "px)";
+  }
+
+  // tab id -> true when the move must skip the tween.
+  var dirty = {};
+  var frameQueued = false;
+
+  // One frame places every cursor that changed: all reads, then all writes.
+  function queuePlace(tabId, instant) {
+    dirty[tabId] = !!instant || dirty[tabId] === true;
+    if (frameQueued) return;
+    frameQueued = true;
+    window.requestAnimationFrame(function () {
+      frameQueued = false;
+      var batch = dirty;
+      dirty = {};
+      var tabs = [];
+      var spots = [];
+      for (var tab in batch) {
+        if (!Object.prototype.hasOwnProperty.call(batch, tab) || !cursors[tab]) continue;
+        tabs.push(tab);
+        spots.push(measure(cursors[tab]));
+      }
+      for (var i = 0; i < tabs.length; i++) apply(cursors[tabs[i]], spots[i], batch[tabs[i]]);
+    });
   }
 
   function onPeer(frame) {
@@ -273,7 +316,9 @@
     if (!user || !frame.cur) { drop(frame.tab); return; }
     ensureLayer();
     var cursor = cursors[frame.tab];
-    if (!cursor) {
+    // First sample: appear in place, do not fly in from the corner.
+    var first = !cursor;
+    if (first) {
       var node = document.createElement("div");
       node.className = "collab-cursor is-hidden";
       node.style.setProperty("--collab-hue", String(user.hue));
@@ -284,30 +329,18 @@
       node.appendChild(label);
       layer.appendChild(node);
       cursor = cursors[frame.tab] = { el: node, cur: null, at: 0 };
-      cursor.cur = frame.cur;
-      cursor.at = Date.now();
-      // First sample: appear in place, do not fly in from the corner.
-      place(frame.tab, true);
-      return;
     }
     cursor.cur = frame.cur;
     cursor.at = Date.now();
     cursor.el.classList.remove("is-faded");
-    place(frame.tab, false);
+    queuePlace(frame.tab, first);
   }
-
-  var reflowQueued = false;
 
   // My own scroll or resize moves every anchor; follow without a tween.
   function reflow() {
-    if (reflowQueued) return;
-    reflowQueued = true;
-    window.requestAnimationFrame(function () {
-      reflowQueued = false;
-      for (var tab in cursors) {
-        if (Object.prototype.hasOwnProperty.call(cursors, tab)) place(tab, true);
-      }
-    });
+    for (var tab in cursors) {
+      if (Object.prototype.hasOwnProperty.call(cursors, tab)) queuePlace(tab, true);
+    }
   }
 
   function sweep() {

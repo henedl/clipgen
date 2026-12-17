@@ -64,17 +64,29 @@ def _make_sink(outbox: queue.Queue) -> collab.Sink:
 
 
 def _coalesce(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep only each sender's newest peer frame; everything else stays in order."""
-    newest: dict[tuple[Any, Any], int] = {}
+    """Fold each sender's peer frames into one; everything else stays in order.
+
+    A peer frame carries only the fields of one patch (`cur`, or `play`, ...),
+    so the frames are merged, newest value per field, never dropped: a pause is
+    sent once and must survive a cursor move queued behind it.
+    """
+    merged: dict[tuple[Any, Any], dict[str, Any]] = {}
+    last: dict[tuple[Any, Any], int] = {}
     for index, message in enumerate(messages):
         if message.get("type") == "peer":
-            newest[(message.get("id"), message.get("tab"))] = index
-    return [
-        message
-        for index, message in enumerate(messages)
-        if message.get("type") != "peer"
-        or newest[(message.get("id"), message.get("tab"))] == index
-    ]
+            key = (message.get("id"), message.get("tab"))
+            # A new dict: the queued one is shared with other tabs' writers.
+            merged[key] = {**merged.get(key, {}), **message}
+            last[key] = index
+    out: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        if message.get("type") != "peer":
+            out.append(message)
+            continue
+        key = (message.get("id"), message.get("tab"))
+        if last[key] == index:
+            out.append(merged[key])
+    return out
 
 
 def _write(ws: simple_websocket.Server, outbox: queue.Queue) -> None:
@@ -163,7 +175,9 @@ def api_activity() -> Any:
     restart and follow redaction and deletion; the rest is in memory.
     """
     items: list[dict[str, Any]] = []
-    for comment in collab_comments.read_view(collab_comments.load_comments()):
+    comments = collab_comments.load_comments()
+    # Text and target are filled in below, for the rows that make the cut.
+    for comment in comments:
         author_id = str(comment.get("created_by") or "").removeprefix("user:")
         items.append(
             {
@@ -172,8 +186,6 @@ def api_activity() -> Any:
                 "kind": "comment" if comment.get("root") == comment["id"] else "reply",
                 "actor": comment.get("author", ""),
                 "actor_id": author_id,
-                "text": str(comment.get("body") or "")[:_SNIPPET],
-                "target": comment.get("target"),
                 "comment": comment["id"],
                 "mentions": comment.get("mentions") or [],
             }
@@ -187,8 +199,6 @@ def api_activity() -> Any:
                     "kind": "resolve",
                     "actor": resolved.get("by", ""),
                     "actor_id": resolved.get("by_id", ""),
-                    "text": str(comment.get("body") or "")[:_SNIPPET],
-                    "target": comment.get("target"),
                     "comment": comment["id"],
                 }
             )
@@ -207,7 +217,21 @@ def api_activity() -> Any:
             }
         )
     items.sort(key=lambda item: str(item.get("ts") or ""), reverse=True)
-    return ok(items=items[:_FEED_LIMIT])
+    items = items[:_FEED_LIMIT]
+    # Placeholders cost a transcript pass per participant: only for shown rows.
+    wanted = {item["comment"] for item in items if "comment" in item}
+    shown = {
+        comment["id"]: comment
+        for comment in collab_comments.read_view(
+            [c for c in comments if c["id"] in wanted], orphans=False
+        )
+    }
+    for item in items:
+        comment = shown.get(item.get("comment", ""))
+        if comment is not None:
+            item["text"] = str(comment.get("body") or "")[:_SNIPPET]
+            item["target"] = comment.get("target")
+    return ok(items=items)
 
 
 def _commenter() -> dict[str, Any]:

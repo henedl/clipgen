@@ -52,6 +52,15 @@ Composer and the agent seat existed). Update the status table as each phase land
 
 ### Changed while building
 
+- After review: the writer merges a sender's queued `peer` frames instead of keeping the
+  newest, so a pause is never lost behind a cursor move. A performance pass followed:
+  `focus` / `editing` changes go only to the sender's room; the comment read path fetches a
+  participant's lines once (`transcripts_server.comment_segments`) and the feed scrubs only
+  the rows it shows; comment counts come from one client index; ghost playheads tick every
+  250 ms on a timer; the cursor sender skips its hit test with nobody in the room and the
+  receiver places all cursors in one frame, reads before writes; job starts that change no
+  shown data (`embed-subtitles`, `normalize-audio`, `transcribe/warmup`) bump no topic.
+
 - Phase 7 (built last): `base_rev` guards the Workflows blueprint save and Screenspace
   notes. The summary save has no revision check: it is a rare, explicit Save, and the
   route already refuses while redaction applies. Convergence offsets kept their route and

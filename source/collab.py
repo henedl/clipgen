@@ -35,6 +35,8 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 
 # Fields a client may set on its own presence; everyone sees them.
 _PRESENCE_FIELDS = ("ctx", "focus", "editing", "away")
+# Presence everyone shows (avatars, pills, follow); the rest is painted in-room.
+_WIDE_FIELDS = frozenset({"ctx", "away"})
 # High-rate fields relayed only to people on the same page and participant.
 _PEER_FIELDS = ("cur", "ghost", "play", "view")
 _MAX_FIELD_JSON = 2000
@@ -239,10 +241,11 @@ def _send(sinks: list[Sink], message: dict[str, Any]) -> None:
         sink(message)
 
 
-def _announce_users() -> None:
+def _announce_users(room: str | None = None) -> None:
+    """Send the user list to every tab, or only to the tabs in *room*."""
     with _lock:
         message = {"type": "users", "users": _users_locked()}
-        sinks = _sinks_locked()
+        sinks = _sinks_locked(room)
     _send(sinks, message)
 
 
@@ -295,7 +298,7 @@ def _small(value: Any) -> bool:
 
 def update(conn: dict[str, Any], patch: dict[str, Any]) -> None:
     """Apply a client's presence patch and pass it on to whoever should see it."""
-    changed = False
+    changed: set[str] = set()
     peer: dict[str, Any] = {}
     with _lock:
         for name in _PRESENCE_FIELDS:
@@ -303,13 +306,17 @@ def update(conn: dict[str, Any], patch: dict[str, Any]) -> None:
                 continue
             if _small(patch[name]) and conn.get(name) != patch[name]:
                 conn[name] = patch[name]
-                changed = True
+                changed.add(name)
         for name in _PEER_FIELDS:
             if name in patch and _small(patch[name]):
                 peer[name] = patch[name]
-        sinks = _sinks_locked(_room(conn), skip=conn) if peer else []
-    if changed:
+        room = _room(conn)
+        sinks = _sinks_locked(room, skip=conn) if peer else []
+    if changed & _WIDE_FIELDS:
         _announce_users()
+    elif changed:
+        # Focus moves with a playing video, and only this room paints it.
+        _announce_users(room)
     if peer:
         message = {
             "type": "peer",
@@ -343,6 +350,8 @@ TOPIC_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     for pattern, topic in (
         (r"^/transcripts/api/marks", "marks"),
         (r"^/transcripts/api/agent/", "transcripts.analysis"),
+        # Jobs that change nothing a page shows.
+        (r"^/transcripts/api/(embed-subtitles|normalize-audio|transcribe/warmup)", ""),
         (r"^/transcripts/api/transcribe", "transcripts.tasks"),
         (r"^/transcripts/api/models", ""),
         (r"^/transcripts/api/", "transcripts"),
