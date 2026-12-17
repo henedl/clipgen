@@ -321,6 +321,8 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     }
     if offsets:
         result["lane_offsets"] = offsets
+    if not state and {"transcript", "marks"} & set(kinds):
+        result.update(_transcript_hint([pid]))
     for kind, rows in found.items():
         result[kind] = rows[:limit]
     return utils.sanitize_floats(result)
@@ -357,7 +359,34 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     }
     if unchecked:
         answer["unchecked"] = unchecked
+    if only not in states:
+        answer.update(_transcript_hint([only] if only else None))
     return answer
+
+
+def _transcript_hint(pids: list[str] | None = None) -> dict[str, Any]:
+    """Which of *pids* (all when None) lack a transcript, and what to do."""
+    import transcripts_server
+
+    missing = {
+        pid: status
+        for pid, status in transcripts_server.untranscribed().items()
+        if pids is None or pid in pids
+    }
+    if not missing:
+        return {}
+    busy = ", ".join(sorted(p for p, s in missing.items() if s != "none"))
+    idle = ", ".join(sorted(p for p, s in missing.items() if s == "none"))
+    hints = []
+    if busy:
+        hints.append(f"Transcribing {busy}; check get_project later.")
+    if idle and utils.ai_blocked("transcription"):
+        hints.append(
+            f"No transcript for {idle}. Transcription is off; ask the researcher."
+        )
+    elif idle:
+        hints.append(f"No transcript for {idle}. Call start_transcription to make one.")
+    return {"untranscribed": missing, "hint": " ".join(hints)}
 
 
 def _transcript_state(pid: str) -> dict[str, Any]:
@@ -366,7 +395,8 @@ def _transcript_state(pid: str) -> dict[str, Any]:
 
     state = transcripts_server.transcript_states().get(pid)
     if state is None:
-        raise ApiError(f"No transcript for {pid}", 404, reason="not_found")
+        hint = _transcript_hint([pid]).get("hint") or f"No transcript for {pid}."
+        raise ApiError(hint, 404, reason="not_found")
     return state
 
 
@@ -381,6 +411,45 @@ def _require_screened(pid: str, state: dict[str, Any], args: dict[str, Any]) -> 
         403,
         reason="unredacted",
     )
+
+
+def _start_transcription(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    if utils.ai_blocked("transcription"):
+        raise ApiError(
+            "Transcription is off in Settings; ask the researcher.",
+            403,
+            reason="ai_disabled",
+        )
+    pids = list(dict.fromkeys(args["participants"]))
+    try:
+        tasks = transcripts_server.queue_transcription(pids, created_by=actor)
+    except ApiError as exc:
+        if exc.fields.get("reason") != "model_not_cached":
+            raise
+        raise ApiError(
+            "The Whisper model is not downloaded. Ask the researcher to "
+            "transcribe in Transcripts.",
+            409,
+            reason="model_not_cached",
+        ) from exc
+    queued = [task["participant"] for task in tasks]
+    result: dict[str, Any] = {
+        "queued": queued,
+        "skipped": [pid for pid in pids if pid not in queued],
+        "writes": [
+            {"kind": "transcription", "id": task["id"], "participant": pid}
+            for task, pid in zip(tasks, queued, strict=True)
+        ],
+    }
+    hints = []
+    if queued:
+        hints.append("It takes minutes; get_project shows each transcript when done.")
+    if result["skipped"]:
+        hints.append("Skipped ones have a transcript, a queued task, or no video.")
+    result["hint"] = " ".join(hints)
+    return result
 
 
 def _get_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -909,6 +978,26 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "handler": _search_transcript,
         "writes": False,
+        "tier": "core",
+    },
+    {
+        "name": "start_transcription",
+        "description": (
+            "Transcribes participants that have no transcript yet. Runs in the "
+            "background and takes minutes per video."
+        ),
+        "params": _params(
+            {
+                "participants": {
+                    **_ID_LIST,
+                    "minItems": 1,
+                    "description": "Participant ids from get_project.",
+                }
+            },
+            "participants",
+        ),
+        "handler": _start_transcription,
+        "writes": True,
         "tier": "core",
     },
     {

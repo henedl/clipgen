@@ -2888,6 +2888,20 @@ def transcript_states() -> dict[str, dict[str, Any]]:
         return states
 
 
+def untranscribed() -> dict[str, str]:
+    """Participants with video and no transcript: ``queued``, ``running`` or ``none``."""
+    _refresh_participants()
+    active = {t["participant"]: t["status"] for t in _active_tasks("transcribe")}
+    with _manifest_lock:
+        src = _manifest.get("source_transcripts", {})
+        done = {pid for pid, entry in src.items() if entry.get("segments")}
+    return {
+        p["id"]: active.get(p["id"], "none")
+        for p in list(_participants)
+        if p.get("has_video") and p["id"] not in done
+    }
+
+
 @transcripts_bp.route("/api/search")
 def api_search() -> FlaskResponse:
     """Keyword search across all transcribed participants."""
@@ -3229,15 +3243,36 @@ def api_llm_start() -> FlaskResponse:
 def api_transcribe() -> FlaskResponse:
     """Enqueue participant(s) for background transcription."""
     data = require_json_body("Missing JSON body")
-
     participant_ids = data.get("participants", [])
-    force = data.get("force", False)
-    overrides = data.get("overrides") or {}
-    allow_download = bool(data.get("allow_download"))
-
     if not participant_ids:
         return err("No participants specified")
+    try:
+        tasks = queue_transcription(
+            participant_ids,
+            force=data.get("force", False),
+            overrides=data.get("overrides") or {},
+            allow_download=bool(data.get("allow_download")),
+        )
+    except ApiError as exc:
+        if exc.fields.get("reason") == "model_not_cached":
+            return refused("model_not_cached", uncached=exc.fields["uncached"])
+        raise
+    return ok(tasks=tasks)
 
+
+def queue_transcription(
+    participant_ids: list[str],
+    force: bool = False,
+    overrides: dict[str, Any] | None = None,
+    allow_download: bool = False,
+    created_by: str = "",
+) -> list[dict[str, Any]]:
+    """Queue transcription for *participant_ids*; returns the queued tasks.
+
+    Skips participants without video, already queued, or already transcribed
+    unless *force*. Raises ``ApiError`` on bad overrides or an uncached model.
+    """
+    overrides = overrides or {}
     # Refresh first so a video dropped in since page load can be enqueued.
     _refresh_participants()
     available = {p["id"]: p for p in _participants}
@@ -3270,9 +3305,9 @@ def api_transcribe() -> FlaskResponse:
                 try:
                     audio_override = int(raw_index)
                 except (TypeError, ValueError):
-                    return err(f"Invalid audio_index for {pid}")
+                    raise ApiError(f"Invalid audio_index for {pid}")
                 if audio_override < 0:
-                    return err(f"Invalid audio_index for {pid}")
+                    raise ApiError(f"Invalid audio_index for {pid}")
             # Track upper bound and window clamping are the worker's job; 0.0 is
             # a valid start.
             window: dict[str, float | None] = {
@@ -3286,22 +3321,22 @@ def api_transcribe() -> FlaskResponse:
                 try:
                     val = float(raw)
                 except (TypeError, ValueError):
-                    return err(f"Invalid marker range for {pid}")
+                    raise ApiError(f"Invalid marker range for {pid}")
                 if not math.isfinite(val) or val < 0:
-                    return err(f"Invalid marker range for {pid}")
+                    raise ApiError(f"Invalid marker range for {pid}")
                 window[key] = val
             if (
                 window["start_seconds"] is not None
                 and window["end_seconds"] is not None
                 and window["end_seconds"] <= window["start_seconds"]
             ):
-                return err(f"Invalid marker range for {pid}")
+                raise ApiError(f"Invalid marker range for {pid}")
             effective_model = model_override or config.TRANSCRIBE_MODEL
             entry = src.get(pid) or {}
             diarize = _diarize_wanted(entry) and not utils.ai_blocked()
             if diarize and not _speaker_model_ready():
                 if "enabled" in (entry.get("speakers") or {}):
-                    return err("Speaker model is not installed", 409)
+                    raise ApiError("Speaker model is not installed", 409)
                 utils.warning_print("Speaker model is not installed; skipping.")
                 diarize = False
             eligible.append(
@@ -3329,8 +3364,9 @@ def api_transcribe() -> FlaskResponse:
                 ):
                     uncached.append(effective_model)
             if uncached:
-                return refused(
-                    "model_not_cached",
+                raise ApiError(
+                    "Whisper model not downloaded",
+                    reason="model_not_cached",
                     uncached=[
                         {"model": m, "size_mb": transcripts.whisper_size_mb(m)}
                         for m in uncached
@@ -3349,11 +3385,12 @@ def api_transcribe() -> FlaskResponse:
                 end_seconds=e["end_seconds"],
                 diarize=e["diarize"],
             )
+            if created_by:
+                task["created_by"] = created_by
             if _worker:
                 _worker.enqueue(task)
             enqueued.append(_task_info(task))
-
-    return ok(tasks=enqueued)
+    return enqueued
 
 
 @transcripts_bp.route("/api/transcribe/status")

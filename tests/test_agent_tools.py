@@ -70,6 +70,16 @@ def project(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(transcripts_server, "_corrected_cache", {})
     monkeypatch.setattr(transcripts_server, "_worker", None)
+    # P02 has a video and no transcript yet.
+    monkeypatch.setattr(
+        transcripts_server,
+        "_participants",
+        [
+            {"id": "P01", "video_paths": ["P01.mp4"], "has_video": True},
+            {"id": "P02", "video_paths": ["P02.mp4"], "has_video": True},
+        ],
+    )
+    monkeypatch.setattr(transcripts_server, "_refresh_participants", lambda: None)
 
     sheet_data = [
         ["ID", "P01", "P02", "Observation", "Category"],
@@ -180,6 +190,7 @@ def test_the_local_model_sees_the_core_loop_only():
         "get_scan",
         "find_evidence",
         "search_transcript",
+        "start_transcription",
         "add_marks",
         "save_region",
     ]
@@ -193,6 +204,7 @@ def test_the_local_model_sees_the_core_loop_only():
         "cancel_scan",
         "exclude_events",
         "make_clips",
+        "start_transcription",
     }
 
 
@@ -1337,3 +1349,81 @@ def test_save_analysis_needs_no_ai_switch(analyses, monkeypatch):
     monkeypatch.setattr(config, "AI_ENABLED", False)
     _call("save_analysis", participant="P01", kind="summary", text=_SUMMARY)
     assert analyses["summary"] == _SUMMARY
+
+
+# ---- Missing transcripts ----
+
+
+def test_reads_name_participants_without_a_transcript(project):
+    wide = _call("search_transcript", query="button")
+    assert wide["untranscribed"] == {"P02": "none"}
+    assert "start_transcription" in wide["hint"]
+    one = _call("search_transcript", query="button", participant="P02")
+    assert one["untranscribed"] == {"P02": "none"}
+    # A transcribed participant needs no hint.
+    assert "hint" not in _call("search_transcript", query="x", participant="P01")
+
+    evidence = _call("find_evidence", participant="P02", start=0, end=60)
+    assert evidence["untranscribed"] == {"P02": "none"}
+    assert "hint" not in _call(
+        "find_evidence", participant="P02", start=0, end=60, kinds=["events"]
+    )
+
+    missing = _refusal("get_transcript", participant="P02")
+    assert missing.fields == {"reason": "not_found"}
+    assert "start_transcription" in missing.message
+
+
+def test_the_hint_follows_running_work_and_the_switch(project, monkeypatch):
+    monkeypatch.setattr(
+        transcripts_server,
+        "_active_tasks",
+        lambda kind, pid=None: [{"participant": "P02", "status": "running"}],
+    )
+    busy = _call("search_transcript", query="button")
+    assert busy["untranscribed"] == {"P02": "running"}
+    assert busy["hint"].startswith("Transcribing P02")
+
+    monkeypatch.setattr(transcripts_server, "_active_tasks", lambda kind, pid=None: [])
+    monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", False)
+    off = _call("search_transcript", query="button")
+    assert "ask the researcher" in off["hint"]
+
+
+def test_start_transcription_queues_tagged_tasks(project, monkeypatch):
+    queued = []
+    monkeypatch.setattr(
+        transcripts_server,
+        "_worker",
+        types.SimpleNamespace(
+            enqueue=queued.append, get_all_tasks=lambda include_partials=False: []
+        ),
+    )
+    monkeypatch.setattr(
+        transcripts_server.transcripts, "is_whisper_model_cached", lambda m: True
+    )
+    monkeypatch.setattr(transcripts_server, "_diarize_wanted", lambda entry: False)
+
+    result = _call("start_transcription", participants=["P02", "P01", "P02"])
+
+    assert result["queued"] == ["P02"]
+    assert result["skipped"] == ["P01"]
+    assert [task["created_by"] for task in queued] == ["agent:test"]
+    write = agent_tools.recent_activity()[-1]["writes"]
+    assert write == [
+        {"kind": "transcription", "id": queued[0]["id"], "participant": "P02"}
+    ]
+
+
+def test_start_transcription_refusals(project, monkeypatch):
+    monkeypatch.setattr(
+        transcripts_server.transcripts, "is_whisper_model_cached", lambda m: False
+    )
+    monkeypatch.setattr(transcripts_server.transcripts, "whisper_size_mb", lambda m: 1)
+    monkeypatch.setattr(transcripts_server, "_diarize_wanted", lambda entry: False)
+    uncached = _refusal("start_transcription", participants=["P02"])
+    assert uncached.fields == {"reason": "model_not_cached"}
+
+    monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", False)
+    off = _refusal("start_transcription", participants=["P02"])
+    assert (off.code, off.fields) == (403, {"reason": "ai_disabled"})

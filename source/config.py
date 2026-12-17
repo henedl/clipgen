@@ -647,6 +647,8 @@ LLM_INVESTIGATE_SYSTEM: str = (
     "few frames to tune the parameters, then start_scan and get_scan. To scan "
     "part of the screen, save_region first and pass its name.\n"
     "- All times are seconds into the video.\n"
+    "- If a participant has no transcript, start_transcription makes one. It "
+    "takes minutes, so say so in finish.\n"
     "Use few tool calls. When you know enough, call finish with a short answer "
     "and the moments that support it. If the data cannot answer the question, "
     "say so in finish."
