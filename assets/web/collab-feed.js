@@ -43,10 +43,11 @@
     return (item.mentions || []).indexOf(CC.me().id) !== -1;
   }
 
+  // Comment kinds are named by collab-comments.js, the one place that knows them.
   function where(target) {
     if (!target) return "";
-    if (target.kind === "transcript-segment") return target.participant + " · " + formatTime(target.start || 0);
-    if (target.kind === "screenspace-task") return target.name || target.participant || "a scan";
+    var CM = window.ClipgenComments;
+    if (CM && CM.kinds[target.kind]) return CM.targetLabel(target);
     return target.participant || "";
   }
 
@@ -65,12 +66,8 @@
 
   function hrefFor(item) {
     var t = item.target || {};
-    if (t.kind === "transcript-segment") {
-      return "/transcripts/" + clipgenBuildHash({ participant: t.participant, seg: t.id, c: item.comment || "" });
-    }
-    if (t.kind === "screenspace-task") {
-      return "/screenspace/" + clipgenBuildHash({ participant: t.participant, task: t.id, c: item.comment || "" });
-    }
+    var CM = window.ClipgenComments;
+    if (CM && CM.kinds[t.kind]) return CM.linkFor({ id: item.comment || "", target: t });
     if (t.kind === "transcript") return "/transcripts/" + clipgenBuildHash({ participant: t.participant });
     return "";
   }

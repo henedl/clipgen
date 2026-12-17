@@ -1,8 +1,10 @@
 /* clipgen comment threads — collab-comments.js
  *
  * Loaded after collab.js, only while collaboration is on. Exposes
- * window.ClipgenComments. Threads sit on transcript lines and Screenspace task
- * cards; the server stores them (collab_comments.py) and this file draws them.
+ * window.ClipgenComments. Threads sit on transcript lines, Screenspace scans,
+ * results, heatmaps and moments, and Studio clips and stashes (KINDS below);
+ * the server stores them (collab_comments.py). This file owns the store, the
+ * popover and the line and scan chips; collab-comment-marks.js draws the rest.
  *
  * Contracts:
  *  - Pages gain no markup for this. Buttons are added to rows and cards by
@@ -10,6 +12,8 @@
  *    the pages' full rebuilds cannot lose them and counts come from the store.
  *  - Comment text and names come from other people: textContent only.
  *  - One popover at a time, body-level, placed with positionPopoverAnchored.
+ *  - Every chip, badge or marker for a thread carries data-comment-key
+ *    "<kind>|<id>", which deep links and the list find it by.
  */
 
 (function () {
@@ -20,6 +24,31 @@
 
   var KIND_LINE = "transcript-segment";
   var KIND_TASK = "screenspace-task";
+
+  function scanName(t) {
+    return (t.participant ? t.participant + " · " : "") + (t.name || "Scan");
+  }
+
+  // Each kind: the page that shows it, and how a list names it.
+  var KINDS = {
+    "transcript-segment": { page: "transcripts", label: function (t) { return t.participant + " · " + formatTime(t.start || 0); } },
+    "screenspace-task": { page: "screenspace", label: scanName },
+    "screenspace-result": { page: "screenspace", label: function (t) { return scanName(t) + " · " + formatTime(t.start || 0); } },
+    "screenspace-heatmap": { page: "screenspace", label: function (t) { return scanName(t) + " · heatmap"; } },
+    "screenspace-moment": {
+      page: "screenspace",
+      label: function (t) { return t.participant + " · " + formatTime(t.start || 0) + (t.x != null ? " · frame" : ""); },
+    },
+    "studio-clip": { page: "studio", label: function (t) { return t.quote || t.participant + " · " + formatTime(t.start || 0); } },
+    "studio-stash": {
+      page: "studio",
+      label: function (t) { return (t.list === "artifacts" ? "Artifact stash" : "Reel stash") + " · " + (t.name || ""); },
+    },
+  };
+
+  // Hooks other files add per kind: reveal(target) brings its element into the page.
+  var reveals = {};
+  var decorators = [];
 
   var comments = [];
   var listeners = [];
@@ -64,6 +93,7 @@
   var counts = {};
   // kind -> unresolved threads, orphans included, for the page-level button.
   var openThreads = {};
+  var closeListeners = [];
 
   // One pass over the comments, so painting a row is a lookup.
   function indexCounts() {
@@ -161,17 +191,32 @@
   }
 
   function targetLabel(target) {
-    if (target.kind === KIND_LINE) return target.participant + " · " + formatTime(target.start || 0);
-    return (target.participant ? target.participant + " · " : "") + (target.name || "Scan");
+    var kind = KINDS[target.kind];
+    return kind ? kind.label(target) : target.participant || "";
   }
 
+  // Lines and scans keep seg= / task=; every other kind is found by its comment.
   function linkFor(comment) {
     var t = comment.target || {};
-    var hash = t.kind === KIND_LINE
-      ? clipgenBuildHash({ participant: t.participant, seg: t.id, c: comment.id })
-      : clipgenBuildHash({ participant: t.participant, task: t.id, c: comment.id });
-    var pagePath = t.kind === KIND_LINE ? "/transcripts/" : "/screenspace/";
-    return window.location.origin + pagePath + hash;
+    var kind = KINDS[t.kind];
+    if (!kind) return "";
+    var parts = { participant: t.participant, c: comment.id };
+    if (t.kind === KIND_LINE) parts.seg = t.id;
+    if (t.kind === KIND_TASK) parts.task = t.id;
+    return window.location.origin + "/" + kind.page + "/" + clipgenBuildHash(parts);
+  }
+
+  function keyOf(target) {
+    return target.kind + "|" + target.id;
+  }
+
+  function findEl(target) {
+    var nodes = document.querySelectorAll("[data-comment-key]");
+    var key = keyOf(target);
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute("data-comment-key") === key) return nodes[i];
+    }
+    return null;
   }
 
   // ---- Popover ----
@@ -184,6 +229,7 @@
     if (popover.el.parentNode) popover.el.parentNode.removeChild(popover.el);
     document.removeEventListener("mousedown", onOutsideDown, true);
     popover = null;
+    for (var i = 0; i < closeListeners.length; i++) closeListeners[i]();
   }
 
   function onOutsideDown(event) {
@@ -360,7 +406,11 @@
       });
     } else {
       composer(into, "Add a comment", "Comment", draft, function (text) {
-        return apiPost("/collab/api/comments", { target: target, body: text, mentions: mentionIds(text) });
+        return apiPost("/collab/api/comments", { target: target, body: text, mentions: mentionIds(text) })
+          .then(function (data) {
+            // A new moment gets its id from the server; keep showing its thread.
+            if (popover && popover.target === target && data && data.comment) popover.target = data.comment.target;
+          });
       });
     }
   }
@@ -376,10 +426,13 @@
     return row;
   }
 
-  // Every thread on this page's kind of thing, newest first.
+  function onThisPage(kind) {
+    return !!KINDS[kind] && KINDS[kind].page === CC.page;
+  }
+
+  // Every thread on this page's kinds of thing, newest first.
   function renderList(into) {
-    var kind = pageKind();
-    var list = threads(function (c) { return (c.target || {}).kind === kind; }).reverse();
+    var list = threads(function (c) { return onThisPage((c.target || {}).kind); }).reverse();
     var head = header("Comments", into);
     var toggle = makeButton("collab-link-btn", popover.showResolved ? "Hide resolved" : "Show resolved", function () {
       popover.showResolved = !popover.showResolved;
@@ -416,10 +469,6 @@
 
   // ---- Page wiring ----
 
-  function pageKind() {
-    return CC.page === "screenspace" ? KIND_TASK : KIND_LINE;
-  }
-
   function currentPid() {
     return CC.context().pid || "";
   }
@@ -436,6 +485,7 @@
   }
 
   function paintCount(btn, kind, id) {
+    btn.setAttribute("data-comment-key", kind + "|" + id);
     var n = openCount(kind, id);
     btn.querySelector(".collab-count").textContent = n ? String(n) : "";
     btn.classList.toggle("has-comments", n > 0);
@@ -503,66 +553,103 @@
 
   var listBtn = null;
 
+  // Where each page keeps its "All comments" button: after a host, or before "?".
+  var LIST_HOSTS = {
+    transcripts: { host: "#correctionsBtn", cls: "btn btn-small" },
+    screenspace: { host: "#taskFilterDoneBtn", cls: "panel-header-btn" },
+    studio: { host: "[data-hotkeys-help]", cls: "btn btn-small", before: true },
+  };
+
   // The page-level "Comments" button and its count of open threads.
   function decorateToolbar() {
+    var spot = LIST_HOSTS[CC.page];
+    if (!spot) return;
     if (!listBtn) {
-      var host = CC.page === "transcripts"
-        ? document.getElementById("correctionsBtn")
-        : document.getElementById("taskFilterDoneBtn");
+      var host = document.querySelector(spot.host);
       if (!host) return;
-      listBtn = countButton(CC.page === "transcripts" ? "btn btn-small" : "panel-header-btn", "All comments");
+      listBtn = countButton(spot.cls, "All comments");
       listBtn.id = "collabCommentsBtn";
       listBtn.addEventListener("click", function () {
         if (popover && popover.mode === "list") { closePopover(); return; }
         openPopover({ mode: "list", showResolved: false, editing: null }, listBtn);
       });
-      host.parentNode.insertBefore(listBtn, host.nextSibling);
+      host.parentNode.insertBefore(listBtn, spot.before ? host : host.nextSibling);
     }
-    var n = openThreads[pageKind()] || 0;
+    var n = 0;
+    for (var kind in openThreads) {
+      if (onThisPage(kind)) n += openThreads[kind];
+    }
     listBtn.querySelector(".collab-count").textContent = n ? String(n) : "";
     listBtn.classList.toggle("has-comments", n > 0);
   }
 
   function decorate() {
     if (CC.page === "transcripts") decorateLines();
-    else if (CC.page === "screenspace") decorateTasks();
-    else return;
+    if (CC.page === "screenspace") decorateTasks();
+    for (var i = 0; i < decorators.length; i++) decorators[i]();
     decorateToolbar();
     followLink();
   }
 
   // ---- Deep links ----
 
-  // The hash's seg or task, opened once its row or card exists.
+  // The hash's seg, task or comment, opened once its element exists.
   var pendingLink = null;
+  var LINK_PATIENCE_MS = 4000;
 
   function readLink() {
     var link = clipgenParseHash();
-    pendingLink = link.seg || link.task ? { seg: link.seg, task: link.task } : null;
+    pendingLink = link.seg || link.task || link.c
+      ? { seg: link.seg, task: link.task, c: link.c, since: Date.now() }
+      : null;
+  }
+
+  // The target a link names: a line or scan directly, else its comment's.
+  function linkTarget(link) {
+    if (link.seg) return { kind: KIND_LINE, id: link.seg };
+    if (link.task) return { kind: KIND_TASK, id: link.task };
+    for (var i = 0; i < comments.length; i++) {
+      if (comments[i].id === link.c) return comments[i].target || null;
+    }
+    return null;
   }
 
   function followLink() {
     if (!pendingLink) return;
-    var btn = pendingLink.seg
-      ? document.querySelector('.segment-comment[data-segment="' + pendingLink.seg + '"]')
-      : document.querySelector('.task-card-comment[data-task="' + pendingLink.task + '"]');
-    if (!btn) return;
+    var target = linkTarget(pendingLink);
+    if (!target) {
+      // Comments not loaded yet, or the comment is gone.
+      if (comments.length && Date.now() - pendingLink.since > LINK_PATIENCE_MS) pendingLink = null;
+      return;
+    }
+    var node = findEl(target);
+    if (!node) {
+      if (!pendingLink.revealed && reveals[target.kind]) {
+        pendingLink.revealed = true;
+        reveals[target.kind](target);
+      } else if (Date.now() - pendingLink.since > LINK_PATIENCE_MS) {
+        pendingLink = null;
+        if (listBtn) openThread(target, listBtn, targetLabel(target));
+      }
+      return;
+    }
     pendingLink = null;
-    btn.parentNode.scrollIntoView({ block: "center" });
-    btn.click();
+    if (node.scrollIntoView) node.scrollIntoView({ block: "center" });
+    node.click();
   }
 
   // Open the place a comment sits on, on this page or another.
   function jumpTo(comment) {
     var t = comment.target || {};
-    var here = (t.kind === KIND_LINE ? "transcripts" : "screenspace") === CC.page;
-    var href = linkFor(comment);
-    if (here && (t.participant || "") === currentPid()) {
-      pendingLink = t.kind === KIND_LINE ? { seg: t.id } : { task: t.id };
+    var here = onThisPage(t.kind);
+    if (here && (!t.participant || t.participant === currentPid() || CC.page === "studio")) {
+      pendingLink = { c: comment.id, since: Date.now() };
+      if (t.kind === KIND_LINE) pendingLink = { seg: t.id, since: Date.now() };
+      if (t.kind === KIND_TASK) pendingLink = { task: t.id, since: Date.now() };
       followLink();
       return;
     }
-    window.location.href = href;
+    window.location.href = linkFor(comment);
     // Same page, other participant: only the hash changed, so load it fresh.
     if (here) window.location.reload();
   }
@@ -578,9 +665,11 @@
     if (CC.page === "screenspace") watch("#taskList");
     readLink();
     window.addEventListener("hashchange", function () { readLink(); followLink(); });
+    // A deep link can wait on a frame or a scan to load.
+    window.setInterval(function () { if (pendingLink) followLink(); }, 500);
     window.addEventListener("resize", place);
     // A line or scan changing can turn a thread into an orphan, or back.
-    CC.onTopic(["comments", "transcripts", "screenspace.tasks"], load);
+    CC.onTopic(["comments", "transcripts", "screenspace.tasks", "screenspace.events", "stashes"], load);
     knownIfChanged();
     CC.onPresence(knownIfChanged);
     // Hiding comments in the top bar closes an open thread too.
@@ -593,11 +682,23 @@
   window.ClipgenComments = {
     load: load,
     onChange: function (fn) { listeners.push(fn); },
+    onClose: function (fn) { closeListeners.push(fn); },
+    // fn repaints this file's neighbours after every store change and page render.
+    addDecorator: function (fn) { decorators.push(fn); },
+    setReveal: function (kind, fn) { reveals[kind] = fn; },
+    watch: watch,
     openCount: openCount,
+    hasThreads: hasThreads,
     threads: threads,
+    onTarget: onTarget,
     openThread: openThread,
+    current: function () { return popover && popover.mode === "target" ? popover.target : null; },
     close: closePopover,
     linkFor: linkFor,
+    targetLabel: targetLabel,
+    countButton: countButton,
+    paintCount: paintCount,
+    kinds: KINDS,
   };
 
   // Shift+M: comment on the line under the playhead, or the selected scan.

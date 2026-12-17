@@ -246,12 +246,28 @@ def _on_task_complete() -> None:
         )
 
 
-def task_for_comment(task_id: str) -> dict[str, Any] | None:
-    """The task a comment anchors to; None once it is dismissed."""
+def task_for_comment(
+    task_id: str, result_index: int | None = None
+) -> dict[str, Any] | None:
+    """The task a comment anchors to, plus one result's time; None once gone."""
     task = _worker.get_task(task_id) if _worker else None
     if task is None:
         return None
-    return {"participant": task.get("participant", ""), "name": task.get("name", "")}
+    found: dict[str, Any] = {
+        "participant": task.get("participant", ""),
+        "name": task.get("name", ""),
+    }
+    if result_index is None:
+        return found
+    tail = _worker.get_task_result_tail(task_id, result_index) if _worker else None
+    rows = tail[0] if tail else None
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None
+    when = rows[0].get("timestamp", rows[0].get("start"))
+    if not isinstance(when, (int, float)) or not math.isfinite(when):
+        return None
+    found["start"] = float(when)
+    return found
 
 
 def _bump_events_version() -> None:

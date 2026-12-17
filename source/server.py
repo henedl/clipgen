@@ -1225,6 +1225,15 @@ def _load_stash_list(kind: str) -> list[dict[str, Any]]:
     return items if isinstance(items, list) else []
 
 
+def _stash_for_comment(stash_id: str) -> dict[str, Any] | None:
+    """The stash a comment anchors to, and which list holds it; None once deleted."""
+    for kind in ("reels", "artifacts"):
+        for stash in _load_stash_list(kind):
+            if isinstance(stash, dict) and stash.get("id") == stash_id:
+                return {"name": stash.get("name", ""), "list": kind}
+    return None
+
+
 def _save_stash_list(kind: str, stashes: list[dict[str, Any]]) -> Path | None:
     data = manifest.load_manifest_section("stashes", default={})
     if not isinstance(data, dict):
@@ -3889,6 +3898,7 @@ def _init_combined_state(
     collab_comments.configure(
         segments=transcripts_server.comment_segments,
         task=screenspace_server.task_for_comment,
+        stash=_stash_for_comment,
         placeholders=transcripts_server._agent_placeholders,
     )
     # Same seam: a permanent redaction rewrites every blueprint's in-memory copy.

@@ -50,7 +50,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 12 | Cursors | Done |
 | 13 | Follow mode | Done |
 | 14 | Collaborators toggle (ghosts + comments, hover bubbles) | Done |
-| 15 | Comment kinds, kind table, deep links by comment | Open |
+| 15 | Comment kinds, kind table, deep links by comment | Done |
 | 16 | Comment cursor (Shift+M, button beside "?") | Open |
 | 17 | Screenspace comment surfaces (timeline, frame, results, heatmaps) | Open |
 | 18 | Studio comment surfaces (queue cards by clip, stashes) | Open |

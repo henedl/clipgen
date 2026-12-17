@@ -103,6 +103,8 @@ COMMENT_COLUMNS: tuple[str, ...] = (
     "target_id",
     "start",
     "end",
+    "x",
+    "y",
     "quote",
     "thread",
     "id",
@@ -290,6 +292,8 @@ def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
                 "target_id": target.get("id", ""),
                 "start": utils.sanitize_floats(target.get("start", "")),
                 "end": utils.sanitize_floats(target.get("end", "")),
+                "x": utils.sanitize_floats(target.get("x", "")),
+                "y": utils.sanitize_floats(target.get("y", "")),
                 "quote": redact.scrub_text(
                     str(target.get("quote") or target.get("name") or ""), hidden
                 ),
