@@ -549,7 +549,7 @@ def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
     )
     return {
         "id": record["id"],
-        "evidence": len(record["evidence"]),
+        "evidence": len(record["turns"][0]["evidence"]),
         "writes": [{"kind": "finding", "id": record["id"]}],
     }
 

@@ -125,20 +125,28 @@ def api_convergence_offsets_put():
 @overview_bp.route("/api/investigations")
 def api_investigations_get():
     """Finished investigations and findings, plus the running one with its steps."""
-    return ok(items=agent_loop.list_investigations(), running=agent_loop.is_running())
+    return ok(items=agent_loop.list_investigations(), running=agent_loop.running_id())
 
 
 @overview_bp.route("/api/investigations", methods=["POST"])
 @require_ai()
 def api_investigations_start():
-    """Start an investigation of ``{"question": ...}`` on the local model."""
+    """Start ``{"question": ..., "thread"?: id}`` on the local model.
+
+    With ``thread`` the question is a follow-up in that investigation.
+    """
     data = request.get_json(silent=True) or {}
     question = str(data.get("question") or "").strip()
     if not question:
         return err("Ask a question first")
     # The local model sees the core tools only.
     tools = agent_loop.openai_tools(agent_tools.list_tools("core"))
-    record = agent_loop.start_investigation(question, tools, agent_tools.call_tool)
+    try:
+        record = agent_loop.start_investigation(
+            question, tools, agent_tools.call_tool, str(data.get("thread") or "")
+        )
+    except LookupError:
+        return err("Investigation not found", 404)
     if record is None:
         return err("An investigation is already running", 409)
     return ok(item=record)
@@ -152,6 +160,8 @@ def api_investigations_stop():
 
 @overview_bp.route("/api/investigations/<investigation_id>", methods=["DELETE"])
 def api_investigations_delete(investigation_id: str):
+    if agent_loop.running_id() == investigation_id:
+        return err("Stop the investigation first", 409)
     if not agent_loop.delete_investigation(investigation_id):
         return err("Investigation not found", 404)
     return ok()

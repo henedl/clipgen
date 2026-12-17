@@ -6,8 +6,10 @@ answer and the moments that support it. The loop owns no clipgen data; the
 caller passes the tool catalog and ``call_tool`` (the registry's, in the app),
 which keeps this module below the registry and testable with fakes.
 
-Finished investigations live in the ``investigations`` section of
-``clipgen.json``. A running one lives in memory only, so a crash leaves no
+An investigation is a thread of turns: a question, then follow-ups, each with
+its own answer. Follow-ups see the earlier questions and answers, not their
+tool results. Finished threads live in the ``investigations`` section of
+``clipgen.json``. The running turn lives in memory only, so a crash leaves no
 half-written record. Outside agents add findings to the same section through
 ``save_finding``.
 """
@@ -38,6 +40,8 @@ RESULT_CHARS = 3000
 # Conversation budget in characters; the tool schemas take 1800 tokens more.
 HISTORY_CHARS = 11000
 MAX_EVIDENCE = 20
+# Earlier turns a follow-up sees.
+MAX_HISTORY_TURNS = 4
 # llama.cpp's wording when a request does not fit the window.
 _OVERFLOW = "exceeds the available context size"
 
@@ -190,6 +194,26 @@ def _ask(
     return reason
 
 
+def _history(turns: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Earlier answered turns as user and assistant messages, newest kept."""
+    answered = [t for t in turns or [] if t.get("status") == "done" and t.get("answer")]
+    messages: list[dict[str, Any]] = []
+    for turn in answered[-MAX_HISTORY_TURNS:]:
+        answer = turn["answer"]
+        moments = [
+            f"{e['participant']} {e['start']:g}-{e['end']:g}s"
+            + (f" ({e['note']})" if e.get("note") else "")
+            for e in turn.get("evidence") or []
+        ]
+        if moments:
+            answer += "\nEvidence: " + "; ".join(moments)
+        if len(answer) > RESULT_CHARS:
+            answer = answer[:RESULT_CHARS] + "…"
+        messages.append({"role": "user", "content": turn["question"]})
+        messages.append({"role": "assistant", "content": answer})
+    return messages
+
+
 def run_investigation(
     question: str,
     tools: list[dict[str, Any]],
@@ -197,16 +221,19 @@ def run_investigation(
     cancel_event: threading.Event | None = None,
     on_step: Callable[[dict[str, Any]], None] | None = None,
     model: str | None = None,
+    history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Let the local model work *question* out with *tools*.
 
     *tools* is ``openai_tools(...)`` output; *call_tool* runs one by name and
     raises on refusal (its message goes back to the model). *on_step* receives
-    each tool call as it finishes. Returns ``{status, answer, evidence,
-    error}`` with status ``done``, ``failed`` or ``cancelled``.
+    each tool call as it finishes. *history* is the thread's earlier turns.
+    Returns ``{status, answer, evidence, error}`` with status ``done``,
+    ``failed`` or ``cancelled``.
     """
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM},
+        *_history(history),
         {"role": "user", "content": question},
     ]
 
@@ -310,7 +337,11 @@ _live: dict[str, Any] = {}
 def _stored() -> list[dict[str, Any]]:
     data = manifest.load_manifest_section(_SECTION, default={})
     items = data.get("items") if isinstance(data, dict) else None
-    return [item for item in items or [] if isinstance(item, dict)]
+    return [
+        item
+        for item in items or []
+        if isinstance(item, dict) and isinstance(item.get("turns"), list)
+    ]
 
 
 def _store(items: list[dict[str, Any]]) -> None:
@@ -318,19 +349,31 @@ def _store(items: list[dict[str, Any]]) -> None:
     collab.bump("investigations")
 
 
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
 def list_investigations() -> list[dict[str, Any]]:
-    """Every finished investigation, oldest first, then the running one."""
+    """Every thread, oldest first; the running one carries its live turn."""
     with _lock:
         items = _stored()
         if _live:
             record = dict(_live["record"])
-            record["steps"] = list(record["steps"])
-            items.append(record)
+            record["turns"] = [
+                {**turn, "steps": list(turn["steps"])} for turn in record["turns"]
+            ]
+            ids = [item["id"] for item in items]
+            if record["id"] in ids:
+                items[ids.index(record["id"])] = record
+            else:
+                items.append(record)
     return items
 
 
-def is_running() -> bool:
-    return bool(_live)
+def running_id() -> str:
+    """The id of the thread with a running turn; "" when none runs."""
+    with _lock:
+        return _live["record"]["id"] if _live else ""
 
 
 def save_finding(
@@ -341,8 +384,7 @@ def save_finding(
     model: str = "",
 ) -> dict[str, Any]:
     """Store a finished finding; outside agents record theirs through this."""
-    record = {
-        "id": f"inv_{uuid.uuid4().hex[:8]}",
+    turn: dict[str, Any] = {
         "question": question.strip(),
         "status": "done",
         "model": model,
@@ -350,18 +392,23 @@ def save_finding(
         "answer": answer.strip(),
         "evidence": _evidence(evidence),
         "error": "",
-        "created_at": datetime.now(UTC).isoformat(),
-        "finished_at": datetime.now(UTC).isoformat(),
+        "created_at": _now(),
+        "finished_at": _now(),
     }
     if created_by:
-        record["created_by"] = created_by
+        turn["created_by"] = created_by
+    record = {
+        "id": f"inv_{uuid.uuid4().hex[:8]}",
+        "created_at": _now(),
+        "turns": [turn],
+    }
     with _lock:
         _store([*_stored(), record])
     return record
 
 
 def delete_investigation(investigation_id: str) -> bool:
-    """Remove a finished investigation; False when there is none."""
+    """Remove a finished thread; False when there is none."""
     with _lock:
         items = _stored()
         kept = [item for item in items if item.get("id") != investigation_id]
@@ -375,11 +422,15 @@ def start_investigation(
     question: str,
     tools: list[dict[str, Any]],
     call_tool: Callable[[str, dict[str, Any], str], Any],
+    thread_id: str = "",
 ) -> dict[str, Any] | None:
-    """Start the loop on a daemon thread; ``None`` while another one runs."""
+    """Start a turn on a daemon thread; ``None`` while another one runs.
+
+    *thread_id* continues that thread with a follow-up; ``LookupError`` when
+    there is no such thread.
+    """
     model = investigate_model()
-    record: dict[str, Any] = {
-        "id": f"inv_{uuid.uuid4().hex[:8]}",
+    turn: dict[str, Any] = {
         "question": question.strip(),
         "status": "running",
         "model": llm_client.model_label(model),
@@ -387,23 +438,38 @@ def start_investigation(
         "answer": "",
         "evidence": [],
         "error": "",
-        "created_at": datetime.now(UTC).isoformat(),
+        "created_at": _now(),
     }
     cancel = threading.Event()
     with _lock:
         if _live:
             return None
+        record: dict[str, Any] | None
+        if thread_id:
+            record = next((i for i in _stored() if i["id"] == thread_id), None)
+            if record is None:
+                raise LookupError(thread_id)
+        else:
+            record = {
+                "id": f"inv_{uuid.uuid4().hex[:8]}",
+                "created_at": _now(),
+                "turns": [],
+            }
+        turns: list[dict[str, Any]] = record["turns"]
+        history = list(turns)
+        turns.append(turn)
         _live.update(record=record, cancel=cancel)
 
     def run() -> None:
         try:
             result = run_investigation(
-                record["question"],
+                turn["question"],
                 tools,
                 call_tool,
                 cancel,
-                record["steps"].append,
+                turn["steps"].append,
                 model,
+                history,
             )
         except Exception as exc:
             utils.warning_print(f"Investigation failed: {exc}")
@@ -414,14 +480,23 @@ def start_investigation(
                 "error": str(exc),
             }
         with _lock:
-            record.update(result, finished_at=datetime.now(UTC).isoformat())
+            turn.update(result, finished_at=_now())
             _live.clear()
-            # A stopped run that found nothing is not worth keeping.
-            if record["status"] != "cancelled" or record["steps"]:
-                _store([*_stored(), record])
+            # A stopped turn that found nothing is not worth keeping.
+            if turn["status"] == "cancelled" and not turn["steps"]:
+                turns.remove(turn)
+            items = _stored()
+            ids = [item["id"] for item in items]
+            if record["id"] in ids:
+                items[ids.index(record["id"])] = record
+            elif turns:
+                items.append(record)
+            else:
+                return
+            _store(items)
 
     threading.Thread(target=run, daemon=True, name="investigation").start()
-    return dict(record)
+    return {**record, "turns": [dict(t) for t in turns]}
 
 
 def stop_investigation() -> bool:
