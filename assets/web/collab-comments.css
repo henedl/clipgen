@@ -287,16 +287,26 @@ html[data-collab-comments-off] .collab-comment-points {
   display: none;
 }
 
-/* ---- Comment cursor ---- */
+/* ---- Comment bar: "All comments" and the cursor, before each page's "?" ---- */
 
-.collab-comment-mode-btn {
+.collab-bar-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-1);
   padding: var(--space-1);
+  color: var(--color-text);
 }
 
-.collab-comment-mode-btn .collab-icon {
+.collab-bar-btn:hover {
+  color: var(--color-accent);
+}
+
+.collab-bar-btn.has-comments {
+  color: var(--accent);
+}
+
+.collab-bar-btn .collab-icon {
   width: var(--icon-size-md);
   height: var(--icon-size-md);
 }
@@ -378,7 +388,7 @@ html[data-collab-commenting] .collab-comment-hover {
   box-shadow: var(--shadow-sm);
 }
 
-/* ---- Screenspace timeline rail and frame points ---- */
+/* ---- Timeline rail and frame points (Screenspace, Composer) ---- */
 
 /* Shares the gap above the timeline with the boundary flag rail. */
 .collab-comment-rail {
@@ -393,6 +403,11 @@ html[data-collab-commenting] .collab-comment-hover {
 .collab-comment-points {
   position: absolute;
   pointer-events: none;
+}
+
+/* Composer has no gap above its timeline: markers sit over the ruler. */
+#coTimelineWrapper > .collab-comment-rail {
+  top: 0;
 }
 
 .collab-comment-marker {

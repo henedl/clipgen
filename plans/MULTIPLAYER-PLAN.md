@@ -71,10 +71,15 @@ target screenspace-heatmap: {kind, id:"<task>:<view>", task, view, participant, 
 target screenspace-moment:  {kind, id:"mo_xxxxxxxx", participant, start, x?, y?}
 target studio-clip:         {kind, id:"sheet:<row>:<pid>:<seg>"|"<source>:<id>", participant, start, end, quote}
 target studio-stash:        {kind, id:"stash_…"|"astash_…", list, name}
+target composer-cut:        {kind, id:"cut_…", participant, start, end, quote}
+target composer-moment:     {kind, id:"mo_xxxxxxxx", participant, start, x?, y?}
+target workflow-node:       {kind, id:"<bp>:<node>", blueprint, name}
 ```
 
-Results and heatmaps turn orphan with their scan, stashes when deleted; moments and clips
-never do. Export gains `x` / `y` columns.
+Results and heatmaps turn orphan with their scan, stashes, cuts and nodes when deleted;
+moments and clips never do. Export gains `x` / `y` columns. Every page with targets
+(all but Overview) shows the same comment bar before "?": All comments, then the cursor.
+A Studio queue card for a Composer cut keeps its own `studio-clip` thread.
 
 ### Changed while building
 

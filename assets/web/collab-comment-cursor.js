@@ -1,7 +1,8 @@
 /* clipgen comment cursor — collab-comment-cursor.js
  *
- * Loaded after collab-comments.js, only while collaboration is on. Shift+M or
- * the button beside "?" arms a comment cursor; the next click on something
+ * Loaded after collab-comments.js, only while collaboration is on. Builds the
+ * comment bar before each page's "?": "All comments", then the cursor button.
+ * Shift+M or that button arms a comment cursor; the next click on something
  * that takes comments opens its thread, and the cursor disarms (one-shot).
  *
  * Contracts:
@@ -40,6 +41,32 @@
     return Math.min(Math.max(v, 0), 1);
   }
 
+  function co() {
+    return window.ClipgenComposer || null;
+  }
+
+  function round(v, places) {
+    var f = Math.pow(10, places);
+    return Math.round(v * f) / f;
+  }
+
+  // A time, or a frame point at it; null outside the picture.
+  function moment(kind, t, box, event) {
+    var target = { kind: kind, participant: pid(), start: t };
+    var title = pid() + " · " + formatTime(t);
+    if (box) {
+      var rect = box.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      var x = (event.clientX - rect.left) / rect.width;
+      var y = (event.clientY - rect.top) / rect.height;
+      if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+      target.x = round(x, 4);
+      target.y = round(y, 4);
+      title += " · frame";
+    }
+    return { target: target, title: title, draft: true };
+  }
+
   function selectedTask() {
     var S = ss();
     return S && S.state ? S.state.selectedTaskId || "" : "";
@@ -49,38 +76,47 @@
   function timelineMoment(wrap, event) {
     var S = ss();
     var info = S && S.state ? S.state.videoInfo : null;
-    if (!info || !(info.duration > 0) || !pid()) return null;
+    if (!event || !info || !(info.duration > 0) || !pid()) return null;
     var rect = wrap.getBoundingClientRect();
     if (!rect.width) return null;
     var visLen = info.duration / (S.state.timelineZoom || 1);
     var t = (S.state.timelineOffset || 0) + clamp01((event.clientX - rect.left) / rect.width) * visLen;
-    t = Math.round(Math.min(Math.max(t, 0), info.duration) * 10) / 10;
-    return {
-      target: { kind: "screenspace-moment", participant: pid(), start: t },
-      title: pid() + " · " + formatTime(t),
-      draft: true,
-    };
+    return moment("screenspace-moment", round(Math.min(Math.max(t, 0), info.duration), 1), null, event);
   }
 
   // A point on the frame shown now; the canvas is the picture, no letterbox.
   function framePoint(box, event) {
     var S = ss();
+    if (!event || !S || !S.state || !pid()) return null;
     var canvas = document.getElementById("overlayCanvas");
-    if (!S || !S.state || !canvas || !pid()) return null;
-    var rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    var x = (event.clientX - rect.left) / rect.width;
-    var y = (event.clientY - rect.top) / rect.height;
-    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
-    var t = Math.round((S.state.currentTimestamp || 0) * 100) / 100;
+    if (!canvas) return null;
+    return moment("screenspace-moment", round(S.state.currentTimestamp || 0, 2), canvas, event);
+  }
+
+  function cutTarget(cut) {
     return {
-      target: {
-        kind: "screenspace-moment", participant: pid(), start: t,
-        x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000,
-      },
-      title: pid() + " · " + formatTime(t) + " · frame",
-      draft: true,
+      target: { kind: "composer-cut", id: cut.id },
+      title: pid() + " · " + (cut.label || "Cut") + " · " + formatTime(cut.start || 0),
     };
+  }
+
+  // A cut bar under the pointer, else a moment at that time.
+  function composerTimeline(wrap, event) {
+    var C = co();
+    if (!event || !C || !C.cutAt || !pid()) return null;
+    var cut = C.cutAt(event.clientX, event.clientY);
+    if (cut) return cutTarget(cut);
+    var t = C.timeAt(event.clientX);
+    return t == null ? null : moment("composer-moment", round(t, 1), null, event);
+  }
+
+  // A point on the picture; the annotate canvas covers it, no letterbox.
+  function composerFrame(box, event) {
+    var C = co();
+    if (!event || !C || !C.state || !pid()) return null;
+    var canvas = document.getElementById("coAnnotateCanvas");
+    if (!canvas) return null;
+    return moment("composer-moment", round(C.state.playhead || 0, 2), canvas, event);
   }
 
   // Per page: the first selector the press falls inside decides the target.
@@ -134,6 +170,36 @@
       { sel: "#timelineCanvasWrapper", make: timelineMoment },
       { sel: "#frameContainer", make: framePoint },
     ],
+    composer: [
+      {
+        sel: "#coCutList .co-cut-item[data-cut-id]",
+        make: function (item) {
+          var C = co();
+          var id = attr(item, "data-cut-id");
+          var cuts = C && C.participantCuts ? C.participantCuts() : [];
+          for (var i = 0; i < cuts.length; i++) {
+            if (cuts[i].id === id) return cutTarget(cuts[i]);
+          }
+          return null;
+        },
+      },
+      { sel: "#coTimelineWrapper", make: composerTimeline },
+      { sel: "#coVideoFrame", make: composerFrame },
+    ],
+    workflows: [
+      {
+        sel: "#wfWorld .wf-node[data-node-id]",
+        make: function (card) {
+          var bp = CC.context().bp || "";
+          if (!bp) return null;
+          var title = card.querySelector(".wf-node-title-text");
+          return {
+            target: { kind: "workflow-node", id: bp + ":" + attr(card, "data-node-id") },
+            title: title ? title.textContent : "Node",
+          };
+        },
+      },
+    ],
     studio: [
       {
         sel: "#artifactsList .queue-card[data-clip-key], #reelList .queue-card[data-clip-key]",
@@ -172,7 +238,7 @@
   function pick(event) {
     var node = event.target;
     if (!node || !node.closest) return null;
-    if (node.closest(".collab-thread, #collabCommentModeBtn, .topnav")) return null;
+    if (node.closest(".collab-thread, .collab-bar-btn, .topnav")) return null;
     // An existing chip, badge or marker opens its own thread.
     var chip = node.closest("[data-comment-key]");
     if (chip) return { chip: chip, node: chip };
@@ -262,13 +328,18 @@
     if (event.type === "click") open(hit);
   }
 
-  function buildButton() {
+  // The comment bar: "All comments" and the cursor button, before "?".
+  function buildBar() {
     var help = document.querySelector("[data-hotkeys-help]");
     if (!help || modeBtn) return;
+    var listBtn = CM.countButton("btn btn-small collab-bar-btn", "All comments");
+    listBtn.id = "collabCommentsBtn";
+    listBtn.addEventListener("click", function () { CM.toggleList(listBtn); });
+    help.parentNode.insertBefore(listBtn, help);
     modeBtn = document.createElement("button");
     modeBtn.type = "button";
     modeBtn.id = "collabCommentModeBtn";
-    modeBtn.className = "btn btn-small collab-comment-mode-btn";
+    modeBtn.className = "btn btn-small collab-bar-btn collab-comment-mode-btn";
     modeBtn.setAttribute("data-hotkey", "collab.comment");
     modeBtn.setAttribute("aria-label", "Comment cursor");
     modeBtn.setAttribute("data-tooltip", "Comment cursor");
@@ -279,7 +350,7 @@
   }
 
   function start() {
-    buildButton();
+    buildBar();
     ["pointerdown", "mousedown", "mouseup", "click", "dblclick", "dragstart"].forEach(function (name) {
       window.addEventListener(name, swallow, true);
     });

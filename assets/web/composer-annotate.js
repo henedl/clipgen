@@ -80,6 +80,8 @@
     canvas.style.top = Math.round(
       videoRect.top - frameRect.top + (videoRect.height - h) / 2) + "px";
     renderAnnotations();
+    // Frame comment points sit over the same box (collab only).
+    if (window.ClipgenCommentMarks) window.ClipgenCommentMarks.paint();
   }
 
   function eventToNormalized(e) {

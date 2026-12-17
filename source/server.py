@@ -3923,6 +3923,8 @@ def _init_combined_state(
         segments=transcripts_server.comment_segments,
         task=screenspace_server.task_for_comment,
         stash=_stash_for_comment,
+        cut=composer_server.cut_for_comment,
+        node=workflows_server.node_for_comment,
         placeholders=transcripts_server._agent_placeholders,
     )
     # Same seam: a permanent redaction rewrites every blueprint's in-memory copy.

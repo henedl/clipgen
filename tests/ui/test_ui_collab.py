@@ -517,6 +517,147 @@ def test_studio_stash_and_clip_comments(shared: LiveServer, browser: Any) -> Non
     assert not ben_log.fatal, ben_log.fatal
 
 
+_BAR_ORDER = (
+    "() => { var list = document.getElementById('collabCommentsBtn');"
+    " var mode = list && list.nextElementSibling;"
+    " var help = mode && mode.nextElementSibling;"
+    " return [list && list.className, mode && mode.id,"
+    " help && help.hasAttribute('data-hotkeys-help')]; }"
+)
+
+
+@pytest.mark.parametrize("name", list(_ui_pages.PAGES))
+def test_the_comment_bar_sits_before_help_on_every_page(
+    shared: LiveServer, browser: Any, name: str
+) -> None:
+    fragment = _ui_pages.PAGES[name][0]
+    where = {"path": f"/{name}/{fragment}", "ready": "[data-hotkeys-help]"}
+    ctx, page, log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}, **where
+    )
+    try:
+        if name == "overview":
+            # No comment targets here yet, so no bar.
+            assert (
+                page.locator("#collabCommentsBtn, #collabCommentModeBtn").count() == 0
+            )
+            return
+        page.wait_for_selector("#collabCommentModeBtn", timeout=_WAIT_MS)
+        list_cls, mode_id, help_next = page.evaluate(_BAR_ORDER)
+        assert mode_id == "collabCommentModeBtn"
+        assert help_next is True
+        assert "collab-bar-btn" in list_cls.split()
+        assert (
+            "collab-bar-btn"
+            in (page.get_attribute("#collabCommentModeBtn", "class") or "").split()
+        )
+        bar = page.locator("#collabCommentModeBtn").locator("xpath=..")
+        bar.screenshot(path=str(_ui_fixtures.SHOT_DIR / f"collab-bar-{name}.png"))
+    finally:
+        ctx.close()
+    assert not log.fatal, log.fatal
+
+
+_COMPOSER_READY = (
+    "() => { var c = document.getElementById('coAnnotateCanvas');"
+    " return c && c.offsetWidth > 0; }"
+)
+
+
+def test_composer_cut_and_frame_comments_reach_the_other_browser(
+    shared: LiveServer, browser: Any
+) -> None:
+    where = {"path": "/composer/#P01", "ready": "#coCutList .co-cut-item"}
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}, **where
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1280, "height": 800}, **where
+    )
+    cut = '#coCutList .co-cut-item[data-cut-id="ui-cut-1"]'
+    try:
+        # A cut row: the click would select and seek; the cursor opens a thread.
+        anna.keyboard.press("Shift+M")
+        anna.click(cut + " .co-cut-times")
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Start a beat later.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        anna.keyboard.press("Escape")
+        ben.wait_for_selector(
+            cut + " .collab-comment-badge.has-comments", timeout=_WAIT_MS
+        )
+        # The cut's start also lands on the timeline.
+        ben.wait_for_selector(
+            "#coTimelineWrapper .collab-comment-marker", timeout=_WAIT_MS
+        )
+
+        # A frame point never reaches the annotation tools.
+        for page in (anna, ben):
+            page.wait_for_function(_COMPOSER_READY, timeout=_WAIT_MS)
+        annotations = anna.evaluate(
+            "() => window.ClipgenComposer.state.annotations.length"
+        )
+        anna.keyboard.press("Shift+M")
+        box = anna.locator("#coAnnotateCanvas").bounding_box()
+        assert box is not None
+        anna.mouse.click(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.3)
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        assert anna.locator(".collab-comment-points .is-draft").count() == 1
+        anna.fill(".collab-compose-input", "This dialog.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        anna.keyboard.press("Escape")
+        assert (
+            anna.evaluate("() => window.ClipgenComposer.state.annotations.length")
+            == annotations
+        )
+        ben.wait_for_selector(
+            ".collab-comment-points .collab-comment-marker", timeout=_WAIT_MS
+        )
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-composer-comments.png"))
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
+def test_workflow_node_comments_reach_the_other_browser(
+    shared: LiveServer, browser: Any
+) -> None:
+    node = '#wfWorld .wf-node[data-node-id="n1"]'
+    where = {"path": "/workflows/", "ready": node}
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}, **where
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1280, "height": 800}, **where
+    )
+    try:
+        anna.keyboard.press("Shift+M")
+        anna.click(node + " .wf-node-domain")
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Which participant?")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(
+            node + " .wf-node-title .collab-comment-badge.has-comments",
+            timeout=_WAIT_MS,
+        )
+        anna.keyboard.press("Escape")
+        badge = node + " .wf-node-title .collab-comment-badge.has-comments"
+        ben.wait_for_selector(badge, timeout=_WAIT_MS)
+        ben.click(badge)
+        ben.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-comment-body") == "Which participant?"
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-workflow-comments.png"))
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
 def test_a_solo_page_loads_nothing_collaborative(
     live_server: LiveServer, browser_context: Any
 ) -> None:

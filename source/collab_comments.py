@@ -1,4 +1,4 @@
-"""Comment threads on transcript lines and Screenspace and Studio items.
+"""Comment threads on transcript lines and Screenspace, Studio, Composer and Workflows items.
 
 The ``comments`` section of ``clipgen.json`` holds ``{"items": [comment, ...]}``.
 Every call loads, changes and saves the section under one lock; nothing is kept
@@ -27,6 +27,12 @@ Threads are one level deep: a reply's ``root`` is the first comment's id, and
     {"kind": "studio-clip", "id": "sheet:12:P07:0", "participant": "P07",
      "start": 81.0, "end": 89.0, "quote": "P07.12"}
     {"kind": "studio-stash", "id": "stash_ab12cd34", "list": "reels", "name": "..."}
+    {"kind": "composer-cut", "id": "cut_ab12cd34", "participant": "P07",
+     "start": 12.0, "end": 18.5, "quote": "export hunt"}
+    {"kind": "composer-moment", "id": "mo_ab12cd34", "participant": "P07",
+     "start": 40.0, "x": 0.25, "y": 0.6}            # x/y only on a frame point
+    {"kind": "workflow-node", "id": "bp_ab12cd34:n_x1y2", "blueprint": "bp_ab12cd34",
+     "name": "Video source"}
 
 Every target that has a time keeps it as ``start``, so export and labels share
 one field. A studio clip is named by the client: queues live in the browser.
@@ -63,6 +69,9 @@ KINDS = (
     "screenspace-moment",
     "studio-clip",
     "studio-stash",
+    "composer-cut",
+    "composer-moment",
+    "workflow-node",
 )
 HEATMAP_VIEWS = ("static", "heatmap_gif", "heatmap_rolling_gif")
 MAX_BODY = 4000
@@ -80,10 +89,12 @@ _ON_TASK = ("screenspace-task", "screenspace-result", "screenspace-heatmap")
 
 _lock = threading.Lock()
 
-# Set by server.py: lines by id, one task (plus a result's time), one stash.
+# Set by server.py: lines by id, one task, stash, Composer cut or Workflows node.
 _segment_lookup: Callable[[str], dict[str, dict[str, Any]]] | None = None
 _task_lookup: Callable[..., dict[str, Any] | None] | None = None
 _stash_lookup: Callable[[str], dict[str, Any] | None] | None = None
+_cut_lookup: Callable[[str], dict[str, Any] | None] | None = None
+_node_lookup: Callable[[str, str], dict[str, Any] | None] | None = None
 _placeholders: Callable[[str], dict[str, str]] | None = None
 
 
@@ -92,13 +103,18 @@ def configure(
     segments: Callable[[str], dict[str, dict[str, Any]]],
     task: Callable[..., dict[str, Any] | None],
     stash: Callable[[str], dict[str, Any] | None],
+    cut: Callable[[str], dict[str, Any] | None],
+    node: Callable[[str, str], dict[str, Any] | None],
     placeholders: Callable[[str], dict[str, str]],
 ) -> None:
-    """Wire the lookups that live in the Transcripts, Screenspace and Studio code."""
-    global _segment_lookup, _task_lookup, _stash_lookup, _placeholders
+    """Wire the lookups that live in each tool's server code."""
+    global _segment_lookup, _task_lookup, _stash_lookup, _cut_lookup, _node_lookup
+    global _placeholders
     _segment_lookup = segments
     _task_lookup = task
     _stash_lookup = stash
+    _cut_lookup = cut
+    _node_lookup = node
     _placeholders = placeholders
 
 
@@ -223,7 +239,7 @@ def _heatmap_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
 def _moment_target(target: dict[str, Any], _target_id: str) -> dict[str, Any]:
     """A time on the timeline, or a point on the frame at that time."""
     stored: dict[str, Any] = {
-        "kind": "screenspace-moment",
+        "kind": target["kind"],
         "id": f"mo_{uuid.uuid4().hex[:8]}",
         "participant": _participant(target),
         "start": _time(target.get("start"), "comment"),
@@ -273,6 +289,40 @@ def _stash_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
     }
 
 
+def _cut_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
+    cut = _cut_lookup(target_id) if _cut_lookup and target_id else None
+    if cut is None:
+        raise ApiError("That cut no longer exists.", 404)
+    return {
+        "kind": "composer-cut",
+        "id": target_id,
+        "participant": str(cut.get("participant") or ""),
+        "start": cut["start"],
+        "end": cut["end"],
+        "quote": str(cut.get("label") or "")[:_MAX_QUOTE],
+    }
+
+
+def _split_node_id(target_id: str) -> tuple[str, str]:
+    blueprint, _, node = target_id.partition(":")
+    return blueprint, node
+
+
+def _node_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
+    blueprint, node_id = _split_node_id(target_id)
+    if not blueprint or not node_id:
+        raise ApiError("Unknown comment target.")
+    node = _node_lookup(blueprint, node_id) if _node_lookup else None
+    if node is None:
+        raise ApiError("That node no longer exists.", 404)
+    return {
+        "kind": "workflow-node",
+        "id": target_id,
+        "blueprint": blueprint,
+        "name": str(node.get("name") or ""),
+    }
+
+
 _RESOLVERS: dict[str, Callable[[dict[str, Any], str], dict[str, Any]]] = {
     "transcript-segment": _line_target,
     "screenspace-task": _task_target,
@@ -281,6 +331,9 @@ _RESOLVERS: dict[str, Callable[[dict[str, Any], str], dict[str, Any]]] = {
     "screenspace-moment": _moment_target,
     "studio-clip": _clip_target,
     "studio-stash": _stash_target,
+    "composer-cut": _cut_target,
+    "composer-moment": _moment_target,
+    "workflow-node": _node_target,
 }
 
 
@@ -492,6 +545,11 @@ def read_view(
             shown["orphan"] = not tasks_alive[task_id]
         elif kind == "studio-stash" and _stash_lookup is not None:
             shown["orphan"] = _stash_lookup(str(target.get("id") or "")) is None
+        elif kind == "composer-cut" and _cut_lookup is not None:
+            shown["orphan"] = _cut_lookup(str(target.get("id") or "")) is None
+        elif kind == "workflow-node" and _node_lookup is not None:
+            node_ref = _split_node_id(str(target.get("id") or ""))
+            shown["orphan"] = _node_lookup(*node_ref) is None
         else:
             shown["orphan"] = False
         view.append(shown)
