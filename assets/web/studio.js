@@ -2411,8 +2411,7 @@
   ARTIFACT_QUEUE.other = REEL_QUEUE;
   REEL_QUEUE.other = ARTIFACT_QUEUE;
 
-  // Composer-trim key or null; sheet keys match composer-markers.js (row:participant:segIdx), intakes key on ids.
-  // The keys a queue item answers to; the first is the clip's own (comments).
+  // A queue item's keys, as composer-markers.js writes them; the first names the clip.
   function queueItemKeys(item) {
     if (!isIntakeSource(item.source) && item.row) {
       return ["sheet:" + item.row + ":" + item.participant + ":" + (item.segIdx || 0)];
@@ -2427,8 +2426,8 @@
     return keys;
   }
 
+  // Composer-trim key or null, gated on carded keys so the deep-link has a card.
   function queueItemTrimKey(item) {
-    // Gate on carded keys so the deep-link has a card to land on.
     var cardKeys = state.coTrimCardKeys || {};
     var keys = item.source === "composer" ? [] : queueItemKeys(item);
     for (var i = 0; i < keys.length; i++) {

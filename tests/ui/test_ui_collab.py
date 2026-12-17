@@ -157,6 +157,11 @@ def test_ghosts_show_where_the_other_person_is_and_q_hides_them(
         # The fly-out bubbles toggle one layer each.
         ben.hover("#collabToggle")
         ben.wait_for_selector("#commentsToggle", state="visible", timeout=_WAIT_MS)
+        ben.wait_for_timeout(300)
+        ben.screenshot(
+            path=str(_ui_fixtures.SHOT_DIR / "collab-toggle-flyout.png"),
+            clip={"x": 1024 - 260, "y": 0, "width": 260, "height": 140},
+        )
         ben.click("#commentsToggle")
         ben.wait_for_selector('#commentsToggle[aria-pressed="false"]', timeout=_WAIT_MS)
         assert ben.is_visible(tag)

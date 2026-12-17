@@ -55,6 +55,27 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 17 | Screenspace comment surfaces (timeline, frame, results, heatmaps) | Done |
 | 18 | Studio comment surfaces (queue cards by clip, stashes) | Done |
 
+### Follow-up (phases 14–18, 2026-12-17)
+
+Maintainer asks after the first build: one Collaborators toggle for ghosts and comments
+with hover bubbles per layer; comments on Screenspace results, heatmaps, timeline times
+and frame points, and on Studio queue cards and stashes; a comment cursor (`Shift+M`, a
+button before "?") that opens the clicked item's thread. Decisions: `Shift+M` arms the
+cursor (the old "comment on the focused item" is gone; line and scan chips stay); a Studio
+card's thread belongs to its clip, so the Artifact and Reel queues share it; the cursor is
+one-shot.
+
+```
+target screenspace-result:  {kind, id:"<task>#<index>", task, participant, name, start}
+target screenspace-heatmap: {kind, id:"<task>:<view>", task, view, participant, name}
+target screenspace-moment:  {kind, id:"mo_xxxxxxxx", participant, start, x?, y?}
+target studio-clip:         {kind, id:"sheet:<row>:<pid>:<seg>"|"<source>:<id>", participant, start, end, quote}
+target studio-stash:        {kind, id:"stash_…"|"astash_…", list, name}
+```
+
+Results and heatmaps turn orphan with their scan, stashes when deleted; moments and clips
+never do. Export gains `x` / `y` columns.
+
 ### Changed while building
 
 - After review: the writer merges a sender's queued `peer` frames instead of keeping the
