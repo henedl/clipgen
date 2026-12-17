@@ -699,8 +699,9 @@
       tile.appendChild(_modelMeta(entry, "settings-model-slot-meta"));
     } else {
       var watch = entry && _downloadWatch["llm:" + entry.value];
-      // A failed download leaves no refresh behind; repaint so the tile stops saying so.
-      if (watch) {
+      // Repaint once a download fails; listen once per watch, since repaints rebuild tiles.
+      if (watch && !watch.slotListener) {
+        watch.slotListener = true;
         watch.listeners.push(function (st) {
           if (st.done && !st.succeeded && _mv) _paintModelSlots();
         });

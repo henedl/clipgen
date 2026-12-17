@@ -138,6 +138,12 @@
     // A participant they have not picked yet is no reason to leave mine.
     if (samePage && !theirs.pid) { paintBanner(); return; }
     var href = "/" + theirs.page + "/" + clipgenBuildHash({ participant: theirs.pid || "" });
+    // Still booting: the page reads the hash once it picks, so a reload would loop.
+    if (samePage && !mine.pid && CC.page !== "transcripts") {
+      window.history.replaceState(null, "", href);
+      paintBanner();
+      return;
+    }
     window.location.href = href;
     // Same page: only Transcripts reacts to a hash change on its own.
     if (samePage && CC.page !== "transcripts") window.location.reload();
@@ -202,12 +208,18 @@
     }, true);
     CC.on("peer", onPeer);
     CC.onPresence(mirrorPlace);
+    window.setTimeout(registerEscape, 0);
     paintBanner();
     if (leaderId) mirrorPlace();
   }
 
   if (window.ClipgenHotkeys) {
     window.ClipgenHotkeys.register([{ id: "collab.follow", handler: toggle }]);
+  }
+
+  // Registered after the page boots, so the page's own Escape cascade runs first.
+  function registerEscape() {
+    if (!window.ClipgenHotkeys) return;
     window.ClipgenHotkeys.registerEscape(function () {
       if (!leaderId) return false;
       unfollow();

@@ -1379,8 +1379,17 @@ def upsert_marks(
             ):
                 if value is not None:
                     m[key] = value
+            if not created_by:
+                claim_mark(m)
         touched.append(m)
     return touched, created
+
+
+def claim_mark(mark: dict[str, Any]) -> None:
+    """A person's edit makes an agent's mark theirs, so agents leave it alone."""
+    if str(mark.get("created_by", "")).startswith("agent:"):
+        mark.pop("created_by")
+        mark.update(collab.author_fields())
 
 
 # ---------------------------------------------------------------------------

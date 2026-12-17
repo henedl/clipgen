@@ -91,6 +91,19 @@ def test_tools_reach_the_model_in_the_chat_shape_with_finish():
     assert TOOLS[-1]["function"]["parameters"]["required"] == ["answer"]
 
 
+def test_a_tool_it_was_not_offered_does_not_run(model):
+    script, _sent = model
+    script += [_turn(_call("make_clips", participant="P01")), _finish()]
+    ran: list = []
+
+    result, steps = _run(model, lambda name, args, actor: ran.append(name))
+
+    assert result["status"] == "done"
+    assert ran == []
+    assert steps[0]["ok"] is False
+    assert "make_clips" in steps[0]["error"]
+
+
 def test_a_run_calls_tools_then_finishes_with_evidence(model):
     script, sent = model
     script += [
@@ -282,11 +295,15 @@ def test_history_compaction_drops_oldest_results_first():
     def result(n):
         return {"role": "tool", "tool_call_id": f"c{n}", "content": "x" * 5000}
 
-    messages = [{"role": "user", "content": "q"}, result(1), result(2), result(3)]
+    turn = {"role": "assistant", "content": ""}
+    messages = [{"role": "user", "content": "q"}, turn, result(1), result(2)]
+    messages += [dict(turn), result(3), result(4)]
+    tools = [m for m in messages if m["role"] == "tool"]
     agent_loop._compact(messages)
-    assert [len(m["content"]) < 100 for m in messages[1:]] == [True, False, False]
+    # Results 3 and 4 are unread: the model has not seen them yet.
+    assert [len(m["content"]) < 100 for m in tools] == [True, True, False, False]
     agent_loop._compact(messages, 0)
-    assert [len(m["content"]) < 100 for m in messages[1:]] == [True, True, False]
+    assert [len(m["content"]) < 100 for m in tools] == [True, True, True, False]
 
 
 # ---- Records ----

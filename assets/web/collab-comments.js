@@ -265,19 +265,28 @@
     }
   }
 
+  // The reply box; the edit box shares its look but not its draft.
+  var REPLY_INPUT = ".collab-compose-input:not(.collab-edit-input)";
+
   function renderPopover() {
-    var keep = popover.el.querySelector(".collab-compose-input");
+    var keep = popover.el.querySelector(REPLY_INPUT);
     var draft = keep ? keep.value : "";
     var hadFocus = keep && document.activeElement === keep;
+    // An open edit keeps its text through a refresh, apart from the reply draft.
+    var editBox = popover.el.querySelector(".collab-edit-input");
+    if (editBox) popover.editDraft = editBox.value;
+    var editFocus = editBox && document.activeElement === editBox;
     while (popover.el.firstChild) popover.el.removeChild(popover.el.firstChild);
     if (popover.mode === "list") renderList(popover.el);
     else renderTarget(popover.el, draft);
     place();
-    var input = popover.el.querySelector(".collab-compose-input");
+    var input = popover.el.querySelector(REPLY_INPUT);
     if (input && (hadFocus || popover.focusCompose)) {
       popover.focusCompose = false;
       input.focus();
     }
+    var newEdit = popover.el.querySelector(".collab-edit-input");
+    if (newEdit && editFocus) newEdit.focus();
   }
 
   function header(title, into) {
@@ -310,13 +319,13 @@
 
     if (popover.editing === comment.id) {
       var edit = document.createElement("textarea");
-      edit.className = "collab-compose-input";
-      edit.value = comment.body;
+      edit.className = "collab-compose-input collab-edit-input";
+      edit.value = popover.editDraft != null ? popover.editDraft : comment.body;
       edit.rows = 3;
       main.appendChild(edit);
       var editActions = el("div", "collab-comment-actions is-shown");
       editActions.appendChild(makeButton("btn btn-small btn-primary", "Save", function () {
-        apiPatch("/collab/api/comments/" + comment.id, { body: edit.value, mentions: comment.mentions || [] })
+        apiPatch("/collab/api/comments/" + comment.id, { body: edit.value, mentions: mentionIds(edit.value) })
           .then(function () { popover.editing = null; return load(); })
           .catch(fail);
       }));
@@ -338,6 +347,7 @@
       if (isMine(comment) && !comment.redacted) {
         actions.appendChild(makeButton("collab-link-btn", "Edit", function () {
           popover.editing = comment.id;
+          popover.editDraft = null;
           renderPopover();
         }));
       }

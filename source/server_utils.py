@@ -89,7 +89,8 @@ def is_local_request() -> bool:
     if not has_request_context():
         return True
     address = request.remote_addr
-    return address is None or collab.is_loopback(address)
+    # Bound to one LAN address, the host's own window connects from that address.
+    return address is None or collab.is_loopback(address) or address == config.BIND_HOST
 
 
 def current_user() -> dict[str, Any] | None:

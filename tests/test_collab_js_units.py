@@ -52,9 +52,9 @@ var ws = sockets[0];
 ws.onopen();
 flush();
 function frame(f) { ws.onmessage({ data: JSON.stringify(f) }); }
-function state(versions, users) {
+function state(versions, users, study) {
   frame({ type: "state", boot: "b1", you: { id: "00000000000000aa", is_host: true },
-          users: users || [], versions: versions });
+          users: users || [], versions: versions, study_seq: study || 0 });
 }
 function out(v) { console.log(JSON.stringify(v)); }
 """
@@ -78,7 +78,7 @@ def test_own_echo_is_dropped_and_changes_coalesce():
         """
         var calls = [];
         CC.onTopic(["marks", "transcripts"], function (c) { calls.push(Object.keys(c).sort().join(",")); });
-        state({ marks: 1 });
+        state({});
         frame({ type: "topic", topic: "marks", n: 2, origin_tab: CC.tabId });
         flush();
         out(calls.slice());
@@ -124,8 +124,23 @@ def test_a_reconnect_replays_topics_that_moved_while_away():
         out(calls.slice());
         """
     )
-    # The first state only seeds the versions.
-    assert result == [[], ["marks"]]
+    # The page may have loaded before those first versions moved.
+    assert result == [["marks,sheet"], ["marks,sheet", "marks"]]
+
+
+def test_a_reconnect_into_another_study_reloads():
+    result = _run(
+        """
+        var reloads = 0;
+        window.location.reload = function () { reloads++; };
+        state({}, [], 1);
+        state({}, [], 1);
+        out(reloads);
+        state({}, [], 2);
+        out(reloads);
+        """
+    )
+    assert result == [0, 1]
 
 
 def test_peer_fields_wait_for_someone_in_the_same_room():

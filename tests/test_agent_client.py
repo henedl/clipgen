@@ -279,6 +279,9 @@ def test_run_call_exit_codes(one_server, monkeypatch):
     calls, replies = one_server
     replies["/agent/api/call/bad"] = {"ok": False, "error": "no", "reason": "bad_args"}
     replies["/agent/api/call/lost"] = OSError("reset")
+    off = {"ok": False, "error": "off", "reason": "agent_access_off"}
+    replies["/agent/api/call/off"] = off
+    assert _run(["off"]) == (agent_client.EXIT_REFUSED, off)
 
     assert _run(["bad"]) == (
         agent_client.EXIT_TOOL_ERROR,
@@ -315,6 +318,19 @@ def _mcp(messages, calls_and_replies=None):
 
 def _rpc(method, msg_id=1, **params):
     return {"jsonrpc": "2.0", "id": msg_id, "method": method, "params": params}
+
+
+def test_mcp_answers_malformed_params_and_keeps_serving():
+    bad_params, bad_client, pong = _mcp(
+        [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [1]},
+            _rpc("initialize", 2, clientInfo="editor"),
+            _rpc("ping", 3),
+        ]
+    )
+    assert bad_params["error"]["code"] == -32602
+    assert bad_client["result"]["serverInfo"]["name"] == "clipgen"
+    assert pong == {"jsonrpc": "2.0", "id": 3, "result": {}}
 
 
 def test_mcp_handshake_negotiates_a_version():
@@ -426,6 +442,9 @@ def test_mcp_reports_failures_where_the_model_can_read_them(one_server):
     replies["/agent/api/call/find_evidence"] = refused
     replies["/agent/api/call/nope"] = {**refused, "reason": "unknown_tool"}
     replies["/agent/api/call/lost"] = OSError("reset")
+    off = {"ok": False, "error": "off", "reason": "agent_access_off"}
+    replies["/agent/api/call/off"] = off
+    assert _run(["off"]) == (agent_client.EXIT_REFUSED, off)
 
     tool_error, unknown, lost, no_method = _mcp(
         [

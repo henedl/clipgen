@@ -189,9 +189,9 @@ def api_blueprints() -> Any:
     """Return the persisted workflow blueprints."""
     with _manifest_lock:
         blueprints = copy.deepcopy(_manifest.get("blueprints", []))
-    # A save names the revision it loaded, so a concurrent edit is noticed.
-    for blueprint in blueprints:
-        blueprint["rev"] = collab.revision(f"workflows/{blueprint.get('id')}")
+        # A save names the revision it loaded; read it with the graph it belongs to.
+        for blueprint in blueprints:
+            blueprint["rev"] = collab.revision(f"workflows/{blueprint.get('id')}")
     return ok(blueprints=blueprints)
 
 

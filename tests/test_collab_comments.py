@@ -646,7 +646,8 @@ def test_a_busy_slot_names_who_started_the_job(monkeypatch):
 def test_creation_sites_stamp_the_author():
     root = Path(server.__file__).parent
     for name, count in (
-        ("transcripts.py", 1),
+        # A new mark, and a person taking over an agent's mark.
+        ("transcripts.py", 2),
         ("transcripts_server.py", 1),
         ("screenspace_server.py", 3),
         ("composer_server.py", 2),

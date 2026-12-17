@@ -402,7 +402,9 @@ def api_participant_notes_get(pid: str) -> FlaskResponse:
     with _manifest_lock:
         entry = _manifest.get("per_participant", {}).get(pid, {})
         notes = entry.get("notes", "")
-    return ok(notes=notes, rev=collab.revision(f"screenspace.notes/{pid}"))
+        # Saves revise under this lock; reading it here keeps text and rev paired.
+        rev = collab.revision(f"screenspace.notes/{pid}")
+    return ok(notes=notes, rev=rev)
 
 
 @screenspace_bp.route("/api/participants/<pid>/notes", methods=["PUT"])
