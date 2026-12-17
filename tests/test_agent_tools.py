@@ -205,6 +205,7 @@ def test_the_local_model_sees_the_core_loop_only():
         "exclude_events",
         "make_clips",
         "start_transcription",
+        "run_analysis",
     }
 
 
@@ -1427,3 +1428,59 @@ def test_start_transcription_refusals(project, monkeypatch):
     monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", False)
     off = _refusal("start_transcription", participants=["P02"])
     assert (off.code, off.fields) == (403, {"reason": "ai_disabled"})
+
+
+# ---- run_analysis ----
+
+
+@pytest.fixture
+def runs(analyses, monkeypatch):
+    """Records the local runs run_analysis starts instead of starting them."""
+    started = []
+    monkeypatch.setattr(
+        transcripts_server._orchestrator,
+        "run_agent",
+        lambda key, pid, force=False: started.append((key, pid, force)),
+    )
+    return started
+
+
+def test_run_analysis_starts_a_report_once_a_summary_exists(analyses, runs):
+    early = _refusal("run_analysis", participant="P01", kind="report")
+    assert "Run summary first" in early.message
+    assert runs == []
+
+    analyses["summary"] = _SUMMARY
+    result = _call("run_analysis", participant="P01", kind="report")
+    assert (result["status"], runs) == ("running", [("report", "P01", True)])
+    assert agent_tools.recent_activity()[-1]["writes"] == [
+        {"kind": "analysis", "id": "report", "participant": "P01"}
+    ]
+
+
+def test_run_analysis_keeps_a_stored_result_unless_told(analyses, runs):
+    analyses["summary"] = _SUMMARY
+    kept = _call("run_analysis", participant="P01", kind="summary")
+    assert (kept["status"], runs, analyses["summary"]) == ("done", [], _SUMMARY)
+
+    redone = _call("run_analysis", participant="P01", kind="summary", regenerate=True)
+    assert (redone["status"], runs) == ("running", [("summary", "P01", True)])
+    assert "summary" not in analyses
+
+
+def test_run_analysis_refusals(analyses, runs, monkeypatch):
+    missing = _refusal("run_analysis", participant="P02", kind="summary")
+    assert "start_transcription" in missing.message
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    off = _refusal("run_analysis", participant="P01", kind="summary")
+    assert (off.code, off.fields) == (403, {"reason": "ai_disabled"})
+    assert runs == []
+
+
+def test_get_analysis_names_what_is_still_running(analyses, monkeypatch):
+    monkeypatch.setattr(
+        transcripts_server._orchestrator,
+        "is_generating",
+        lambda _p, key: key == "report",
+    )
+    assert _call("get_analysis", participant="P01")["running"] == ["report"]

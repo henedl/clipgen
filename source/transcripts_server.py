@@ -1705,21 +1705,35 @@ def api_agent_get(agent_key: str, participant: str) -> FlaskResponse:
     "/api/agent/<agent_key>/<participant>/regenerate", methods=["POST"]
 )
 @require_ai()
+@json_endpoint
 def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
-    """Clear an agent's result and re-trigger it (bypassing its enabled config).
+    """Clear an agent's result and re-trigger it (bypassing its enabled config)."""
+    start_analysis(agent_key, participant)
+    return ok(generating=True)
+
+
+def start_analysis(agent_key: str, participant: str) -> None:
+    """Clear *agent_key*'s result for *participant* and run it again.
 
     Manual trigger: runs even when the agent's enabled config is False so the
     frontend's per-participant controls can force a run. Requires a transcript
     and every dependency's result. Regenerating an agent also invalidates its
     dependents (``_invalidate_dependents``): e.g. regenerating summary clears
     citations and flags friction stale. ``run_agent`` auto-advances the chain
-    on completion, so downstream enabled agents still run.
+    on completion, so downstream enabled agents still run. A run already in
+    flight is left alone. Raises ``ApiError`` when it cannot start.
     """
     agent = thinking_agents.get_agent(agent_key)
     if agent is None:
-        return err("Unknown agent", 404)
+        raise ApiError("Unknown agent", 404)
     if _orchestrator.is_generating(participant, agent_key):
-        return ok(generating=True)
+        return
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant)
+        if not entry or not entry.get("segments"):
+            raise ApiError(f"No transcript for {participant}", 404)
+        if not _agent_dependencies_met(agent, entry):
+            raise ApiError(f"Run {', '.join(agent['depends_on'])} first", 404)
     # Stop dependents before clearing fields, or a stale run commits later; stop
     # takes _manifest_lock.
     for dep in thinking_agents.AGENTS:
@@ -1732,12 +1746,11 @@ def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
             or not entry.get("segments")
             or not _agent_dependencies_met(agent, entry)
         ):
-            return err("No transcript or unmet dependency", 404)
+            raise ApiError("No transcript or unmet dependency", 404)
         entry.pop(agent["manifest_field"], None)
         _invalidate_dependents(entry, agent)
     _persist_manifest()
     _orchestrator.run_agent(agent_key, participant, force=True)
-    return ok(generating=True)
 
 
 @transcripts_bp.route("/api/agent/<agent_key>/<participant>/stop", methods=["POST"])

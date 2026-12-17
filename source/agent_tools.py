@@ -515,7 +515,39 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
         }
     if stored.get("report"):
         result["report"] = stored["report"].get("text", "")
+    running = [
+        agent["key"]
+        for agent in thinking_agents.AGENTS
+        if transcripts_server._orchestrator.is_generating(pid, agent["key"])
+    ]
+    if running:
+        result["running"] = running
     return result
+
+
+def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    del actor
+    if utils.ai_blocked("ai"):
+        raise ApiError(
+            "AI is off in Settings; ask the researcher.", 403, reason="ai_disabled"
+        )
+    pid, kind = args["participant"], args["kind"]
+    state = _transcript_state(pid)
+    answer: dict[str, Any] = {"participant": pid, "kind": kind}
+    busy = transcripts_server._orchestrator.is_generating(pid, kind)
+    # A stored result may be a person's edit; replace it only when asked.
+    if not busy and kind in state["analyses"] and not args.get("regenerate"):
+        hint = "Already stored. Read it with get_analysis, or pass regenerate."
+        return {**answer, "status": "done", "hint": hint, "writes": []}
+    transcripts_server.start_analysis(kind, pid)
+    return {
+        **answer,
+        "status": "running",
+        "hint": "The local model is writing it. Call get_analysis later.",
+        "writes": [{"kind": "analysis", "id": kind, "participant": pid}],
+    }
 
 
 def _save_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -1030,7 +1062,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_analysis",
         "description": (
             "Returns a participant's stored summary with numbered claims, "
-            "citations, friction moments and report, and who made each."
+            "citations, friction moments and report, who made each, and what "
+            "run_analysis is still writing."
         ),
         "params": _params(
             {"participant": _PARTICIPANT, "allow_unredacted": _ALLOW_UNREDACTED},
@@ -1041,10 +1074,39 @@ TOOLS: list[dict[str, Any]] = [
         "tier": "extended",
     },
     {
+        "name": "run_analysis",
+        "description": (
+            "Asks the app's local model to write a participant's summary, "
+            "citations, friction moments or report. Runs in the background; "
+            "read the result with get_analysis."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "kind": {
+                    "type": "string",
+                    "enum": ["summary", "citations", "friction", "report"],
+                    "description": "What to write. All but summary need a summary.",
+                },
+                "regenerate": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Replace a stored result.",
+                },
+            },
+            "participant",
+            "kind",
+        ),
+        "handler": _run_analysis,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
         "name": "save_analysis",
         "description": (
             "Stores a summary, citations, friction moments or a report you wrote "
-            "from the transcript, so no local model has to run. Summary first."
+            "from the transcript, so no local model has to run. Summary first. "
+            "To have the app write one, use run_analysis."
         ),
         "params": _params(
             {
