@@ -273,6 +273,10 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
             and (event.get("time_out") or event.get("time_in", 0.0)) >= start
         ]
     lo, hi = window("transcript")
+    # Lines and the marks that quote them carry transcript text.
+    state = transcripts_server.transcript_states().get(pid) or {}
+    if state and {"transcript", "marks"} & set(kinds):
+        _require_screened(pid, state, args)
     rows = transcripts_server.segments_between(pid, lo, hi, strict=True)
     if "transcript" in kinds:
         found["transcript"] = [{key: row[key] for key in _LINE_KEYS} for row in rows]
@@ -308,7 +312,6 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
             if row["participant"] == pid
             and any(s < hi and e > lo for s, e in row["spans"])
         ]
-    state = transcripts_server.transcript_states().get(pid) or {}
     result: dict[str, Any] = {
         "participant": pid,
         "start": start,
@@ -327,20 +330,34 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
     del actor
-    results, counts = transcripts_server.search_segments(
-        args["query"].strip(),
-        args.get("participant", ""),
-        args.get("context", 0),
-        strict=True,
-    )
+    # An empty needle would match every line.
+    if not args["query"].strip():
+        raise ApiError("arguments.query is blank", reason="bad_args")
     states = transcripts_server.transcript_states()
-    return {
+    only = args.get("participant", "")
+    if only in states:
+        _require_screened(only, states[only], args)
+    results, counts = transcripts_server.search_segments(
+        args["query"].strip(), only, args.get("context", 0), strict=True
+    )
+    # Unchecked transcripts drop out of a study-wide search and are named.
+    unchecked = sorted(
+        pid
+        for pid in counts
+        if not states.get(pid, {}).get("screened") and not args.get("allow_unredacted")
+    )
+    counts = {pid: n for pid, n in counts.items() if pid not in unchecked}
+    results = [row for row in results if row["participant"] not in unchecked]
+    answer: dict[str, Any] = {
         "query": args["query"].strip(),
         "total_count": sum(counts.values()),
         "counts_by_participant": counts,
         "redacted": {pid: bool(states.get(pid, {}).get("redacted")) for pid in counts},
         "results": results[: args.get("limit", 50)],
     }
+    if unchecked:
+        answer["unchecked"] = unchecked
+    return answer
 
 
 def _transcript_state(pid: str) -> dict[str, Any]:
@@ -353,20 +370,26 @@ def _transcript_state(pid: str) -> dict[str, Any]:
     return state
 
 
+def _require_screened(pid: str, state: dict[str, Any], args: dict[str, Any]) -> None:
+    """Refuse transcript text nothing has checked for personal data."""
+    if state["screened"] or args.get("allow_unredacted"):
+        return
+    raise ApiError(
+        f"Nothing has checked {pid}'s transcript for personal data. Ask the "
+        "researcher to run redaction in Transcripts, or to agree to send it "
+        "as it is; then pass allow_unredacted.",
+        403,
+        reason="unredacted",
+    )
+
+
 def _get_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
     del actor
     pid = args["participant"]
     state = _transcript_state(pid)
-    if not state["screened"] and not args.get("allow_unredacted"):
-        raise ApiError(
-            f"Nothing has checked {pid}'s transcript for personal data. Ask the "
-            "researcher to run redaction in Transcripts, or to agree to send it "
-            "as it is; then pass allow_unredacted.",
-            403,
-            reason="unredacted",
-        )
+    _require_screened(pid, state, args)
     rows = transcripts_server.segments_between(
         pid, args.get("start", 0.0), args.get("end", float("inf")), strict=True
     )
@@ -391,7 +414,10 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
     del actor
     pid = args["participant"]
-    made_by = _transcript_state(pid)["analyses"]
+    state = _transcript_state(pid)
+    # The local model wrote it from the real text.
+    _require_screened(pid, state, args)
+    made_by = state["analyses"]
     with transcripts_server._manifest_lock:
         entry = transcripts_server._manifest["source_transcripts"][pid]
         ids = [seg.get("id", "") for seg in entry["segments"]]
@@ -698,6 +724,14 @@ _LIMIT = {
     "default": 50,
     "description": "Most rows returned per list.",
 }
+_ALLOW_UNREDACTED = {
+    "type": "boolean",
+    "default": False,
+    "description": (
+        "Send text from a transcript nothing has checked for personal data. "
+        "Only after the researcher agrees."
+    ),
+}
 _DETECTOR = {
     "type": "string",
     "minLength": 1,
@@ -841,6 +875,7 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Limit the answer to these kinds.",
                 },
                 "limit": _LIMIT,
+                "allow_unredacted": _ALLOW_UNREDACTED,
             },
             "participant",
             "start",
@@ -868,6 +903,7 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Neighbouring lines to add around each hit.",
                 },
                 "limit": _LIMIT,
+                "allow_unredacted": _ALLOW_UNREDACTED,
             },
             "query",
         ),
@@ -893,14 +929,7 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Lines to skip; use next_offset.",
                 },
                 "limit": {**_LIMIT, "default": 200},
-                "allow_unredacted": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Send a transcript nothing has checked for personal "
-                        "data. Only after the researcher agrees."
-                    ),
-                },
+                "allow_unredacted": _ALLOW_UNREDACTED,
             },
             "participant",
         ),
@@ -914,7 +943,10 @@ TOOLS: list[dict[str, Any]] = [
             "Returns a participant's stored summary with numbered claims, "
             "citations, friction moments and report, and who made each."
         ),
-        "params": _params({"participant": _PARTICIPANT}, "participant"),
+        "params": _params(
+            {"participant": _PARTICIPANT, "allow_unredacted": _ALLOW_UNREDACTED},
+            "participant",
+        ),
         "handler": _get_analysis,
         "writes": False,
         "tier": "extended",
@@ -1212,6 +1244,12 @@ def list_tools(tier: str = "") -> list[dict[str, Any]]:
         for tool in TOOLS
         if tier in ("", tool["tier"])
     ]
+
+
+def activity_seq() -> int:
+    """The newest activity number; it restarts at 0 with the server."""
+    with _activity_lock:
+        return _activity_seq
 
 
 def recent_activity(since: int = 0) -> list[dict[str, Any]]:

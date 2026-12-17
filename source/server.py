@@ -1197,6 +1197,9 @@ def cut_intake_items(
     try:
         results = _generate_intake_clips(items, output_format, _effective_study())
         made = [r for r in results if r.get("_ok")]
+        if created_by:
+            _refuse_taken_ids(made, created_by)
+            made = [r for r in made if r.get("_ok")]
         for artifact in made:
             artifact.pop("_error", None)
             if created_by:
@@ -1209,6 +1212,16 @@ def cut_intake_items(
     finally:
         _mark_intake_active(False)
     return results
+
+
+def _refuse_taken_ids(made: list[dict[str, Any]], created_by: str) -> None:
+    """An agent's cut must not replace a clip someone else made under that id."""
+    with _generated_output_lock:
+        owners = {a.get("id"): a.get("created_by", "") for a in _generated_artifacts}
+    for artifact in made:
+        if artifact.get("id") in owners and owners[artifact["id"]] != created_by:
+            _discard_artifact_files([artifact])
+            artifact.update(_ok=False, _error="Someone else already made this clip")
 
 
 def _scrub_generated(sub: Callable[[str], str]) -> int:
@@ -5001,6 +5014,8 @@ def api_agent_status() -> Response:
         # The command holds host paths and only runs on the host.
         command=quote(launch) if server_utils.is_local_request() else "",
         activity=agent_tools.recent_activity(request.args.get("since", 0, type=int)),
+        # Below the page's cursor means the server restarted.
+        activity_seq=agent_tools.activity_seq(),
     )
 
 

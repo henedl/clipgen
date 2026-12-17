@@ -243,6 +243,11 @@
       if (!data || !data.ok) return false;
       var fresh = data.activity || [];
       if (first) agent.cursor = 0;
+      // A restarted server counts from 0 again; fetch from its start next poll.
+      if (typeof data.activity_seq === "number" && data.activity_seq < agent.cursor) {
+        agent.cursor = 0;
+        return true;
+      }
       if (!fresh.length) return false;
       agent.cursor = fresh[fresh.length - 1].seq;
       agent.entries = agent.entries.concat(fresh).slice(-AGENT_ROWS);
