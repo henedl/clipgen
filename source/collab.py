@@ -31,6 +31,7 @@ _WILDCARD_HOSTS = frozenset({"0.0.0.0", "::"})
 COOKIE = "clipgen_user"
 _USER_ID = re.compile(r"^[0-9a-f]{16}$")
 _TAB_ID = re.compile(r"^[0-9a-z]{6,32}$")
+_HUE = re.compile(r"[0-9]{1,3}")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 
 # Fields a client may set on its own presence; everyone sees them.
@@ -131,7 +132,8 @@ def parse_identity(cookie: str) -> dict[str, Any] | None:
     if len(parts) != 3:
         return None
     user_id, hue, raw_name = parts
-    if not _USER_ID.match(user_id) or not hue.isdigit() or int(hue) > 359:
+    # isdigit() accepts "²", which int() refuses.
+    if not _USER_ID.match(user_id) or not _HUE.fullmatch(hue) or int(hue) > 359:
         return None
     name = _CONTROL_CHARS.sub(" ", urllib.parse.unquote(raw_name))
     name = " ".join(name.split())[: config.COLLAB_NAME_MAX_LEN]
@@ -357,7 +359,7 @@ TOPIC_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"^/transcripts/api/", "transcripts"),
         (r"^/screenspace/api/(regions|stashes)", "screenspace.regions"),
         (r"^/screenspace/api/events", "screenspace.events"),
-        (r"^/screenspace/api/participants/[^/]+/(notes|pins)", "screenspace.notes"),
+        (r"^/screenspace/api/(participants/[^/]+/notes|pins/)", "screenspace.notes"),
         (r"^/screenspace/api/tasks", "screenspace.tasks"),
         (r"^/composer/api/(cuts|trims|annotations)", "composer"),
         (r"^/workflows/api/(blueprints|stashes)", "workflows"),
