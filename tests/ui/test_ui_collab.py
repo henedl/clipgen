@@ -65,7 +65,14 @@ def shared(live_server: LiveServer) -> Any:
     manifest.save_manifest_section("comments", None)
 
 
-def _open(browser: Any, live: LiveServer, who: str, viewport: dict[str, int]) -> Any:
+def _open(
+    browser: Any,
+    live: LiveServer,
+    who: str,
+    viewport: dict[str, int],
+    path: str = "/transcripts/#P01",
+    ready: str = "#segmentList .segment-row",
+) -> Any:
     context = _ui_session.new_context(browser, viewport=viewport)
     context.add_init_script(
         "localStorage.setItem('clipgen-collab', "
@@ -75,8 +82,8 @@ def _open(browser: Any, live: LiveServer, who: str, viewport: dict[str, int]) ->
     page = context.new_page()
     log = PageLog()
     _ui_pages.wire_listeners(page, log)
-    page.goto(f"{live.origin}/transcripts/#P01")
-    page.wait_for_selector("#segmentList .segment-row", timeout=_WAIT_MS)
+    page.goto(f"{live.origin}{path}")
+    page.wait_for_selector(ready, timeout=_WAIT_MS)
     return context, page, log
 
 
@@ -137,14 +144,37 @@ def test_ghosts_show_where_the_other_person_is_and_q_hides_them(
         # Both pills show a dot for the other person on this participant.
         assert ben.locator('.pill-wrap[data-pid="P01"] .collab-pill-dot').count() == 1
 
-        # Q and the top-bar button hide ghosts in this browser only.
-        assert ben.get_attribute("#ghostToggle", "aria-pressed") == "true"
+        # Q and the Collaborators button hide ghosts and comments here only.
+        chip = '#segmentList .segment-row[data-index="1"] .segment-comment'
+        assert ben.get_attribute("#collabToggle", "aria-pressed") == "true"
         ben.keyboard.press("q")
+        ben.wait_for_selector('#collabToggle[aria-pressed="false"]', timeout=_WAIT_MS)
+        assert not ben.is_visible(tag)
+        assert ben.locator("html[data-collab-comments-off]").count() == 1
+        ben.click("#collabToggle")
+        ben.wait_for_selector('#collabToggle[aria-pressed="true"]', timeout=_WAIT_MS)
+        assert ben.is_visible(tag)
+        # The fly-out bubbles toggle one layer each.
+        ben.hover("#collabToggle")
+        ben.wait_for_selector("#commentsToggle", state="visible", timeout=_WAIT_MS)
+        ben.wait_for_timeout(300)
+        ben.screenshot(
+            path=str(_ui_fixtures.SHOT_DIR / "collab-toggle-flyout.png"),
+            clip={"x": 1024 - 260, "y": 0, "width": 260, "height": 140},
+        )
+        ben.click("#commentsToggle")
+        ben.wait_for_selector('#commentsToggle[aria-pressed="false"]', timeout=_WAIT_MS)
+        assert ben.is_visible(tag)
+        ben.hover(chip.replace(" .segment-comment", ""))
+        assert not ben.is_visible(chip)
+        ben.hover("#collabToggle")
+        ben.click("#commentsToggle")
+        ben.click("#ghostToggle")
         ben.wait_for_selector('#ghostToggle[aria-pressed="false"]', timeout=_WAIT_MS)
         assert not ben.is_visible(tag)
+        assert ben.get_attribute("#collabToggle", "aria-pressed") == "true"
         ben.click("#ghostToggle")
         ben.wait_for_selector('#ghostToggle[aria-pressed="true"]', timeout=_WAIT_MS)
-        assert ben.is_visible(tag)
         ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-ghosts.png"))
     finally:
         anna_ctx.close()
@@ -295,6 +325,194 @@ def test_a_comment_thread_travels_both_ways(shared: LiveServer, browser: Any) ->
     finally:
         anna_ctx.close()
         ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
+def test_the_comment_cursor_opens_a_thread_instead_of_seeking(
+    shared: LiveServer, browser: Any
+) -> None:
+    ctx, page, log = _open(browser, shared, "anna", {"width": 1280, "height": 800})
+    row = '#segmentList .segment-row[data-index="2"]'
+    try:
+        # The button sits beside "?"; Shift+M arms the same mode.
+        assert page.evaluate(
+            "() => document.getElementById('collabCommentModeBtn').nextElementSibling"
+            ".hasAttribute('data-hotkeys-help')"
+        )
+        page.keyboard.press("Shift+M")
+        page.wait_for_selector("html[data-collab-commenting]", timeout=_WAIT_MS)
+        page.hover(row + " .segment-text")
+        page.wait_for_selector(row + ".collab-comment-hover", timeout=_WAIT_MS)
+        page.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-comment-cursor.png"))
+        page.click(row + " .segment-text")
+        page.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        # One-shot, and the row's own click (a seek) never ran.
+        assert page.locator("html[data-collab-commenting]").count() == 0
+        assert "active" not in (page.get_attribute(row, "class") or "")
+        page.fill(".collab-compose-input", "Cursor note.")
+        page.click(".collab-compose button[type=submit]")
+        page.wait_for_selector(row + " .segment-comment.has-comments", timeout=_WAIT_MS)
+        # The button arms and Escape disarms.
+        page.keyboard.press("Escape")
+        page.click("#collabCommentModeBtn")
+        assert page.get_attribute("#collabCommentModeBtn", "aria-pressed") == "true"
+        page.keyboard.press("Escape")
+        page.wait_for_selector(
+            '#collabCommentModeBtn[aria-pressed="false"]', timeout=_WAIT_MS
+        )
+    finally:
+        ctx.close()
+    assert not log.fatal, log.fatal
+
+
+_FRAME_READY = (
+    "() => { var S = window.ClipgenScreenspace; var c = document.getElementById("
+    "'overlayCanvas'); return S && S.state.videoInfo && c && c.offsetWidth > 0; }"
+)
+
+
+def test_screenspace_frame_and_result_comments_reach_the_other_browser(
+    shared: LiveServer, browser: Any
+) -> None:
+    where = {"path": "/screenspace/#P01", "ready": "#frameContainer"}
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}, **where
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1280, "height": 800}, **where
+    )
+    try:
+        for page in (anna, ben):
+            page.wait_for_function(_FRAME_READY, timeout=_WAIT_MS)
+        # A frame point: the press never reaches the region editor.
+        regions_before = anna.evaluate(
+            "() => Object.keys(window.ClipgenScreenspace.state.regions || {}).length"
+        )
+        anna.keyboard.press("Shift+M")
+        box = anna.locator("#overlayCanvas").bounding_box()
+        assert box is not None
+        # High in the frame: lower down, the tool panel can cover the canvas.
+        anna.mouse.click(box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.2)
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        assert anna.locator(".collab-comment-points .is-draft").count() == 1
+        anna.fill(".collab-compose-input", "This button.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert (
+            anna.evaluate(
+                "() => Object.keys(window.ClipgenScreenspace.state.regions || {}).length"
+            )
+            == regions_before
+        )
+        anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-frame-comment.png"))
+        anna.keyboard.press("Escape")
+
+        # Ben sees it on his timeline and on the frame at the same time.
+        ben.wait_for_selector(
+            ".collab-comment-rail .collab-comment-marker", timeout=_WAIT_MS
+        )
+        ben.wait_for_selector(
+            ".collab-comment-points .collab-comment-marker", timeout=_WAIT_MS
+        )
+        ben.click(".collab-comment-rail .collab-comment-marker")
+        ben.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-comment-body") == "This button."
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-timeline-comment.png"))
+        ben.keyboard.press("Escape")
+
+        # A result row, through the cursor; Ben's row grows a badge.
+        anna.click('.rp-tab[data-tab="queue"]')
+        anna.click("#taskList .task-card")
+        anna.wait_for_selector("#resultsList .result-row", timeout=_WAIT_MS)
+        anna.keyboard.press("Shift+M")
+        anna.locator("#resultsList .result-row").first.click()
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Missed a change here.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        anna.keyboard.press("Escape")
+        ben.click('.rp-tab[data-tab="queue"]')
+        ben.click("#taskList .task-card")
+        ben.wait_for_selector(
+            "#resultsList .result-row .collab-comment-badge.has-comments",
+            timeout=_WAIT_MS,
+        )
+        # The result's time also lands on the timeline.
+        ben.wait_for_function(
+            "() => document.querySelectorAll('.collab-comment-rail "
+            ".collab-comment-marker').length === 2",
+            timeout=_WAIT_MS,
+        )
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
+def _post(live: LiveServer, path: str, body: dict[str, Any]) -> Any:
+    request = urllib.request.Request(
+        live.origin + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=10) as reply:
+        return json.loads(reply.read())
+
+
+def test_studio_stash_and_clip_comments(shared: LiveServer, browser: Any) -> None:
+    item = {"participant": "P01", "row": 6, "segIdx": 0, "start": 1, "end": 4}
+    stash = _post(shared, "/studio/api/stashes", {"items": [item], "name": "Best bits"})
+    stash_id = stash["stash"]["id"]
+    card = f'.stash-card[data-stash-id="{stash_id}"]'
+    where = {"path": "/studio/", "ready": card}
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}, **where
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1280, "height": 800}, **where
+    )
+    try:
+        # A click on the stash would recall it; the cursor opens a thread instead.
+        anna.keyboard.press("Shift+M")
+        anna.click(card + " .stash-card-info")
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Use this one.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        anna.keyboard.press("Escape")
+        ben.wait_for_selector(
+            card + " .collab-comment-badge.has-comments", timeout=_WAIT_MS
+        )
+        ben.click(card + " .collab-comment-badge")
+        ben.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-comment-body") == "Use this one."
+        ben.keyboard.press("Escape")
+
+        # A queue card's thread follows its clip.
+        anna.click('#sheetGrid .ts-cell.valid-ts[data-row="6"][data-participant="P01"]')
+        queue_card = "#artifactsList .queue-card[data-clip-key]"
+        anna.wait_for_selector(queue_card, timeout=_WAIT_MS)
+        assert anna.get_attribute(queue_card, "data-clip-key") == "sheet:6:P01:0"
+        anna.keyboard.press("Shift+M")
+        anna.click(queue_card + " .queue-card-meta")
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Trim the start.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(
+            queue_card + " .collab-comment-badge.has-comments", timeout=_WAIT_MS
+        )
+        anna.keyboard.press("Escape")
+        anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-studio-comments.png"))
+        # The Studio list shows both threads.
+        anna.click("#collabCommentsBtn")
+        assert anna.locator(".collab-list-item").count() == 2
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+        _post(shared, "/studio/api/stashes", {"action": "delete", "id": stash_id})
     assert not anna_log.fatal, anna_log.fatal
     assert not ben_log.fatal, ben_log.fatal
 

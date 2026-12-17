@@ -829,6 +829,8 @@
       var heatmapStrip = el("div", "heatmap-strip");
       heatmapViews.forEach(function (view) {
         var thumb = el("div", "heatmap-thumb");
+        // Names the view for comment threads (collab-comment-marks.js).
+        thumb.setAttribute("data-heatmap", view.key || "static");
         thumb.appendChild(buildHeatmapMedia(view));
         thumb.appendChild(el("div", "heatmap-thumb-label", view.label));
         heatmapStrip.appendChild(thumb);

@@ -16,6 +16,19 @@ html[data-theme="light"] {
   --collab-l: 62%;
 }
 
+/* Mask icons from assets/icons/ scale to their box. */
+.collab-icon,
+.collab-toggle-bubble-icon,
+.collab-comment-follower-icon {
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+          mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+          mask-size: contain;
+  -webkit-mask-position: center;
+          mask-position: center;
+}
+
 /* ---- Avatars ---- */
 
 .collab-avatars {
@@ -221,10 +234,108 @@ a.collab-avatar:focus-visible {
   background: inherit;
 }
 
-/* ---- The top-bar ghost toggle ---- */
+/* ---- The top-bar Collaborators toggle ---- */
+
+.collab-toggle {
+  position: relative;
+  display: inline-flex;
+}
 
 .collab-ghost-toggle {
   position: relative;
+}
+
+/* Bubbles fan out left of the eye, clear of its tooltip below; padding bridges the gap. */
+.collab-toggle-flyout {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding-right: var(--space-1-5);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.collab-toggle-bubble {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--icon-size-md) + var(--space-3));
+  height: calc(var(--icon-size-md) + var(--space-3));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+  color: var(--fg);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateX(var(--space-2)) scale(0.8);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-normal) var(--ease-out),
+    background var(--duration-fast),
+    color var(--duration-fast);
+}
+
+.collab-toggle-bubble + .collab-toggle-bubble {
+  transition-delay: calc(var(--duration-fast) / 4);
+}
+
+.collab-toggle:hover .collab-toggle-flyout,
+.collab-toggle:focus-within .collab-toggle-flyout {
+  pointer-events: auto;
+}
+
+.collab-toggle:hover .collab-toggle-bubble,
+.collab-toggle:focus-within .collab-toggle-bubble {
+  opacity: 1;
+  transform: none;
+}
+
+.collab-toggle-bubble:hover {
+  background: var(--bg-hover);
+}
+
+.collab-toggle-bubble:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.collab-toggle-bubble:active {
+  transform: scale(var(--scale-press));
+}
+
+.collab-toggle-bubble-icon {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}
+
+/* Off: muted, with a diagonal strike through the icon. */
+.collab-toggle-bubble[aria-pressed="false"] {
+  color: var(--fg-faint);
+}
+
+.collab-toggle-bubble[aria-pressed="false"]::after {
+  content: "";
+  position: absolute;
+  width: 60%;
+  height: 1.5px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+  transform: rotate(-45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collab-toggle-bubble {
+    transform: none;
+    transition: opacity var(--duration-fast);
+  }
 }
 
 .collab-ghost-toggle .topnav-icon {

@@ -1,4 +1,4 @@
-"""Comment threads on transcript lines and Screenspace tasks.
+"""Comment threads on transcript lines and Screenspace and Studio items.
 
 The ``comments`` section of ``clipgen.json`` holds ``{"items": [comment, ...]}``.
 Every call loads, changes and saves the section under one lock; nothing is kept
@@ -18,6 +18,18 @@ Threads are one level deep: a reply's ``root`` is the first comment's id, and
      "start": 81.2, "end": 84.0, "quote": "...", "transcribed_at": "<iso>"}
     {"kind": "screenspace-task", "id": "ss_1a2b3c4d", "participant": "P07",
      "name": "color: toolbar"}
+    {"kind": "screenspace-result", "id": "ss_1a2b3c4d#3", "task": "ss_1a2b3c4d",
+     "participant": "P07", "name": "...", "start": 12.5}
+    {"kind": "screenspace-heatmap", "id": "ss_1a2b3c4d:static", "task": "ss_1a2b3c4d",
+     "view": "static", "participant": "P07", "name": "..."}
+    {"kind": "screenspace-moment", "id": "mo_ab12cd34", "participant": "P07",
+     "start": 40.0, "x": 0.25, "y": 0.6}            # x/y only on a frame point
+    {"kind": "studio-clip", "id": "sheet:12:P07:0", "participant": "P07",
+     "start": 81.0, "end": 89.0, "quote": "P07.12"}
+    {"kind": "studio-stash", "id": "stash_ab12cd34", "list": "reels", "name": "..."}
+
+Every target that has a time keeps it as ``start``, so export and labels share
+one field. A studio clip is named by the client: queues live in the browser.
 
 Segment ids are positional, so a re-transcription reuses ``P07:42`` for other
 speech. ``transcribed_at`` pins the anchor to one transcription;
@@ -30,6 +42,7 @@ need placeholders load the comments first and release the lock before asking.
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import uuid
@@ -42,29 +55,50 @@ import redact
 from server_utils import ApiError
 
 _SECTION = "comments"
-KINDS = ("transcript-segment", "screenspace-task")
+KINDS = (
+    "transcript-segment",
+    "screenspace-task",
+    "screenspace-result",
+    "screenspace-heatmap",
+    "screenspace-moment",
+    "studio-clip",
+    "studio-stash",
+)
+HEATMAP_VIEWS = ("static", "heatmap_gif", "heatmap_rolling_gif")
 MAX_BODY = 4000
 _MAX_QUOTE = 300
 _USER_ID = re.compile(r"^[0-9a-f]{16}$")
+_PARTICIPANT = re.compile(r"^[A-Za-z][\w-]{0,63}$")
+# The Studio queue key: a sheet cell segment, or an intake event, mark or cut.
+_CLIP_ID = re.compile(
+    r"^(sheet:\d+:[A-Za-z][\w-]*:\d+|(screenspace|transcript-mark|composer):[\w:.-]{1,80})$"
+)
+_STASH_ID = re.compile(r"^a?stash_[0-9a-f]{1,32}$")
+
+# Kinds that hang off a Screenspace task, and turn orphan when it is dismissed.
+_ON_TASK = ("screenspace-task", "screenspace-result", "screenspace-heatmap")
 
 _lock = threading.Lock()
 
-# Set by server.py: a participant's lines by id, and one task or None when gone.
+# Set by server.py: lines by id, one task (plus a result's time), one stash.
 _segment_lookup: Callable[[str], dict[str, dict[str, Any]]] | None = None
-_task_lookup: Callable[[str], dict[str, Any] | None] | None = None
+_task_lookup: Callable[..., dict[str, Any] | None] | None = None
+_stash_lookup: Callable[[str], dict[str, Any] | None] | None = None
 _placeholders: Callable[[str], dict[str, str]] | None = None
 
 
 def configure(
     *,
     segments: Callable[[str], dict[str, dict[str, Any]]],
-    task: Callable[[str], dict[str, Any] | None],
+    task: Callable[..., dict[str, Any] | None],
+    stash: Callable[[str], dict[str, Any] | None],
     placeholders: Callable[[str], dict[str, str]],
 ) -> None:
-    """Wire the lookups that live in the Transcripts and Screenspace blueprints."""
-    global _segment_lookup, _task_lookup, _placeholders
+    """Wire the lookups that live in the Transcripts, Screenspace and Studio code."""
+    global _segment_lookup, _task_lookup, _stash_lookup, _placeholders
     _segment_lookup = segments
     _task_lookup = task
+    _stash_lookup = stash
     _placeholders = placeholders
 
 
@@ -107,26 +141,40 @@ def _clean_mentions(mentions: Any) -> list[str]:
     return seen
 
 
-def _resolve_target(target: Any) -> dict[str, Any]:
-    """Build the stored target from the server's own view of the thing named."""
-    if not isinstance(target, dict) or target.get("kind") not in KINDS:
-        raise ApiError("Unknown comment target.")
-    target_id = str(target.get("id") or "")
-    if target["kind"] == "transcript-segment":
-        participant = str(target.get("participant") or "")
-        lines = _segment_lookup(participant) if _segment_lookup else {}
-        found = lines.get(target_id)
-        if found is None:
-            raise ApiError("That line no longer exists.", 404)
-        return {
-            "kind": "transcript-segment",
-            "id": target_id,
-            "participant": participant,
-            "start": found["start"],
-            "end": found["end"],
-            "quote": str(found.get("text") or "")[:_MAX_QUOTE],
-            "transcribed_at": str(found.get("transcribed_at") or ""),
-        }
+def _time(value: Any, what: str) -> float:
+    """A finite, non-negative number of seconds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ApiError(f"The {what} needs a time.")
+    if not math.isfinite(value) or value < 0:
+        raise ApiError(f"The {what} needs a time.")
+    return round(float(value), 3)
+
+
+def _participant(target: dict[str, Any]) -> str:
+    participant = str(target.get("participant") or "")
+    if not _PARTICIPANT.match(participant):
+        raise ApiError("Unknown participant.")
+    return participant
+
+
+def _line_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
+    participant = str(target.get("participant") or "")
+    lines = _segment_lookup(participant) if _segment_lookup else {}
+    found = lines.get(target_id)
+    if found is None:
+        raise ApiError("That line no longer exists.", 404)
+    return {
+        "kind": "transcript-segment",
+        "id": target_id,
+        "participant": participant,
+        "start": found["start"],
+        "end": found["end"],
+        "quote": str(found.get("text") or "")[:_MAX_QUOTE],
+        "transcribed_at": str(found.get("transcribed_at") or ""),
+    }
+
+
+def _task_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
     task = _task_lookup(target_id) if _task_lookup else None
     if task is None:
         raise ApiError("That scan no longer exists.", 404)
@@ -136,6 +184,111 @@ def _resolve_target(target: Any) -> dict[str, Any]:
         "participant": str(task.get("participant") or ""),
         "name": str(task.get("name") or ""),
     }
+
+
+def _result_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
+    task_id, _, index = target_id.rpartition("#")
+    if not task_id or not index.isdigit():
+        raise ApiError("Unknown comment target.")
+    found = _task_lookup(task_id, int(index)) if _task_lookup else None
+    if found is None or "start" not in found:
+        raise ApiError("That result no longer exists.", 404)
+    return {
+        "kind": "screenspace-result",
+        "id": target_id,
+        "task": task_id,
+        "participant": str(found.get("participant") or ""),
+        "name": str(found.get("name") or ""),
+        "start": found["start"],
+    }
+
+
+def _heatmap_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
+    task_id, _, view = target_id.rpartition(":")
+    if not task_id or view not in HEATMAP_VIEWS:
+        raise ApiError("Unknown comment target.")
+    task = _task_lookup(task_id) if _task_lookup else None
+    if task is None:
+        raise ApiError("That scan no longer exists.", 404)
+    return {
+        "kind": "screenspace-heatmap",
+        "id": target_id,
+        "task": task_id,
+        "view": view,
+        "participant": str(task.get("participant") or ""),
+        "name": str(task.get("name") or ""),
+    }
+
+
+def _moment_target(target: dict[str, Any], _target_id: str) -> dict[str, Any]:
+    """A time on the timeline, or a point on the frame at that time."""
+    stored: dict[str, Any] = {
+        "kind": "screenspace-moment",
+        "id": f"mo_{uuid.uuid4().hex[:8]}",
+        "participant": _participant(target),
+        "start": _time(target.get("start"), "comment"),
+    }
+    if target.get("x") is None and target.get("y") is None:
+        return stored
+    for axis in ("x", "y"):
+        value = target.get(axis)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ApiError("A frame point needs x and y.")
+        if not math.isfinite(value):
+            raise ApiError("A frame point needs x and y.")
+        stored[axis] = round(min(max(float(value), 0.0), 1.0), 4)
+    return stored
+
+
+def _clip_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
+    if not _CLIP_ID.match(target_id):
+        raise ApiError("Unknown comment target.")
+    start = _time(target.get("start"), "clip")
+    end = _time(target.get("end"), "clip")
+    if end < start:
+        raise ApiError("The clip ends before it starts.")
+    return {
+        "kind": "studio-clip",
+        "id": target_id,
+        "participant": _participant(target),
+        "start": start,
+        "end": end,
+        "quote": str(target.get("label") or "")[:_MAX_QUOTE],
+    }
+
+
+def _stash_target(target: dict[str, Any], target_id: str) -> dict[str, Any]:
+    stash = (
+        _stash_lookup(target_id)
+        if _stash_lookup and _STASH_ID.match(target_id)
+        else None
+    )
+    if stash is None:
+        raise ApiError("That stash no longer exists.", 404)
+    return {
+        "kind": "studio-stash",
+        "id": target_id,
+        "list": str(stash.get("list") or ""),
+        "name": str(stash.get("name") or ""),
+    }
+
+
+_RESOLVERS: dict[str, Callable[[dict[str, Any], str], dict[str, Any]]] = {
+    "transcript-segment": _line_target,
+    "screenspace-task": _task_target,
+    "screenspace-result": _result_target,
+    "screenspace-heatmap": _heatmap_target,
+    "screenspace-moment": _moment_target,
+    "studio-clip": _clip_target,
+    "studio-stash": _stash_target,
+}
+
+
+def _resolve_target(target: Any) -> dict[str, Any]:
+    """Build the stored target from the server's own view of the thing named."""
+    if not isinstance(target, dict) or target.get("kind") not in KINDS:
+        raise ApiError("Unknown comment target.")
+    return _RESOLVERS[target["kind"]](target, str(target.get("id") or ""))
 
 
 def _find(items: list[dict[str, Any]], comment_id: str) -> dict[str, Any]:
@@ -301,6 +454,7 @@ def read_view(
     """
     by_participant: dict[str, dict[str, str]] = {}
     lines_by_participant: dict[str, dict[str, dict[str, Any]]] = {}
+    tasks_alive: dict[str, bool] = {}
     view: list[dict[str, Any]] = []
     for comment in comments:
         shown = dict(comment)
@@ -323,14 +477,22 @@ def read_view(
         if not orphans:
             view.append(shown)
             continue
-        if target.get("kind") == "transcript-segment" and _segment_lookup is not None:
+        kind = target.get("kind")
+        if kind == "transcript-segment" and _segment_lookup is not None:
             if participant not in lines_by_participant:
                 lines_by_participant[participant] = _segment_lookup(participant)
             live = lines_by_participant[participant].get(str(target.get("id") or ""))
             shown["orphan"] = live is None or str(
                 live.get("transcribed_at") or ""
             ) != str(target.get("transcribed_at") or "")
-        elif target.get("kind") == "screenspace-task" and _task_lookup is not None:
-            shown["orphan"] = _task_lookup(str(target.get("id") or "")) is None
+        elif kind in _ON_TASK and _task_lookup is not None:
+            task_id = str(target.get("task") or target.get("id") or "")
+            if task_id not in tasks_alive:
+                tasks_alive[task_id] = _task_lookup(task_id) is not None
+            shown["orphan"] = not tasks_alive[task_id]
+        elif kind == "studio-stash" and _stash_lookup is not None:
+            shown["orphan"] = _stash_lookup(str(target.get("id") or "")) is None
+        else:
+            shown["orphan"] = False
         view.append(shown)
     return view

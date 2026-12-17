@@ -49,6 +49,32 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 11 | Ghosts | Done |
 | 12 | Cursors | Done |
 | 13 | Follow mode | Done |
+| 14 | Collaborators toggle (ghosts + comments, hover bubbles) | Done |
+| 15 | Comment kinds, kind table, deep links by comment | Done |
+| 16 | Comment cursor (Shift+M, button beside "?") | Done |
+| 17 | Screenspace comment surfaces (timeline, frame, results, heatmaps) | Done |
+| 18 | Studio comment surfaces (queue cards by clip, stashes) | Done |
+
+### Follow-up (phases 14–18, 2026-12-17)
+
+Maintainer asks after the first build: one Collaborators toggle for ghosts and comments
+with hover bubbles per layer; comments on Screenspace results, heatmaps, timeline times
+and frame points, and on Studio queue cards and stashes; a comment cursor (`Shift+M`, a
+button before "?") that opens the clicked item's thread. Decisions: `Shift+M` arms the
+cursor (the old "comment on the focused item" is gone; line and scan chips stay); a Studio
+card's thread belongs to its clip, so the Artifact and Reel queues share it; the cursor is
+one-shot.
+
+```
+target screenspace-result:  {kind, id:"<task>#<index>", task, participant, name, start}
+target screenspace-heatmap: {kind, id:"<task>:<view>", task, view, participant, name}
+target screenspace-moment:  {kind, id:"mo_xxxxxxxx", participant, start, x?, y?}
+target studio-clip:         {kind, id:"sheet:<row>:<pid>:<seg>"|"<source>:<id>", participant, start, end, quote}
+target studio-stash:        {kind, id:"stash_…"|"astash_…", list, name}
+```
+
+Results and heatmaps turn orphan with their scan, stashes when deleted; moments and clips
+never do. Export gains `x` / `y` columns.
 
 ### Changed while building
 
@@ -507,8 +533,8 @@ target screenspace-task:   {kind, id:"ss_xxxxxxxx", participant, name}
 
 | Id | Default | Action | Phase |
 |---|---|---|---|
-| `collab.toggleGhosts` | `Q` | Show / hide ghosts and cursors | 11 |
-| `collab.comment` | `Shift+M` | Comment on the focused line or task | 9 |
+| `collab.toggleGhosts` | `Q` | Show / hide collaborators (ghosts, cursors, comments) | 11, 14 |
+| `collab.comment` | `Shift+M` | Comment cursor, then click an item | 9, 16 |
 | `collab.activity` | `Shift+U` | Open the activity feed | 10 |
 | `collab.follow` | `Shift+F` | Follow the last active person / stop following | 13 |
 

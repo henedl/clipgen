@@ -34,6 +34,8 @@ def study(monkeypatch, tmp_path):
             "P01:1": (2.0, 5.0, "Anna is lost."),
         },
         "tasks": {"ss_1a2b3c4d": {"participant": "P02", "name": "color: toolbar"}},
+        "results": {"ss_1a2b3c4d": [12.5, 30.0]},
+        "stashes": {"stash_ab12": {"name": "Best bits", "list": "reels"}},
         "placeholders": {},
         "segment_calls": 0,
     }
@@ -52,14 +54,25 @@ def study(monkeypatch, tmp_path):
             for seg_id, line in state["lines"].items()
         }
 
+    def task(task_id, result_index=None):
+        found = state["tasks"].get(task_id)
+        if found is None or result_index is None:
+            return found
+        times = state["results"].get(task_id, [])
+        if result_index >= len(times):
+            return None
+        return {**found, "start": times[result_index]}
+
     collab_comments.configure(
         segments=segments,
-        task=lambda task_id: state["tasks"].get(task_id),
+        task=task,
+        stash=lambda stash_id: state["stashes"].get(stash_id),
         placeholders=lambda _pid: state["placeholders"],
     )
     yield state
     monkeypatch.setattr(collab_comments, "_segment_lookup", None)
     monkeypatch.setattr(collab_comments, "_task_lookup", None)
+    monkeypatch.setattr(collab_comments, "_stash_lookup", None)
     monkeypatch.setattr(collab_comments, "_placeholders", None)
 
 
@@ -94,6 +107,144 @@ def test_a_thread_starts_on_a_scan(study):
         "participant": "P02",
         "name": "color: toolbar",
     }
+
+
+def test_a_result_row_takes_its_time_from_the_scan(study):
+    target = {"kind": "screenspace-result", "id": "ss_1a2b3c4d#1"}
+    comment = collab_comments.add_comment(ANNA, target, "Missed one here.")
+    assert comment["target"] == {
+        "kind": "screenspace-result",
+        "id": "ss_1a2b3c4d#1",
+        "task": "ss_1a2b3c4d",
+        "participant": "P02",
+        "name": "color: toolbar",
+        "start": 30.0,
+    }
+
+
+def test_a_heatmap_names_its_view(study):
+    target = {"kind": "screenspace-heatmap", "id": "ss_1a2b3c4d:heatmap_gif"}
+    comment = collab_comments.add_comment(ANNA, target, "Hot corner.")
+    assert comment["target"]["task"] == "ss_1a2b3c4d"
+    assert comment["target"]["view"] == "heatmap_gif"
+    assert comment["target"]["participant"] == "P02"
+
+
+def test_a_moment_gets_a_server_id_and_a_clamped_point(study):
+    plain = collab_comments.add_comment(
+        ANNA, {"kind": "screenspace-moment", "participant": "P02", "start": 4}, "Here."
+    )
+    assert plain["target"]["id"].startswith("mo_")
+    assert plain["target"]["start"] == 4.0
+    assert "x" not in plain["target"]
+    point = collab_comments.add_comment(
+        ANNA,
+        {
+            "kind": "screenspace-moment",
+            "participant": "P02",
+            "start": 4.25,
+            "x": 1.4,
+            "y": 0.5,
+        },
+        "This button.",
+    )
+    assert (point["target"]["x"], point["target"]["y"]) == (1.0, 0.5)
+    assert point["target"]["id"] != plain["target"]["id"]
+
+
+def test_a_studio_clip_keeps_the_clients_description(study):
+    target = {
+        "kind": "studio-clip",
+        "id": "sheet:12:P07:0",
+        "participant": "P07",
+        "start": 81,
+        "end": 89.5,
+        "label": "P07.12 " + "x" * 400,
+    }
+    comment = collab_comments.add_comment(ANNA, target, "Cut tighter.")
+    stored = comment["target"]
+    assert stored["id"] == "sheet:12:P07:0"
+    assert (stored["start"], stored["end"]) == (81.0, 89.5)
+    assert len(stored["quote"]) == 300
+    # The same clip from an intake card is keyed by its event.
+    intake = {**target, "id": "screenspace:ev_1a2b3c4d"}
+    assert collab_comments.add_comment(ANNA, intake, "Ok.")["target"]["id"] == (
+        "screenspace:ev_1a2b3c4d"
+    )
+    # A Composer trim is keyed by the marker it trims, colons and all.
+    trim = {**target, "id": "composer:sheet:12:P07:0"}
+    assert collab_comments.add_comment(ANNA, trim, "Ok.")["target"]["id"] == (
+        "composer:sheet:12:P07:0"
+    )
+
+
+def test_a_stash_is_named_from_the_store_and_orphaned_when_deleted(study):
+    comment = collab_comments.add_comment(
+        BEN, {"kind": "studio-stash", "id": "stash_ab12", "name": "lies"}, "Nice."
+    )
+    assert comment["target"] == {
+        "kind": "studio-stash",
+        "id": "stash_ab12",
+        "list": "reels",
+        "name": "Best bits",
+    }
+    assert (
+        collab_comments.read_view(collab_comments.load_comments())[0]["orphan"] is False
+    )
+    study["stashes"].clear()
+    assert (
+        collab_comments.read_view(collab_comments.load_comments())[0]["orphan"] is True
+    )
+
+
+def test_results_and_heatmaps_follow_their_scan(study):
+    collab_comments.add_comment(
+        ANNA, {"kind": "screenspace-result", "id": "ss_1a2b3c4d#0"}, "a"
+    )
+    collab_comments.add_comment(
+        ANNA, {"kind": "screenspace-heatmap", "id": "ss_1a2b3c4d:static"}, "b"
+    )
+    collab_comments.add_comment(
+        ANNA, {"kind": "screenspace-moment", "participant": "P02", "start": 1}, "c"
+    )
+    study["tasks"].clear()
+    shown = collab_comments.read_view(collab_comments.load_comments())
+    assert [c["orphan"] for c in shown] == [True, True, False]
+
+
+_MOMENT = {"kind": "screenspace-moment", "participant": "P02", "start": 3.0}
+_CLIP = {
+    "kind": "studio-clip",
+    "id": "sheet:1:P01:0",
+    "participant": "P01",
+    "start": 1.0,
+    "end": 2.0,
+}
+
+
+@pytest.mark.parametrize(
+    ("target", "code"),
+    [
+        ({"kind": "screenspace-result", "id": "ss_1a2b3c4d#9"}, 404),
+        ({"kind": "screenspace-result", "id": "ss_1a2b3c4d#-1"}, 400),
+        ({"kind": "screenspace-result", "id": "ss_gone#0"}, 404),
+        ({"kind": "screenspace-heatmap", "id": "ss_1a2b3c4d:huge"}, 400),
+        ({**_MOMENT, "start": -1}, 400),
+        ({**_MOMENT, "start": True}, 400),
+        ({**_MOMENT, "start": float("nan")}, 400),
+        ({**_MOMENT, "x": 0.5}, 400),
+        ({**_MOMENT, "participant": "../P01"}, 400),
+        ({**_CLIP, "id": "anything"}, 400),
+        ({**_CLIP, "end": 0.5}, 400),
+        ({"kind": "studio-stash", "id": "stash_gone"}, 404),
+        ({"kind": "studio-stash", "id": "../stash"}, 404),
+    ],
+)
+def test_bad_new_targets_are_refused(study, target, code):
+    with pytest.raises(ApiError) as caught:
+        collab_comments.add_comment(ANNA, target, "hm")
+    assert caught.value.code == code
+    assert manifest.load_manifest_section("comments") is None
 
 
 @pytest.mark.parametrize(
@@ -269,6 +420,7 @@ def test_the_scrub_hook_and_lookups_are_wired():
     assert "collab_comments.scrub_strings," in source
     assert "segments=transcripts_server.comment_segments" in source
     assert "task=screenspace_server.task_for_comment" in source
+    assert "stash=_stash_for_comment" in source
 
 
 def test_read_view_fetches_lines_once_per_participant(study):

@@ -6,7 +6,8 @@
  *     dashed while they edit it;
  *   - dots under a participant pill for who is viewing that participant;
  *   - other people's playheads on the Transcripts timeline;
- *   - the top-bar toggle (and Q) that hides all of it in this browser.
+ *   - the top-bar Collaborators toggle (and Q) that hides ghosts and comments
+ *     in this browser; its hover bubbles toggle each layer alone.
  *
  * Contracts:
  *  - Selector-based: pages gain no ghost markup. Ghosts are painted from the
@@ -286,42 +287,95 @@
     CC.on("peer", onPeer);
   }
 
-  // ---- Toggle ----
+  // ---- Collaborators toggle ----
 
+  // The eye toggles both layers; hovering it shows one bubble per layer.
   var toggleBtn = null;
+  var ghostBtn = null;
+  var commentsBtn = null;
 
   function ghostsOn() {
     return CC.pref("ghosts") !== false;
   }
 
-  function applyGhosts() {
-    var on = ghostsOn();
-    document.documentElement.toggleAttribute("data-collab-ghosts-off", !on);
-    if (!toggleBtn) return;
-    var label = on ? "Hide ghosts" : "Show ghosts";
-    toggleBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    toggleBtn.setAttribute("aria-label", label);
-    toggleBtn.setAttribute("data-tooltip", label);
+  function commentsOn() {
+    return CC.pref("comments") !== false;
   }
 
+  function paintPressed(btn, on, label) {
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("data-tooltip", label);
+  }
+
+  function applyGhosts() {
+    var ghosts = ghostsOn();
+    var notes = commentsOn();
+    var root = document.documentElement;
+    root.toggleAttribute("data-collab-ghosts-off", !ghosts);
+    root.toggleAttribute("data-collab-comments-off", !notes);
+    paintPressed(toggleBtn, ghosts || notes, "Toggle Collaborators");
+    paintPressed(ghostBtn, ghosts, ghosts ? "Hide ghosts" : "Show ghosts");
+    paintPressed(commentsBtn, notes, notes ? "Hide comments" : "Show comments");
+  }
+
+  // Q and the eye: anything shown turns everything off, else all on.
   function toggleGhosts() {
-    CC.setPref("ghosts", !ghostsOn());
+    var on = !(ghostsOn() || commentsOn());
+    CC.setPref("ghosts", on);
+    CC.setPref("comments", on);
     applyGhosts();
-    showToast(ghostsOn() ? "Ghosts shown" : "Ghosts hidden");
+    showToast(on ? "Collaborators shown" : "Collaborators hidden");
+  }
+
+  function toggleLayer(name, shown, hidden) {
+    var on = CC.pref(name) === false;
+    CC.setPref(name, on);
+    applyGhosts();
+    showToast(on ? shown : hidden);
+  }
+
+  function showComments() {
+    if (commentsOn()) return;
+    CC.setPref("comments", true);
+    applyGhosts();
+  }
+
+  function bubble(id, icon, onClick) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = id;
+    btn.className = "collab-toggle-bubble";
+    btn.appendChild(iconMaskSpan(icon, { className: "collab-toggle-bubble-icon" }));
+    btn.addEventListener("click", onClick);
+    return btn;
   }
 
   function buildToggle() {
     var theme = document.getElementById("themeToggle");
     if (!theme || toggleBtn) return;
+    var wrap = el("div", "collab-toggle");
     toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
-    toggleBtn.id = "ghostToggle";
+    toggleBtn.id = "collabToggle";
     toggleBtn.className = "topnav-icon-btn collab-ghost-toggle";
     toggleBtn.setAttribute("data-hotkey", "collab.toggleGhosts");
     toggleBtn.appendChild(iconMaskSpan("octicon/eye-16", { className: "topnav-icon collab-ghost-on" }));
     toggleBtn.appendChild(iconMaskSpan("octicon/eye-closed-16", { className: "topnav-icon collab-ghost-off" }));
     toggleBtn.addEventListener("click", toggleGhosts);
-    theme.parentNode.insertBefore(toggleBtn, theme);
+    var flyout = el("div", "collab-toggle-flyout");
+    ghostBtn = bubble("ghostToggle", "cursor-arrow-rays", function () {
+      toggleLayer("ghosts", "Ghosts shown", "Ghosts hidden");
+    });
+    commentsBtn = bubble("commentsToggle", "octicon/comment-16", function () {
+      toggleLayer("comments", "Comments shown", "Comments hidden");
+    });
+    flyout.appendChild(ghostBtn);
+    flyout.appendChild(commentsBtn);
+    wrap.appendChild(toggleBtn);
+    wrap.appendChild(flyout);
+    theme.parentNode.insertBefore(wrap, theme);
     applyGhosts();
   }
 
@@ -364,7 +418,12 @@
     window.ClipgenHotkeys.register([{ id: "collab.toggleGhosts", handler: toggleGhosts }]);
   }
 
-  window.ClipgenGhosts = { toggle: toggleGhosts, visible: ghostsOn };
+  window.ClipgenGhosts = {
+    toggle: toggleGhosts,
+    visible: ghostsOn,
+    commentsVisible: commentsOn,
+    showComments: showComments,
+  };
 
   // Deferred scripts run while the document is "interactive", before the page's hub.
   if (document.readyState === "complete") start();

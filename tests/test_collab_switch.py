@@ -783,7 +783,10 @@ def test_collab_scripts_load_hub_first_with_their_styles(monkeypatch, collab_on)
         assert (WEB / name).is_file(), name
 
 
-@pytest.mark.parametrize("name", ["collab-comments.js"])
+@pytest.mark.parametrize(
+    "name",
+    ["collab-comments.js", "collab-comment-cursor.js", "collab-comment-marks.js"],
+)
 def test_collab_satellites_keep_the_contracts(name):
     source = (WEB / name).read_text(encoding="utf-8")
     code = source[source.index("(function () {") :]
@@ -795,8 +798,11 @@ def test_collab_satellites_keep_the_contracts(name):
 
 
 def test_comment_hotkey_is_registered_and_hidden_while_solo():
-    comments = (WEB / "collab-comments.js").read_text(encoding="utf-8")
-    assert 'register([{ id: "collab.comment", handler: commentOnFocus }])' in comments
+    cursor = (WEB / "collab-comment-cursor.js").read_text(encoding="utf-8")
+    assert 'register([{ id: "collab.comment", handler: toggle }])' in cursor
+    # One-shot: opening a thread disarms the cursor first.
+    opener = cursor[cursor.index("function open(hit)") :]
+    assert opener.index("arm(false);") < opener.index("CM.openThread(")
     hotkeys = (WEB / "hotkeys.js").read_text(encoding="utf-8")
     assert '{ id: "collab",      label: "Collaboration",  pages: null }' in hotkeys
     modal = (WEB / "settings-modal.js").read_text(encoding="utf-8")
@@ -839,7 +845,8 @@ def test_ghost_toggle_hides_in_this_browser_only():
     toggle = source[
         source.index("function toggleGhosts()") : source.index("function buildToggle()")
     ]
-    assert 'CC.setPref("ghosts", !ghostsOn())' in toggle
+    assert 'CC.setPref("ghosts", on)' in toggle
+    assert 'CC.setPref("comments", on)' in toggle
     assert "send" not in toggle
     css = (WEB / "collab.css").read_text(encoding="utf-8")
     for selector in (
@@ -848,6 +855,12 @@ def test_ghost_toggle_hides_in_this_browser_only():
         ".collab-playhead",
     ):
         assert f"html[data-collab-ghosts-off] {selector}" in css
+    comments_css = (WEB / "collab-comments.css").read_text(encoding="utf-8")
+    for selector in (".collab-count-btn", ".collab-comment-badge"):
+        assert f"html[data-collab-comments-off] {selector}" in comments_css
+    # The hover bubbles: one per layer, each its own pressed state.
+    for bubble in ('"ghostToggle"', '"commentsToggle"', '"collabToggle"'):
+        assert bubble in source
 
 
 def test_ghosts_find_their_items_by_selector():
