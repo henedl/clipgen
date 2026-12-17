@@ -71,7 +71,7 @@ _USER_ID = re.compile(r"^[0-9a-f]{16}$")
 _PARTICIPANT = re.compile(r"^[A-Za-z][\w-]{0,63}$")
 # The Studio queue key: a sheet cell segment, or an intake event, mark or cut.
 _CLIP_ID = re.compile(
-    r"^(sheet:\d+:[A-Za-z][\w-]*:\d+|(screenspace|transcript-mark|composer):[\w.-]{1,80})$"
+    r"^(sheet:\d+:[A-Za-z][\w-]*:\d+|(screenspace|transcript-mark|composer):[\w:.-]{1,80})$"
 )
 _STASH_ID = re.compile(r"^a?stash_[0-9a-f]{1,32}$")
 

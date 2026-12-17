@@ -995,7 +995,10 @@
         if (changed["studio.jobs"]) pollJobStatus();
         if (changed.clips) loadManifestState(false);
         if (changed.sheet) loadSheetData();
-        if (changed.stashes) loadStashes();
+        if (changed.stashes) {
+          loadStashes();
+          loadArtifactStashes();
+        }
         if (changed["screenspace.events"]) refreshScreenspaceIntake();
         if (changed.marks) refreshTranscriptIntake();
         if (changed.composer) refreshComposerIntake();
@@ -2409,20 +2412,27 @@
   REEL_QUEUE.other = ARTIFACT_QUEUE;
 
   // Composer-trim key or null; sheet keys match composer-markers.js (row:participant:segIdx), intakes key on ids.
+  // The keys a queue item answers to; the first is the clip's own (comments).
+  function queueItemKeys(item) {
+    if (!isIntakeSource(item.source) && item.row) {
+      return ["sheet:" + item.row + ":" + item.participant + ":" + (item.segIdx || 0)];
+    }
+    var prefix = { screenspace: "screenspace:", transcript: "transcript-mark:", composer: "composer:" }[item.source];
+    var ids = item.source === "transcript" ? item.mark_ids : item.event_ids;
+    if (!prefix || !ids) return [];
+    var keys = [];
+    for (var i = 0; i < ids.length; i++) {
+      if (ids[i]) keys.push(prefix + ids[i]);
+    }
+    return keys;
+  }
+
   function queueItemTrimKey(item) {
     // Gate on carded keys so the deep-link has a card to land on.
     var cardKeys = state.coTrimCardKeys || {};
-    if (!isIntakeSource(item.source) && item.row) {
-      var key = "sheet:" + item.row + ":" + item.participant + ":" + (item.segIdx || 0);
-      return cardKeys[key] ? key : null;
-    }
-    var ids = item.source === "screenspace" ? item.event_ids
-      : item.source === "transcript" ? item.mark_ids
-      : null;
-    if (!ids) return null;
-    var prefix = item.source === "screenspace" ? "screenspace:" : "transcript-mark:";
-    for (var i = 0; i < ids.length; i++) {
-      if (ids[i] && cardKeys[prefix + ids[i]]) return prefix + ids[i];
+    var keys = item.source === "composer" ? [] : queueItemKeys(item);
+    for (var i = 0; i < keys.length; i++) {
+      if (cardKeys[keys[i]]) return keys[i];
     }
     return null;
   }
@@ -2457,6 +2467,10 @@
     if (isIntake) card.setAttribute("data-source", item.source);
     if (!isIntake && item.severity) card.setAttribute("data-severity", item.severity);
     card.setAttribute("data-seg-idx", segIdx);
+    var clipKey = queueItemKeys(item)[0];
+    if (clipKey) card.setAttribute("data-clip-key", clipKey);
+    card.setAttribute("data-start", item.start);
+    card.setAttribute("data-end", item.end);
     if (!ctx.locked) card.setAttribute("draggable", "true");
 
     var thumb = buildQueueCardThumb(card, {

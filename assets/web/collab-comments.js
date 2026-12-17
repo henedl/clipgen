@@ -553,11 +553,11 @@
 
   var listBtn = null;
 
-  // Where each page keeps its "All comments" button: after a host, or before "?".
+  // Where each page keeps its "All comments" button: after a host, or before one.
   var LIST_HOSTS = {
     transcripts: { host: "#correctionsBtn", cls: "btn btn-small" },
     screenspace: { host: "#taskFilterDoneBtn", cls: "panel-header-btn" },
-    studio: { host: "[data-hotkeys-help]", cls: "btn btn-small", before: true },
+    studio: { host: "#collabCommentModeBtn", cls: "btn btn-small", before: true },
   };
 
   // The page-level "Comments" button and its count of open threads.

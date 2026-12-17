@@ -53,7 +53,7 @@ Composer and the agent seat existed). Update the status table as each phase land
 | 15 | Comment kinds, kind table, deep links by comment | Done |
 | 16 | Comment cursor (Shift+M, button beside "?") | Done |
 | 17 | Screenspace comment surfaces (timeline, frame, results, heatmaps) | Done |
-| 18 | Studio comment surfaces (queue cards by clip, stashes) | Open |
+| 18 | Studio comment surfaces (queue cards by clip, stashes) | Done |
 
 ### Changed while building
 

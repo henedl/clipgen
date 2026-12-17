@@ -171,6 +171,11 @@ def test_a_studio_clip_keeps_the_clients_description(study):
     assert collab_comments.add_comment(ANNA, intake, "Ok.")["target"]["id"] == (
         "screenspace:ev_1a2b3c4d"
     )
+    # A Composer trim is keyed by the marker it trims, colons and all.
+    trim = {**target, "id": "composer:sheet:12:P07:0"}
+    assert collab_comments.add_comment(ANNA, trim, "Ok.")["target"]["id"] == (
+        "composer:sheet:12:P07:0"
+    )
 
 
 def test_a_stash_is_named_from_the_store_and_orphaned_when_deleted(study):

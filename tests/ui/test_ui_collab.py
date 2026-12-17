@@ -387,7 +387,8 @@ def test_screenspace_frame_and_result_comments_reach_the_other_browser(
         anna.keyboard.press("Shift+M")
         box = anna.locator("#overlayCanvas").bounding_box()
         assert box is not None
-        anna.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.6)
+        # High in the frame: lower down, the tool panel can cover the canvas.
+        anna.mouse.click(box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.2)
         anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
         assert anna.locator(".collab-comment-points .is-draft").count() == 1
         anna.fill(".collab-compose-input", "This button.")
@@ -441,6 +442,72 @@ def test_screenspace_frame_and_result_comments_reach_the_other_browser(
     finally:
         anna_ctx.close()
         ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
+
+
+def _post(live: LiveServer, path: str, body: dict[str, Any]) -> Any:
+    request = urllib.request.Request(
+        live.origin + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=10) as reply:
+        return json.loads(reply.read())
+
+
+def test_studio_stash_and_clip_comments(shared: LiveServer, browser: Any) -> None:
+    item = {"participant": "P01", "row": 6, "segIdx": 0, "start": 1, "end": 4}
+    stash = _post(shared, "/studio/api/stashes", {"items": [item], "name": "Best bits"})
+    stash_id = stash["stash"]["id"]
+    card = f'.stash-card[data-stash-id="{stash_id}"]'
+    where = {"path": "/studio/", "ready": card}
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}, **where
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1280, "height": 800}, **where
+    )
+    try:
+        # A click on the stash would recall it; the cursor opens a thread instead.
+        anna.keyboard.press("Shift+M")
+        anna.click(card + " .stash-card-info")
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Use this one.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        anna.keyboard.press("Escape")
+        ben.wait_for_selector(
+            card + " .collab-comment-badge.has-comments", timeout=_WAIT_MS
+        )
+        ben.click(card + " .collab-comment-badge")
+        ben.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-comment-body") == "Use this one."
+        ben.keyboard.press("Escape")
+
+        # A queue card's thread follows its clip.
+        anna.click('#sheetGrid .ts-cell.valid-ts[data-row="6"][data-participant="P01"]')
+        queue_card = "#artifactsList .queue-card[data-clip-key]"
+        anna.wait_for_selector(queue_card, timeout=_WAIT_MS)
+        assert anna.get_attribute(queue_card, "data-clip-key") == "sheet:6:P01:0"
+        anna.keyboard.press("Shift+M")
+        anna.click(queue_card + " .queue-card-meta")
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Trim the start.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(
+            queue_card + " .collab-comment-badge.has-comments", timeout=_WAIT_MS
+        )
+        anna.keyboard.press("Escape")
+        anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-studio-comments.png"))
+        # The Studio list shows both threads.
+        anna.click("#collabCommentsBtn")
+        assert anna.locator(".collab-list-item").count() == 2
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+        _post(shared, "/studio/api/stashes", {"action": "delete", "id": stash_id})
     assert not anna_log.fatal, anna_log.fatal
     assert not ben_log.fatal, ben_log.fatal
 
