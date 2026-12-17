@@ -677,6 +677,8 @@
   }
 
   function renderPlayhead() {
+    // Comment markers follow zoom, pan and the frame time (collab only).
+    if (window.ClipgenCommentMarks) window.ClipgenCommentMarks.paint();
     var canvas = qs("#playheadCanvas");
     if (!_timelineCss.w || !_timelineCss.h) return;
     var ctx = canvas.getContext("2d");

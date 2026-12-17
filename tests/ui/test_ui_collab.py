@@ -65,7 +65,14 @@ def shared(live_server: LiveServer) -> Any:
     manifest.save_manifest_section("comments", None)
 
 
-def _open(browser: Any, live: LiveServer, who: str, viewport: dict[str, int]) -> Any:
+def _open(
+    browser: Any,
+    live: LiveServer,
+    who: str,
+    viewport: dict[str, int],
+    path: str = "/transcripts/#P01",
+    ready: str = "#segmentList .segment-row",
+) -> Any:
     context = _ui_session.new_context(browser, viewport=viewport)
     context.add_init_script(
         "localStorage.setItem('clipgen-collab', "
@@ -75,8 +82,8 @@ def _open(browser: Any, live: LiveServer, who: str, viewport: dict[str, int]) ->
     page = context.new_page()
     log = PageLog()
     _ui_pages.wire_listeners(page, log)
-    page.goto(f"{live.origin}/transcripts/#P01")
-    page.wait_for_selector("#segmentList .segment-row", timeout=_WAIT_MS)
+    page.goto(f"{live.origin}{path}")
+    page.wait_for_selector(ready, timeout=_WAIT_MS)
     return context, page, log
 
 
@@ -352,6 +359,90 @@ def test_the_comment_cursor_opens_a_thread_instead_of_seeking(
     finally:
         ctx.close()
     assert not log.fatal, log.fatal
+
+
+_FRAME_READY = (
+    "() => { var S = window.ClipgenScreenspace; var c = document.getElementById("
+    "'overlayCanvas'); return S && S.state.videoInfo && c && c.offsetWidth > 0; }"
+)
+
+
+def test_screenspace_frame_and_result_comments_reach_the_other_browser(
+    shared: LiveServer, browser: Any
+) -> None:
+    where = {"path": "/screenspace/#P01", "ready": "#frameContainer"}
+    anna_ctx, anna, anna_log = _open(
+        browser, shared, "anna", {"width": 1440, "height": 900}, **where
+    )
+    ben_ctx, ben, ben_log = _open(
+        browser, shared, "ben", {"width": 1280, "height": 800}, **where
+    )
+    try:
+        for page in (anna, ben):
+            page.wait_for_function(_FRAME_READY, timeout=_WAIT_MS)
+        # A frame point: the press never reaches the region editor.
+        regions_before = anna.evaluate(
+            "() => Object.keys(window.ClipgenScreenspace.state.regions || {}).length"
+        )
+        anna.keyboard.press("Shift+M")
+        box = anna.locator("#overlayCanvas").bounding_box()
+        assert box is not None
+        anna.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] * 0.6)
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        assert anna.locator(".collab-comment-points .is-draft").count() == 1
+        anna.fill(".collab-compose-input", "This button.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert (
+            anna.evaluate(
+                "() => Object.keys(window.ClipgenScreenspace.state.regions || {}).length"
+            )
+            == regions_before
+        )
+        anna.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-frame-comment.png"))
+        anna.keyboard.press("Escape")
+
+        # Ben sees it on his timeline and on the frame at the same time.
+        ben.wait_for_selector(
+            ".collab-comment-rail .collab-comment-marker", timeout=_WAIT_MS
+        )
+        ben.wait_for_selector(
+            ".collab-comment-points .collab-comment-marker", timeout=_WAIT_MS
+        )
+        ben.click(".collab-comment-rail .collab-comment-marker")
+        ben.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        assert ben.inner_text(".collab-comment-body") == "This button."
+        ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-timeline-comment.png"))
+        ben.keyboard.press("Escape")
+
+        # A result row, through the cursor; Ben's row grows a badge.
+        anna.click('.rp-tab[data-tab="queue"]')
+        anna.click("#taskList .task-card")
+        anna.wait_for_selector("#resultsList .result-row", timeout=_WAIT_MS)
+        anna.keyboard.press("Shift+M")
+        anna.locator("#resultsList .result-row").first.click()
+        anna.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        anna.fill(".collab-compose-input", "Missed a change here.")
+        anna.click(".collab-compose button[type=submit]")
+        anna.wait_for_selector(".collab-comment-body", timeout=_WAIT_MS)
+        anna.keyboard.press("Escape")
+        ben.click('.rp-tab[data-tab="queue"]')
+        ben.click("#taskList .task-card")
+        ben.wait_for_selector(
+            "#resultsList .result-row .collab-comment-badge.has-comments",
+            timeout=_WAIT_MS,
+        )
+        # The result's time also lands on the timeline.
+        ben.wait_for_function(
+            "() => document.querySelectorAll('.collab-comment-rail "
+            ".collab-comment-marker').length === 2",
+            timeout=_WAIT_MS,
+        )
+    finally:
+        anna_ctx.close()
+        ben_ctx.close()
+    assert not anna_log.fatal, anna_log.fatal
+    assert not ben_log.fatal, ben_log.fatal
 
 
 def test_a_solo_page_loads_nothing_collaborative(

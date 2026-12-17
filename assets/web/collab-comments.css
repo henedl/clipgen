@@ -340,3 +340,116 @@ html[data-collab-commenting] .collab-comment-hover {
   outline-offset: -2px;
   cursor: pointer;
 }
+
+/* ---- Badges on results, heatmaps, queue cards and stashes ---- */
+
+.collab-comment-badge {
+  display: none;
+  flex: 0 0 auto;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.collab-comment-badge.has-comments,
+.collab-comment-badge.has-resolved {
+  display: inline-flex;
+}
+
+.collab-comment-badge.has-resolved {
+  opacity: 0.6;
+}
+
+.collab-comment-badge:hover {
+  background: var(--bg-hover);
+}
+
+.heatmap-thumb {
+  position: relative;
+}
+
+.heatmap-thumb > .collab-comment-badge,
+.queue-card > .collab-comment-badge {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  z-index: var(--z-float);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---- Screenspace timeline rail and frame points ---- */
+
+/* Shares the gap above the timeline with the boundary flag rail. */
+.collab-comment-rail {
+  position: absolute;
+  top: calc(-1 * var(--space-5));
+  left: 0;
+  right: 0;
+  height: var(--space-5);
+  pointer-events: none;
+}
+
+.collab-comment-points {
+  position: absolute;
+  pointer-events: none;
+}
+
+.collab-comment-marker {
+  --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-full) var(--radius-full) var(--radius-full) 0;
+  background: var(--collab-color);
+  box-shadow: var(--shadow-sm);
+  color: var(--collab-ink);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform var(--duration-fast) var(--ease-out), opacity var(--duration-fast);
+}
+
+.collab-comment-marker .collab-icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+.collab-comment-marker:hover {
+  z-index: var(--z-float);
+  transform: scale(1.12);
+}
+
+/* Rail markers point down at their time; frame points at their spot. */
+.collab-comment-marker.is-rail {
+  bottom: 0;
+  transform-origin: bottom left;
+}
+
+.collab-comment-marker.is-point {
+  transform: translateY(-100%);
+  transform-origin: bottom left;
+}
+
+.collab-comment-marker.is-point:hover {
+  transform: translateY(-100%) scale(1.12);
+}
+
+.collab-comment-marker.is-resolved {
+  opacity: 0.5;
+}
+
+.collab-comment-marker.is-draft {
+  pointer-events: none;
+  outline: 2px solid var(--accent);
+}
+
+.collab-comment-marker .collab-count:empty {
+  display: none;
+}

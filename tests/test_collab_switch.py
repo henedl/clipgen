@@ -747,7 +747,10 @@ def test_collab_scripts_load_hub_first_with_their_styles(monkeypatch, collab_on)
         assert (WEB / name).is_file(), name
 
 
-@pytest.mark.parametrize("name", ["collab-comments.js", "collab-comment-cursor.js"])
+@pytest.mark.parametrize(
+    "name",
+    ["collab-comments.js", "collab-comment-cursor.js", "collab-comment-marks.js"],
+)
 def test_collab_satellites_keep_the_contracts(name):
     source = (WEB / name).read_text(encoding="utf-8")
     code = source[source.index("(function () {") :]

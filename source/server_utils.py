@@ -789,6 +789,7 @@ _COLLAB_SCRIPTS: tuple[str, ...] = (
     "collab.js",
     "collab-comments.js",
     "collab-comment-cursor.js",
+    "collab-comment-marks.js",
     "collab-ghosts.js",
     "collab-cursors.js",
     "collab-feed.js",

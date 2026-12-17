@@ -186,6 +186,14 @@
     return null;
   }
 
+  // The target an item element stands for; badges reuse it to start a thread.
+  function targetFor(node) {
+    for (var i = 0; i < targets.length; i++) {
+      if (node.matches && node.matches(targets[i].sel)) return targets[i].make(node, null);
+    }
+    return null;
+  }
+
   // ---- Mode ----
 
   var armed = false;
@@ -291,7 +299,11 @@
     window.ClipgenHotkeys.register([{ id: "collab.comment", handler: toggle }]);
   }
 
-  window.ClipgenCommentCursor = { toggle: toggle, armed: function () { return armed; } };
+  window.ClipgenCommentCursor = {
+    toggle: toggle,
+    armed: function () { return armed; },
+    targetFor: targetFor,
+  };
 
   // Deferred scripts run while the document is "interactive", before the page's hub.
   if (document.readyState === "complete") start();
