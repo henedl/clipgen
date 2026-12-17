@@ -1922,6 +1922,21 @@ class TestTranscriptWorker:
         worker.stop()
         assert worker.is_alive is False
 
+    def test_stop_does_not_wait_out_a_model_load(self, monkeypatch):
+        """Quitting during a Whisper load used to sit out the whole join timeout."""
+        import threading
+        import time
+
+        release = threading.Event()
+        worker = transcripts.TranscriptWorker()
+        worker._thread = threading.Thread(target=release.wait, daemon=True)
+        worker._thread.start()
+        monkeypatch.setattr(transcripts, "_model_loading", True)
+        started = time.monotonic()
+        worker.stop(join_timeout=5)
+        assert time.monotonic() - started < 1
+        release.set()
+
 
 # ---------------------------------------------------------------------------
 # Whisper model cache detection (gates silent downloads)
@@ -1954,6 +1969,19 @@ class TestLoadModelCpuThreads:
         monkeypatch.setattr(transcripts, "_cached_model_name", None)
         monkeypatch.setattr(transcripts, "_cached_model_key", None)
         return seen
+
+    def test_a_slow_cached_load_is_reported(self, monkeypatch):
+        self._capture_model(monkeypatch)
+        warnings: list[str] = []
+        monkeypatch.setattr(
+            transcripts.utils,
+            "warning_print",
+            lambda msg, *_a, **_k: warnings.append(msg),
+        )
+        clock = iter([100.0, 140.0])
+        monkeypatch.setattr(transcripts.time, "monotonic", lambda: next(clock))
+        transcripts._load_model("base")
+        assert warnings == ["Transcription model 'base' took 40s to load."]
 
     def test_cpu_threads_passed_when_set(self, monkeypatch):
         seen = self._capture_model(monkeypatch)
