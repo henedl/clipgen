@@ -47,9 +47,6 @@
     // AI off: utils.js greys this and offers the switch instead.
     dom.askBtn.setAttribute("data-ai", "ai");
     form.appendChild(dom.askBtn);
-    dom.stopBtn = P.createBtn({ label: "Stop", icon: "stop", onClick: stop });
-    dom.stopBtn.classList.add("hidden");
-    form.appendChild(dom.stopBtn);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       ask();
@@ -108,9 +105,10 @@
   // ---- Rendering ----
 
   function render() {
-    dom.askBtn.classList.toggle("hidden", ivState.running);
-    dom.stopBtn.classList.toggle("hidden", !ivState.running);
-    dom.input.disabled = ivState.running;
+    // One run at a time; the next question can still be typed.
+    dom.askBtn.disabled = ivState.running;
+    if (ivState.running) dom.askBtn.setAttribute("data-tooltip", "Wait for the running investigation");
+    else dom.askBtn.removeAttribute("data-tooltip");
     dom.list.innerHTML = "";
     if (!ivState.items.length) {
       dom.list.appendChild(el("p", "iv-empty", "No investigations yet. Ask a question above."));
@@ -138,7 +136,11 @@
     var box = el("article", "iv-card");
     var head = el("div", "iv-card-head");
     head.appendChild(el("h3", "iv-card-question", item.question));
-    if (item.status !== "running") {
+    if (item.status === "running") {
+      head.appendChild(window.ClipgenPrimitives.createBtn({
+        label: "Stop", icon: "stop", size: "sm", onClick: stop,
+      }));
+    } else {
       var del = window.ClipgenPrimitives.createBtn({
         icon: "x-mark", variant: "bare", size: "sm",
         onClick: function () { remove(item.id); },
