@@ -315,7 +315,7 @@
   if (window.ClipgenCollab) {
     // An unsaved local edit waits; its save then wins (last write).
     window.ClipgenCollab.onTopic(["workflows"], applyRemoteBlueprints, {
-      busy: function () { return !!_saveTimer || window.ClipgenCollab.typing(); },
+      busy: function () { return !!_saveTimer || _conflictPending || window.ClipgenCollab.typing(); },
     });
     window.ClipgenCollab.onTopic(["workflows.runs"], function () {
       if (WF.refreshRuns) WF.refreshRuns();
@@ -803,6 +803,8 @@
   // ---- Debounced autosave ---------------------------------------------------
 
   var _saveTimer = null;
+  // The conflict banner is up: a remote refresh would replace "mine" before the choice.
+  var _conflictPending = false;
 
   function setSaveStatus(mode) {
     var status = qs("#wfSaveStatus");
@@ -884,12 +886,18 @@
       .catch(function (err) {
         setSaveStatus("error");
         if (window.ClipgenCollab && err.body && err.body.reason === "stale") {
+          _conflictPending = true;
           window.ClipgenCollab.conflict({
             by: err.body.by,
-            onReload: applyRemoteBlueprints,
+            onReload: function () {
+              _conflictPending = false;
+              applyRemoteBlueprints();
+            },
             onKeep: function () {
               if (bp) bp.rev = err.body.rev;
-              flushSave();
+              // Hold the parked refresh until "mine" has landed.
+              var settle = function () { _conflictPending = false; };
+              flushSave().then(settle, settle);
             },
           });
           return;

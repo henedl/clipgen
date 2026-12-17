@@ -374,6 +374,39 @@ def test_remote_browser_opens_only_shared_folders(
     assert client.post("/api/dirs", json={"input": str(private)}).status_code == 200
 
 
+def test_remote_path_must_be_a_shared_string(client, collab_on, monkeypatch, tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", [str(shared)])
+    monkeypatch.chdir(tmp_path)
+    before = config.OUTPUT_DIR
+    for body in (
+        {"output": ["/../../escaped"]},
+        {"output": " " + str(shared / "x")},
+        {"output": "escaped"},
+        {"input": "."},
+        {"input": ""},
+    ):
+        reply = client.post("/api/dirs", json=body, environ_base=REMOTE)
+        assert reply.status_code == 403, body
+        assert reply.get_json()["reason"] == "not_shared"
+    assert config.OUTPUT_DIR == before
+    assert not (tmp_path / "escaped").exists()
+    opened = client.post(
+        "/api/spreadsheets/open",
+        json={"type": "excel", "id_or_path": {"path": "x"}},
+        environ_base=REMOTE,
+    )
+    assert opened.status_code == 403
+
+
+def test_host_bound_to_a_lan_address_is_local(combined_app, monkeypatch):
+    monkeypatch.setattr(config, "BIND_HOST", "192.168.1.5")
+    for address, local in (("192.168.1.5", True), ("192.168.1.20", False)):
+        with combined_app.test_request_context(environ_base={"REMOTE_ADDR": address}):
+            assert server_utils.is_local_request() is local
+
+
 def test_remote_browser_may_name_the_open_study_folders(client, collab_on, tmp_path):
     reply = client.post(
         "/api/dirs", json={"input": config.INPUT_DIR}, environ_base=REMOTE
@@ -484,6 +517,7 @@ def test_shared_page_links_the_collab_styles(monkeypatch, collab_on):
         ),
         ("00000000000000aa.200.%20%20", None),
         ("00000000000000aa.360.Anna", None),
+        ("00000000000000aa.\u00b2.Anna", None),
         ("short.200.Anna", None),
         ("00000000000000aa.200", None),
         ("", None),
@@ -529,6 +563,8 @@ def test_hubs_report_their_participant():
         ("/screenspace/api/stashes/s1/restore", "screenspace.regions"),
         ("/screenspace/api/events/ev_1/exclude", "screenspace.events"),
         ("/screenspace/api/participants/P01/notes", "screenspace.notes"),
+        ("/screenspace/api/pins/P01", "screenspace.notes"),
+        ("/screenspace/api/pins/pin_1", "screenspace.notes"),
         ("/screenspace/api/tasks", "screenspace.tasks"),
         ("/composer/api/cuts", "composer"),
         ("/composer/api/ui", ""),

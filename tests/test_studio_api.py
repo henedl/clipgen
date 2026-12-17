@@ -5548,6 +5548,28 @@ def test_cut_intake_items_tags_and_publishes(client, monkeypatch):
     assert server._intake_active == 0
 
 
+def test_cut_intake_items_keeps_a_persons_clip(client, monkeypatch):
+    monkeypatch.setattr(
+        server, "_resolve_intake_video_paths", lambda p, s="": ["/fake/video.mp4"]
+    )
+    monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
+    monkeypatch.setattr(server, "_generated_artifacts", [])
+    item = {"participant": "P01", "start": 0.0, "end": 5.0, "source": "screenspace"}
+    (mine,) = server.cut_intake_items([item], "clip")
+    discarded = []
+    monkeypatch.setattr(server, "_discard_artifact_files", discarded.extend)
+
+    (agent,) = server.cut_intake_items([item], "clip", "agent:scout")
+
+    assert agent["_ok"] is False
+    assert "already made" in agent["_error"]
+    (kept,) = server._generated_artifacts
+    assert kept["file"] == mine["file"]
+    assert "created_by" not in kept
+    assert [a["file"] for a in discarded] == [agent["file"]]
+
+
 def test_cut_intake_items_refuses_while_another_runs(client, monkeypatch):
     monkeypatch.setattr(server, "_intake_active", 1)
     with pytest.raises(server.ApiError) as raised:

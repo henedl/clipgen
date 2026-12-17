@@ -779,6 +779,14 @@
     state.selectedParticipant = pid;
     state.activeSegmentIndex = -1;
     setStoredUIStateField("transcripts", "selectedParticipant", pid);
+    // The URL names the shown participant, so a same-hash link or follow still fires.
+    if (clipgenParseHash().participant !== pid) {
+      var loc = window.location;
+      window.history.replaceState(null, "", loc.pathname + loc.search + clipgenBuildHash({ participant: pid }));
+    }
+    // A #t= deep link is for this pick only, video or not.
+    var linkedSeek = state.pendingSeek;
+    state.pendingSeek = null;
     // Restore transcribe-range markers; loadedmetadata clamps them later.
     if (TS.restoreMarkers) {
       TS.restoreMarkers(pid);
@@ -840,10 +848,7 @@
       var savedTime =
         storedMap && typeof storedMap[pid] === "number" ? storedMap[pid] : 0.001;
       // A #t= deep link beats the remembered position, once.
-      if (state.pendingSeek != null) {
-        savedTime = Math.max(0.001, state.pendingSeek);
-        state.pendingSeek = null;
-      }
+      if (linkedSeek != null) savedTime = Math.max(0.001, linkedSeek);
       if (state.videoTimeline) {
         var pi = clipgenPartForGlobal(state.videoTimeline, savedTime);
         state.videoActivePart = pi;

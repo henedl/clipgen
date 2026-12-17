@@ -111,8 +111,18 @@ def _event(event_id, participant, at):
 
 
 def _segment(segment_id, start, end, text):
+    """A segment a redaction pass has checked and found nothing in."""
+    import redact
+
     words = [{"word": w, "start": start, "end": end} for w in text.split()]
-    return {"id": segment_id, "start": start, "end": end, "text": text, "words": words}
+    segment = {"id": segment_id, "start": start, "end": end, "text": text}
+    return {**segment, "words": words, "pii_crc": redact.text_crc(text)}
+
+
+def _unscreen(pid="P01"):
+    """Forget the redaction pass, as for a transcript nobody has checked."""
+    for segment in transcripts_server._manifest["source_transcripts"][pid]["segments"]:
+        segment.pop("pii_crc", None)
 
 
 def _call(tool, /, **args):
@@ -291,7 +301,7 @@ def test_get_project_describes_the_open_project(project, tmp_path):
             "transcript": {
                 "segments": 3,
                 "redacted": False,
-                "screened": False,
+                "screened": True,
                 "analyses": {},
             },
         },
@@ -510,6 +520,9 @@ def test_search_transcript_adds_context_and_filters(project):
     assert (
         _call("search_transcript", query="button", participant="P02")["results"] == []
     )
+    with pytest.raises(ApiError) as blank:
+        _call("search_transcript", query="   ")
+    assert blank.value.fields == {"reason": "bad_args"}
 
 
 # ---- HTTP ----
@@ -843,6 +856,24 @@ def test_add_marks_tags_new_marks_and_skips_taken_lines(project, monkeypatch):
     json.dumps(result)
 
 
+def test_a_person_edit_takes_an_agent_mark(project, monkeypatch):
+    monkeypatch.setattr(transcripts_server, "_schedule_persist", lambda: None)
+    _call("add_marks", segment_ids=["P01:2"], category="quote")
+    mark = next(
+        m for m in transcripts_server._manifest["marks"] if m["segment_id"] == "P01:2"
+    )
+    app = Flask(__name__)
+    app.register_blueprint(transcripts_server.transcripts_bp, url_prefix="/transcripts")
+    reply = app.test_client().put(
+        f"/transcripts/api/marks/{mark['id']}", json={"label": "theirs now"}
+    )
+    assert reply.status_code == 200
+    assert "created_by" not in mark
+    again = _call("add_marks", segment_ids=["P01:2"], category="quote", label="mine")
+    assert again["skipped"] == ["P01:2"]
+    assert mark["label"] == "theirs now"
+
+
 def test_add_marks_refuses_unknown_lines_and_categories(project):
     unknown = _refusal("add_marks", segment_ids=["P01:1", "P01:9", "P07:0"])
     assert "P01:9, P07:0" in unknown.message
@@ -947,7 +978,26 @@ def _detected(text, name):
     return {"pii": [{**span, "text": name}], "pii_crc": redact.text_crc(text)}
 
 
+def test_every_text_read_asks_before_sending_unchecked_text(project):
+    _unscreen()
+    window = {"participant": "P01", "start": 0, "end": 60}
+    for tool, args in (
+        ("find_evidence", window),
+        ("find_evidence", {**window, "kinds": ["marks"]}),
+        ("search_transcript", {"query": "button", "participant": "P01"}),
+        ("get_analysis", {"participant": "P01"}),
+    ):
+        assert _refusal(tool, **args).fields == {"reason": "unredacted"}, tool
+        assert _call(tool, **args, allow_unredacted=True), tool
+    events = _call("find_evidence", **window, kinds=["events"])
+    assert [e["id"] for e in events["events"]] == ["ev_1", "ev_2"]
+    # A study-wide search leaves unchecked transcripts out and names them.
+    wide = _call("search_transcript", query="button")
+    assert (wide["results"], wide["unchecked"]) == ([], ["P01"])
+
+
 def test_get_transcript_asks_before_sending_unchecked_text(project):
+    _unscreen()
     refusal = _refusal("get_transcript", participant="P01")
     assert refusal.code == 403
     assert refusal.fields == {"reason": "unredacted"}

@@ -123,10 +123,18 @@ def _clip(result: Any) -> str:
 def _compact(messages: list[dict[str, Any]], budget: int = HISTORY_CHARS) -> None:
     """Drop the oldest tool results until the conversation fits *budget*.
 
-    The newest result always stays: the model is about to act on it.
+    Results after the last model turn are unread, so they stay; only the
+    overflow retry (budget 0) drops them. The newest result always stays.
     """
     results = [m for m in messages if m.get("role") == "tool"]
-    for message in results[:-1]:
+    keep = 1
+    if budget:
+        last = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "assistant"),
+            default=-1,
+        )
+        keep = max(1, sum(1 for m in messages[last + 1 :] if m.get("role") == "tool"))
+    for message in results[: len(results) - keep]:
         if len(json.dumps(messages, ensure_ascii=False)) <= budget:
             return
         if not message.get("dropped"):
@@ -219,6 +227,7 @@ def run_investigation(
             offered = [_FINISH_TOOL]
             nudge = "You are out of steps. Call finish now with what you found."
             messages.append({"role": "user", "content": nudge})
+        offered_names = {tool["function"]["name"] for tool in offered}
         _compact(messages)
         turn = _ask(messages, offered, model, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
@@ -263,6 +272,9 @@ def run_investigation(
             started = time.monotonic()
             if arguments is None:
                 result: Any = {"error": "The arguments were not a JSON object."}
+            elif call["name"] not in offered_names:
+                # Small models invent tools; only the offered ones may run.
+                result = {"error": f"No tool named {call['name']} here."}
             else:
                 try:
                     result = call_tool(call["name"], arguments, ACTOR)

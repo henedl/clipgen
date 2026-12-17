@@ -2729,6 +2729,7 @@ def api_marks_update(mark_id: str) -> FlaskResponse:
             target["label"] = data["label"] or None
         if "severity" in data:
             target["severity"] = data["severity"] or None
+        transcripts.claim_mark(target)
 
     _schedule_persist()
     return ok(mark=target)

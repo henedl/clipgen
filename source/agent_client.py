@@ -26,6 +26,8 @@ import start_settings
 import utils
 
 EXIT_OK, EXIT_TOOL_ERROR, EXIT_USAGE, EXIT_NO_SERVER, EXIT_REFUSED = 0, 1, 2, 3, 4
+# The server's own reasons for refusing an agent, as opposed to a failed tool.
+_REFUSALS = ("agent_access_off", "unauthorized")
 
 # A booting server answers 503; cold native libraries can take this long.
 _BOOT_PATIENCE = 90.0
@@ -42,8 +44,8 @@ _MCP_INSTRUCTIONS = (
     "find_evidence returns what was seen, said and noted in one time window. "
     "You can write the summary, citations, friction moments and report "
     "yourself: read get_transcript, then save_analysis, and no local model "
-    "has to start. If get_transcript says the transcript is unchecked for "
-    "personal data, ask the researcher before passing allow_unredacted. "
+    "has to start. If a tool says a transcript is unchecked for personal "
+    "data, ask the researcher before passing allow_unredacted. "
     "What you create is tagged with your name, and you cannot replace a "
     "researcher's regions or marks."
 )
@@ -234,7 +236,12 @@ def run_call(call: list[str], output_dir: str | None, actor: str, out: TextIO) -
     except OSError as exc:
         lost = {"ok": False, "error": f"The server stopped answering: {exc}"}
         return finish(EXIT_NO_SERVER, {**lost, "reason": "no_server"})
-    return finish(EXIT_OK if reply.get("ok") else EXIT_TOOL_ERROR, reply)
+    if reply.get("ok"):
+        return finish(EXIT_OK, reply)
+    # Access turned off, or the token changed, after the record was read.
+    if reply.get("reason") in _REFUSALS:
+        return finish(EXIT_REFUSED, reply)
+    return finish(EXIT_TOOL_ERROR, reply)
 
 
 def _mcp_tool_result(result: Any) -> dict[str, Any]:
@@ -272,10 +279,14 @@ def _mcp_reply(message: Any, session: dict[str, Any]) -> dict[str, Any] | None:
         error = {"code": code, "message": text}
         return {"jsonrpc": "2.0", "id": message["id"], "error": error}
 
+    if not isinstance(params, dict):
+        return fail(-32602, "params must be an object")
     port, token = session["port"], session["token"]
     try:
         if method == "initialize":
-            client = params.get("clientInfo") or {}
+            client = params.get("clientInfo")
+            if not isinstance(client, dict):
+                client = {}
             # The server credits this name on everything the client creates.
             session["actor"] = str(client.get("name") or "mcp")
             asked = params.get("protocolVersion")

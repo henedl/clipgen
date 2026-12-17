@@ -113,8 +113,10 @@ the investigations the app's own local model runs.
   placeholder (`[GIVEN_NAME_1]`), even where the researcher chose to see names. The same
   goes for speaker names and mark labels. Keep the placeholders in what you write. Frames,
   on-screen text and sheet text are not redacted.
-- `get_transcript` refuses a transcript nothing has checked for personal data. Ask the
-  researcher to run redaction, or to agree; only then pass `allow_unredacted`.
+- `get_transcript`, `find_evidence`, `search_transcript` and `get_analysis` refuse text from
+  a transcript nothing has checked for personal data (a study-wide search lists them under
+  `unchecked`). Ask the researcher to run redaction, or to agree; only then pass
+  `allow_unredacted`.
 - An agent replaces only analyses it wrote itself. A researcher's edit or Regenerate makes
   the result theirs.
 - Do not run `--ss-task` against an output folder a server has open. The server holds the

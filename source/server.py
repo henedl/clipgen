@@ -1197,6 +1197,9 @@ def cut_intake_items(
     try:
         results = _generate_intake_clips(items, output_format, _effective_study())
         made = [r for r in results if r.get("_ok")]
+        if created_by:
+            _refuse_taken_ids(made, created_by)
+            made = [r for r in made if r.get("_ok")]
         for artifact in made:
             artifact.pop("_error", None)
             if created_by:
@@ -1209,6 +1212,16 @@ def cut_intake_items(
     finally:
         _mark_intake_active(False)
     return results
+
+
+def _refuse_taken_ids(made: list[dict[str, Any]], created_by: str) -> None:
+    """An agent's cut must not replace a clip someone else made under that id."""
+    with _generated_output_lock:
+        owners = {a.get("id"): a.get("created_by", "") for a in _generated_artifacts}
+    for artifact in made:
+        if artifact.get("id") in owners and owners[artifact["id"]] != created_by:
+            _discard_artifact_files([artifact])
+            artifact.update(_ok=False, _error="Someone else already made this clip")
 
 
 def _scrub_generated(sub: Callable[[str], str]) -> int:
@@ -3632,8 +3645,12 @@ _HOST_ONLY_PATH = re.compile(
 _REMOTE_PATH_FIELDS = ("input", "output", "input_dir", "output_dir", "path")
 
 
-def _remote_paths() -> list[str]:
-    """Host paths a remote request names for a folder or local spreadsheet."""
+# /api/dirs reads these unstripped, and an empty one names the working folder.
+_RAW_PATH_FIELDS = ("input", "output")
+
+
+def _remote_paths() -> list[str] | None:
+    """Host paths a remote request names, as the routes read them; None if malformed."""
     body = request.get_json(silent=True) if request.is_json else None
     sources: list[Any] = [request.args]
     if isinstance(body, dict):
@@ -3642,22 +3659,29 @@ def _remote_paths() -> list[str]:
     for source in sources:
         for name in _REMOTE_PATH_FIELDS:
             value = source.get(name)
-            if isinstance(value, str) and value.strip():
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                return None
+            if name in _RAW_PATH_FIELDS:
+                paths.append(value)
+            elif value.strip():
                 paths.append(value.strip())
         target = source.get("id_or_path")
         # A Google id is not a path; everything else names a local file.
         kind = str(source.get("type") or "").strip()
-        if kind != "google" and isinstance(target, str) and target.strip():
-            paths.append(target.strip())
+        if kind != "google" and target is not None:
+            if not isinstance(target, str):
+                return None
+            if target.strip():
+                paths.append(target.strip())
     return paths
 
 
 def _remote_path_allowed(path: str) -> bool:
     """Shared folders and the open study's own folders are open to remote users."""
-    target = Path(path).expanduser()
-    if not target.is_absolute():
-        # A bare filename resolves inside the open input folder.
-        target = Path(utils.get_effective_input_dir()) / target
+    # Relative paths resolve against the working folder, as the routes do.
+    target = Path.cwd() / Path(path).expanduser()
     if server_utils.path_is_shared(target):
         return True
     try:
@@ -3690,13 +3714,13 @@ def _gate_remote() -> FlaskResponse | None:
     ):
         return server_utils.host_only_refusal()
     if request.path.startswith(("/api/dirs", "/api/spreadsheets/")):
-        for path in _remote_paths():
-            if not _remote_path_allowed(path):
-                return err(
-                    "That folder is not shared with other computers.",
-                    403,
-                    reason="not_shared",
-                )
+        paths = _remote_paths()
+        if paths is None or not all(_remote_path_allowed(p) for p in paths):
+            return err(
+                "That folder is not shared with other computers.",
+                403,
+                reason="not_shared",
+            )
     return None
 
 
@@ -4990,6 +5014,8 @@ def api_agent_status() -> Response:
         # The command holds host paths and only runs on the host.
         command=quote(launch) if server_utils.is_local_request() else "",
         activity=agent_tools.recent_activity(request.args.get("since", 0, type=int)),
+        # Below the page's cursor means the server restarted.
+        activity_seq=agent_tools.activity_seq(),
     )
 
 
