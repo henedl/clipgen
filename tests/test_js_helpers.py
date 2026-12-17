@@ -173,6 +173,46 @@ UTILS_CASES: Cases = {
         f'clipgenPickParticipant({_SHEET_PIDS}, {{storedId: "P07"}})',
         "",
     ),
+    # Deep links: a bare token is the participant, the rest are key=value.
+    "hash_participant_only": ('clipgenParseHash("#P07").participant', "P07"),
+    "hash_tab_only": ('clipgenParseHash("#tab=friction").tab', "friction"),
+    "hash_tab_only_has_no_participant": (
+        'clipgenParseHash("#tab=friction").participant',
+        "",
+    ),
+    "hash_combined": (
+        'clipgenParseHash("#P07&tab=comments&seg=P07%3A42&c=cmt_ab12cd34&t=83.5")',
+        {
+            "participant": "P07",
+            "tab": "comments",
+            "seg": "P07:42",
+            "task": "",
+            "c": "cmt_ab12cd34",
+            "t": 83.5,
+        },
+    ),
+    "hash_task": ('clipgenParseHash("#P03&task=ss_1a2b3c4d").task', "ss_1a2b3c4d"),
+    "hash_empty": ('clipgenParseHash("").t', None),
+    "hash_bad_time_ignored": ('clipgenParseHash("#P07&t=soon").t', None),
+    "hash_negative_time_ignored": ('clipgenParseHash("#P07&t=-4").t', None),
+    "hash_unsafe_value_ignored": ('clipgenParseHash("#P07&seg=<b>").seg', ""),
+    "hash_unknown_key_ignored": ('clipgenParseHash("#P07&zoom=2").participant', "P07"),
+    "hash_build": (
+        'clipgenBuildHash({participant: "P07", tab: "friction", t: 83.04})',
+        "#P07&tab=friction&t=83",
+    ),
+    "hash_build_encodes_ids": (
+        'clipgenBuildHash({participant: "P07", seg: "P07:42"})',
+        "#P07&seg=P07%3A42",
+    ),
+    "hash_build_empty": ("clipgenBuildHash({})", ""),
+    "hash_round_trip": (
+        (
+            'clipgenParseHash(clipgenBuildHash({participant: "P07", seg: "P07:42",'
+            ' c: "cmt_1"})).seg'
+        ),
+        "P07:42",
+    ),
     # Ruler ticks.
     "ticks_target_default": ("niceTimeInterval(60)", 10),
     "ticks_target_exact_fit": ("niceTimeInterval(8)", 1),

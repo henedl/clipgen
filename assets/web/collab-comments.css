@@ -1,0 +1,280 @@
+/* clipgen comment threads — collab-comments.css
+ *
+ * Linked only while collaboration is on. The count buttons sit inside rows and
+ * cards the pages own; the popover is body-level.
+ */
+
+/* ---- Count buttons on lines, task cards and toolbars ---- */
+
+.collab-icon {
+  display: block;
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  background-color: currentColor;
+}
+
+.collab-count-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.collab-count {
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.collab-count-btn.has-comments {
+  color: var(--accent);
+}
+
+.segment-comment,
+.task-card-comment {
+  flex: 0 0 auto;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast), background var(--duration-fast);
+}
+
+.segment-row:hover .segment-comment,
+.task-card:hover .task-card-comment,
+.segment-comment:focus-visible,
+.task-card-comment:focus-visible,
+.segment-comment.has-comments,
+.task-card-comment.has-comments {
+  opacity: 1;
+}
+
+.segment-comment.has-resolved,
+.task-card-comment.has-resolved {
+  opacity: 0.45;
+}
+
+.segment-comment:hover,
+.task-card-comment:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+/* ---- Popover ---- */
+
+.collab-thread {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  width: 22rem;
+  max-width: 92vw;
+  max-height: 70vh;
+  padding: 0;
+  z-index: var(--z-overlay);
+}
+
+.collab-thread-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.collab-thread-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collab-thread-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.collab-thread-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.collab-thread-block.is-resolved .collab-comment {
+  opacity: 0.6;
+}
+
+.collab-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.collab-comment-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.collab-comment-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.collab-comment-author {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.collab-comment-when {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.collab-comment-body {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.collab-comment-actions {
+  display: flex;
+  gap: var(--space-2);
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+
+.collab-comment:hover .collab-comment-actions,
+.collab-comment:focus-within .collab-comment-actions,
+.collab-comment-actions.is-shown {
+  opacity: 1;
+}
+
+.collab-link-btn,
+.collab-icon-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.collab-link-btn:hover,
+.collab-icon-btn:hover {
+  color: var(--fg);
+}
+
+.collab-link-btn:focus-visible,
+.collab-icon-btn:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-focus);
+}
+
+.collab-resolve {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.collab-resolve-note {
+  flex: 1;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+/* ---- Composer ---- */
+
+.collab-compose {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.collab-compose-input {
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  resize: vertical;
+}
+
+.collab-compose-input:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ---- List of all threads ---- */
+
+.collab-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.collab-list-item:hover,
+.collab-list-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.collab-list-item.is-resolved {
+  opacity: 0.6;
+}
+
+.collab-list-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.collab-list-where {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.collab-list-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.collab-empty {
+  padding: var(--space-4) var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}

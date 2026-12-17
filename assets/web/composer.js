@@ -348,6 +348,8 @@
   function selectParticipant(pid) {
     var p = findParticipant(pid);
     if (!p) return;
+    // Tell collaborators which participant this tab shows.
+    if (window.ClipgenCollab) window.ClipgenCollab.setContext({ pid: pid });
     // Fragmented-MP4 warning + remux action, above the timeline.
     if (window.clipgenMediaBanner) {
       window.clipgenMediaBanner.show(qs("#coTimelineSection"), p);
@@ -467,6 +469,35 @@
     updateGenerateButton();
     renderCutList();
     renderTimeline();
+  }
+
+  // Someone else changed cuts, trims or annotations; local status and ui stay.
+  function reloadManifest() {
+    apiGet("api/manifest").then(function (data) {
+      if (!data.ok || !data.manifest) return;
+      var status = {};
+      state.cuts.forEach(function (c) { if (c._genStatus) status[c.id] = c._genStatus; });
+      state.cuts = data.manifest.cuts || [];
+      state.cuts.forEach(function (c) { if (status[c.id]) c._genStatus = status[c.id]; });
+      state.trims = data.manifest.trims || {};
+      state.annotations = data.manifest.annotations || [];
+      refreshCutViews();
+      renderAnnotations();
+      // Marker lanes overlay the trims.
+      if (state.participant) loadMarkers(state.participant);
+    }).catch(function () {});
+  }
+
+  if (window.ClipgenCollab) {
+    window.ClipgenCollab.onTopic(["composer"], reloadManifest, {
+      busy: function () {
+        return state.dragging || window.ClipgenCollab.typing() ||
+          !!(CO.annotationGesture && CO.annotationGesture());
+      },
+    });
+    window.ClipgenCollab.onTopic(["marks", "screenspace.events", "sheet", "convergence"], function () {
+      if (state.participant) loadMarkers(state.participant);
+    }, { busy: function () { return state.dragging; } });
   }
 
   function applyCreate(cutData) {
@@ -1103,6 +1134,7 @@
     var frag = document.createDocumentFragment();
     cuts.forEach(function (cut, i) {
       var item = el("div", "co-cut-item" + (cut.id === state.selectedCutId ? " selected" : ""));
+      item.setAttribute("data-cut-id", cut.id);
 
       // Row 1: index, editable name (becomes the clip's event type), delete.
       var nameRow = el("div", "co-cut-row");

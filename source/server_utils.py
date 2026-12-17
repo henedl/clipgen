@@ -42,8 +42,9 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, cast
 
-from flask import Response, jsonify, request, send_from_directory
+from flask import Response, has_request_context, jsonify, request, send_from_directory
 
+import collab
 import config
 import profiling
 import utils
@@ -81,6 +82,41 @@ def refused(reason: str, **fields: Any):
 def err_no_video(participant: str, code: int = 404):
     """The shared "No video for participant <id>" error envelope."""
     return err(f"No video for participant {participant}", code)
+
+
+def is_local_request() -> bool:
+    """True for a browser on the host machine, and outside any request."""
+    if not has_request_context():
+        return True
+    address = request.remote_addr
+    return address is None or collab.is_loopback(address)
+
+
+def current_user() -> dict[str, Any] | None:
+    """The collaborator behind this request, from the cookie its browser set."""
+    if not collab.active() or not has_request_context():
+        return None
+    return collab.parse_identity(request.cookies.get(collab.COOKIE, ""))
+
+
+def host_only_refusal():
+    """403 envelope for an action that acts on the host machine itself."""
+    return err("Only available on the host computer.", 403, reason="host_only")
+
+
+def path_is_shared(path: str | Path) -> bool:
+    """True when *path* sits inside a folder the host shares with remote users."""
+    try:
+        target = Path(path).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return False
+    for folder in config.COLLAB_SHARED_FOLDERS:
+        try:
+            if target.is_relative_to(Path(folder).expanduser().resolve()):
+                return True
+        except (OSError, RuntimeError):
+            continue
+    return False
 
 
 def ai_refusal(kind: str = "ai"):
@@ -746,9 +782,21 @@ def make_sse_channel(
 # render_index_html() expands this from assets/web/_head.html; exported viewers
 # are self-contained and skip it.
 _HEAD_MARKER = "<!-- CLIPGEN_HEAD_HERE -->"
+# Replaced by the collaboration scripts while the switch is on, else removed.
+_COLLAB_MARKER = "<!-- CLIPGEN_COLLAB_HERE -->"
+# Collaboration scripts in load order; solo pages never request them.
+_COLLAB_SCRIPTS: tuple[str, ...] = (
+    "collab.js",
+    "collab-comments.js",
+    "collab-ghosts.js",
+    "collab-cursors.js",
+    "collab-feed.js",
+    "collab-follow.js",
+)
+_COLLAB_STYLES: tuple[str, ...] = ("collab.css", "collab-comments.css")
 
-# str(index path) -> (index_mtime_ns, head_mtime_ns|None, variant, rendered);
-# variant is chrome plus AI switch state.
+# "<path>|<variant>" -> (index mtime, head mtime, variant, html); variant is chrome
+# plus switch flags.
 _index_html_cache: dict[str, tuple[int | None, int | None, str | None, str]] = {}
 _index_html_lock = threading.Lock()
 
@@ -781,6 +829,11 @@ def _ai_switch_head() -> str:
     # The top navigation shows its agent activity chip off this one.
     if utils.agent_access_on():
         flags.append("agentAccess")
+    # Collaboration UI keys off this; guests also hide host-only controls.
+    if collab.active():
+        flags.append("collab")
+        if not is_local_request():
+            flags.append("collabGuest")
     if not flags:
         return ""
     lines = "".join(f'd.dataset.{name} = "";' for name in flags)
@@ -788,6 +841,15 @@ def _ai_switch_head() -> str:
         "\n  <script>(function () {"
         f" var d = document.documentElement; {lines} "
         "})();</script>"
+    )
+
+
+def _collab_scripts() -> str:
+    """Script tags for the collaboration modules; empty while the switch is off."""
+    if not collab.active():
+        return ""
+    return "\n  ".join(
+        f'<script src="{name}" defer></script>' for name in _COLLAB_SCRIPTS
     )
 
 
@@ -801,15 +863,18 @@ def render_index_html(assets_dir: Path, index_html: str) -> str:
     index_path = assets_dir / index_html
     head_path = assets_dir / "_head.html"
     ai_head = _ai_switch_head()
+    # Native window chrome belongs to the host's own window, never a remote browser.
+    desktop_chrome = utils.DESKTOP_CHROME if is_local_request() else None
     # One cache slot per chrome and switch state.
-    chrome = f"{utils.DESKTOP_CHROME or ''}|{ai_head}"
+    chrome = f"{desktop_chrome or ''}|{ai_head}"
     try:
         index_mtime: int | None = index_path.stat().st_mtime_ns
     except OSError:
         index_mtime = None
 
     with _index_html_lock:
-        cached = _index_html_cache.get(str(index_path))
+        cache_key = f"{index_path}|{chrome}"
+        cached = _index_html_cache.get(cache_key)
         if cached is not None and cached[0] == index_mtime and cached[2] == chrome:
             head_mtime_cached = cached[1]
             if head_mtime_cached is None:
@@ -825,15 +890,21 @@ def render_index_html(assets_dir: Path, index_html: str) -> str:
         head_mtime_used: int | None = None
         if _HEAD_MARKER in html:
             head = head_path.read_text(encoding="utf-8").rstrip("\n")
-            if utils.DESKTOP_CHROME:
-                head += _desktop_chrome_head(utils.DESKTOP_CHROME)
+            if desktop_chrome:
+                head += _desktop_chrome_head(desktop_chrome)
             head += ai_head
+            if collab.active():
+                head += "".join(
+                    f'\n  <link rel="stylesheet" href="{name}">'
+                    for name in _COLLAB_STYLES
+                )
             html = html.replace(_HEAD_MARKER, head)
             try:
                 head_mtime_used = head_path.stat().st_mtime_ns
             except OSError:
                 head_mtime_used = None
-        _index_html_cache[str(index_path)] = (
+        html = html.replace(_COLLAB_MARKER, _collab_scripts())
+        _index_html_cache[cache_key] = (
             index_mtime,
             head_mtime_used,
             chrome,

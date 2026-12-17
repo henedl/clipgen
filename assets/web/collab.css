@@ -1,0 +1,450 @@
+/* clipgen collaboration UI — collab.css
+ *
+ * Linked only while collaboration is on. A person's colour is one integer hue
+ * (--collab-hue, set inline per element); lightness and chroma are fixed per
+ * theme so every hue stays readable on both.
+ */
+
+:root {
+  --collab-l: 72%;
+  --collab-c: 0.15;
+  --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+}
+
+html[data-theme="light"] {
+  --collab-l: 62%;
+}
+
+/* ---- Avatars ---- */
+
+.collab-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-direction: row-reverse;
+  margin-right: var(--space-2);
+}
+
+.collab-avatar {
+  --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-size-xl);
+  height: var(--icon-size-xl);
+  border-radius: var(--radius-full);
+  background: var(--collab-color);
+  color: var(--collab-ink);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  text-decoration: none;
+  user-select: none;
+  outline: 2px solid var(--bg);
+  transition: opacity var(--duration-fast), transform var(--duration-instant);
+}
+
+.collab-avatars .collab-avatar + .collab-avatar {
+  margin-right: calc(var(--space-1-5) * -1);
+}
+
+a.collab-avatar:hover {
+  transform: translateY(-1px);
+}
+
+a.collab-avatar:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+.collab-avatar.is-away {
+  opacity: 0.45;
+}
+
+.collab-avatar-more {
+  background: var(--bg-hover);
+  color: var(--fg-muted);
+}
+
+/* ---- Identity form (join dialog and Settings) ---- */
+
+.collab-identity-card {
+  width: 22rem;
+  padding: var(--space-5);
+}
+
+.collab-identity-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.collab-identity-name {
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.collab-identity-name:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.collab-hues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.collab-hue {
+  --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  width: var(--icon-size-xl);
+  height: var(--icon-size-xl);
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--collab-color);
+  background-clip: padding-box;
+  cursor: pointer;
+  transition: transform var(--duration-instant);
+}
+
+.collab-hue:hover {
+  transform: scale(1.1);
+}
+
+.collab-hue.is-picked {
+  border-color: var(--fg);
+}
+
+.collab-hue:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ---- Maker badge: who made a mark, scan or region ---- */
+
+.collab-maker {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  font-size: 0;
+  outline-width: 1px;
+}
+
+/* ---- Ghosts: who is on which line, scan, cut or node ---- */
+
+.collab-ghost-tag {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  margin-left: var(--space-1);
+  font-size: 0;
+  outline-width: 1px;
+}
+
+.collab-ghost-tag.is-editing {
+  outline: 1px dashed var(--collab-color);
+  outline-offset: 2px;
+  animation: collab-pulse var(--duration-slow) var(--ease-in-out) infinite alternate;
+}
+
+@keyframes collab-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.55; }
+}
+
+/* Cards, cuts and nodes get a ring in the person's colour; lines only the tag. */
+.task-card[data-collab-focus],
+.co-cut-item[data-collab-focus],
+.wf-node[data-collab-focus] {
+  outline: 2px solid oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  outline-offset: 1px;
+}
+
+.segment-row[data-collab-focus="editing"] .segment-text {
+  outline: 1px dashed oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  outline-offset: 2px;
+}
+
+.wf-node > .collab-ghost-tag {
+  position: absolute;
+  top: calc(var(--space-2) * -1);
+  right: calc(var(--space-2) * -1);
+}
+
+/* ---- Ghosts: who views which participant ---- */
+
+.collab-pill-dots {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  gap: var(--space-1);
+  pointer-events: auto;
+}
+
+.collab-pill-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  outline: 1px solid var(--bg);
+}
+
+/* ---- Ghosts: other people's playheads ---- */
+
+.collab-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  background: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  opacity: 0.85;
+}
+
+.collab-playhead::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  left: calc(var(--space-1) * -1 + 1px);
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: inherit;
+}
+
+/* ---- The top-bar ghost toggle ---- */
+
+.collab-ghost-toggle {
+  position: relative;
+}
+
+.collab-ghost-toggle .topnav-icon {
+  transition: opacity var(--duration-fast), transform var(--duration-fast);
+}
+
+.collab-ghost-toggle .collab-ghost-off {
+  position: absolute;
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.collab-ghost-toggle[aria-pressed="false"] .collab-ghost-on {
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.collab-ghost-toggle[aria-pressed="false"] .collab-ghost-off {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ---- Mouse cursors ---- */
+
+.collab-cursors {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: var(--z-overlay);
+}
+
+.collab-cursor {
+  --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  will-change: transform;
+  /* Samples arrive about 20 times a second; the tween fills the gaps. */
+  transition: transform var(--duration-instant) linear, opacity var(--duration-fast);
+}
+
+.collab-cursor.is-instant {
+  transition: opacity var(--duration-fast);
+}
+
+.collab-cursor.is-hidden {
+  display: none;
+}
+
+.collab-cursor.is-faded {
+  opacity: 0.35;
+}
+
+.collab-cursor-arrow {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  background: var(--collab-color);
+  clip-path: polygon(0 0, 0 82%, 24% 62%, 40% 100%, 54% 94%, 38% 58%, 68% 58%);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4));
+}
+
+.collab-cursor-name {
+  margin-top: var(--space-3);
+  margin-left: calc(var(--space-1) * -1);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--collab-color);
+  color: var(--collab-ink);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Scrolled out of view here: only the name, pinned to the nearest edge. */
+.collab-cursor.is-edge .collab-cursor-arrow {
+  display: none;
+}
+
+.collab-cursor.is-edge .collab-cursor-name {
+  margin: 0;
+  transform: translate(-50%, -50%);
+  opacity: 0.85;
+}
+
+/* Hidden in this browser only; the person stays visible to others. */
+html[data-collab-ghosts-off] .collab-cursors,
+html[data-collab-ghosts-off] .collab-ghost-tag,
+html[data-collab-ghosts-off] .collab-pill-dots,
+html[data-collab-ghosts-off] .collab-playhead {
+  display: none;
+}
+
+html[data-collab-ghosts-off] [data-collab-focus],
+html[data-collab-ghosts-off] [data-collab-focus] .segment-text {
+  outline: none;
+}
+
+/* ---- Activity feed ---- */
+
+.collab-feed-panel {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.collab-feed-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+a.collab-feed-row:hover {
+  background: var(--bg-hover);
+}
+
+.collab-feed-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.collab-feed-top .collab-avatar {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  font-size: 0;
+  outline-width: 1px;
+}
+
+.collab-feed-what {
+  flex: 1;
+  min-width: 0;
+}
+
+.collab-feed-row.is-unread .collab-feed-what {
+  font-weight: 600;
+}
+
+.collab-feed-row.is-mention .collab-feed-what {
+  color: var(--accent);
+}
+
+.collab-feed-row.is-error .collab-feed-what {
+  color: var(--severity-high, var(--fg));
+}
+
+.collab-feed-when,
+.collab-feed-empty {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.collab-feed-empty {
+  padding: var(--space-1-5) var(--space-2-5);
+}
+
+.collab-feed-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--fg-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ---- Follow banner ---- */
+
+.collab-follow-banner {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
+  border: 2px solid oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
+  border-radius: var(--radius-full);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  z-index: var(--z-float);
+}
+
+.collab-follow-who {
+  font-weight: 600;
+}
+
+.collab-follow-note {
+  color: var(--fg-muted);
+}
+
+.collab-follow-note:empty {
+  display: none;
+}
+
+/* ---- Conflict banner ---- */
+
+.collab-conflict {
+  position: fixed;
+  left: 50%;
+  top: var(--space-8);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--severity-medium);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  z-index: var(--z-toast);
+}

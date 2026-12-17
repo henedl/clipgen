@@ -131,7 +131,9 @@
     right.appendChild(makeDivider());
 
     // Agent activity; only while outside agents may connect.
-    if (document.documentElement.hasAttribute("data-agent-access")) {
+    var agentAccess = document.documentElement.hasAttribute("data-agent-access");
+    // With collaboration on, its Activity button lists agent calls too.
+    if (agentAccess && !document.documentElement.hasAttribute("data-collab")) {
       right.appendChild(buildAgentChip());
     }
 

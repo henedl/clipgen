@@ -186,10 +186,10 @@
     return box;
   }
 
-  // A moment that supports the answer; opens that participant's transcript.
+  // A moment that supports the answer; opens the transcript at that time.
   function evidenceChip(ev) {
     var chip = el("a", "iv-chip");
-    chip.href = "/transcripts/#" + encodeURIComponent(ev.participant);
+    chip.href = "/transcripts/" + clipgenBuildHash({ participant: ev.participant, t: ev.start || 0 });
     chip.appendChild(el("span", "iv-chip-who", ev.participant));
     var span = formatTime(ev.start || 0);
     if (ev.end > ev.start) span += "–" + formatTime(ev.end);
@@ -239,5 +239,7 @@
   window.addEventListener("pagehide", function () { poller.stop(); });
 
   window.ClipgenOverview.investigateActivate = activate;
+  // A collaborator's investigation started or finished.
+  window.ClipgenOverview.investigateReload = load;
   window.ClipgenOverview.investigateDeactivate = deactivate;
 })();

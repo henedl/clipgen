@@ -33,6 +33,7 @@ from _frontend_source import WEB as _WEB
 # non-IIFE files like screenspace-utils.js define globals and are ambient).
 _GROUPS = {
     "overview": "overview*.js",
+    "collab": "collab*.js",
     "screenspace": "screenspace*.js",
     "transcripts": "transcripts*.js",
     "studio": "studio*.js",

@@ -25,6 +25,8 @@
   var cvState = {
     active: false,
     initialized: false,
+    // Participants whose offsets changed since the last save; null after a reset.
+    dirtyPids: {},
     baselines: null,
     // Per-lane offsets in seconds, {pid: {source: seconds}}; zero keys omitted. Stacks on `baselines`.
     offsets: {},
@@ -1043,15 +1045,29 @@
     }, 500);
   }
 
+  // The whole map after a reset; otherwise only the participants touched.
+  function cvOffsetsBody() {
+    var body = { offsets: cvState.offsets || {} };
+    if (cvState.dirtyPids) body.participants = Object.keys(cvState.dirtyPids);
+    cvState.dirtyPids = {};
+    return body;
+  }
+
   // Manual fetch, not apiPut: keepalive lets the PUT outlive a pagehide.
   function cvPutOffsets() {
+    var body = cvOffsetsBody();
     fetch("api/convergence/offsets", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ offsets: cvState.offsets || {} }),
+      headers: _apiWriteHeaders(true),
+      body: JSON.stringify(body),
       keepalive: true,
+    }).then(function (r) {
+      if (!r.ok) throw new Error("offsets save refused");
     }).catch(function () {
-      // Persistence is best-effort; client state remains correct in-session.
+      // Not saved: the next save must carry these participants again.
+      if (!body.participants) { cvState.dirtyPids = null; return; }
+      if (!cvState.dirtyPids) return;
+      body.participants.forEach(function (pid) { cvState.dirtyPids[pid] = true; });
     });
   }
 
@@ -1092,6 +1108,8 @@
     var num = clampOffset(seconds);
     var sources = source ? [source] : CLIPGEN_CONFIG.convergenceSources;
     if (!cvState.offsets[pid]) cvState.offsets[pid] = {};
+    // Only touched participants are saved, so two people do not undo each other.
+    if (cvState.dirtyPids) cvState.dirtyPids[pid] = true;
     for (var i = 0; i < sources.length; i++) {
       var s = sources[i];
       if (Math.abs(num) < 0.05) delete cvState.offsets[pid][s];
@@ -1113,6 +1131,8 @@
     cvState.offsets = {};
     cvState.uncoupled = {};
     cvState.editing = null;
+    // null: the next save replaces every participant's offsets.
+    cvState.dirtyPids = null;
     recalculate();
     cvSaveOffsets();
   }

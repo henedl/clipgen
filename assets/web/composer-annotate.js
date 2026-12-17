@@ -1096,6 +1096,10 @@
     canvas.addEventListener("pointercancel", endGesture);
   }
 
+  // True mid-stroke, mid-drag or while a text label is being typed.
+  CO.annotationGesture = function () {
+    return !!(_drawing || _dragging || _pendingText || _erasing || _shaping || _shapeEdit || _marquee);
+  };
   CO.initAnnotate = initAnnotate;
   CO.renderAnnotations = renderAnnotations;
   CO.setAnnotateTool = setAnnotateTool;

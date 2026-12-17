@@ -42,6 +42,7 @@ var CLIPGEN_CONFIG = {
   frictionColorToken: "--color-friction",
   frictionMomentLimit: 5,
   convergenceSources: ["sheet", "screenspace", "transcript", "composer"],
+  collabNameMaxLen: 32,
   cardScrubberSpriteCols: 5,
   cardScrubberSpriteRows: 5,
   clipFormat: ".mp4",
@@ -1270,6 +1271,8 @@ var _apiJson = function (r) {
     return r.json().then(
       function (data) {
         var e = mkError(data && data.error);
+        // Callers branch on fields such as reason or owner.
+        e.body = data || {};
         // A switch refused: show the notice once; toastError then stays quiet.
         if (data && data.ai_disabled) {
           e.aiDisabled = data.ai_disabled;
@@ -1289,11 +1292,23 @@ var apiGet = function (path) {
   return fetch(path).then(_apiJson);
 };
 
+// Writes name their tab so the collaboration channel can skip its own echo.
+var _apiWriteHeaders = function (json) {
+  var headers = json ? { "Content-Type": "application/json" } : {};
+  if (window.ClipgenCollab) {
+    headers["X-Clipgen-Tab"] = window.ClipgenCollab.tabId;
+    // A write from a tab still showing a closed study is refused.
+    var study = window.ClipgenCollab.studySeq();
+    if (study != null) headers["X-Clipgen-Study"] = String(study);
+  }
+  return headers;
+};
+
 var _apiSend = function (method) {
   return function (path, body) {
     return fetch(path, {
       method: method,
-      headers: { "Content-Type": "application/json" },
+      headers: _apiWriteHeaders(true),
       body: JSON.stringify(body),
     }).then(_apiJson);
   };
@@ -1304,7 +1319,7 @@ var apiPut = _apiSend("PUT");
 var apiPatch = _apiSend("PATCH");
 
 var apiDelete = function (path) {
-  return fetch(path, { method: "DELETE" }).then(_apiJson);
+  return fetch(path, { method: "DELETE", headers: _apiWriteHeaders(false) }).then(_apiJson);
 };
 
 // Blob variants for image/media routes (frame thumbnails, preview renders).
@@ -1318,7 +1333,7 @@ var apiGetBlob = function (path) {
 var apiPostBlob = function (path, body) {
   return fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: _apiWriteHeaders(true),
     body: JSON.stringify(body),
   }).then(function (r) {
     if (!r.ok) throw new Error("Server error " + r.status);
@@ -1558,7 +1573,7 @@ var apiPostNDJSON = function (path, body, opts) {
   opts = opts || {};
   return fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: _apiWriteHeaders(true),
     body: JSON.stringify(body),
     signal: opts.signal,
   }).then(function (r) {
@@ -1580,6 +1595,54 @@ var apiPostNDJSON = function (path, body, opts) {
     }
     return readNDJSONStream(r, opts.onLine || function () {});
   });
+};
+
+// ---- Relative time ----
+
+// "just now", "5m ago", "3h ago", then days to years; "" when unknown.
+var clipgenTimeAgo = function (iso) {
+  if (!iso) return "";
+  var then = new Date(iso);
+  if (isNaN(then.getTime())) return "";
+  var diffMs = Date.now() - then.getTime();
+  if (diffMs < 0) return "";
+  var minutes = Math.floor(diffMs / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return minutes + "m ago";
+  var hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + "h ago";
+  var days = Math.floor(hours / 24);
+  if (days < 7) return days + "d ago";
+  if (days < 30) return Math.floor(days / 7) + "w ago";
+  var months = Math.floor(days / 30);
+  if (months < 12) return months + "mo ago";
+  return Math.floor(days / 365) + "y ago";
+};
+
+// ---- Clipboard ----
+
+// navigator.clipboard is missing on plain-http pages, which a shared server is.
+var clipgenCopyText = function (text) {
+  var legacy = function () {
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var copied = false;
+      try { copied = document.execCommand("copy"); } catch (_) {}
+      document.body.removeChild(area);
+      if (copied) resolve();
+      else reject(new Error("Copy failed"));
+    });
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).catch(legacy);
+  }
+  return legacy();
 };
 
 // ---- File downloads ----
@@ -1957,9 +2020,12 @@ var buildXrefBadges = function (xref, selfSource, selfBadge) {
 
 // ---- Agent provenance badge ----
 
-// Badge for created_by "agent:<name>"; null when a person made the record.
-var agentBadge = function (createdBy) {
+// Maker badge: an agent's icon, or a collaborator's avatar while sharing is on.
+var agentBadge = function (createdBy, author) {
   var by = String(createdBy || "");
+  if (by.indexOf("user:") === 0 && author && window.ClipgenCollab) {
+    return window.ClipgenCollab.makerEl(by.slice(5), author);
+  }
   if (by.indexOf("agent:") !== 0) return null;
   var badge = el("span", "agent-badge");
   // "Outside" sets it apart from the built-in thinking agents.
@@ -2237,18 +2303,58 @@ var clipgenPickParticipant = function (participants, opts) {
   return present(opts.hashPid) || present(opts.currentId) || present(opts.storedId) || "";
 };
 
-// /transcripts/#P07 pre-selects a participant; any token passes so prefix rules stay in config.py; pages validate.
-var clipgenHashParticipant = function () {
-  var raw = (window.location.hash || "").replace(/^#/, "");
-  if (!raw) return "";
-  try { raw = decodeURIComponent(raw); } catch (_) {}
-  return /^[A-Za-z][\w-]*$/.test(raw) ? raw : "";
+// "#P07&tab=friction&t=83": a bare token is the participant, the rest are key=value.
+var clipgenParseHash = function (hash) {
+  var out = { participant: "", tab: "", seg: "", task: "", c: "", t: null };
+  var raw = String(hash == null ? window.location.hash || "" : hash).replace(/^#/, "");
+  if (!raw) return out;
+  var tokens = raw.split("&");
+  for (var i = 0; i < tokens.length; i++) {
+    var token = tokens[i];
+    try { token = decodeURIComponent(token); } catch (_) {}
+    var eq = token.indexOf("=");
+    if (eq === -1) {
+      // Any id-shaped token passes; prefix rules stay in config.py and pages validate.
+      if (/^[A-Za-z][\w-]*$/.test(token)) out.participant = token;
+      continue;
+    }
+    var key = token.slice(0, eq);
+    var value = token.slice(eq + 1);
+    if (key === "tab") {
+      if (/^[\w-]+$/.test(value)) out.tab = value;
+    } else if (key === "t") {
+      var seconds = Number(value);
+      if (value !== "" && isFinite(seconds) && seconds >= 0) out.t = seconds;
+    } else if (key === "seg" || key === "task" || key === "c") {
+      if (/^[\w:.-]+$/.test(value)) out[key] = value;
+    }
+  }
+  return out;
 };
 
-// /overview/#tab=metadata deep links. The "=" never matches the participant hash pattern.
+// Inverse of clipgenParseHash; empty parts are left out, "" when nothing remains.
+var clipgenBuildHash = function (parts) {
+  parts = parts || {};
+  var tokens = [];
+  if (parts.participant) tokens.push(encodeURIComponent(parts.participant));
+  var keys = ["tab", "seg", "task", "c"];
+  for (var i = 0; i < keys.length; i++) {
+    if (parts[keys[i]]) tokens.push(keys[i] + "=" + encodeURIComponent(parts[keys[i]]));
+  }
+  if (typeof parts.t === "number" && isFinite(parts.t) && parts.t >= 0) {
+    tokens.push("t=" + Math.round(parts.t * 10) / 10);
+  }
+  return tokens.length ? "#" + tokens.join("&") : "";
+};
+
+// /transcripts/#P07 pre-selects a participant.
+var clipgenHashParticipant = function () {
+  return clipgenParseHash().participant;
+};
+
+// /overview/#tab=metadata opens a tab.
 var clipgenHashTab = function () {
-  var m = /^#tab=([\w-]+)$/.exec(window.location.hash || "");
-  return m ? m[1] : "";
+  return clipgenParseHash().tab;
 };
 
 // ---- Local AI availability ----

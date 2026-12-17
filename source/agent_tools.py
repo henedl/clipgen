@@ -22,6 +22,7 @@ from typing import Any
 
 from server_utils import ApiError, mtime_or_zero
 
+import collab
 import config
 import start_settings
 import utils
@@ -1264,6 +1265,14 @@ def call_tool(name: str, args: Any, actor: str) -> Any:
             entry["error"] = error
         if writes:
             entry["writes"] = writes
+            # Browsers refetch what the agent changed.
+            for topic in {
+                collab.WRITE_TOPICS.get(w.get("kind", ""), "") for w in writes
+            }:
+                if topic:
+                    collab.bump(topic)
         with _activity_lock:
             _activity_seq += 1
             _activity.append({"seq": _activity_seq, **entry})
+        # The collaboration feed lists agent calls too.
+        collab.bump("activity")

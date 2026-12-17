@@ -69,6 +69,7 @@ from typing import Any, cast
 
 from flask import Blueprint, Response, request, send_file
 
+import collab
 import config
 import files
 import redact
@@ -209,10 +210,55 @@ _manifest_lock = threading.Lock()
 _events_version = 0
 
 
+# Task ids already reported to the activity feed as finished.
+_announced_done: set[str] = set()
+
+
+def _on_task_complete() -> None:
+    """Worker hook: persist, then tell collaborators which scans just ended."""
+    _persist_manifest()
+    if not _worker:
+        return
+    for task in _worker.get_all_tasks(include_results=False):
+        if task["id"] in _announced_done or task.get("status") not in (
+            screenspace.TASK_STATUS_COMPLETED,
+            screenspace.TASK_STATUS_FAILED,
+        ):
+            continue
+        # Recorded while sharing is off too, so turning it on reports no old scans.
+        _announced_done.add(task["id"])
+        if not collab.active():
+            continue
+        ended = (
+            "finished"
+            if task["status"] == screenspace.TASK_STATUS_COMPLETED
+            else "failed"
+        )
+        collab.add_activity(
+            "scan",
+            f"{task.get('name') or task.get('type')} {ended}",
+            owner=task.get("author", ""),
+            target={
+                "kind": "screenspace-task",
+                "id": task["id"],
+                "participant": task.get("participant", ""),
+            },
+        )
+
+
+def task_for_comment(task_id: str) -> dict[str, Any] | None:
+    """The task a comment anchors to; None once it is dismissed."""
+    task = _worker.get_task(task_id) if _worker else None
+    if task is None:
+        return None
+    return {"participant": task.get("participant", ""), "name": task.get("name", "")}
+
+
 def _bump_events_version() -> None:
     """Mark manifest events changed. Caller must hold _manifest_lock."""
     global _events_version
     _events_version += 1
+    collab.bump("screenspace.events")
 
 
 def _notify_sse_clients(event_type: str = "update") -> None:
@@ -340,7 +386,7 @@ def api_participant_notes_get(pid: str) -> FlaskResponse:
     with _manifest_lock:
         entry = _manifest.get("per_participant", {}).get(pid, {})
         notes = entry.get("notes", "")
-    return ok(notes=notes)
+    return ok(notes=notes, rev=collab.revision(f"screenspace.notes/{pid}"))
 
 
 @screenspace_bp.route("/api/participants/<pid>/notes", methods=["PUT"])
@@ -355,12 +401,19 @@ def api_participant_notes_set(pid: str) -> FlaskResponse:
     if len(notes.encode("utf-8")) > _NOTES_MAX_BYTES:
         return err("notes too large", 413)
 
+    doc = f"screenspace.notes/{pid}"
     with _manifest_lock:
+        conflict = collab.stale(doc, data.get("base_rev"))
+        if conflict is not None:
+            return err(
+                "Someone else changed these notes.", 409, reason="stale", **conflict
+            )
         per_participant = _manifest.setdefault("per_participant", {})
         entry = per_participant.setdefault(pid, {})
         entry["notes"] = notes
         _do_persist(drain_events=False)
-    return ok()
+        rev = collab.revise(doc)
+    return ok(rev=rev)
 
 
 @screenspace_bp.route("/api/participants/<pid>/issues")
@@ -531,6 +584,7 @@ def api_pins_create(participant: str) -> FlaskResponse:
         "polarity": polarity,
         "label": label,
         "created_at": datetime.now(UTC).isoformat(),
+        **collab.author_fields(),
     }
     with _manifest_lock:
         pins = _participant_pin_list(participant, create=True)
@@ -1650,9 +1704,11 @@ def save_region(data: dict[str, Any], created_by: str = "") -> dict[str, Any]:
                 409,
                 reason="not_owner",
             )
-        # A human save carries no tag, so the region becomes theirs.
+        # A human save carries no agent tag, so the region becomes theirs.
         if created_by:
             region["created_by"] = created_by
+        else:
+            region.update(collab.author_fields())
         regions[name] = region
         _do_persist(drain_events=False)
 
@@ -2185,6 +2241,8 @@ def enqueue_task(data: dict[str, Any], created_by: str = "") -> dict[str, Any]:
     # Events inherit the tag, so a finding stays traceable to its maker.
     if created_by:
         task["created_by"] = created_by
+    else:
+        task.update(collab.author_fields())
 
     _worker.enqueue(task)
     _schedule_persist()
@@ -2198,6 +2256,10 @@ def api_tasks_cancel(task_id: str) -> FlaskResponse:
     """Cancel or dismiss a task.  ?dismiss=true fully removes the task."""
     if not _worker:
         return err("Worker not initialized", 500)
+    # Someone else queued it: stopping or removing takes a second, explicit ask.
+    owner = collab.owner_refusal(_worker.get_task(task_id) or {})
+    if owner and request.args.get("force") != "1":
+        return err(f"{owner} queued this scan.", 409, reason="not_owner", owner=owner)
     if request.args.get("dismiss") == "true":
         if not _worker.remove_task(task_id):
             return err("Task not found", 404)
@@ -2751,9 +2813,13 @@ def _init_screenspace_state(sheet_context: Any = None) -> None:
     _participant_timeline_cache.clear()
 
     _worker = screenspace.ScreenspaceWorker()
-    _worker.on_task_complete = _persist_manifest
+    _worker.on_task_complete = _on_task_complete
     _worker.on_progress_update = lambda: _notify_sse_clients("progress")
     _worker.restore_tasks(_manifest.get("tasks", []))
+    # Tasks already finished at startup are history, not news.
+    _announced_done.update(
+        t["id"] for t in _worker.get_all_tasks(include_results=False)
+    )
     _worker.start()
 
     # Reclaims a stale empty manifest from an abandoned session; the guarded save deletes when empty.

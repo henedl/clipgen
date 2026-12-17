@@ -242,9 +242,14 @@
     if (WF.cancelConnect) WF.cancelConnect();
     flushSave();
     state.activeBlueprintId = bp.id;
+    // Tell collaborators which blueprint this tab shows.
+    if (window.ClipgenCollab) window.ClipgenCollab.setContext({ bp: bp.id });
     state.nodes = bp.nodes || (bp.nodes = []);
     state.edges = bp.edges || (bp.edges = []);
     state.viewport = bp.viewport || (bp.viewport = { x: 0, y: 0, zoom: 1 });
+    // While sharing, each browser keeps its own pan and zoom.
+    var ownView = window.ClipgenCollab ? getStoredUIMapEntry("workflows", "viewports", bp.id) : null;
+    if (ownView) state.viewport = bp.viewport = ownView;
     state.selection = [];
     state.selectedEdge = null;
     if (WF.clearRunPreview) WF.clearRunPreview(); // stale preview classes
@@ -266,6 +271,55 @@
       }
       showToast("This blueprint couldn't be loaded — delete it or pick another");
     }
+  }
+
+  // Someone else edited this blueprint: take their graph, keep this pan and zoom.
+  function applyRemoteGraph(bp) {
+    state.nodes = bp.nodes || (bp.nodes = []);
+    state.edges = bp.edges || (bp.edges = []);
+    bp.viewport = state.viewport;
+    var alive = {};
+    state.nodes.forEach(function (n) { alive[n.id] = true; });
+    state.selection = state.selection.filter(function (id) { return alive[id]; });
+    state.selectedEdge = null;
+    if (WF.clearRunPreview) WF.clearRunPreview();
+    // Undo steps hold whole graphs; replaying one would revert their edit.
+    resetHistory();
+    if (WF.renderAllNodes) WF.renderAllNodes();
+    if (WF.refreshValidation) WF.refreshValidation();
+  }
+
+  // Refetch the blueprint list; adopt the active one's graph when it differs.
+  function applyRemoteBlueprints() {
+    apiGet("api/blueprints").then(function (res) {
+      var list = (res && res.blueprints) || [];
+      if (!list.length) return;
+      var remote = findById(list, state.activeBlueprintId);
+      state.blueprints = list;
+      populateSelect();
+      if (!remote) { openBlueprint(list[0]); return; }
+      var sel = qs("#wfBlueprintSelect");
+      if (sel) sel.value = remote.id;
+      var theirs = JSON.stringify([remote.nodes || [], remote.edges || []]);
+      if (theirs === JSON.stringify([state.nodes, state.edges])) {
+        // Same graph (a rename or their pan): keep the live arrays.
+        remote.nodes = state.nodes;
+        remote.edges = state.edges;
+        remote.viewport = state.viewport;
+        return;
+      }
+      applyRemoteGraph(remote);
+    }).catch(function () {});
+  }
+
+  if (window.ClipgenCollab) {
+    // An unsaved local edit waits; its save then wins (last write).
+    window.ClipgenCollab.onTopic(["workflows"], applyRemoteBlueprints, {
+      busy: function () { return !!_saveTimer || window.ClipgenCollab.typing(); },
+    });
+    window.ClipgenCollab.onTopic(["workflows.runs"], function () {
+      if (WF.refreshRuns) WF.refreshRuns();
+    });
   }
 
   function adoptBlueprint(bp) {
@@ -788,6 +842,11 @@
 
   // scheduleSave minus history/validation: a pan must never push an undo step. Settles pending bursts.
   function scheduleViewportSave() {
+    // A shared blueprint must not carry one person's pan to everyone else.
+    if (window.ClipgenCollab) {
+      setStoredUIMapEntry("workflows", "viewports", state.activeBlueprintId, state.viewport);
+      return;
+    }
     cancelSave();
     setSaveStatus("saving");
     _saveTimer = setTimeout(function () {
@@ -810,17 +869,31 @@
       bp.edges = state.edges;
       bp.viewport = state.viewport;
     }
-    return apiPut("api/blueprints/" + encodeURIComponent(id), {
-      name: bp ? bp.name : undefined,
-      nodes: state.nodes,
-      edges: state.edges,
-      viewport: state.viewport,
-    })
-      .then(function () {
+    var body = { name: bp ? bp.name : undefined, nodes: state.nodes, edges: state.edges };
+    if (window.ClipgenCollab) {
+      // The revision this graph was loaded at; a newer one conflicts.
+      if (bp && typeof bp.rev === "number") body.base_rev = bp.rev;
+    } else {
+      body.viewport = state.viewport;
+    }
+    return apiPut("api/blueprints/" + encodeURIComponent(id), body)
+      .then(function (res) {
+        if (bp && res && typeof res.rev === "number") bp.rev = res.rev;
         setSaveStatus("saved");
       })
-      .catch(function () {
+      .catch(function (err) {
         setSaveStatus("error");
+        if (window.ClipgenCollab && err.body && err.body.reason === "stale") {
+          window.ClipgenCollab.conflict({
+            by: err.body.by,
+            onReload: applyRemoteBlueprints,
+            onKeep: function () {
+              if (bp) bp.rev = err.body.rev;
+              flushSave();
+            },
+          });
+          return;
+        }
         showToast("Failed to save blueprint");
       });
   }

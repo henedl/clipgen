@@ -22,6 +22,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+import collab
 import config
 import llm_client
 import manifest
@@ -302,6 +303,7 @@ def _stored() -> list[dict[str, Any]]:
 
 def _store(items: list[dict[str, Any]]) -> None:
     manifest.save_manifest_section(_SECTION, {"items": items} if items else None)
+    collab.bump("investigations")
 
 
 def list_investigations() -> list[dict[str, Any]]:

@@ -96,6 +96,8 @@ from werkzeug.serving import (
     make_server,
 )
 
+import collab
+import collab_comments
 import config
 import files
 import spreadsheet
@@ -175,6 +177,8 @@ _busy_slots: dict[str, bool] = {
     "timeline_viewer": False,
     "gallery": False,
 }
+# Who started the job in each slot, for the refusal another person sees.
+_busy_users: dict[str, str] = {}
 # Claim token per slot; a stale release must not drop a successor's claim.
 _busy_owners: dict[str, str | None] = dict.fromkeys(_busy_slots)
 # Intake runs alongside generate, so it has its own claim, not a busy slot.
@@ -309,7 +313,14 @@ def _try_claim_busy(slot: str) -> str | None:
         _busy_slots[slot] = True
         token = uuid.uuid4().hex
         _busy_owners[slot] = token
+        _busy_users[slot] = (collab.actor() or {}).get("name", "")
         return token
+
+
+def _busy_message(slot: str, message: str) -> str:
+    """*message*, naming the collaborator who holds *slot* when one does."""
+    name = _busy_users.get(slot, "")
+    return f"{message} (started by {name})" if name else message
 
 
 def _positive_int(raw: Any) -> int | None:
@@ -355,6 +366,7 @@ def _extend_generated_artifacts(artifacts: list[dict[str, Any]]) -> None:
     ids = {a.get("id") for a in artifacts if a.get("id")}
     with _generated_output_lock:
         superseded = [a for a in _generated_artifacts if a.get("id") in ids]
+        collab.bump("clips")
         if superseded:
             _generated_artifacts[:] = [
                 a for a in _generated_artifacts if a.get("id") not in ids
@@ -374,6 +386,7 @@ def _extend_generated_reels(reels: list[dict[str, Any]]) -> None:
         return
     with _generated_output_lock:
         _generated_reels.extend(reels)
+    collab.bump("clips")
 
 
 def _release_busy(slot: str, token: str | None = None) -> None:
@@ -702,6 +715,7 @@ def _set_sheet_context(ctx: spreadsheet.SheetContext | None) -> None:
         _sheet_context = ctx
         _sheet_payload_cache = None
         _sheet_version = max(_sheet_version + 1, time.time_ns() // 1_000_000)
+    collab.bump("sheet")
 
 
 def _sheet_observation_rows() -> list[dict[str, Any]]:
@@ -1237,6 +1251,28 @@ def _save_artifact_stashes(stashes: list[dict[str, Any]]) -> Path | None:
     return _save_stash_list("artifacts", stashes)
 
 
+_MAX_SHARED_FOLDERS = 20
+
+
+def _coerce_folder_list(value: Any) -> list[str] | None:
+    """Clean a list of absolute folder paths; None when the shape is wrong."""
+    if not isinstance(value, list) or len(value) > _MAX_SHARED_FOLDERS:
+        return None
+    folders: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            return None
+        text = item.strip()
+        if not text:
+            continue
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            return None
+        if str(path) not in folders:
+            folders.append(str(path))
+    return folders
+
+
 def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None]:
     """Coerce/validate one studio setting against its STUDIO_SETTINGS meta.
 
@@ -1279,6 +1315,11 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
         if err is not None:
             return False, None, f"Invalid {name}: {err}"
         return True, text, None
+    if stype == "folder_list":
+        folders = _coerce_folder_list(value)
+        if folders is None:
+            return False, None, f"Invalid {name}: expected absolute folder paths"
+        return True, folders, None
     if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
         color = str(value)
         if not _HEX_COLOR_RE.match(color):
@@ -1625,7 +1666,9 @@ def api_generate() -> FlaskResponse:
 
     token = _try_claim_busy("generate")
     if token is None:
-        return err("A clip generation is already in progress", 409)
+        return err(
+            _busy_message("generate", "A clip generation is already in progress"), 409
+        )
     # Clear before the sheet fetch, so a Cancel during it still counts.
     _generate_cancel_event.clear()
 
@@ -1911,7 +1954,7 @@ def api_reel() -> FlaskResponse:
 
     token = _try_claim_busy("reel")
     if token is None:
-        return err("A reel build is already in progress", 409)
+        return err(_busy_message("reel", "A reel build is already in progress"), 409)
     # Clear before the sheet fetch, so a Cancel during it still counts.
     _reel_cancel_event.clear()
 
@@ -2057,7 +2100,12 @@ def api_timeline_viewer() -> FlaskResponse:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
     if not _try_claim_busy("timeline_viewer"):
-        return err("A timeline viewer build is already in progress.", 409)
+        return err(
+            _busy_message(
+                "timeline_viewer", "A timeline viewer build is already in progress"
+            ),
+            409,
+        )
 
     try:
         _timeline_viewer_cancel_event.clear()
@@ -2172,7 +2220,9 @@ def api_gallery() -> FlaskResponse:
         return err(f"Invalid format: {output_format}")
 
     if not _try_claim_busy("gallery"):
-        return err("A gallery build is already in progress.", 409)
+        return err(
+            _busy_message("gallery", "A gallery build is already in progress"), 409
+        )
 
     try:
         interval = _positive_int(interval) or config.GALLERY_INTERVAL_SECONDS
@@ -2445,11 +2495,12 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             ]
         else:
             return {}, f"Invalid reset directive: {reset!r}"
-        # A reset never flips the AI switches, or agent access, back.
+        # A reset never flips the AI switches, agent access or sharing back.
         target_names = [
             name
             for name in target_names
-            if config.STUDIO_SETTINGS[name].get("group") not in ("AI", "Agents")
+            if config.STUDIO_SETTINGS[name].get("group")
+            not in ("AI", "Agents", "Sharing")
         ]
 
         applied: dict[str, Any] = {}
@@ -2502,6 +2553,7 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             )
 
     # Coerce every key before applying any, so one bad value changes nothing.
+    remote = not server_utils.is_local_request()
     applied: dict[str, Any] = {}
     for name, value in settings_data.items():
         if name not in config.STUDIO_SETTINGS:
@@ -2510,6 +2562,11 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
         if not ok:
             if error is not None:
                 return {}, error
+            continue
+        if remote and name in config.HOST_ONLY_SETTINGS:
+            # The modal sends every key; only a real change is refused.
+            if coerced != getattr(config, name):
+                return {}, "Only the host computer can change sharing settings."
             continue
         applied[name] = coerced
     was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
@@ -2522,6 +2579,9 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             import transcripts_server
 
             transcripts_server.stop_ai_work(kind)
+
+    if "COLLAB_ENABLED" in applied and not collab.active():
+        collab.stop()
 
     if "AGENT_ACCESS_ENABLED" in applied:
         import agent_server
@@ -2542,7 +2602,7 @@ def api_settings_get() -> FlaskResponse:
         settings=_settings_records(),
         path=str(_studio_settings_path()),
         # `desktop` gates the reveal button: a native window can't open the path itself.
-        desktop=utils.GUI_LAUNCH,
+        desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
     )
 
 
@@ -2866,7 +2926,7 @@ def api_reel_direct() -> FlaskResponse:
 
     token = _try_claim_busy("reel")
     if token is None:
-        return err("A reel build is already in progress", 409)
+        return err(_busy_message("reel", "A reel build is already in progress"), 409)
 
     _reel_cancel_event.clear()
     _reset_reel_job_state("reel-direct")
@@ -3541,6 +3601,7 @@ def _open_mindnode(id_or_path: str, project_name: str | None) -> FlaskResponse:
         name=project_name,
     )
     _active_project_source = source
+    collab.announce_study()
     return ok(
         sheet_loaded=_worksheet is not None,
         mindnode_loaded=True,
@@ -3561,12 +3622,145 @@ def _profile_request_start() -> None:
 _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+# Mutating routes that act on the host machine: dialogs, file manager, updates, models.
+_HOST_ONLY_PATH = re.compile(
+    r"/api/(folder-picker|open-viewer|reveal-artifact|settings/reveal"
+    r"|update/(check|download|apply|skip|reveal)|start-settings"
+    r"|spreadsheets/google/auth|models/(?!llm/start$).+)$"
+)
+# Request fields that name a folder or file on the host.
+_REMOTE_PATH_FIELDS = ("input", "output", "input_dir", "output_dir", "path")
+
+
+def _remote_paths() -> list[str]:
+    """Host paths a remote request names for a folder or local spreadsheet."""
+    body = request.get_json(silent=True) if request.is_json else None
+    sources: list[Any] = [request.args]
+    if isinstance(body, dict):
+        sources.append(body)
+    paths: list[str] = []
+    for source in sources:
+        for name in _REMOTE_PATH_FIELDS:
+            value = source.get(name)
+            if isinstance(value, str) and value.strip():
+                paths.append(value.strip())
+        target = source.get("id_or_path")
+        # A Google id is not a path; everything else names a local file.
+        kind = str(source.get("type") or "").strip()
+        if kind != "google" and isinstance(target, str) and target.strip():
+            paths.append(target.strip())
+    return paths
+
+
+def _remote_path_allowed(path: str) -> bool:
+    """Shared folders and the open study's own folders are open to remote users."""
+    target = Path(path).expanduser()
+    if not target.is_absolute():
+        # A bare filename resolves inside the open input folder.
+        target = Path(utils.get_effective_input_dir()) / target
+    if server_utils.path_is_shared(target):
+        return True
+    try:
+        resolved = target.resolve()
+        for folder in (
+            utils.get_effective_input_dir(),
+            utils.get_effective_output_dir(),
+        ):
+            if resolved.is_relative_to(Path(folder).resolve()):
+                return True
+    except (OSError, RuntimeError):
+        return False
+    return False
+
+
+def _gate_remote() -> FlaskResponse | None:
+    """before_request hook: limit what a browser on another computer may do.
+
+    Sharing off refuses it outright, which is also how turning the switch off
+    takes effect without a restart. Sharing on, it may not drive the host's own
+    dialogs, file manager, updater or model store, and it may only name folders
+    the host shared.
+    """
+    if server_utils.is_local_request():
+        return None
+    if not collab.active():
+        return err("Sharing is off on this computer.", 403, reason="collab_off")
+    if request.method in _STATE_CHANGING_METHODS and _HOST_ONLY_PATH.search(
+        request.path
+    ):
+        return server_utils.host_only_refusal()
+    if request.path.startswith(("/api/dirs", "/api/spreadsheets/")):
+        for path in _remote_paths():
+            if not _remote_path_allowed(path):
+                return err(
+                    "That folder is not shared with other computers.",
+                    403,
+                    reason="not_shared",
+                )
+    return None
+
+
+# Routes that change which study is open, or record that it did.
+_STUDY_SWITCH_PATHS = ("/api/dirs", "/api/spreadsheets/", "/api/sessions/")
+
+
+def _name_actor() -> FlaskResponse | None:
+    """before_request hook: note who acts; refuse a write aimed at a closed study."""
+    if not collab.active():
+        return None
+    collab.set_actor(
+        server_utils.current_user(), request.headers.get("X-Clipgen-Tab", "")
+    )
+    # A stale tab would save old-study data into the new one; switching is exempt.
+    stamp = request.headers.get("X-Clipgen-Study")
+    if (
+        stamp is not None
+        and request.method in _STATE_CHANGING_METHODS
+        and stamp != str(collab.study_seq())
+        and not request.path.startswith(_STUDY_SWITCH_PATHS)
+    ):
+        return err("Another study was opened. Reload.", 409, reason="stale_study")
+    return None
+
+
+def _others_refusal(data: dict[str, Any]) -> FlaskResponse | None:
+    """409 naming who else is connected, unless the caller confirmed the switch."""
+    if not collab.active() or data.get("confirm") is True:
+        return None
+    names = collab.others(collab.actor())
+    if not names:
+        return None
+    return err("Others are in this study.", 409, reason="others_connected", users=names)
+
+
+def _forget_actor(_exc: BaseException | None = None) -> None:
+    """teardown_request hook: request threads are reused, so clear the actor."""
+    collab.set_actor(None)
+
+
+def _announce_change(response):
+    """after_request hook: tell other browsers which topic a write changed.
+
+    Streamed and background work finishes after its response; those sites
+    bump for themselves (clips, finished transcriptions, scan events).
+    """
+    if (
+        collab.active()
+        and request.method in _STATE_CHANGING_METHODS
+        and response.status_code < 400
+    ):
+        topic = collab.topic_for(request.path)
+        if topic:
+            collab.bump(topic)
+    return response
+
+
 def _reject_cross_origin() -> FlaskResponse | None:
     """before_request hook: refuse state changes from another origin.
 
-    The server binds loopback only, but a page open in any other tab can still
-    fire a simple cross-origin POST at ``127.0.0.1:<port>`` and the browser
-    sends it. Requests without ``Origin``/``Referer`` (curl, the CLI) pass.
+    A page open in any other tab can fire a simple cross-origin POST at this
+    server and the browser sends it. Requests without ``Origin``/``Referer``
+    (curl, the CLI) pass.
     """
     if request.method not in _STATE_CHANGING_METHODS:
         return None
@@ -3691,6 +3885,12 @@ def _init_combined_state(
         observation_rows_getter=_sheet_observation_rows,
         participant_marks_getter=transcripts_server.marks_for_participant,
     )
+    # Comments read lines, tasks and redaction through the blueprints that own them.
+    collab_comments.configure(
+        segments=transcripts_server.comment_segments,
+        task=screenspace_server.task_for_comment,
+        placeholders=transcripts_server._agent_placeholders,
+    )
     # Same seam: a permanent redaction rewrites every blueprint's in-memory copy.
     transcripts_server.configure_scrub(
         hooks=[
@@ -3698,6 +3898,7 @@ def _init_combined_state(
             workflows_server.scrub_strings,
             composer_server.scrub_strings,
             screenspace_server.scrub_strings,
+            collab_comments.scrub_strings,
         ],
         busy=workflows_server.run_active,
     )
@@ -3788,7 +3989,7 @@ def status() -> Response:
         videos_in_input=len(utils.discover_participant_videos()),
         version=utils.get_version(),
         # Native window: pages may offer "show on disk" actions.
-        desktop=utils.GUI_LAUNCH,
+        desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
         author=config.AUTHOR,
         license=config.LICENSE,
         repo_url=config.REPO_URL,
@@ -3866,6 +4067,14 @@ def api_dirs_post() -> FlaskResponse:
     moving = new_output is not None and str(utils.get_effective_output_dir()) != str(
         Path(str(new_output)).expanduser()
     )
+    input_moving = new_input is not None and str(
+        utils.get_effective_input_dir()
+    ) != str(Path(str(new_input)).expanduser())
+    if moving or input_moving:
+        refusal = _others_refusal(data)
+        if refusal is not None:
+            return refusal
+    moved = False
     # Live work would land its results in the wrong folder.
     if moving and _tool_work_busy():
         return err(_TOOL_BUSY_MESSAGE, 409)
@@ -3876,6 +4085,7 @@ def api_dirs_post() -> FlaskResponse:
             errors["input"] = f"Input directory does not exist: {p}"
         else:
             input_moved = str(utils.get_effective_input_dir()) != str(p)
+            moved = moved or input_moved
             with config.SETTINGS_LOCK:
                 config.INPUT_DIR = str(p)
             start_settings.record_recent_input(str(p))
@@ -3890,6 +4100,7 @@ def api_dirs_post() -> FlaskResponse:
         except OSError as exc:
             errors["output"] = f"Could not create output directory: {exc}"
         else:
+            moved = moved or moving
             if moving:
                 # Debounced writes belong to the old folder.
                 screenspace_server._flush_pending_persist()
@@ -3909,6 +4120,9 @@ def api_dirs_post() -> FlaskResponse:
                 )
                 composer_server._init_composer_state(sheet_context=_sheet_context)
 
+    # Announce what actually moved, also when the other folder was refused.
+    if moved:
+        collab.announce_study()
     if errors:
         return err("Folder error", 400, errors=errors)
     return api_dirs_get()
@@ -4264,6 +4478,9 @@ def api_spreadsheets_open() -> FlaskResponse:
             "before switching spreadsheets.",
             409,
         )
+    refusal = _others_refusal(data)
+    if refusal is not None:
+        return refusal
     if type_ == "mindnode":
         return _open_mindnode(id_or_path, project_name)
     # A swap retires the scan and transcript workers.
@@ -4315,6 +4532,7 @@ def api_spreadsheets_open() -> FlaskResponse:
     _active_project_source = source
     # A sheet is open now — whatever the boot build failed to open is moot.
     _startup_notice = None
+    collab.announce_study()
     return ok(
         sheet_loaded=True,
         spreadsheet_label=_spreadsheet_label(),
@@ -4325,13 +4543,18 @@ def api_spreadsheets_close() -> FlaskResponse:
     global _active_sheet_meta, _mindnode_doc, _active_project_source
     if _generation_busy():
         return err("Generation is in progress — wait for it to finish.", 409)
+    data = request.get_json(silent=True) or {}
+    refusal = _others_refusal(data)
+    if refusal is not None:
+        return refusal
     # A mind map is an independent source; close whichever the overlay actually means.
-    if (request.get_json(silent=True) or {}).get("type") == "mindnode":
+    if data.get("type") == "mindnode":
         with _mindnode_lock:
             _mindnode_doc = None
         # Whatever is still open becomes the session's source again.
         _active_project_source = _active_sheet_meta
         _seed_filename_overrides(_active_project_source)
+        collab.announce_study()
         return ok(sheet_loaded=_worksheet is not None, mindnode_loaded=False)
     if _tool_work_busy():
         return err(_TOOL_BUSY_MESSAGE, 409)
@@ -4339,6 +4562,7 @@ def api_spreadsheets_close() -> FlaskResponse:
     _active_sheet_meta = None
     _active_project_source = _mindnode_source()
     _seed_filename_overrides(_active_project_source)
+    collab.announce_study()
     return ok(sheet_loaded=False, mindnode_loaded=_current_mindnode_doc() is not None)
 
 
@@ -4422,7 +4646,7 @@ def api_start_settings_get() -> Response:
     # `desktop` gates the window-rect toggle: a browser tab has no window to remember.
     return ok(
         settings=start_settings.load_start_settings(),
-        desktop=utils.GUI_LAUNCH,
+        desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
         # Drives the overlay's first-run AI question.
         ai={
             "choice_made": config.AI_CHOICE_MADE,
@@ -4763,8 +4987,28 @@ def api_agent_status() -> Response:
         access=utils.agent_access_on(),
         # A --serve run holds access on; the switch cannot turn it off.
         forced=config.AGENT_ACCESS_FORCED,
-        command=quote(launch),
+        # The command holds host paths and only runs on the host.
+        command=quote(launch) if server_utils.is_local_request() else "",
         activity=agent_tools.recent_activity(request.args.get("since", 0, type=int)),
+    )
+
+
+def api_collab_info() -> Response:
+    """Sharing state for Settings → Collaboration.
+
+    ``urls`` are what a colleague opens. ``pending_restart`` means the switch is
+    on but the socket is still bound to loopback: only a launch binds it.
+    """
+    # The listening port, not the Host header a proxy or test may rewrite.
+    port = str(request.environ.get("SERVER_PORT") or "")
+    return ok(
+        active=collab.active(),
+        # A network --host holds sharing on; the switch cannot turn it off.
+        forced=config.COLLAB_FORCED,
+        shared=collab.shared(),
+        pending_restart=collab.active() and not collab.shared(),
+        urls=collab.share_urls(int(port)) if port.isdigit() else [],
+        is_host=server_utils.is_local_request(),
     )
 
 
@@ -4777,6 +5021,7 @@ _ROOT_ROUTES = (
     ("/api/profile/stacks", api_profile_stacks, ["GET"]),
     ("/api/status", status, ["GET"]),
     ("/api/agent/status", api_agent_status, ["GET"]),
+    ("/api/collab/info", api_collab_info, ["GET"]),
     ("/api/export/status", api_export_status, ["GET"]),
     ("/api/export", api_export, ["POST"]),
     # Start overlay.
@@ -4834,6 +5079,7 @@ def build_combined_app(
     """
     import composer_server
     import agent_server
+    import collab_server
     import overview
     import screenspace_server
     import transcripts_server
@@ -4858,10 +5104,15 @@ def build_combined_app(
     combined.register_blueprint(composer_server.composer_bp, url_prefix="/composer")
     combined.register_blueprint(overview.overview_bp, url_prefix="/overview")
     combined.register_blueprint(agent_server.agent_bp, url_prefix="/agent")
+    combined.register_blueprint(collab_server.collab_bp, url_prefix="/collab")
     # Agents parse JSON; give them JSON for 404/405/500 too.
     combined.register_error_handler(HTTPException, agent_server.http_error)
 
     combined.after_request(_set_cache_headers)
+    combined.after_request(_announce_change)
+    combined.before_request(_gate_remote)
+    combined.before_request(_name_actor)
+    combined.teardown_request(_forget_actor)
     combined.before_request(_reject_cross_origin)
     combined.before_request(_profile_request_start)
     combined.after_request(_profile_request_end)
@@ -4963,7 +5214,7 @@ def _boot_wsgi_response(
     return [body]
 
 
-def _boot_page_html() -> str:
+def _boot_page_html(local: bool = True) -> str:
     """Read the boot page, splicing in the desktop-chrome head when hosted.
 
     Read per request rather than memoized: the page is served a handful of
@@ -4973,7 +5224,7 @@ def _boot_page_html() -> str:
     html = (utils.get_bundled_assets_root() / "assets" / "web" / "boot.html").read_text(
         encoding="utf-8"
     )
-    chrome = utils.DESKTOP_CHROME
+    chrome = utils.DESKTOP_CHROME if local else None
     if chrome:
         html = html.replace(
             "<!-- CLIPGEN_BOOT_CHROME -->", server_utils._desktop_chrome_head(chrome)
@@ -5031,24 +5282,33 @@ def _make_boot_dispatcher(boot_state: dict[str, Any]) -> Callable:
             start_response,
             "200 OK",
             "text/html; charset=utf-8",
-            _boot_page_html().encode("utf-8"),
+            _boot_page_html(
+                collab.is_loopback(environ.get("REMOTE_ADDR") or "127.0.0.1")
+            ).encode("utf-8"),
         )
 
     return dispatcher
 
 
 def _port_available(port: int) -> bool:
-    """Report whether *port* can be bound on loopback right now.
+    """Report whether *port* can be bound on the configured address right now.
 
     Probing first keeps werkzeug's own "Port N is in use" message (and its
     ``sys.exit(1)``) off the console in the ordinary second-instance case.
     """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    host = config.BIND_HOST
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
         # Match werkzeug's SO_REUSEADDR bind, or a TIME_WAIT port reads as taken.
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            probe.bind(("127.0.0.1", port))
+            probe.bind((host, port))
         except OSError:
+            return False
+    # BSD lets a wildcard bind share a port with a loopback listener: ask it.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as knock:
+        knock.settimeout(0.2)
+        if knock.connect_ex(("127.0.0.1", port)) == 0:
             return False
     return True
 
@@ -5117,7 +5377,7 @@ def serve_combined_app(
 
     def _bind(port: int) -> BaseWSGIServer:
         return make_server(
-            "127.0.0.1",
+            config.BIND_HOST,
             port,
             dispatcher,
             threaded=True,
@@ -5228,7 +5488,7 @@ def serve_combined_app(
     # Other processes find this server, and its real port, through the record.
     token = agent_server.sync_access(srv.server_port)
 
-    origin = f"http://127.0.0.1:{srv.server_port}"
+    origin = f"http://{collab.local_host()}:{srv.server_port}"
     return LiveServer(
         origin=origin,
         url=f"{origin}/{default_page}/",
@@ -5319,6 +5579,8 @@ def start_combined_server(
         worksheet_factory=worksheet_factory,
     )
     utils.info_print(f"clipgen server running at {live.origin}")
+    for share_url in collab.share_urls(live.port):
+        utils.info_print(f"Others on your network open {share_url}")
     if open_browser:
         webbrowser.open(live.url)
     else:

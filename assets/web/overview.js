@@ -37,6 +37,8 @@
     activeTab: "metadata",
     // Bumped after every completed loadAll(); tab staleness snapshots compare against it.
     dataVersion: 0,
+    // A collaborator changed upstream data since the last fetch.
+    remoteStale: false,
   };
   OV.state = state;
 
@@ -103,6 +105,7 @@
 
     return Promise.all([sheetP, baselineP, eventsP, marksP, composerP]).then(function () {
       buildClusters();
+      state.remoteStale = false;
       state.dataVersion++;
       return state;
     });
@@ -122,6 +125,20 @@
   OV.ensureData = ensureData;
   OV.refreshData = refreshData;
 
+  // Someone else changed the data these tabs read: flag Refresh, never refetch unasked.
+  if (window.ClipgenCollab) {
+    window.ClipgenCollab.onTopic(
+      ["marks", "screenspace.events", "composer", "clips", "sheet", "transcripts", "convergence"],
+      function () {
+        state.remoteStale = true;
+        setRefreshStale(true);
+      }
+    );
+    window.ClipgenCollab.onTopic(["investigations"], function () {
+      if (OV.investigateReload) OV.investigateReload();
+    });
+  }
+
   // Staleness paint: tabs report a stale dataVersion, the hub's single Refresh button shows it.
   function setRefreshStale(stale) {
     var btn = qs("#ovRefresh");
@@ -139,7 +156,7 @@
     }
     function check() {
       if (!tabState._snapshot || !tabState.active) return;
-      setRefreshStale(tabState._snapshot.version !== state.dataVersion);
+      setRefreshStale(state.remoteStale || tabState._snapshot.version !== state.dataVersion);
     }
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden && tabState.active) check();

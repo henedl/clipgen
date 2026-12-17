@@ -169,6 +169,7 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
   height: 30px;
   padding: 0 10px;
   background: transparent;

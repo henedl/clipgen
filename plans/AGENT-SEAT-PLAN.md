@@ -202,7 +202,7 @@ Not verified anywhere in this work:
 
 Known limits, by design for now:
 
-- Evidence chips open the participant's transcript, not the moment: there is no time deep link.
+- Evidence chips open the participant's transcript at the moment (`#P07&t=83`, added with the collaboration work).
 - An agent-written summary keeps its placeholders if redaction is later turned off.
 - Older CLI writers (`--ss-task`) still overwrite a running server's manifest; the agent skill steers agents to `start_scan`.
 

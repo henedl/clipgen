@@ -78,6 +78,8 @@ from typing import Any
 from flask import Blueprint, Response, request, send_file, stream_with_context
 
 import agent_loop
+import collab
+import collab_comments
 import config
 import files
 import friction
@@ -689,6 +691,7 @@ def _bump_corrections_version() -> None:
         _corrections_version += 1
         _corrected_cache.clear()
         _friction_cache.clear()
+    collab.bump("transcripts")
 
 
 def _new_correction(frm: str, to: str) -> dict[str, Any]:
@@ -697,6 +700,7 @@ def _new_correction(frm: str, to: str) -> dict[str, Any]:
         "from": frm,
         "to": to,
         "created": datetime.now(UTC).isoformat(),
+        **collab.author_fields(),
     }
 
 
@@ -755,6 +759,32 @@ def _corrected_segments_with_ids(
             seg["id"] = seg_id
         out.append(seg)
     return out
+
+
+def comment_segments(participant: str) -> dict[str, dict[str, Any]]:
+    """Every line a comment can anchor to, by id, as displayed, with the stamp.
+
+    One map per participant, so a reader with many comments walks the transcript
+    once instead of once per comment.
+    """
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant)
+        if not entry:
+            return {}
+        raw = list(entry.get("segments") or [])
+        corrections = list(_manifest.get("corrections", []))
+        version = _corrections_version
+        stamp = str(entry.get("transcribed_at") or "")
+    return {
+        seg["id"]: {
+            "start": seg.get("start", 0.0),
+            "end": seg.get("end", 0.0),
+            "text": seg.get("text", ""),
+            "transcribed_at": stamp,
+        }
+        for seg in _corrected_segments_with_ids(participant, raw, corrections, version)
+        if seg.get("id")
+    }
 
 
 @transcripts_bp.route("/api/transcript/<participant>")
@@ -3460,10 +3490,30 @@ def _merge_completed_results_locked() -> list[str]:
                     for c in _manifest.get("corrections", [])
                     if (c.get("segment_id") or "").split(":", 1)[0] != pid
                 ]
+            retranscribed = bool(existing.get("segments"))
             existing.update(task["result"])
             src[pid] = existing
             _merged_task_ids.add(task["id"])
             merged_pids.append(pid)
+            collab.add_activity(
+                "transcript",
+                "transcript ready",
+                target={"kind": "transcript", "participant": pid},
+            )
+            if retranscribed:
+                # Ids are positional; comments follow their time span instead.
+                collab_comments.reanchor_segments(
+                    pid,
+                    [
+                        (
+                            f"{pid}:{i}",
+                            float(s.get("start") or 0),
+                            float(s.get("end") or 0),
+                        )
+                        for i, s in enumerate(existing.get("segments") or [])
+                    ],
+                    str(existing.get("transcribed_at") or ""),
+                )
     # Queue completion side effects whichever caller merged (a debounced
     # _do_persist can win).
     _pending_chain_pids.extend(merged_pids)
@@ -3902,6 +3952,7 @@ class AgentOrchestrator:
                             committed = True
                 if committed:
                     _persist_manifest()
+                    collab.bump("transcripts.analysis")
                     # Auto-advance is always force=False, so a regenerate never
                     # cross-triggers a disabled sibling.
                     self.run_chain(participant, force=False, skip=chain_skip)

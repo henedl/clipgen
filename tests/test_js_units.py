@@ -438,7 +438,11 @@ def test_read_ndjson_stream_rejects_on_failures():
     assert out["onLineThrows"] == {"lines": [], "error": "bad line", "name": "Error"}
 
 
-_FETCH_STUBS = """
+_FETCH_STUBS = (
+    # The write wrappers share one header builder; solo pages have no ClipgenCollab.
+    "var window = {};\n"
+    + slice_between(_UTILS, "var _apiWriteHeaders = ", "var _apiSend = ")
+    + """
 var calls = [];
 var reply;
 var fetch = function (url, init) { calls.push({ url: url, init: init }); return reply(); };
@@ -455,6 +459,7 @@ function post(opts) {
   return outcome(apiPostNDJSON("api/generate", { cells: [1, 2] }, opts), lines);
 }
 """
+)
 
 
 def test_api_post_ndjson_sends_request_and_streams():

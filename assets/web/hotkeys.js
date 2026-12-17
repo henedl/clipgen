@@ -54,7 +54,8 @@
     { id: "viewer",      label: "Viewer",         pages: ["viewer"] },
     { id: "gallery",     label: "Gallery",        pages: ["gallery"] },
     { id: "start",       label: "Start launcher", pages: [] },
-    { id: "settings",    label: "Settings",       pages: [] }
+    { id: "settings",    label: "Settings",       pages: [] },
+    { id: "collab",      label: "Collaboration",  pages: null }
   ];
 
   var HOTKEY_CATALOG = [
@@ -205,7 +206,12 @@
     { id: "settings.cyclePrev", section: "settings", group: "", label: "Previous settings page", combos: ["Z"] },
     { id: "settings.cycleNext", section: "settings", group: "", label: "Next settings page", combos: ["X"] },
     { id: "settings.resetTab",  section: "settings", group: "", label: "Reset this page to defaults", combos: ["R"] },
-    { id: "settings.resetAll",  section: "settings", group: "", label: "Reset all settings to defaults", combos: ["Shift+R"] }
+    { id: "settings.resetAll",  section: "settings", group: "", label: "Reset all settings to defaults", combos: ["Shift+R"] },
+
+    { id: "collab.comment", section: "collab", group: "", label: "Comment on the focused line or scan", combos: ["Shift+M"] },
+    { id: "collab.toggleGhosts", section: "collab", group: "", label: "Show / hide ghosts and cursors", combos: ["Q"] },
+    { id: "collab.activity", section: "collab", group: "", label: "Open the activity feed", combos: ["Shift+U"] },
+    { id: "collab.follow", section: "collab", group: "", label: "Follow a colleague / stop following", combos: ["Shift+F"] }
   ];
 
   // ---- Internal state ----

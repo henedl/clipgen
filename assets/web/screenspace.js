@@ -159,6 +159,8 @@
     inMarker: null,
     outMarker: null,
     restoreMarkersOnEdit: true,
+    // Revision of the notes as loaded; a shared save names it.
+    notesRev: null,
     showConfidenceHistogram: false,
     // Grouped category tool nav (SCREENSPACE_GROUPED_TOOL_NAV). Init true to
     // match the Python default before /api/settings resolves.
@@ -979,6 +981,8 @@
   // Clear the whole frame/overlay/playback pipeline so nothing leaks between participants;
   // version bumps drop in-flight loads.
   function selectParticipant(pid, initialTimestamp) {
+    // Tell collaborators which participant this tab shows.
+    if (window.ClipgenCollab) window.ClipgenCollab.setContext({ pid: pid });
     var participantRequestVersion = ++_participantRequestVersion;
     // False once another participant is selected; stale responses bail.
     function isCurrent() {
@@ -1086,6 +1090,7 @@
       .then(function (data) {
         if (!isCurrent()) return;
         if (!data.ok) return;
+        state.notesRev = typeof data.rev === "number" ? data.rev : null;
         renderInfoNotes(data.notes || "");
       })
       .catch(function () {});
@@ -1384,8 +1389,22 @@
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(function () {
         if (pid !== state.selectedParticipant) return;
-        apiPut("api/participants/" + encodeURIComponent(pid) + "/notes", { notes: value })
-          .catch(function () { showToast("Failed to save notes"); });
+        var body = { notes: value };
+        // The revision these notes were loaded at; sharing refuses a stale save.
+        if (window.ClipgenCollab && typeof state.notesRev === "number") body.base_rev = state.notesRev;
+        apiPut("api/participants/" + encodeURIComponent(pid) + "/notes", body)
+          .then(function (data) {
+            if (data && typeof data.rev === "number") state.notesRev = data.rev;
+          })
+          .catch(function (err) {
+            if (err.body && err.body.reason === "stale") {
+              // Keep what was typed; the next keystroke saves over theirs, knowingly.
+              state.notesRev = err.body.rev;
+              showToast((err.body.by || "Someone") + " edited these notes too. Type to keep yours.");
+              return;
+            }
+            showToast("Failed to save notes");
+          });
       }, 500);
     });
   }
@@ -3171,13 +3190,27 @@
 
     loadTasks();
 
+    // Someone else changed regions, the queue or results: refetch, never mid-gesture.
+    if (window.ClipgenCollab) {
+      window.ClipgenCollab.onTopic(["screenspace.regions"], loadRegions, { busy: _regionGestureActive });
+      window.ClipgenCollab.onTopic(["screenspace.tasks", "screenspace.events"], loadTasks);
+    }
+
     // An outside agent saved a region or queued a scan: show it without a reload.
     document.addEventListener("clipgen:agent-write", function (e) {
+      // The collaboration channel carries agent writes as topics.
+      if (window.ClipgenCollab) return;
       var kinds = e.detail.kinds;
       if (kinds.region) loadRegions();
       if (kinds.task || kinds.event) loadTasks();
     });
   });
+
+  // True while a region is being drawn, moved, resized or named.
+  function _regionGestureActive() {
+    return !!(state.draggingRegion || state.resizingRegion || state.drawingRegion ||
+      state.drawingLasso || state.wandDragging || state.shapeDraw || state.pendingRegion);
+  }
 
   function loadRegions() {
     apiGet("api/regions")

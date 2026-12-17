@@ -700,9 +700,9 @@
         ? qs("#summaryContent textarea").value
         : state.summaryText;
       if (!text) return;
-      navigator.clipboard.writeText(text).then(function () {
+      clipgenCopyText(text).then(function () {
         showToast("Summary copied");
-      });
+      }).catch(function () { showToast("Copy failed"); });
     });
 
     qs("#summaryEdit").addEventListener("click", function (e) {

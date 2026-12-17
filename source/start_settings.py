@@ -115,10 +115,11 @@ def _server_record_path(port: int) -> Path:
     return config_dir() / "servers" / f"{port}.json"
 
 
-def save_server_record(port: int, token: str = "") -> None:
-    """Record a live server so local clients can find its port."""
+def save_server_record(port: int, token: str = "", host: str = "127.0.0.1") -> None:
+    """Record a live server so local clients can find its address and port."""
     record: dict[str, Any] = {
         "pid": os.getpid(),
+        "host": host,
         "port": port,
         "started_at": datetime.now(UTC).isoformat(),
     }

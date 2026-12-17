@@ -17,6 +17,7 @@ from flask import Blueprint, request
 from server_utils import err, json_endpoint, ok
 
 import agent_tools
+import collab
 import start_settings
 import utils
 
@@ -41,7 +42,7 @@ def sync_access(port: int = 0) -> str:
     elif not _token:
         _token = secrets.token_urlsafe(32)
     if _port:
-        start_settings.save_server_record(_port, _token)
+        start_settings.save_server_record(_port, _token, collab.local_host())
     return _token
 
 

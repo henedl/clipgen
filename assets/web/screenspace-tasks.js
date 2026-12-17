@@ -214,6 +214,9 @@
     var taskListEl = qs("#taskList");
 
     // Click handler delegated on taskList
+
+    // A colleague's task whose dismiss was refused; the next click forces it.
+    var _foreignDismiss = null;
     taskListEl.addEventListener("click", function (e) {
       var card = e.target.closest(".task-card");
       if (!card) return;
@@ -221,7 +224,10 @@
 
       // Dismiss button
       if (e.target.closest(".task-card-dismiss")) {
-        apiDelete("api/tasks/" + taskId + "?dismiss=true")
+        // A colleague's scan: the first click warns, the second removes it.
+        var force = _foreignDismiss === taskId ? "&force=1" : "";
+        _foreignDismiss = null;
+        apiDelete("api/tasks/" + taskId + "?dismiss=true" + force)
           .then(function (data) {
             if (data.ok) {
               state.tasks = state.tasks.filter(function (t) { return t.id !== taskId; });
@@ -239,7 +245,14 @@
               showToast("Task dismissed");
             }
           })
-          .catch(function () { showToast("Failed to dismiss task"); });
+          .catch(function (err) {
+            if (err.body && err.body.reason === "not_owner") {
+              _foreignDismiss = taskId;
+              showToast(err.body.owner + " queued this. Click again to remove.");
+              return;
+            }
+            showToast("Failed to dismiss task");
+          });
         return;
       }
 
@@ -897,7 +910,7 @@
         card.appendChild(fb);
       }
 
-      var madeBy = agentBadge(task.created_by);
+      var madeBy = agentBadge(task.created_by, task.author);
       if (madeBy) card.appendChild(madeBy);
 
       // Info

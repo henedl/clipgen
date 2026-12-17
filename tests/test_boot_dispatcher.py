@@ -346,7 +346,7 @@ def test_headless_start_opens_no_browser_and_stops_on_sigterm(monkeypatch):
     import webbrowser
 
     live = types.SimpleNamespace(
-        origin="http://127.0.0.1:1", url="", thread=threading.Thread()
+        origin="http://127.0.0.1:1", url="", port=1, thread=threading.Thread()
     )
     handlers = {}
     stopped = []
@@ -370,7 +370,7 @@ def test_until_replaces_the_wait_and_the_server_stops_after_it(monkeypatch):
     import types
 
     live = types.SimpleNamespace(
-        origin="http://127.0.0.1:1", url="", thread=threading.Thread()
+        origin="http://127.0.0.1:1", url="", port=1, thread=threading.Thread()
     )
     order = []
     monkeypatch.setattr(server, "serve_combined_app", lambda **_kw: live)

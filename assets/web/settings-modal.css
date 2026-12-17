@@ -1233,6 +1233,21 @@ html[data-theme="light"] .settings-sidebar {
   align-items: flex-start;
   gap: var(--space-2);
 }
+.settings-folder-list,
+.settings-folder-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.settings-folder-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.settings-folder-item input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
 .settings-agent-command-text {
   flex: 1;
   min-width: 0;

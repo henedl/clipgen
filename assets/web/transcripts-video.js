@@ -1447,6 +1447,12 @@
   TS.renderTimeline = renderTimeline;
   TS.updateTranscribeFill = updateTranscribeFill;
   TS.seekVideo = seekVideo;
+  TS.videoGlobalTime = videoGlobalTime;
+  // Follow mode starts playback for a follower; onRefused hears a blocked play().
+  TS.playVideo = function (onRefused) {
+    window.ClipgenVideoControls.safePlay(qs("#videoPlayer"), onRefused);
+  };
+  TS.videoDisplayDuration = videoDisplayDuration;
   TS.scrollToSegment = scrollToSegment;
   TS.seekToSegmentIndex = seekToSegmentIndex;
   TS.placeCursorTooltip = placeCursorTooltip;

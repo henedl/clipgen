@@ -71,6 +71,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
+import collab
 import config
 import profiling
 import redact
@@ -1363,6 +1364,8 @@ def upsert_marks(
             }
             if created_by:
                 m["created_by"] = created_by
+            else:
+                m.update(collab.author_fields())
             marks.append(m)
             existing_by_seg[sid] = m
             created += 1

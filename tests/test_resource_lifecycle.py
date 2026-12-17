@@ -73,7 +73,7 @@ _NATURALLY_BOUNDED = {
     "_manifest_cache": "single entry (the one output dir), stamp-keyed",
     "_manifest_indent_cache": "one entry per manifest section, pruned each write",
     "_discover_videos_cache": "one entry per input dir seen this session",
-    "_index_html_cache": "one entry per page template",
+    "_index_html_cache": "one entry per page template and switch variant",
 }
 
 
