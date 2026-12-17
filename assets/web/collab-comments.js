@@ -1,10 +1,10 @@
 /* clipgen comment threads — collab-comments.js
  *
  * Loaded after collab.js, only while collaboration is on. Exposes
- * window.ClipgenComments. Threads sit on transcript lines, Screenspace scans,
- * results, heatmaps and moments, and Studio clips and stashes (KINDS below);
- * the server stores them (collab_comments.py). This file owns the store, the
- * popover and the line and scan chips; collab-comment-marks.js draws the rest.
+ * window.ClipgenComments. Threads sit on items in Transcripts, Screenspace,
+ * Studio, Composer and Workflows (KINDS below); the server stores them
+ * (collab_comments.py). This file owns the store, the popover and the line and
+ * scan chips; collab-comment-marks.js draws the rest.
  *
  * Contracts:
  *  - Pages gain no markup for this. Buttons are added to rows and cards by
@@ -44,6 +44,15 @@
       page: "studio",
       label: function (t) { return (t.list === "artifacts" ? "Artifact stash" : "Reel stash") + " · " + (t.name || ""); },
     },
+    "composer-cut": {
+      page: "composer",
+      label: function (t) { return t.participant + " · " + (t.quote || "Cut") + " · " + formatTime(t.start || 0); },
+    },
+    "composer-moment": {
+      page: "composer",
+      label: function (t) { return t.participant + " · " + formatTime(t.start || 0) + (t.x != null ? " · frame" : ""); },
+    },
+    "workflow-node": { page: "workflows", label: function (t) { return t.name || "Node"; } },
   };
 
   // Hooks other files add per kind: reveal(target) brings its element into the page.
@@ -561,30 +570,18 @@
     );
   }
 
+  // The "All comments" button; collab-comment-cursor.js builds it beside "?".
   var listBtn = null;
 
-  // Where each page keeps its "All comments" button: after a host, or before one.
-  var LIST_HOSTS = {
-    transcripts: { host: "#correctionsBtn", cls: "btn btn-small" },
-    screenspace: { host: "#taskFilterDoneBtn", cls: "panel-header-btn" },
-    studio: { host: "#collabCommentModeBtn", cls: "btn btn-small", before: true },
-  };
+  function toggleList(anchor) {
+    if (popover && popover.mode === "list") { closePopover(); return; }
+    openPopover({ mode: "list", showResolved: false, editing: null }, anchor);
+  }
 
-  // The page-level "Comments" button and its count of open threads.
+  // Paint the page's count of open threads on the "All comments" button.
   function decorateToolbar() {
-    var spot = LIST_HOSTS[CC.page];
-    if (!spot) return;
-    if (!listBtn) {
-      var host = document.querySelector(spot.host);
-      if (!host) return;
-      listBtn = countButton(spot.cls, "All comments");
-      listBtn.id = "collabCommentsBtn";
-      listBtn.addEventListener("click", function () {
-        if (popover && popover.mode === "list") { closePopover(); return; }
-        openPopover({ mode: "list", showResolved: false, editing: null }, listBtn);
-      });
-      host.parentNode.insertBefore(listBtn, spot.before ? host : host.nextSibling);
-    }
+    if (!listBtn) listBtn = document.getElementById("collabCommentsBtn");
+    if (!listBtn) return;
     var n = 0;
     for (var kind in openThreads) {
       if (onThisPage(kind)) n += openThreads[kind];
@@ -678,8 +675,9 @@
     // A deep link can wait on a frame or a scan to load.
     window.setInterval(function () { if (pendingLink) followLink(); }, 500);
     window.addEventListener("resize", place);
-    // A line or scan changing can turn a thread into an orphan, or back.
-    CC.onTopic(["comments", "transcripts", "screenspace.tasks", "screenspace.events", "stashes"], load);
+    // An edited line, scan, cut or node can orphan a thread, or restore it.
+    var topics = ["comments", "transcripts", "screenspace.tasks", "screenspace.events", "stashes", "composer", "workflows"];
+    CC.onTopic(topics, load);
     knownIfChanged();
     CC.onPresence(knownIfChanged);
     // Hiding comments in the top bar closes an open thread too.
@@ -702,6 +700,7 @@
     threads: threads,
     onTarget: onTarget,
     openThread: openThread,
+    toggleList: toggleList,
     current: function () { return popover && popover.mode === "target" ? popover.target : null; },
     close: closePopover,
     linkFor: linkFor,

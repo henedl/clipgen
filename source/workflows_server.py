@@ -517,6 +517,19 @@ def _sse_data(key: str, value: Any) -> str:
     return "data: " + json.dumps({"ok": value is not None, key: value}) + "\n\n"
 
 
+def node_for_comment(bp_id: str, node_id: str) -> dict[str, Any] | None:
+    """The node a comment names, with its shown title; None once gone."""
+    with _manifest_lock:
+        blueprint = find_by_id(_manifest.get("blueprints", []), bp_id)
+        node = find_by_id(blueprint.get("nodes", []), node_id) if blueprint else None
+        if node is None:
+            return None
+        node_type = str(node.get("type") or "")
+        name = str(node.get("name") or "")
+    label = workflows.NODE_TYPES.get(node_type, {}).get("label")
+    return {"name": name or str(label or node_type)}
+
+
 def _load_blueprint(bp_id: Any) -> dict[str, Any]:
     """Deep copy of a stored blueprint; ApiError when missing or cyclic."""
     with _manifest_lock:

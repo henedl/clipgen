@@ -36,6 +36,15 @@ def study(monkeypatch, tmp_path):
         "tasks": {"ss_1a2b3c4d": {"participant": "P02", "name": "color: toolbar"}},
         "results": {"ss_1a2b3c4d": [12.5, 30.0]},
         "stashes": {"stash_ab12": {"name": "Best bits", "list": "reels"}},
+        "cuts": {
+            "cut_ab12": {
+                "participant": "P01",
+                "start": 1.0,
+                "end": 4.5,
+                "label": "export hunt",
+            }
+        },
+        "nodes": {("bp_1", "n_1"): {"name": "Video source"}},
         "placeholders": {},
         "segment_calls": 0,
     }
@@ -67,12 +76,16 @@ def study(monkeypatch, tmp_path):
         segments=segments,
         task=task,
         stash=lambda stash_id: state["stashes"].get(stash_id),
+        cut=lambda cut_id: state["cuts"].get(cut_id),
+        node=lambda bp_id, node_id: state["nodes"].get((bp_id, node_id)),
         placeholders=lambda _pid: state["placeholders"],
     )
     yield state
     monkeypatch.setattr(collab_comments, "_segment_lookup", None)
     monkeypatch.setattr(collab_comments, "_task_lookup", None)
     monkeypatch.setattr(collab_comments, "_stash_lookup", None)
+    monkeypatch.setattr(collab_comments, "_cut_lookup", None)
+    monkeypatch.setattr(collab_comments, "_node_lookup", None)
     monkeypatch.setattr(collab_comments, "_placeholders", None)
 
 
@@ -197,6 +210,50 @@ def test_a_stash_is_named_from_the_store_and_orphaned_when_deleted(study):
     )
 
 
+def test_a_composer_cut_is_read_from_the_store_and_orphaned_when_deleted(study):
+    comment = collab_comments.add_comment(
+        ANNA, {"kind": "composer-cut", "id": "cut_ab12", "start": 99}, "Trim it."
+    )
+    assert comment["target"] == {
+        "kind": "composer-cut",
+        "id": "cut_ab12",
+        "participant": "P01",
+        "start": 1.0,
+        "end": 4.5,
+        "quote": "export hunt",
+    }
+    study["cuts"].clear()
+    shown = collab_comments.read_view(collab_comments.load_comments())
+    assert shown[0]["orphan"] is True
+
+
+def test_a_composer_moment_mints_its_own_id(study):
+    point = collab_comments.add_comment(
+        ANNA,
+        {"kind": "composer-moment", "participant": "P01", "start": 2, "x": 0.5, "y": 2},
+        "This corner.",
+    )
+    stored = point["target"]
+    assert stored["kind"] == "composer-moment"
+    assert stored["id"].startswith("mo_")
+    assert (stored["x"], stored["y"]) == (0.5, 1.0)
+
+
+def test_a_workflow_node_is_named_by_blueprint_and_node(study):
+    comment = collab_comments.add_comment(
+        BEN, {"kind": "workflow-node", "id": "bp_1:n_1", "name": "lies"}, "Why?"
+    )
+    assert comment["target"] == {
+        "kind": "workflow-node",
+        "id": "bp_1:n_1",
+        "blueprint": "bp_1",
+        "name": "Video source",
+    }
+    study["nodes"].clear()
+    shown = collab_comments.read_view(collab_comments.load_comments())
+    assert shown[0]["orphan"] is True
+
+
 def test_results_and_heatmaps_follow_their_scan(study):
     collab_comments.add_comment(
         ANNA, {"kind": "screenspace-result", "id": "ss_1a2b3c4d#0"}, "a"
@@ -238,6 +295,11 @@ _CLIP = {
         ({**_CLIP, "end": 0.5}, 400),
         ({"kind": "studio-stash", "id": "stash_gone"}, 404),
         ({"kind": "studio-stash", "id": "../stash"}, 404),
+        ({"kind": "composer-cut", "id": "cut_gone"}, 404),
+        ({"kind": "composer-cut"}, 404),
+        ({**_MOMENT, "kind": "composer-moment", "y": 0.5}, 400),
+        ({"kind": "workflow-node", "id": "bp_1"}, 400),
+        ({"kind": "workflow-node", "id": "bp_1:n_gone"}, 404),
     ],
 )
 def test_bad_new_targets_are_refused(study, target, code):
@@ -421,6 +483,8 @@ def test_the_scrub_hook_and_lookups_are_wired():
     assert "segments=transcripts_server.comment_segments" in source
     assert "task=screenspace_server.task_for_comment" in source
     assert "stash=_stash_for_comment" in source
+    assert "cut=composer_server.cut_for_comment" in source
+    assert "node=workflows_server.node_for_comment" in source
 
 
 def test_read_view_fetches_lines_once_per_participant(study):

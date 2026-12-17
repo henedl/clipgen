@@ -169,6 +169,13 @@ def scrub_strings(sub: Callable[[str], str]) -> int:
     return changed
 
 
+def cut_for_comment(cut_id: str) -> dict[str, Any] | None:
+    """A copy of the cut a comment names; None once deleted."""
+    with _manifest_lock:
+        cut = find_by_id(_manifest.get("cuts", []), cut_id)
+        return copy.deepcopy(cut) if cut else None
+
+
 # ---- Participant / video discovery ----
 
 

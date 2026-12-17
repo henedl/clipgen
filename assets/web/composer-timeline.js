@@ -465,6 +465,8 @@
   }
 
   function renderPlayhead() {
+    // Comment markers follow zoom, pan and the playhead (collab only).
+    if (window.ClipgenCommentMarks) window.ClipgenCommentMarks.paint();
     var canvas = qs("#coPlayheadCanvas");
     if (!canvas.width || !canvas.height) return;
     var ctx = canvas.getContext("2d");
@@ -953,6 +955,9 @@
   CO.renderTimeline = renderTimeline;
   CO.revealTime = revealTime;
   CO.renderPlayhead = renderPlayhead;
+  // The comment cursor asks what sits under the pointer.
+  CO.cutAt = hitTestCutBody;
+  CO.timeAt = xToTime;
   CO.updateTimelineHeight = updateTimelineHeight;
   // Theme flips resample the --stream-* lane + chrome colors on the next render.
   CO.invalidateLaneColors = function () { _laneColors = null; _chromeColors = null; };
