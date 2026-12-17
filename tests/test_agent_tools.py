@@ -1484,3 +1484,26 @@ def test_get_analysis_names_what_is_still_running(analyses, monkeypatch):
         lambda _p, key: key == "report",
     )
     assert _call("get_analysis", participant="P01")["running"] == ["report"]
+
+
+def test_turning_off_require_redaction_sends_unchecked_text(project, monkeypatch):
+    _unscreen()
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", False)
+    lines = _call("get_transcript", participant="P01")
+    assert lines["screened"] is False
+    assert lines["segments"][0]["text"] == "Acme hired Bo"
+    evidence = _call("find_evidence", participant="P01", start=0, end=60)
+    assert len(evidence["transcript"]) == 3
+    wide = _call("search_transcript", query="button")
+    assert ("unchecked" not in wide, wide["total_count"]) == (True, 1)
+    # Study terms still become placeholders.
+    transcripts_server._manifest["redact_terms"] = ["acme"]
+    hidden = _call("get_transcript", participant="P01")
+    assert hidden["segments"][0]["text"] == "[REDACTED_1] hired Bo"
+
+
+def test_require_redaction_is_on_by_default_and_named_in_the_refusal(project):
+    assert config.REQUIRE_REDACTION_FOR_AGENTS is True
+    _unscreen()
+    refusal = _refusal("get_transcript", participant="P01")
+    assert "Require Redaction For Agents" in refusal.message

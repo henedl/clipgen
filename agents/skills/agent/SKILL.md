@@ -101,9 +101,9 @@ To have the app's local model write one instead, call `run_analysis` with the `k
 stored result alone unless you pass `regenerate`.
 
 `get_analysis` returns what is stored, who made each part, and under `running` what is
-still being written. Pass `model` so the app can
-show which model wrote it. After an agent has written for a participant, the app's own
-chain leaves that participant alone; the researcher can still run any pass by hand.
+still being written. Pass `model` to `save_analysis` so the app can show which model wrote
+it. After an agent has written for a participant, the app's own chain leaves that
+participant alone; the researcher can still run any pass by hand.
 
 ## Findings
 
@@ -123,7 +123,8 @@ the investigations the app's own local model runs.
 - `get_transcript`, `find_evidence`, `search_transcript` and `get_analysis` refuse text from
   a transcript nothing has checked for personal data (a study-wide search lists them under
   `unchecked`). Ask the researcher to run redaction, or to agree; only then pass
-  `allow_unredacted`.
+  `allow_unredacted`. The researcher can drop this check with Require Redaction For Agents
+  in Settings → General.
 - An agent replaces only analyses it wrote itself. A researcher's edit or Regenerate makes
   the result theirs.
 - Do not run `--ss-task` against an output folder a server has open. The server holds the

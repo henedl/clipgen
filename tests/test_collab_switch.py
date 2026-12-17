@@ -340,6 +340,14 @@ def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkey
     )
     assert same.status_code == 200
     assert "COLLAB_SHARED_FOLDERS" not in same.get_json()["applied"]
+    # A guest cannot let agents read unchecked transcripts either.
+    looser = client.put(
+        "/studio/api/settings",
+        json={"settings": {"REQUIRE_REDACTION_FOR_AGENTS": False}},
+        environ_base=REMOTE,
+    )
+    assert looser.status_code == 400
+    assert config.REQUIRE_REDACTION_FOR_AGENTS is True
 
 
 def test_remote_browser_opens_only_shared_folders(

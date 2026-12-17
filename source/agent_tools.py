@@ -344,9 +344,7 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     )
     # Unchecked transcripts drop out of a study-wide search and are named.
     unchecked = sorted(
-        pid
-        for pid in counts
-        if not states.get(pid, {}).get("screened") and not args.get("allow_unredacted")
+        pid for pid in counts if _screen_needed(states.get(pid, {}), args)
     )
     counts = {pid: n for pid, n in counts.items() if pid not in unchecked}
     results = [row for row in results if row["participant"] not in unchecked]
@@ -400,14 +398,22 @@ def _transcript_state(pid: str) -> dict[str, Any]:
     return state
 
 
+def _screen_needed(state: dict[str, Any], args: dict[str, Any]) -> bool:
+    """True when this read must not send the transcript: unchecked and not agreed."""
+    if not config.REQUIRE_REDACTION_FOR_AGENTS or args.get("allow_unredacted"):
+        return False
+    return not state.get("screened")
+
+
 def _require_screened(pid: str, state: dict[str, Any], args: dict[str, Any]) -> None:
     """Refuse transcript text nothing has checked for personal data."""
-    if state["screened"] or args.get("allow_unredacted"):
+    if not _screen_needed(state, args):
         return
     raise ApiError(
         f"Nothing has checked {pid}'s transcript for personal data. Ask the "
-        "researcher to run redaction in Transcripts, or to agree to send it "
-        "as it is; then pass allow_unredacted.",
+        "researcher to run redaction in Transcripts, to turn off Require "
+        "Redaction For Agents in Settings, or to agree to send it as it is; "
+        "then pass allow_unredacted.",
         403,
         reason="unredacted",
     )
@@ -830,7 +836,8 @@ _ALLOW_UNREDACTED = {
     "default": False,
     "description": (
         "Send text from a transcript nothing has checked for personal data. "
-        "Only after the researcher agrees."
+        "Only after the researcher agrees; not needed once Require Redaction "
+        "For Agents is off."
     ),
 }
 _DETECTOR = {
