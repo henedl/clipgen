@@ -194,6 +194,8 @@
       if (boot && frame.boot !== boot) { window.location.reload(); return; }
       boot = frame.boot;
       isHost = !!(frame.you && frame.you.is_host);
+      // The study switched while this tab was offline; its data is the old study's.
+      if (studySeq !== null && frame.study_seq !== studySeq) { window.location.reload(); return; }
       studySeq = frame.study_seq;
       syncVersions(frame.versions || {});
     }
@@ -237,13 +239,13 @@
   var haveVersions = false;
   var subs = [];
 
-  // After a reconnect, every topic that moved while offline counts as changed.
+  // Every topic that moved before this socket connected counts as changed.
   function syncVersions(fresh) {
-    if (haveVersions) {
-      for (var topic in fresh) {
-        if (Object.prototype.hasOwnProperty.call(fresh, topic) && fresh[topic] !== versions[topic]) {
-          noteTopic(topic);
-        }
+    for (var topic in fresh) {
+      // The first frame has no baseline: the page may have loaded before a change.
+      if (Object.prototype.hasOwnProperty.call(fresh, topic) &&
+          (!haveVersions || fresh[topic] !== versions[topic])) {
+        noteTopic(topic);
       }
     }
     versions = fresh;
