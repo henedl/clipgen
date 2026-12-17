@@ -583,6 +583,10 @@
     CC.onTopic(["comments", "transcripts", "screenspace.tasks"], load);
     knownIfChanged();
     CC.onPresence(knownIfChanged);
+    // Hiding comments in the top bar closes an open thread too.
+    new MutationObserver(function () {
+      if (document.documentElement.hasAttribute("data-collab-comments-off")) closePopover();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-collab-comments-off"] });
     load();
   }
 

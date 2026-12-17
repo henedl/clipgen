@@ -137,14 +137,32 @@ def test_ghosts_show_where_the_other_person_is_and_q_hides_them(
         # Both pills show a dot for the other person on this participant.
         assert ben.locator('.pill-wrap[data-pid="P01"] .collab-pill-dot').count() == 1
 
-        # Q and the top-bar button hide ghosts in this browser only.
-        assert ben.get_attribute("#ghostToggle", "aria-pressed") == "true"
+        # Q and the Collaborators button hide ghosts and comments here only.
+        chip = '#segmentList .segment-row[data-index="1"] .segment-comment'
+        assert ben.get_attribute("#collabToggle", "aria-pressed") == "true"
         ben.keyboard.press("q")
+        ben.wait_for_selector('#collabToggle[aria-pressed="false"]', timeout=_WAIT_MS)
+        assert not ben.is_visible(tag)
+        assert ben.locator("html[data-collab-comments-off]").count() == 1
+        ben.click("#collabToggle")
+        ben.wait_for_selector('#collabToggle[aria-pressed="true"]', timeout=_WAIT_MS)
+        assert ben.is_visible(tag)
+        # The fly-out bubbles toggle one layer each.
+        ben.hover("#collabToggle")
+        ben.wait_for_selector("#commentsToggle", state="visible", timeout=_WAIT_MS)
+        ben.click("#commentsToggle")
+        ben.wait_for_selector('#commentsToggle[aria-pressed="false"]', timeout=_WAIT_MS)
+        assert ben.is_visible(tag)
+        ben.hover(chip.replace(" .segment-comment", ""))
+        assert not ben.is_visible(chip)
+        ben.hover("#collabToggle")
+        ben.click("#commentsToggle")
+        ben.click("#ghostToggle")
         ben.wait_for_selector('#ghostToggle[aria-pressed="false"]', timeout=_WAIT_MS)
         assert not ben.is_visible(tag)
+        assert ben.get_attribute("#collabToggle", "aria-pressed") == "true"
         ben.click("#ghostToggle")
         ben.wait_for_selector('#ghostToggle[aria-pressed="true"]', timeout=_WAIT_MS)
-        assert ben.is_visible(tag)
         ben.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-ghosts.png"))
     finally:
         anna_ctx.close()

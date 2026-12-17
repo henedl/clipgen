@@ -278,3 +278,11 @@
   color: var(--fg-muted);
   font-size: var(--text-sm);
 }
+
+/* Comments hidden in this browser: chips, badges, markers and the list button. */
+html[data-collab-comments-off] .collab-count-btn,
+html[data-collab-comments-off] .collab-comment-badge,
+html[data-collab-comments-off] .collab-comment-rail,
+html[data-collab-comments-off] .collab-comment-points {
+  display: none;
+}

@@ -803,7 +803,8 @@ def test_ghost_toggle_hides_in_this_browser_only():
     toggle = source[
         source.index("function toggleGhosts()") : source.index("function buildToggle()")
     ]
-    assert 'CC.setPref("ghosts", !ghostsOn())' in toggle
+    assert 'CC.setPref("ghosts", on)' in toggle
+    assert 'CC.setPref("comments", on)' in toggle
     assert "send" not in toggle
     css = (WEB / "collab.css").read_text(encoding="utf-8")
     for selector in (
@@ -812,6 +813,12 @@ def test_ghost_toggle_hides_in_this_browser_only():
         ".collab-playhead",
     ):
         assert f"html[data-collab-ghosts-off] {selector}" in css
+    comments_css = (WEB / "collab-comments.css").read_text(encoding="utf-8")
+    for selector in (".collab-count-btn", ".collab-comment-badge"):
+        assert f"html[data-collab-comments-off] {selector}" in comments_css
+    # The hover bubbles: one per layer, each its own pressed state.
+    for bubble in ('"ghostToggle"', '"commentsToggle"', '"collabToggle"'):
+        assert bubble in source
 
 
 def test_ghosts_find_their_items_by_selector():
