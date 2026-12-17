@@ -788,6 +788,7 @@ _COLLAB_MARKER = "<!-- CLIPGEN_COLLAB_HERE -->"
 _COLLAB_SCRIPTS: tuple[str, ...] = (
     "collab.js",
     "collab-comments.js",
+    "collab-comment-cursor.js",
     "collab-ghosts.js",
     "collab-cursors.js",
     "collab-feed.js",

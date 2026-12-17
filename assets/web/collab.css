@@ -16,6 +16,19 @@ html[data-theme="light"] {
   --collab-l: 62%;
 }
 
+/* Mask icons from assets/icons/ scale to their box. */
+.collab-icon,
+.collab-toggle-bubble-icon,
+.collab-comment-follower-icon {
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+          mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+          mask-size: contain;
+  -webkit-mask-position: center;
+          mask-position: center;
+}
+
 /* ---- Avatars ---- */
 
 .collab-avatars {

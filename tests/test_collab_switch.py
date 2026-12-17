@@ -747,7 +747,7 @@ def test_collab_scripts_load_hub_first_with_their_styles(monkeypatch, collab_on)
         assert (WEB / name).is_file(), name
 
 
-@pytest.mark.parametrize("name", ["collab-comments.js"])
+@pytest.mark.parametrize("name", ["collab-comments.js", "collab-comment-cursor.js"])
 def test_collab_satellites_keep_the_contracts(name):
     source = (WEB / name).read_text(encoding="utf-8")
     code = source[source.index("(function () {") :]
@@ -759,8 +759,11 @@ def test_collab_satellites_keep_the_contracts(name):
 
 
 def test_comment_hotkey_is_registered_and_hidden_while_solo():
-    comments = (WEB / "collab-comments.js").read_text(encoding="utf-8")
-    assert 'register([{ id: "collab.comment", handler: commentOnFocus }])' in comments
+    cursor = (WEB / "collab-comment-cursor.js").read_text(encoding="utf-8")
+    assert 'register([{ id: "collab.comment", handler: toggle }])' in cursor
+    # One-shot: opening a thread disarms the cursor first.
+    opener = cursor[cursor.index("function open(hit)") :]
+    assert opener.index("arm(false);") < opener.index("CM.openThread(")
     hotkeys = (WEB / "hotkeys.js").read_text(encoding="utf-8")
     assert '{ id: "collab",      label: "Collaboration",  pages: null }' in hotkeys
     modal = (WEB / "settings-modal.js").read_text(encoding="utf-8")

@@ -208,7 +208,7 @@
     { id: "settings.resetTab",  section: "settings", group: "", label: "Reset this page to defaults", combos: ["R"] },
     { id: "settings.resetAll",  section: "settings", group: "", label: "Reset all settings to defaults", combos: ["Shift+R"] },
 
-    { id: "collab.comment", section: "collab", group: "", label: "Comment on the focused line or scan", combos: ["Shift+M"] },
+    { id: "collab.comment", section: "collab", group: "", label: "Comment cursor, then click an item", combos: ["Shift+M"] },
     { id: "collab.toggleGhosts", section: "collab", group: "", label: "Show / hide collaborators", combos: ["Q"] },
     { id: "collab.activity", section: "collab", group: "", label: "Open the activity feed", combos: ["Shift+U"] },
     { id: "collab.follow", section: "collab", group: "", label: "Follow a colleague / stop following", combos: ["Shift+F"] }

@@ -317,6 +317,43 @@ def test_a_comment_thread_travels_both_ways(shared: LiveServer, browser: Any) ->
     assert not ben_log.fatal, ben_log.fatal
 
 
+def test_the_comment_cursor_opens_a_thread_instead_of_seeking(
+    shared: LiveServer, browser: Any
+) -> None:
+    ctx, page, log = _open(browser, shared, "anna", {"width": 1280, "height": 800})
+    row = '#segmentList .segment-row[data-index="2"]'
+    try:
+        # The button sits beside "?"; Shift+M arms the same mode.
+        assert page.evaluate(
+            "() => document.getElementById('collabCommentModeBtn').nextElementSibling"
+            ".hasAttribute('data-hotkeys-help')"
+        )
+        page.keyboard.press("Shift+M")
+        page.wait_for_selector("html[data-collab-commenting]", timeout=_WAIT_MS)
+        page.hover(row + " .segment-text")
+        page.wait_for_selector(row + ".collab-comment-hover", timeout=_WAIT_MS)
+        page.screenshot(path=str(_ui_fixtures.SHOT_DIR / "collab-comment-cursor.png"))
+        page.click(row + " .segment-text")
+        page.wait_for_selector(".collab-thread", timeout=_WAIT_MS)
+        # One-shot, and the row's own click (a seek) never ran.
+        assert page.locator("html[data-collab-commenting]").count() == 0
+        assert "active" not in (page.get_attribute(row, "class") or "")
+        page.fill(".collab-compose-input", "Cursor note.")
+        page.click(".collab-compose button[type=submit]")
+        page.wait_for_selector(row + " .segment-comment.has-comments", timeout=_WAIT_MS)
+        # The button arms and Escape disarms.
+        page.keyboard.press("Escape")
+        page.click("#collabCommentModeBtn")
+        assert page.get_attribute("#collabCommentModeBtn", "aria-pressed") == "true"
+        page.keyboard.press("Escape")
+        page.wait_for_selector(
+            '#collabCommentModeBtn[aria-pressed="false"]', timeout=_WAIT_MS
+        )
+    finally:
+        ctx.close()
+    assert not log.fatal, log.fatal
+
+
 def test_a_solo_page_loads_nothing_collaborative(
     live_server: LiveServer, browser_context: Any
 ) -> None:

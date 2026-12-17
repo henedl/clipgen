@@ -701,26 +701,12 @@
     kinds: KINDS,
   };
 
-  // Shift+M: comment on the line under the playhead, or the selected scan.
-  function commentOnFocus() {
-    var btn = CC.page === "transcripts"
-      ? document.querySelector("#segmentList .segment-row.active .segment-comment")
-      : document.querySelector("#taskList .task-card.selected .task-card-comment");
-    if (!btn) return false;
-    btn.parentNode.scrollIntoView({ block: "nearest" });
-    btn.click();
-    return true;
-  }
-
   if (window.ClipgenHotkeys) {
     window.ClipgenHotkeys.registerEscape(function () {
       if (!popover) return false;
       closePopover();
       return true;
     });
-    if (CC.page === "transcripts" || CC.page === "screenspace") {
-      window.ClipgenHotkeys.register([{ id: "collab.comment", handler: commentOnFocus }]);
-    }
   }
 
   // Deferred scripts run while the document is "interactive", before the page's hub.

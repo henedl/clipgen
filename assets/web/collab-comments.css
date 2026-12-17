@@ -286,3 +286,57 @@ html[data-collab-comments-off] .collab-comment-rail,
 html[data-collab-comments-off] .collab-comment-points {
   display: none;
 }
+
+/* ---- Comment cursor ---- */
+
+.collab-comment-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1);
+}
+
+.collab-comment-mode-btn .collab-icon {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+}
+
+.collab-comment-mode-btn[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* A bubble rides beside the pointer while the cursor is armed. */
+.collab-comment-follower {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-overlay);
+  pointer-events: none;
+}
+
+.collab-comment-follower.is-hidden {
+  display: none;
+}
+
+.collab-comment-follower-icon {
+  display: block;
+  width: var(--icon-size-xl);
+  height: var(--icon-size-xl);
+  margin: var(--space-2) 0 0 var(--space-2);
+  color: var(--fg-muted);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.35));
+  transition: color var(--duration-instant), transform var(--duration-fast) var(--ease-out);
+}
+
+.collab-comment-follower.is-over .collab-comment-follower-icon {
+  color: var(--accent);
+  transform: scale(1.1);
+}
+
+html[data-collab-commenting] .collab-comment-hover {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  cursor: pointer;
+}
