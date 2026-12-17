@@ -106,6 +106,8 @@ AI_CHOICE_MADE: bool = False
 AGENT_ACCESS_ENABLED: bool = False
 # --serve and --mcp turn access on for one run, whatever the setting says.
 AGENT_ACCESS_FORCED: bool = False
+# On: agents read only transcripts a redaction pass or study terms checked.
+REQUIRE_REDACTION_FOR_AGENTS: bool = True
 # On shares this server on the network, with the collaboration features.
 COLLAB_ENABLED: bool = False
 # A network --host turns collaboration on for one run; never saved.
@@ -120,7 +122,12 @@ COLLAB_NAME_MAX_LEN: int = 32
 COLLAB_LEAVE_GRACE_SECONDS: float = 8.0
 # Settings only a browser on the host machine may change.
 HOST_ONLY_SETTINGS: frozenset[str] = frozenset(
-    {"COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS", "AGENT_ACCESS_ENABLED"}
+    {
+        "COLLAB_ENABLED",
+        "COLLAB_SHARED_FOLDERS",
+        "AGENT_ACCESS_ENABLED",
+        "REQUIRE_REDACTION_FOR_AGENTS",
+    }
 )
 # Shown wherever a switch refuses work; keyed by switch kind.
 AI_OFF_MESSAGES: dict[str, str] = {
@@ -647,6 +654,8 @@ LLM_INVESTIGATE_SYSTEM: str = (
     "few frames to tune the parameters, then start_scan and get_scan. To scan "
     "part of the screen, save_region first and pass its name.\n"
     "- All times are seconds into the video.\n"
+    "- If a participant has no transcript, start_transcription makes one. It "
+    "takes minutes, so say so in finish.\n"
     "Use few tool calls. When you know enough, call finish with a short answer "
     "and the moments that support it. If the data cannot answer the question, "
     "say so in finish."
@@ -737,6 +746,12 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Agents",
         "type": "agent_switch",
         "description": "Lets an AI agent you connect read this study and add scans, regions, marks, clips and summaries. It reads video frames, on-screen text, your sheet and whole transcripts. Transcripts reach it with detected personal data hidden; frames and sheet text are sent as they are. Everything an agent makes is marked with its name.",
+    },
+    "REQUIRE_REDACTION_FOR_AGENTS": {
+        "tab": "General",
+        "group": "Agents",
+        "type": "bool",
+        "description": "Agents read a transcript only after redaction or study terms have checked it for personal data. Off sends unchecked transcripts too; anything already detected stays hidden.",
     },
     "COLLAB_ENABLED": {
         "tab": "Collaboration",

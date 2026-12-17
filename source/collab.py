@@ -383,6 +383,7 @@ WRITE_TOPICS = {
     "analysis": "transcripts.analysis",
     "clip": "clips",
     "finding": "investigations",
+    "transcription": "transcripts",
 }
 
 

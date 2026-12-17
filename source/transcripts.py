@@ -150,6 +150,8 @@ _cached_model_key: tuple[Any, ...] | None = None
 _model_load_lock = threading.Lock()
 # Lets the model-status endpoint report "warming" for on-demand loads too.
 _model_loading = False
+# Loads slower than this are reported; a cached model takes about a second.
+_SLOW_MODEL_LOAD_SECONDS = 15.0
 
 
 def is_transcription_model_loading() -> bool:
@@ -434,6 +436,7 @@ def _load_model(model_name: str | None = None) -> Any:
         global _model_loading
         _model_loading = True
         try:
+            was_cached = is_whisper_model_cached(model_name)
             if not _confirm_model_download(model_name):
                 return None
 
@@ -447,9 +450,16 @@ def _load_model(model_name: str | None = None) -> Any:
                 gc.collect()
 
             utils.info_print(f"Loading transcription model '{model_name}'...")
+            started = time.monotonic()
             _cached_model = utils.run_with_spinner(
                 "Loading transcription model...", _do_load
             )
+            took = time.monotonic() - started
+            if was_cached and took > _SLOW_MODEL_LOAD_SECONDS:
+                # A cached model loads in a second; name the outlier for diagnosis.
+                utils.warning_print(
+                    f"Transcription model '{model_name}' took {took:.0f}s to load."
+                )
             _cached_model_name = model_name
             _cached_model_key = load_key
             return _cached_model
@@ -1857,7 +1867,8 @@ class TranscriptWorker:
         """
         self._running = False
         self._queue.put((0, "", _TRANSCRIPT_SENTINEL))
-        if self._thread is not None:
+        # A model load cannot be interrupted; the daemon thread dies with the process.
+        if self._thread is not None and not _model_loading:
             self._thread.join(timeout=join_timeout)
 
     def cancel_all(self) -> None:

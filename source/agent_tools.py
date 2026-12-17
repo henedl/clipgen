@@ -321,6 +321,8 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     }
     if offsets:
         result["lane_offsets"] = offsets
+    if not state and {"transcript", "marks"} & set(kinds):
+        result.update(_transcript_hint([pid]))
     for kind, rows in found.items():
         result[kind] = rows[:limit]
     return utils.sanitize_floats(result)
@@ -342,9 +344,7 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     )
     # Unchecked transcripts drop out of a study-wide search and are named.
     unchecked = sorted(
-        pid
-        for pid in counts
-        if not states.get(pid, {}).get("screened") and not args.get("allow_unredacted")
+        pid for pid in counts if _screen_needed(states.get(pid, {}), args)
     )
     counts = {pid: n for pid, n in counts.items() if pid not in unchecked}
     results = [row for row in results if row["participant"] not in unchecked]
@@ -357,7 +357,34 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     }
     if unchecked:
         answer["unchecked"] = unchecked
+    if only not in states:
+        answer.update(_transcript_hint([only] if only else None))
     return answer
+
+
+def _transcript_hint(pids: list[str] | None = None) -> dict[str, Any]:
+    """Which of *pids* (all when None) lack a transcript, and what to do."""
+    import transcripts_server
+
+    missing = {
+        pid: status
+        for pid, status in transcripts_server.untranscribed().items()
+        if pids is None or pid in pids
+    }
+    if not missing:
+        return {}
+    busy = ", ".join(sorted(p for p, s in missing.items() if s != "none"))
+    idle = ", ".join(sorted(p for p, s in missing.items() if s == "none"))
+    hints = []
+    if busy:
+        hints.append(f"Transcribing {busy}; check get_project later.")
+    if idle and utils.ai_blocked("transcription"):
+        hints.append(
+            f"No transcript for {idle}. Transcription is off; ask the researcher."
+        )
+    elif idle:
+        hints.append(f"No transcript for {idle}. Call start_transcription to make one.")
+    return {"untranscribed": missing, "hint": " ".join(hints)}
 
 
 def _transcript_state(pid: str) -> dict[str, Any]:
@@ -366,21 +393,69 @@ def _transcript_state(pid: str) -> dict[str, Any]:
 
     state = transcripts_server.transcript_states().get(pid)
     if state is None:
-        raise ApiError(f"No transcript for {pid}", 404, reason="not_found")
+        hint = _transcript_hint([pid]).get("hint") or f"No transcript for {pid}."
+        raise ApiError(hint, 404, reason="not_found")
     return state
+
+
+def _screen_needed(state: dict[str, Any], args: dict[str, Any]) -> bool:
+    """True when this read must not send the transcript: unchecked and not agreed."""
+    if not config.REQUIRE_REDACTION_FOR_AGENTS or args.get("allow_unredacted"):
+        return False
+    return not state.get("screened")
 
 
 def _require_screened(pid: str, state: dict[str, Any], args: dict[str, Any]) -> None:
     """Refuse transcript text nothing has checked for personal data."""
-    if state["screened"] or args.get("allow_unredacted"):
+    if not _screen_needed(state, args):
         return
     raise ApiError(
         f"Nothing has checked {pid}'s transcript for personal data. Ask the "
-        "researcher to run redaction in Transcripts, or to agree to send it "
-        "as it is; then pass allow_unredacted.",
+        "researcher to run redaction in Transcripts, to turn off Require "
+        "Redaction For Agents in Settings, or to agree to send it as it is; "
+        "then pass allow_unredacted.",
         403,
         reason="unredacted",
     )
+
+
+def _start_transcription(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    if utils.ai_blocked("transcription"):
+        raise ApiError(
+            "Transcription is off in Settings; ask the researcher.",
+            403,
+            reason="ai_disabled",
+        )
+    pids = list(dict.fromkeys(args["participants"]))
+    try:
+        tasks = transcripts_server.queue_transcription(pids, created_by=actor)
+    except ApiError as exc:
+        if exc.fields.get("reason") != "model_not_cached":
+            raise
+        raise ApiError(
+            "The Whisper model is not downloaded. Ask the researcher to "
+            "transcribe in Transcripts.",
+            409,
+            reason="model_not_cached",
+        ) from exc
+    queued = [task["participant"] for task in tasks]
+    result: dict[str, Any] = {
+        "queued": queued,
+        "skipped": [pid for pid in pids if pid not in queued],
+        "writes": [
+            {"kind": "transcription", "id": task["id"], "participant": pid}
+            for task, pid in zip(tasks, queued, strict=True)
+        ],
+    }
+    hints = []
+    if queued:
+        hints.append("It takes minutes; get_project shows each transcript when done.")
+    if result["skipped"]:
+        hints.append("Skipped ones have a transcript, a queued task, or no video.")
+    result["hint"] = " ".join(hints)
+    return result
 
 
 def _get_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -446,7 +521,39 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
         }
     if stored.get("report"):
         result["report"] = stored["report"].get("text", "")
+    running = [
+        agent["key"]
+        for agent in thinking_agents.AGENTS
+        if transcripts_server._orchestrator.is_generating(pid, agent["key"])
+    ]
+    if running:
+        result["running"] = running
     return result
+
+
+def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import transcripts_server
+
+    del actor
+    if utils.ai_blocked("ai"):
+        raise ApiError(
+            "AI is off in Settings; ask the researcher.", 403, reason="ai_disabled"
+        )
+    pid, kind = args["participant"], args["kind"]
+    state = _transcript_state(pid)
+    answer: dict[str, Any] = {"participant": pid, "kind": kind}
+    busy = transcripts_server._orchestrator.is_generating(pid, kind)
+    # A stored result may be a person's edit; replace it only when asked.
+    if not busy and kind in state["analyses"] and not args.get("regenerate"):
+        hint = "Already stored. Read it with get_analysis, or pass regenerate."
+        return {**answer, "status": "done", "hint": hint, "writes": []}
+    transcripts_server.start_analysis(kind, pid)
+    return {
+        **answer,
+        "status": "running",
+        "hint": "The local model is writing it. Call get_analysis later.",
+        "writes": [{"kind": "analysis", "id": kind, "participant": pid}],
+    }
 
 
 def _save_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -480,7 +587,7 @@ def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
     )
     return {
         "id": record["id"],
-        "evidence": len(record["evidence"]),
+        "evidence": len(record["turns"][0]["evidence"]),
         "writes": [{"kind": "finding", "id": record["id"]}],
     }
 
@@ -729,7 +836,8 @@ _ALLOW_UNREDACTED = {
     "default": False,
     "description": (
         "Send text from a transcript nothing has checked for personal data. "
-        "Only after the researcher agrees."
+        "Only after the researcher agrees; not needed once Require Redaction "
+        "For Agents is off."
     ),
 }
 _DETECTOR = {
@@ -912,6 +1020,26 @@ TOOLS: list[dict[str, Any]] = [
         "tier": "core",
     },
     {
+        "name": "start_transcription",
+        "description": (
+            "Transcribes participants that have no transcript yet. Runs in the "
+            "background and takes minutes per video."
+        ),
+        "params": _params(
+            {
+                "participants": {
+                    **_ID_LIST,
+                    "minItems": 1,
+                    "description": "Participant ids from get_project.",
+                }
+            },
+            "participants",
+        ),
+        "handler": _start_transcription,
+        "writes": True,
+        "tier": "core",
+    },
+    {
         "name": "get_transcript",
         "description": (
             "Reads a participant's transcript lines in order, in pages. Personal "
@@ -941,7 +1069,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_analysis",
         "description": (
             "Returns a participant's stored summary with numbered claims, "
-            "citations, friction moments and report, and who made each."
+            "citations, friction moments and report, who made each, and what "
+            "run_analysis is still writing."
         ),
         "params": _params(
             {"participant": _PARTICIPANT, "allow_unredacted": _ALLOW_UNREDACTED},
@@ -952,10 +1081,39 @@ TOOLS: list[dict[str, Any]] = [
         "tier": "extended",
     },
     {
+        "name": "run_analysis",
+        "description": (
+            "Asks the app's local model to write a participant's summary, "
+            "citations, friction moments or report. Runs in the background; "
+            "read the result with get_analysis."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "kind": {
+                    "type": "string",
+                    "enum": ["summary", "citations", "friction", "report"],
+                    "description": "What to write. All but summary need a summary.",
+                },
+                "regenerate": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Replace a stored result.",
+                },
+            },
+            "participant",
+            "kind",
+        ),
+        "handler": _run_analysis,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
         "name": "save_analysis",
         "description": (
             "Stores a summary, citations, friction moments or a report you wrote "
-            "from the transcript, so no local model has to run. Summary first."
+            "from the transcript, so no local model has to run. Summary first. "
+            "To have the app write one, use run_analysis."
         ),
         "params": _params(
             {

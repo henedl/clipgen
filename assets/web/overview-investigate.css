@@ -84,6 +84,55 @@
   text-wrap: pretty;
 }
 
+/* ---- Turns: the first question titles the card, follow-ups follow ---- */
+
+.iv-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.iv-turn + .iv-turn {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.iv-turn-question {
+  font-size: var(--text-base);
+  font-weight: 600;
+  text-wrap: pretty;
+}
+
+.iv-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.iv-followup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
+.iv-followup:focus-within { border-color: var(--accent); }
+
+.iv-followup-input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) 0;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg);
+  background: transparent;
+  border: none;
+}
+.iv-followup-input::placeholder { color: var(--fg-faint); }
+.iv-followup-input:focus { outline: none; }
+
 .iv-status {
   font-size: var(--text-sm);
   color: var(--fg-muted);

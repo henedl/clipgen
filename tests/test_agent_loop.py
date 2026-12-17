@@ -332,13 +332,14 @@ def test_a_finding_is_stored_with_its_maker(study):
 
     (stored,) = _saved(study)
     assert stored == record
-    assert (stored["question"], stored["answer"]) == ("Why?", "Because.")
-    assert (stored["status"], stored["created_by"], stored["model"]) == (
+    (turn,) = stored["turns"]
+    assert (turn["question"], turn["answer"]) == ("Why?", "Because.")
+    assert (turn["status"], turn["created_by"], turn["model"]) == (
         "done",
         "agent:scout",
         "scout-1",
     )
-    assert stored["evidence"] == [
+    assert turn["evidence"] == [
         {"participant": "P01", "start": 2.0, "end": 5.0, "note": "said so"}
     ]
     assert agent_loop.list_investigations() == [record]
@@ -353,8 +354,8 @@ def test_an_investigation_runs_on_a_thread_and_is_stored_when_done(study, monkey
     release = threading.Event()
     seen = {}
 
-    def fake_run(question, tools, call_tool, cancel, on_step, model):
-        seen.update(question=question, tools=tools, model=model)
+    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
+        seen.update(question=question, tools=tools, model=model, history=history)
         on_step({"tool": "get_project", "arguments": {}, "ok": True, "ms": 1})
         release.wait(timeout=10)
         return {"status": "done", "answer": "Yes.", "evidence": [], "error": ""}
@@ -365,39 +366,116 @@ def test_an_investigation_runs_on_a_thread_and_is_stored_when_done(study, monkey
 
     started = agent_loop.start_investigation(" Did it? ", TOOLS, lambda *_a: {})
     assert started is not None
-    assert (started["status"], started["question"]) == ("running", "Did it?")
+    (turn,) = started["turns"]
+    assert (turn["status"], turn["question"]) == ("running", "Did it?")
     # One at a time: the local model serves one conversation.
     assert agent_loop.start_investigation("Another?", TOOLS, lambda *_a: {}) is None
-    assert agent_loop.is_running() is True
+    assert agent_loop.running_id() == started["id"]
     (live,) = agent_loop.list_investigations()
-    assert (live["status"], len(live["steps"])) == ("running", 1)
+    (turn,) = live["turns"]
+    assert (turn["status"], len(turn["steps"])) == ("running", 1)
     assert not (study / "clipgen.json").exists()
 
     release.set()
     _wait_until_idle()
 
     (stored,) = _saved(study)
-    assert (stored["id"], stored["status"], stored["answer"]) == (
+    (turn,) = stored["turns"]
+    assert (stored["id"], turn["status"], turn["answer"]) == (
         started["id"],
         "done",
         "Yes.",
     )
-    assert stored["finished_at"] and "created_by" not in stored
-    assert seen == {"question": "Did it?", "tools": TOOLS, "model": "acme/tiny:Q8_0"}
+    assert turn["finished_at"] and "created_by" not in turn
+    assert seen == {
+        "question": "Did it?",
+        "tools": TOOLS,
+        "model": "acme/tiny:Q8_0",
+        "history": [],
+    }
+
+
+def test_a_follow_up_continues_the_thread_with_its_history(study, monkeypatch):
+    seen = []
+
+    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
+        seen.append([t["question"] for t in history])
+        return {
+            "status": "done",
+            "answer": f"A to {question}",
+            "evidence": [],
+            "error": "",
+        }
+
+    monkeypatch.setattr(agent_loop, "run_investigation", fake_run)
+    first = agent_loop.save_finding("Who?", "P01.", None, "agent:scout")
+    other = agent_loop.save_finding("Other?", "No.")
+
+    agent_loop.start_investigation("Why?", TOOLS, lambda *_a: {}, first["id"])
+    _wait_until_idle()
+
+    stored = _saved(study)
+    # The thread keeps its place in the list.
+    assert [item["id"] for item in stored] == [first["id"], other["id"]]
+    turns = stored[0]["turns"]
+    assert [t["question"] for t in turns] == ["Who?", "Why?"]
+    assert (turns[1]["answer"], "created_by" in turns[1]) == ("A to Why?", False)
+    assert seen == [["Who?"]]
+    with pytest.raises(LookupError):
+        agent_loop.start_investigation("Q?", TOOLS, lambda *_a: {}, "inv_gone")
+
+
+def test_a_stopped_empty_follow_up_leaves_the_thread_as_it_was(study, monkeypatch):
+    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
+        assert cancel.wait(timeout=10)
+        return {"status": "cancelled", "answer": "", "evidence": [], "error": ""}
+
+    monkeypatch.setattr(agent_loop, "run_investigation", fake_run)
+    first = agent_loop.save_finding("Who?", "P01.")
+    agent_loop.start_investigation("Why?", TOOLS, lambda *_a: {}, first["id"])
+    agent_loop.stop_investigation()
+    _wait_until_idle()
+    assert _saved(study) == [first]
+
+
+def test_history_reaches_the_model_before_the_question(model):
+    script, sent = model
+    script.append(_finish())
+    history = [
+        {
+            "question": f"Q{n}?",
+            "status": "done",
+            "answer": f"A{n}.",
+            "evidence": [{"participant": "P01", "start": 2.0, "end": 5.5, "note": "x"}],
+        }
+        for n in range(6)
+    ]
+    history.append({"question": "Failed?", "status": "failed", "answer": ""})
+
+    _run(model, history=history)
+
+    messages = sent[0]["messages"]
+    asked = [m["content"] for m in messages if m["role"] == "user"]
+    # The newest answered turns only, then the new question.
+    assert asked == ["Q2?", "Q3?", "Q4?", "Q5?", "What happened?"]
+    assert messages[2] == {
+        "role": "assistant",
+        "content": "A2.\nEvidence: P01 2-5.5s (x)",
+    }
 
 
 def _wait_until_idle():
     for thread in threading.enumerate():
         if thread.name == "investigation":
             thread.join(timeout=10)
-    assert agent_loop.is_running() is False
+    assert agent_loop.running_id() == ""
 
 
 @pytest.mark.parametrize(("steps", "kept"), [(0, False), (1, True)])
 def test_a_stopped_run_is_kept_only_if_it_did_something(
     study, monkeypatch, steps, kept
 ):
-    def fake_run(question, tools, call_tool, cancel, on_step, model):
+    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
         for _ in range(steps):
             on_step({"tool": "get_project", "arguments": {}, "ok": True, "ms": 1})
         assert cancel.wait(timeout=10)
@@ -412,7 +490,7 @@ def test_a_stopped_run_is_kept_only_if_it_did_something(
 
     assert (study / "clipgen.json").exists() is kept
     if kept:
-        assert _saved(study)[0]["status"] == "cancelled"
+        assert _saved(study)[0]["turns"][0]["status"] == "cancelled"
 
 
 def test_a_crashing_run_is_recorded_as_failed(study, monkeypatch):
@@ -424,7 +502,8 @@ def test_a_crashing_run_is_recorded_as_failed(study, monkeypatch):
     agent_loop.start_investigation("Q?", TOOLS, lambda *_a: {})
     _wait_until_idle()
     (stored,) = _saved(study)
-    assert (stored["status"], stored["error"]) == ("failed", "lost the model")
+    (turn,) = stored["turns"]
+    assert (turn["status"], turn["error"]) == ("failed", "lost the model")
 
 
 def test_turning_ai_off_stops_the_investigation(study, monkeypatch):
@@ -451,8 +530,10 @@ def overview_app():
 def client(overview_app, study, monkeypatch):
     started = []
 
-    def fake_start(question, tools, call_tool):
-        started.append((question, tools, call_tool))
+    def fake_start(question, tools, call_tool, thread_id=""):
+        started.append((question, tools, call_tool, thread_id))
+        if thread_id == "inv_gone":
+            raise LookupError(thread_id)
         return {"id": "inv_1", "question": question, "status": "running"}
 
     monkeypatch.setattr(agent_loop, "start_investigation", fake_start)
@@ -466,7 +547,8 @@ def test_start_route_hands_the_local_model_the_core_tools(client):
         "ok": True,
         "item": {"id": "inv_1", "question": "Why?", "status": "running"},
     }
-    _question, tools, call_tool = started[0]
+    _question, tools, call_tool, thread = started[0]
+    assert thread == ""
     names = [tool["function"]["name"] for tool in tools]
     assert names == [t["name"] for t in agent_tools.list_tools("core")] + ["finish"]
     assert "get_frame" not in names and "save_analysis" not in names
@@ -488,12 +570,24 @@ def test_start_route_refusals(client, monkeypatch):
     assert started == []
 
 
+def test_start_route_takes_a_follow_up(client):
+    http, started = client
+    ok = http.post(
+        "/overview/api/investigations", json={"question": "Why?", "thread": "inv_1"}
+    )
+    assert ok.status_code == 200 and started[-1][3] == "inv_1"
+    gone = http.post(
+        "/overview/api/investigations", json={"question": "Why?", "thread": "inv_gone"}
+    )
+    assert gone.status_code == 404
+
+
 def test_list_stop_and_delete_routes(client):
     http, _started = client
     record = agent_loop.save_finding("Why?", "Because.", None, "agent:scout")
 
     listed = http.get("/overview/api/investigations").get_json()
-    assert listed == {"ok": True, "items": [record], "running": False}
+    assert listed == {"ok": True, "items": [record], "running": ""}
     assert http.post("/overview/api/investigations/stop").get_json() == {
         "ok": True,
         "stopped": False,
@@ -504,6 +598,12 @@ def test_list_stop_and_delete_routes(client):
     assert (
         http.delete(f"/overview/api/investigations/{record['id']}").status_code == 404
     )
+
+
+def test_the_running_thread_cannot_be_deleted(client, monkeypatch):
+    http, _started = client
+    monkeypatch.setattr(agent_loop, "running_id", lambda: "inv_live")
+    assert http.delete("/overview/api/investigations/inv_live").status_code == 409
 
 
 def test_save_finding_tool_records_an_outside_agents_finding(study):
@@ -519,7 +619,8 @@ def test_save_finding_tool_records_an_outside_agents_finding(study):
     )
     (stored,) = _saved(study)
     assert result == {"id": stored["id"], "evidence": 1}
-    assert (stored["created_by"], stored["model"]) == ("agent:scout", "scout-1")
+    (turn,) = stored["turns"]
+    assert (turn["created_by"], turn["model"]) == ("agent:scout", "scout-1")
     assert agent_tools.recent_activity()[-1]["writes"] == [
         {"kind": "finding", "id": stored["id"]}
     ]

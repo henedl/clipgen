@@ -2,8 +2,9 @@
  *
  * The local model works the question out with the agent tools (transcript
  * search, the evidence join, Screenspace reads and scans) and ends with an
- * answer plus the moments that support it. Findings an outside agent saved
- * with save_finding land in the same list.
+ * answer plus the moments that support it. Each investigation is a thread:
+ * a follow-up asks the model again with the earlier answers in view. Findings
+ * an outside agent saved with save_finding land in the same list.
  *
  * Owns no hub data: everything comes from api/investigations on the Overview
  * blueprint. It polls only while a run is live. Lifecycle:
@@ -20,9 +21,12 @@
     active: false,
     initialized: false,
     items: [],
-    running: false,
-    // Which cards have their step list open, by id; a poll re-renders the list.
+    // Id of the thread with a running turn, or "".
+    running: "",
+    // Which turns have their step list open, by "id:index".
     stepsOpen: {},
+    // Painted cards by id: {sig, node, sendBtn}; unchanged ones are kept.
+    cards: {},
   };
   var dom = {};
   var poller = createPoller(load, POLL_MS, { runImmediately: false });
@@ -47,12 +51,9 @@
     // AI off: utils.js greys this and offers the switch instead.
     dom.askBtn.setAttribute("data-ai", "ai");
     form.appendChild(dom.askBtn);
-    dom.stopBtn = P.createBtn({ label: "Stop", icon: "stop", onClick: stop });
-    dom.stopBtn.classList.add("hidden");
-    form.appendChild(dom.stopBtn);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      ask();
+      ask(dom.input, dom.askBtn, "");
     });
     wrap.appendChild(form);
     wrap.appendChild(el("p", "iv-hint",
@@ -69,26 +70,34 @@
     return apiGet("api/investigations").then(function (data) {
       if (!ivState.active || !data || !data.ok) return;
       ivState.items = data.items || [];
-      ivState.running = !!data.running;
+      ivState.running = data.running || "";
       render();
       if (!ivState.running) poller.stop();
     }).catch(function () { /* keep the painted list */ });
   }
 
-  function ask() {
-    var question = dom.input.value.trim();
+  // A new question, or a follow-up when thread names an investigation.
+  function ask(input, btn, thread) {
+    var question = input.value.trim();
     if (!question || ivState.running) return;
-    dom.askBtn.disabled = true;
-    apiPost("api/investigations", { question: question }).then(function (data) {
-      dom.askBtn.disabled = false;
+    btn.disabled = true;
+    var body = { question: question };
+    if (thread) body.thread = thread;
+    apiPost("api/investigations", body).then(function (data) {
+      btn.disabled = false;
       if (!data || !data.ok) return;
-      dom.input.value = "";
-      ivState.items.push(data.item);
-      ivState.running = true;
+      input.value = "";
+      var at = -1;
+      for (var i = 0; i < ivState.items.length; i++) {
+        if (ivState.items[i].id === data.item.id) at = i;
+      }
+      if (at >= 0) ivState.items[at] = data.item;
+      else ivState.items.push(data.item);
+      ivState.running = data.item.id;
       render();
       poller.start();
     }).catch(function (err) {
-      dom.askBtn.disabled = false;
+      btn.disabled = false;
       showToast((err && err.serverMessage) || "Could not start the investigation");
     });
   }
@@ -108,37 +117,61 @@
   // ---- Rendering ----
 
   function render() {
-    dom.askBtn.classList.toggle("hidden", ivState.running);
-    dom.stopBtn.classList.toggle("hidden", !ivState.running);
-    dom.input.disabled = ivState.running;
-    dom.list.innerHTML = "";
+    // One run at a time; the next question can still be typed.
+    dom.askBtn.disabled = !!ivState.running;
+    if (ivState.running) dom.askBtn.setAttribute("data-tooltip", "Wait for the running investigation");
+    else dom.askBtn.removeAttribute("data-tooltip");
     if (!ivState.items.length) {
+      ivState.cards = {};
+      dom.list.innerHTML = "";
       dom.list.appendChild(el("p", "iv-empty", "No investigations yet. Ask a question above."));
       return;
     }
-    // Newest first; the running one is last in the payload.
+    // Rebuild only changed cards, so a half-typed follow-up survives a poll.
+    var cards = {};
+    var nodes = [];
     for (var i = ivState.items.length - 1; i >= 0; i--) {
-      dom.list.appendChild(card(ivState.items[i]));
+      var item = ivState.items[i];
+      var sig = JSON.stringify(item);
+      var entry = ivState.cards[item.id];
+      if (!entry || entry.sig !== sig) entry = card(item, sig);
+      cards[item.id] = entry;
+      if (entry.sendBtn) entry.sendBtn.disabled = !!ivState.running;
+      nodes.push(entry.node);
     }
+    // Drop stale nodes first; moving a kept node would drop its focus.
+    for (var c = dom.list.children.length - 1; c >= 0; c--) {
+      if (nodes.indexOf(dom.list.children[c]) < 0) dom.list.removeChild(dom.list.children[c]);
+    }
+    for (var n = 0; n < nodes.length; n++) {
+      if (dom.list.children[n] !== nodes[n]) dom.list.insertBefore(nodes[n], dom.list.children[n] || null);
+    }
+    ivState.cards = cards;
   }
 
-  function statusLine(item) {
-    var steps = (item.steps || []).length;
-    if (item.status === "running") {
-      var working = el("span", "iv-status cg-shimmer",
-        steps ? "Working… " + clipgenPluralUnit(steps, "tool call", "tool calls") : "Starting…");
-      return working;
+  function statusLine(turn) {
+    var steps = (turn.steps || []).length;
+    if (turn.status === "running") {
+      var row = el("div", "iv-running");
+      row.appendChild(el("span", "iv-status cg-shimmer",
+        steps ? "Working… " + clipgenPluralUnit(steps, "tool call", "tool calls") : "Starting…"));
+      row.appendChild(window.ClipgenPrimitives.createBtn({
+        label: "Stop", icon: "stop", size: "sm", onClick: stop,
+      }));
+      return row;
     }
-    if (item.status === "failed") return el("span", "iv-status is-error", item.error || "Failed");
-    if (item.status === "cancelled") return el("span", "iv-status", "Stopped");
+    if (turn.status === "failed") return el("span", "iv-status is-error", turn.error || "Failed");
+    if (turn.status === "cancelled") return el("span", "iv-status", "Stopped");
     return null;
   }
 
-  function card(item) {
+  function card(item, sig) {
+    var turns = item.turns || [];
+    var live = ivState.running === item.id;
     var box = el("article", "iv-card");
     var head = el("div", "iv-card-head");
-    head.appendChild(el("h3", "iv-card-question", item.question));
-    if (item.status !== "running") {
+    head.appendChild(el("h3", "iv-card-question", turns.length ? turns[0].question : ""));
+    if (!live) {
       var del = window.ClipgenPrimitives.createBtn({
         icon: "x-mark", variant: "bare", size: "sm",
         onClick: function () { remove(item.id); },
@@ -148,42 +181,77 @@
       head.appendChild(del);
     }
     box.appendChild(head);
+    for (var t = 0; t < turns.length; t++) box.appendChild(turnBlock(item.id, turns[t], t));
+    var entry = { sig: sig, node: box, sendBtn: null };
+    if (!live) {
+      var follow = followUpForm(item.id);
+      box.appendChild(follow.form);
+      entry.sendBtn = follow.btn;
+    }
+    return entry;
+  }
 
-    var status = statusLine(item);
-    if (status) box.appendChild(status);
+  // One question and its answer; the first question is the card's title.
+  function turnBlock(id, turn, index) {
+    var block = el("section", "iv-turn");
+    if (index > 0) block.appendChild(el("p", "iv-turn-question", turn.question));
 
-    if (item.answer) {
+    var status = statusLine(turn);
+    if (status) block.appendChild(status);
+
+    if (turn.answer) {
       var answer = el("div", "iv-answer");
-      var lines = item.answer.split("\n");
+      var lines = turn.answer.split("\n");
       for (var i = 0; i < lines.length; i++) {
         if (!lines[i].trim()) continue;
         var p = document.createElement("p");
         p.innerHTML = clipgenRenderInlineMarkdown(lines[i]);
         answer.appendChild(p);
       }
-      box.appendChild(answer);
+      block.appendChild(answer);
     }
 
-    var evidence = item.evidence || [];
+    var evidence = turn.evidence || [];
     if (evidence.length) {
       var chips = el("div", "iv-evidence");
       for (var e = 0; e < evidence.length; e++) chips.appendChild(evidenceChip(evidence[e]));
-      box.appendChild(chips);
+      block.appendChild(chips);
     }
 
-    var steps = item.steps || [];
-    if (steps.length) box.appendChild(stepList(item.id, steps));
+    var steps = turn.steps || [];
+    if (steps.length) block.appendChild(stepList(id + ":" + index, steps));
 
     var meta = el("div", "iv-meta");
-    var maker = agentBadge(item.created_by);
+    var maker = agentBadge(turn.created_by);
     if (maker) meta.appendChild(maker);
     var parts = [];
-    if (item.model) parts.push(item.model);
-    var when = new Date(item.finished_at || item.created_at);
+    if (turn.model) parts.push(turn.model);
+    var when = new Date(turn.finished_at || turn.created_at);
     if (!isNaN(when.getTime())) parts.push(when.toLocaleString());
     meta.appendChild(el("span", "", parts.join(" · ")));
-    box.appendChild(meta);
-    return box;
+    block.appendChild(meta);
+    return block;
+  }
+
+  function followUpForm(id) {
+    var form = el("form", "iv-followup");
+    var input = document.createElement("input");
+    input.type = "text";
+    input.className = "iv-followup-input";
+    input.placeholder = "Ask a follow-up";
+    input.setAttribute("aria-label", "Follow-up question");
+    form.appendChild(input);
+    var btn = window.ClipgenPrimitives.createBtn({ icon: "paper-airplane", variant: "bare", size: "sm" });
+    btn.type = "submit";
+    btn.setAttribute("aria-label", "Ask");
+    btn.setAttribute("data-tooltip", "Ask");
+    btn.setAttribute("data-ai", "ai");
+    form.appendChild(btn);
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      ask(input, btn, id);
+    });
+    return { form: form, btn: btn };
   }
 
   // A moment that supports the answer; opens the transcript at that time.

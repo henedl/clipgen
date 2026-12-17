@@ -590,73 +590,111 @@ def _seed_workflows() -> None:
 
 
 def _seed_investigations() -> None:
-    """One local investigation with tool calls, one outside agent's finding."""
+    """An outside agent's finding, and a local thread with a follow-up."""
     _write(
         "investigations",
         {
             "items": [
                 {
                     "id": "inv_ui_1",
-                    "question": "What did P02 find confusing?",
-                    "status": "done",
-                    "model": "scout-1",
-                    "steps": [],
-                    "answer": "P02 said a label was confusing, early in the session.",
-                    "evidence": [
+                    "created_at": "2026-01-05T12:04:00+00:00",
+                    "turns": [
                         {
-                            "participant": "P02",
-                            "start": 0.0,
-                            "end": 3.0,
-                            "note": "This label is confusing.",
+                            "question": "What did P02 find confusing?",
+                            "status": "done",
+                            "model": "scout-1",
+                            "steps": [],
+                            "answer": (
+                                "P02 said a label was confusing, early in the session."
+                            ),
+                            "evidence": [
+                                {
+                                    "participant": "P02",
+                                    "start": 0.0,
+                                    "end": 3.0,
+                                    "note": "This label is confusing.",
+                                }
+                            ],
+                            "error": "",
+                            "created_at": "2026-01-05T12:04:00+00:00",
+                            "finished_at": "2026-01-05T12:04:00+00:00",
+                            "created_by": "agent:scout",
                         }
                     ],
-                    "error": "",
-                    "created_at": "2026-01-05T12:04:00+00:00",
-                    "finished_at": "2026-01-05T12:04:00+00:00",
-                    "created_by": "agent:scout",
                 },
                 {
                     "id": "inv_ui_2",
-                    "question": "Who had trouble finding the export button?",
-                    "status": "done",
-                    "model": "Qwen 3.5 Large (9B)",
-                    "steps": [
-                        {"tool": "get_project", "arguments": {}, "ok": True, "ms": 4},
-                        {
-                            "tool": "search_transcript",
-                            "arguments": {"query": ""},
-                            "ok": False,
-                            "error": "arguments.query must not be empty",
-                            "ms": 1,
-                        },
-                        {
-                            "tool": "search_transcript",
-                            "arguments": {"query": "export"},
-                            "ok": True,
-                            "ms": 3,
-                        },
-                    ],
-                    "answer": (
-                        "**P01** asked where the export button was and expected it "
-                        "in the toolbar.\nThe sheet notes the same moment."
-                    ),
-                    "evidence": [
-                        {
-                            "participant": "P01",
-                            "start": 0.0,
-                            "end": 2.5,
-                            "note": "Where is the export button.",
-                        },
-                        {
-                            "participant": "P01",
-                            "start": 1.0,
-                            "end": 4.0,
-                            "note": "Observation: could not find the export button",
-                        },
-                    ],
-                    "error": "",
                     "created_at": "2026-01-05T12:05:00+00:00",
-                    "finished_at": "2026-01-05T12:05:30+00:00",
+                    "turns": [
+                        {
+                            "question": "Who had trouble finding the export button?",
+                            "status": "done",
+                            "model": "Qwen 3.5 Large (9B)",
+                            "steps": [
+                                {
+                                    "tool": "get_project",
+                                    "arguments": {},
+                                    "ok": True,
+                                    "ms": 4,
+                                },
+                                {
+                                    "tool": "search_transcript",
+                                    "arguments": {"query": ""},
+                                    "ok": False,
+                                    "error": "arguments.query must not be empty",
+                                    "ms": 1,
+                                },
+                                {
+                                    "tool": "search_transcript",
+                                    "arguments": {"query": "export"},
+                                    "ok": True,
+                                    "ms": 3,
+                                },
+                            ],
+                            "answer": (
+                                "**P01** asked where the export button was and "
+                                "expected it in the toolbar.\nThe sheet notes the "
+                                "same moment."
+                            ),
+                            "evidence": [
+                                {
+                                    "participant": "P01",
+                                    "start": 0.0,
+                                    "end": 2.5,
+                                    "note": "Where is the export button.",
+                                },
+                                {
+                                    "participant": "P01",
+                                    "start": 1.0,
+                                    "end": 4.0,
+                                    "note": (
+                                        "Observation: could not find the export button"
+                                    ),
+                                },
+                            ],
+                            "error": "",
+                            "created_at": "2026-01-05T12:05:00+00:00",
+                            "finished_at": "2026-01-05T12:05:30+00:00",
+                        },
+                        {
+                            "question": "Did anyone else look there?",
+                            "status": "done",
+                            "model": "Qwen 3.5 Large (9B)",
+                            "steps": [
+                                {
+                                    "tool": "search_transcript",
+                                    "arguments": {"query": "toolbar"},
+                                    "ok": True,
+                                    "ms": 2,
+                                }
+                            ],
+                            "answer": "No other participant mentioned the toolbar.",
+                            "evidence": [],
+                            "error": "",
+                            "created_at": "2026-01-05T12:06:00+00:00",
+                            "finished_at": "2026-01-05T12:06:20+00:00",
+                        },
+                    ],
                 },
             ]
         },

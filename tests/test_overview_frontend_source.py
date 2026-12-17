@@ -145,7 +145,7 @@ def test_investigate_polls_only_while_a_run_is_live():
     satellite = _investigate()
     assert "createPoller(load, POLL_MS, { runImmediately: false })" in satellite
     load = satellite[
-        satellite.index("function load()") : satellite.index("function ask()")
+        satellite.index("function load()") : satellite.index("function ask(")
     ]
     assert "if (!ivState.running) poller.stop();" in load
     activate = satellite[satellite.index("function activate()") :]
@@ -158,7 +158,8 @@ def test_investigate_asks_through_the_ai_switch_and_links_evidence():
     satellite = _investigate()
     # utils.js greys a data-ai control and offers the switch while AI is off.
     assert 'dom.askBtn.setAttribute("data-ai", "ai")' in satellite
-    assert 'apiPost("api/investigations", { question: question })' in satellite
+    assert 'apiPost("api/investigations", body)' in satellite
+    assert "if (thread) body.thread = thread;" in satellite
     assert 'apiPost("api/investigations/stop", {})' in satellite
     chip = satellite[satellite.index("function evidenceChip") :]
     # The link names the participant and the moment.

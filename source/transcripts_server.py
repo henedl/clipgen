@@ -1705,21 +1705,35 @@ def api_agent_get(agent_key: str, participant: str) -> FlaskResponse:
     "/api/agent/<agent_key>/<participant>/regenerate", methods=["POST"]
 )
 @require_ai()
+@json_endpoint
 def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
-    """Clear an agent's result and re-trigger it (bypassing its enabled config).
+    """Clear an agent's result and re-trigger it (bypassing its enabled config)."""
+    start_analysis(agent_key, participant)
+    return ok(generating=True)
+
+
+def start_analysis(agent_key: str, participant: str) -> None:
+    """Clear *agent_key*'s result for *participant* and run it again.
 
     Manual trigger: runs even when the agent's enabled config is False so the
     frontend's per-participant controls can force a run. Requires a transcript
     and every dependency's result. Regenerating an agent also invalidates its
     dependents (``_invalidate_dependents``): e.g. regenerating summary clears
     citations and flags friction stale. ``run_agent`` auto-advances the chain
-    on completion, so downstream enabled agents still run.
+    on completion, so downstream enabled agents still run. A run already in
+    flight is left alone. Raises ``ApiError`` when it cannot start.
     """
     agent = thinking_agents.get_agent(agent_key)
     if agent is None:
-        return err("Unknown agent", 404)
+        raise ApiError("Unknown agent", 404)
     if _orchestrator.is_generating(participant, agent_key):
-        return ok(generating=True)
+        return
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant)
+        if not entry or not entry.get("segments"):
+            raise ApiError(f"No transcript for {participant}", 404)
+        if not _agent_dependencies_met(agent, entry):
+            raise ApiError(f"Run {', '.join(agent['depends_on'])} first", 404)
     # Stop dependents before clearing fields, or a stale run commits later; stop
     # takes _manifest_lock.
     for dep in thinking_agents.AGENTS:
@@ -1732,12 +1746,11 @@ def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
             or not entry.get("segments")
             or not _agent_dependencies_met(agent, entry)
         ):
-            return err("No transcript or unmet dependency", 404)
+            raise ApiError("No transcript or unmet dependency", 404)
         entry.pop(agent["manifest_field"], None)
         _invalidate_dependents(entry, agent)
     _persist_manifest()
     _orchestrator.run_agent(agent_key, participant, force=True)
-    return ok(generating=True)
 
 
 @transcripts_bp.route("/api/agent/<agent_key>/<participant>/stop", methods=["POST"])
@@ -2888,6 +2901,20 @@ def transcript_states() -> dict[str, dict[str, Any]]:
         return states
 
 
+def untranscribed() -> dict[str, str]:
+    """Participants with video and no transcript: ``queued``, ``running`` or ``none``."""
+    _refresh_participants()
+    active = {t["participant"]: t["status"] for t in _active_tasks("transcribe")}
+    with _manifest_lock:
+        src = _manifest.get("source_transcripts", {})
+        done = {pid for pid, entry in src.items() if entry.get("segments")}
+    return {
+        p["id"]: active.get(p["id"], "none")
+        for p in list(_participants)
+        if p.get("has_video") and p["id"] not in done
+    }
+
+
 @transcripts_bp.route("/api/search")
 def api_search() -> FlaskResponse:
     """Keyword search across all transcribed participants."""
@@ -3229,15 +3256,36 @@ def api_llm_start() -> FlaskResponse:
 def api_transcribe() -> FlaskResponse:
     """Enqueue participant(s) for background transcription."""
     data = require_json_body("Missing JSON body")
-
     participant_ids = data.get("participants", [])
-    force = data.get("force", False)
-    overrides = data.get("overrides") or {}
-    allow_download = bool(data.get("allow_download"))
-
     if not participant_ids:
         return err("No participants specified")
+    try:
+        tasks = queue_transcription(
+            participant_ids,
+            force=data.get("force", False),
+            overrides=data.get("overrides") or {},
+            allow_download=bool(data.get("allow_download")),
+        )
+    except ApiError as exc:
+        if exc.fields.get("reason") == "model_not_cached":
+            return refused("model_not_cached", uncached=exc.fields["uncached"])
+        raise
+    return ok(tasks=tasks)
 
+
+def queue_transcription(
+    participant_ids: list[str],
+    force: bool = False,
+    overrides: dict[str, Any] | None = None,
+    allow_download: bool = False,
+    created_by: str = "",
+) -> list[dict[str, Any]]:
+    """Queue transcription for *participant_ids*; returns the queued tasks.
+
+    Skips participants without video, already queued, or already transcribed
+    unless *force*. Raises ``ApiError`` on bad overrides or an uncached model.
+    """
+    overrides = overrides or {}
     # Refresh first so a video dropped in since page load can be enqueued.
     _refresh_participants()
     available = {p["id"]: p for p in _participants}
@@ -3270,9 +3318,9 @@ def api_transcribe() -> FlaskResponse:
                 try:
                     audio_override = int(raw_index)
                 except (TypeError, ValueError):
-                    return err(f"Invalid audio_index for {pid}")
+                    raise ApiError(f"Invalid audio_index for {pid}")
                 if audio_override < 0:
-                    return err(f"Invalid audio_index for {pid}")
+                    raise ApiError(f"Invalid audio_index for {pid}")
             # Track upper bound and window clamping are the worker's job; 0.0 is
             # a valid start.
             window: dict[str, float | None] = {
@@ -3286,22 +3334,22 @@ def api_transcribe() -> FlaskResponse:
                 try:
                     val = float(raw)
                 except (TypeError, ValueError):
-                    return err(f"Invalid marker range for {pid}")
+                    raise ApiError(f"Invalid marker range for {pid}")
                 if not math.isfinite(val) or val < 0:
-                    return err(f"Invalid marker range for {pid}")
+                    raise ApiError(f"Invalid marker range for {pid}")
                 window[key] = val
             if (
                 window["start_seconds"] is not None
                 and window["end_seconds"] is not None
                 and window["end_seconds"] <= window["start_seconds"]
             ):
-                return err(f"Invalid marker range for {pid}")
+                raise ApiError(f"Invalid marker range for {pid}")
             effective_model = model_override or config.TRANSCRIBE_MODEL
             entry = src.get(pid) or {}
             diarize = _diarize_wanted(entry) and not utils.ai_blocked()
             if diarize and not _speaker_model_ready():
                 if "enabled" in (entry.get("speakers") or {}):
-                    return err("Speaker model is not installed", 409)
+                    raise ApiError("Speaker model is not installed", 409)
                 utils.warning_print("Speaker model is not installed; skipping.")
                 diarize = False
             eligible.append(
@@ -3329,8 +3377,9 @@ def api_transcribe() -> FlaskResponse:
                 ):
                     uncached.append(effective_model)
             if uncached:
-                return refused(
-                    "model_not_cached",
+                raise ApiError(
+                    "Whisper model not downloaded",
+                    reason="model_not_cached",
                     uncached=[
                         {"model": m, "size_mb": transcripts.whisper_size_mb(m)}
                         for m in uncached
@@ -3349,11 +3398,12 @@ def api_transcribe() -> FlaskResponse:
                 end_seconds=e["end_seconds"],
                 diarize=e["diarize"],
             )
+            if created_by:
+                task["created_by"] = created_by
             if _worker:
                 _worker.enqueue(task)
             enqueued.append(_task_info(task))
-
-    return ok(tasks=enqueued)
+    return enqueued
 
 
 @transcripts_bp.route("/api/transcribe/status")
