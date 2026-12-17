@@ -27,7 +27,7 @@
   var STORE_KEY = "clipgen-collab";
   var TAB_KEY = "clipgen-collab-tab";
   var COOKIE = "clipgen_user";
-  var NAME_MAX = 32;
+  var NAME_MAX = CLIPGEN_CONFIG.collabNameMaxLen;
   var HUES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330];
   var PAGE_LABELS = {
     studio: "Studio",
@@ -113,6 +113,14 @@
     return out;
   }
 
+  // A room is a page plus its participant or blueprint.
+  function sameRoom(theirs, mine) {
+    theirs = theirs || {};
+    return theirs.page === mine.page &&
+      (theirs.pid || "") === (mine.pid || "") &&
+      (theirs.bp || "") === (mine.bp || "");
+  }
+
   // True when another person has this page and participant open.
   function hasRoomPeer() {
     var mine = presence.ctx || {};
@@ -120,8 +128,7 @@
     for (var i = 0; i < list.length; i++) {
       var tabs = list[i].tabs || [];
       for (var t = 0; t < tabs.length; t++) {
-        var ctx = tabs[t].ctx || {};
-        if (!tabs[t].away && ctx.page === mine.page && (ctx.pid || "") === (mine.pid || "")) return true;
+        if (!tabs[t].away && sameRoom(tabs[t].ctx, mine)) return true;
       }
     }
     return false;
@@ -615,6 +622,8 @@
     users: function () { return users.slice(); },
     others: others,
     hasRoomPeer: hasRoomPeer,
+    sameRoom: sameRoom,
+    isPage: function (name) { return Object.prototype.hasOwnProperty.call(PAGE_LABELS, name); },
     onPresence: function (fn) { presenceListeners.push(fn); },
     on: function (type, fn) {
       if (!messageHandlers[type]) messageHandlers[type] = [];

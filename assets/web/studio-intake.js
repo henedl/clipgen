@@ -901,7 +901,7 @@
     // DELETE with a JSON body — apiDelete takes no body, so this custom fetch stays.
     fetch("../transcripts/api/marks/" + ids[0], {
       method: "DELETE",
-      headers: { "Content-Type": "application/json" },
+      headers: _apiWriteHeaders(true),
       body: JSON.stringify({ ids: ids }),
     })
       .then(function () { refreshTranscriptIntake(); })

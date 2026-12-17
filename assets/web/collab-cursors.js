@@ -236,10 +236,7 @@
     for (var i = 0; i < people.length; i++) {
       var tabs = people[i].tabs || [];
       for (var t = 0; t < tabs.length; t++) {
-        var ctx = tabs[t].ctx || {};
-        if (tabs[t].tab === tabId && ctx.page === mine.page && (ctx.pid || "") === (mine.pid || "")) {
-          return people[i];
-        }
+        if (tabs[t].tab === tabId && CC.sameRoom(tabs[t].ctx, mine)) return people[i];
       }
     }
     return null;

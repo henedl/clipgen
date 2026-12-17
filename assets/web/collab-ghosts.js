@@ -65,10 +65,7 @@
     for (var i = 0; i < people.length; i++) {
       var tabs = people[i].tabs || [];
       for (var t = 0; t < tabs.length; t++) {
-        var ctx = tabs[t].ctx || {};
-        if (ctx.page !== mine.page) continue;
-        if ((ctx.pid || "") !== (mine.pid || "") || (ctx.bp || "") !== (mine.bp || "")) continue;
-        out.push({ user: people[i], tab: tabs[t] });
+        if (CC.sameRoom(tabs[t].ctx, mine)) out.push({ user: people[i], tab: tabs[t] });
       }
     }
     return out;

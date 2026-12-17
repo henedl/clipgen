@@ -889,3 +889,159 @@ def test_every_collab_hotkey_is_in_the_collab_section():
         ("collab.follow", "collab"),
         ("collab.toggleGhosts", "collab"),
     ]
+
+
+# ---- Review fixes ----
+
+
+def test_port_probe_sees_a_loopback_listener_behind_a_wildcard_bind(monkeypatch):
+    import socket
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    try:
+        # BSD allows 0.0.0.0:port beside 127.0.0.1:port, so a bind alone would pass.
+        monkeypatch.setattr(config, "BIND_HOST", "0.0.0.0")
+        assert server._port_available(port) is False
+        monkeypatch.setattr(config, "BIND_HOST", "127.0.0.1")
+        assert server._port_available(port) is False
+    finally:
+        listener.close()
+    assert server._port_available(port) is True
+
+
+def test_a_switch_call_is_not_refused_as_stale(
+    client, ben_connected, tmp_path, monkeypatch
+):
+    target = tmp_path / "next-study"
+    target.mkdir()
+    stamp = {"X-Clipgen-Study": str(collab.study_seq())}
+    moved = client.post(
+        "/api/dirs", json={"input": str(target), "confirm": True}, headers=stamp
+    )
+    assert moved.status_code == 200
+    assert collab.study_seq() == 1
+    # The overlay's second call still carries the old stamp; it must get through.
+    opened = client.post(
+        "/api/spreadsheets/open",
+        json={"type": "google", "id_or_path": "abc", "confirm": True},
+        headers=stamp,
+    )
+    assert opened.get_json().get("reason") != "stale_study"
+    # Everything else from that tab is still refused.
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    stale = client.put("/studio/api/settings", json={"settings": {}}, headers=stamp)
+    assert stale.get_json()["reason"] == "stale_study"
+
+
+def test_a_half_moved_folder_switch_still_tells_everyone(
+    client, ben_connected, tmp_path
+):
+    out = tmp_path / "new-out"
+    frames = []
+    ben_connected["sink"] = frames.append
+    reply = client.post(
+        "/api/dirs",
+        json={"input": str(tmp_path / "missing"), "output": str(out), "confirm": True},
+    )
+    assert reply.status_code == 400
+    assert config.OUTPUT_DIR == str(out)
+    assert [f["type"] for f in frames if f["type"] == "study"] == ["study"]
+
+
+@pytest.mark.parametrize("kind", ["excel", "excel ", " mindnode", "", "xlsx"])
+def test_a_guest_cannot_name_a_local_file_outside_shared_folders(
+    client, collab_on, kind, tmp_path
+):
+    reply = client.get(
+        "/api/spreadsheets/worksheets",
+        query_string={"type": kind, "id_or_path": str(tmp_path / "private" / "b.xlsx")},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "not_shared"
+
+
+def test_a_malformed_presence_patch_is_ignored(collab_on):
+    seen = []
+    anna = collab.join(
+        {"id": "00000000000000aa", "name": "Anna", "hue": 1}, "tabanna1", seen.append
+    )
+    ben = collab.join(
+        {"id": "00000000000000bb", "name": "Ben", "hue": 2}, "tabben01", lambda _m: None
+    )
+    collab.update(ben, {"ctx": "x", "focus": 7, "editing": [1], "away": "yes"})
+    assert ben["ctx"] is None and ben["focus"] is None and ben["away"] is None
+    # A relay still works for everyone afterwards.
+    collab.update(anna, {"ctx": {"page": "transcripts", "pid": "P01"}})
+    collab.update(
+        ben, {"ctx": {"page": "transcripts", "pid": "P01"}, "cur": {"k": "seg"}}
+    )
+    assert next(f for f in seen if f["type"] == "peer")["cur"] == {"k": "seg"}
+
+
+def test_a_room_is_one_blueprint_not_the_whole_workflows_page(collab_on):
+    seen = []
+    anna = collab.join(
+        {"id": "00000000000000aa", "name": "Anna", "hue": 1}, "tabanna1", seen.append
+    )
+    ben = collab.join(
+        {"id": "00000000000000bb", "name": "Ben", "hue": 2}, "tabben01", lambda _m: None
+    )
+    collab.update(anna, {"ctx": {"page": "workflows", "bp": "bp_a"}})
+    collab.update(
+        ben, {"ctx": {"page": "workflows", "bp": "bp_b"}, "cur": {"k": "world"}}
+    )
+    assert not [f for f in seen if f["type"] == "peer"]
+    collab.update(
+        ben, {"ctx": {"page": "workflows", "bp": "bp_a"}, "cur": {"k": "world"}}
+    )
+    assert len([f for f in seen if f["type"] == "peer"]) == 1
+
+
+def test_browser_rooms_follow_only_known_pages_and_share_one_rule():
+    hub = (WEB / "collab.js").read_text(encoding="utf-8")
+    assert '(theirs.bp || "") === (mine.bp || "")' in hub
+    assert "var NAME_MAX = CLIPGEN_CONFIG.collabNameMaxLen;" in hub
+    for name in ("collab-cursors.js", "collab-ghosts.js"):
+        assert "CC.sameRoom(tabs[t].ctx, mine)" in (WEB / name).read_text(
+            encoding="utf-8"
+        ), name
+    follow = (WEB / "collab-follow.js").read_text(encoding="utf-8")
+    place = follow[
+        follow.index("function mirrorPlace()") : follow.index("// ---- Playback ----")
+    ]
+    assert place.index("CC.isPage(theirs.page)") < place.index("window.location.href")
+
+
+def test_raw_writes_carry_the_tab_and_study_headers():
+    offsets = (WEB / "overview-convergence.js").read_text(encoding="utf-8")
+    put = offsets[offsets.index("function cvPutOffsets()") :][:900]
+    assert "headers: _apiWriteHeaders(true)," in put
+    # A failed save puts its participants back for the next one.
+    assert "cvState.dirtyPids[pid] = true;" in put
+    intake = (WEB / "studio-intake.js").read_text(encoding="utf-8")
+    dismiss = intake[intake.index("function trIntakeDismissCluster(") :][:500]
+    assert "headers: _apiWriteHeaders(true)," in dismiss
+
+
+def test_scans_finished_while_solo_are_not_news_later(monkeypatch):
+    import screenspace
+    import screenspace_server
+
+    tasks = [
+        {"id": "ss_old", "status": screenspace.TASK_STATUS_COMPLETED, "name": "old"}
+    ]
+    worker = argparse.Namespace(get_all_tasks=lambda include_results=False: list(tasks))
+    monkeypatch.setattr(screenspace_server, "_worker", worker)
+    monkeypatch.setattr(screenspace_server, "_persist_manifest", lambda: None)
+    monkeypatch.setattr(screenspace_server, "_announced_done", set())
+    screenspace_server._on_task_complete()
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+    tasks.append(
+        {"id": "ss_new", "status": screenspace.TASK_STATUS_FAILED, "name": "new"}
+    )
+    screenspace_server._on_task_complete()
+    assert [e["text"] for e in collab.recent_activity()] == ["new failed"]

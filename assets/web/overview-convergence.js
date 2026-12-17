@@ -1055,13 +1055,19 @@
 
   // Manual fetch, not apiPut: keepalive lets the PUT outlive a pagehide.
   function cvPutOffsets() {
+    var body = cvOffsetsBody();
     fetch("api/convergence/offsets", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cvOffsetsBody()),
+      headers: _apiWriteHeaders(true),
+      body: JSON.stringify(body),
       keepalive: true,
+    }).then(function (r) {
+      if (!r.ok) throw new Error("offsets save refused");
     }).catch(function () {
-      // Persistence is best-effort; client state remains correct in-session.
+      // Not saved: the next save must carry these participants again.
+      if (!body.participants) { cvState.dirtyPids = null; return; }
+      if (!cvState.dirtyPids) return;
+      body.participants.forEach(function (pid) { cvState.dirtyPids[pid] = true; });
     });
   }
 

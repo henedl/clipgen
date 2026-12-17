@@ -3645,8 +3645,9 @@ def _remote_paths() -> list[str]:
             if isinstance(value, str) and value.strip():
                 paths.append(value.strip())
         target = source.get("id_or_path")
-        # A Google id is not a path; only local files are checked.
-        if source.get("type") in ("excel", "mindnode") and isinstance(target, str):
+        # A Google id is not a path; everything else names a local file.
+        kind = str(source.get("type") or "").strip()
+        if kind != "google" and isinstance(target, str) and target.strip():
             paths.append(target.strip())
     return paths
 
@@ -3699,6 +3700,10 @@ def _gate_remote() -> FlaskResponse | None:
     return None
 
 
+# Routes that change which study is open, or record that it did.
+_STUDY_SWITCH_PATHS = ("/api/dirs", "/api/spreadsheets/", "/api/sessions/")
+
+
 def _name_actor() -> FlaskResponse | None:
     """before_request hook: note who acts; refuse a write aimed at a closed study."""
     if not collab.active():
@@ -3706,12 +3711,13 @@ def _name_actor() -> FlaskResponse | None:
     collab.set_actor(
         server_utils.current_user(), request.headers.get("X-Clipgen-Tab", "")
     )
-    # A tab that has not reloaded yet would save old-study data into the new one.
+    # A stale tab would save old-study data into the new one; switching is exempt.
     stamp = request.headers.get("X-Clipgen-Study")
     if (
         stamp is not None
         and request.method in _STATE_CHANGING_METHODS
         and stamp != str(collab.study_seq())
+        and not request.path.startswith(_STUDY_SWITCH_PATHS)
     ):
         return err("Another study was opened. Reload.", 409, reason="stale_study")
     return None
@@ -4068,6 +4074,7 @@ def api_dirs_post() -> FlaskResponse:
         refusal = _others_refusal(data)
         if refusal is not None:
             return refusal
+    moved = False
     # Live work would land its results in the wrong folder.
     if moving and _tool_work_busy():
         return err(_TOOL_BUSY_MESSAGE, 409)
@@ -4078,6 +4085,7 @@ def api_dirs_post() -> FlaskResponse:
             errors["input"] = f"Input directory does not exist: {p}"
         else:
             input_moved = str(utils.get_effective_input_dir()) != str(p)
+            moved = moved or input_moved
             with config.SETTINGS_LOCK:
                 config.INPUT_DIR = str(p)
             start_settings.record_recent_input(str(p))
@@ -4092,6 +4100,7 @@ def api_dirs_post() -> FlaskResponse:
         except OSError as exc:
             errors["output"] = f"Could not create output directory: {exc}"
         else:
+            moved = moved or moving
             if moving:
                 # Debounced writes belong to the old folder.
                 screenspace_server._flush_pending_persist()
@@ -4111,10 +4120,11 @@ def api_dirs_post() -> FlaskResponse:
                 )
                 composer_server._init_composer_state(sheet_context=_sheet_context)
 
+    # Announce what actually moved, also when the other folder was refused.
+    if moved:
+        collab.announce_study()
     if errors:
         return err("Folder error", 400, errors=errors)
-    if moving or input_moving:
-        collab.announce_study()
     return api_dirs_get()
 
 
@@ -5286,12 +5296,19 @@ def _port_available(port: int) -> bool:
     Probing first keeps werkzeug's own "Port N is in use" message (and its
     ``sys.exit(1)``) off the console in the ordinary second-instance case.
     """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    host = config.BIND_HOST
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
         # Match werkzeug's SO_REUSEADDR bind, or a TIME_WAIT port reads as taken.
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            probe.bind((config.BIND_HOST, port))
+            probe.bind((host, port))
         except OSError:
+            return False
+    # BSD lets a wildcard bind share a port with a loopback listener: ask it.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as knock:
+        knock.settimeout(0.2)
+        if knock.connect_ex(("127.0.0.1", port)) == 0:
             return False
     return True
 

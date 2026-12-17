@@ -39,6 +39,7 @@ WebSocket.prototype.send = function (d) { this.sent.push(JSON.parse(d)); };
 WebSocket.prototype.close = function () { this.readyState = 3; if (this.onclose) this.onclose(); };
 var toasts = [];
 function showToast(message) { toasts.push(message); }
+var CLIPGEN_CONFIG = { collabNameMaxLen: 32 };
 function flush() {
   var due = timers; timers = [];
   due.forEach(function (t) { if (t.fn) t.fn(); });

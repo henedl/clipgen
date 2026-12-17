@@ -118,6 +118,7 @@ def test_clipgen_config_defaults_match_python():
     assert js_config["frictionMomentLimit"] == py_config["frictionMomentLimit"]
     assert js_config["frictionCategories"] == py_config["frictionCategories"]
     assert js_config["convergenceSources"] == py_config["convergenceSources"]
+    assert js_config["collabNameMaxLen"] == py_config["collabNameMaxLen"]
     assert js_config["cardScrubberSpriteCols"] == py_config["cardScrubberSpriteCols"]
     assert js_config["cardScrubberSpriteRows"] == py_config["cardScrubberSpriteRows"]
     assert js_config["clipFormat"] == py_config["clipFormat"]
@@ -199,6 +200,7 @@ def test_get_frontend_config_shape():
         "frictionColorToken",
         "frictionMomentLimit",
         "convergenceSources",
+        "collabNameMaxLen",
         "cardScrubberSpriteCols",
         "cardScrubberSpriteRows",
         "clipFormat",

@@ -217,7 +217,7 @@ _announced_done: set[str] = set()
 def _on_task_complete() -> None:
     """Worker hook: persist, then tell collaborators which scans just ended."""
     _persist_manifest()
-    if not collab.active() or not _worker:
+    if not _worker:
         return
     for task in _worker.get_all_tasks(include_results=False):
         if task["id"] in _announced_done or task.get("status") not in (
@@ -225,7 +225,10 @@ def _on_task_complete() -> None:
             screenspace.TASK_STATUS_FAILED,
         ):
             continue
+        # Recorded while sharing is off too, so turning it on reports no old scans.
         _announced_done.add(task["id"])
+        if not collab.active():
+            continue
         ended = (
             "finished"
             if task["status"] == screenspace.TASK_STATUS_COMPLETED

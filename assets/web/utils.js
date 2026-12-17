@@ -42,6 +42,7 @@ var CLIPGEN_CONFIG = {
   frictionColorToken: "--color-friction",
   frictionMomentLimit: 5,
   convergenceSources: ["sheet", "screenspace", "transcript", "composer"],
+  collabNameMaxLen: 32,
   cardScrubberSpriteCols: 5,
   cardScrubberSpriteRows: 5,
   clipFormat: ".mp4",

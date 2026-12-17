@@ -131,6 +131,8 @@
     if (!tab) { paintBanner(); return; }
     var mine = CC.context();
     var theirs = tab.ctx;
+    // Presence comes from another browser: never navigate to a page it invents.
+    if (!CC.isPage(theirs.page)) { paintBanner(); return; }
     var samePage = theirs.page === mine.page;
     if (samePage && (theirs.pid || "") === (mine.pid || "")) { paintBanner(); return; }
     // A participant they have not picked yet is no reason to leave mine.

@@ -184,8 +184,20 @@ def actor_tab() -> str:
 
 
 def _room(conn: dict[str, Any]) -> str:
-    ctx = conn.get("ctx") or {}
-    return f"{ctx.get('page', '')}/{ctx.get('pid', '')}"
+    """Page plus participant or blueprint: who shares a view with this tab."""
+    ctx = conn.get("ctx")
+    if not isinstance(ctx, dict):
+        return ""
+    return f"{ctx.get('page', '')}/{ctx.get('pid', '')}/{ctx.get('bp', '')}"
+
+
+def _presence_ok(name: str, value: Any) -> bool:
+    """Clients are untrusted: only the shapes every reader expects get stored."""
+    if name == "away":
+        return isinstance(value, bool)
+    if name == "ctx":
+        return isinstance(value, dict)
+    return value is None or isinstance(value, dict)
 
 
 def _users_locked() -> list[dict[str, Any]]:
@@ -287,7 +299,9 @@ def update(conn: dict[str, Any], patch: dict[str, Any]) -> None:
     peer: dict[str, Any] = {}
     with _lock:
         for name in _PRESENCE_FIELDS:
-            if name in patch and _small(patch[name]) and conn.get(name) != patch[name]:
+            if name not in patch or not _presence_ok(name, patch[name]):
+                continue
+            if _small(patch[name]) and conn.get(name) != patch[name]:
                 conn[name] = patch[name]
                 changed = True
         for name in _PEER_FIELDS:
