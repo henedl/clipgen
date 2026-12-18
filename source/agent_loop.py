@@ -42,6 +42,10 @@ HISTORY_CHARS = 11000
 MAX_EVIDENCE = 20
 # Earlier turns a follow-up sees.
 MAX_HISTORY_TURNS = 4
+# Length of a cut made from a moment that names no end.
+SPAN_SECONDS = 10
+# What finish may ask the loop to cut from the evidence.
+MAKE_KINDS = ("clip", "screen", "gif", "reel")
 # llama.cpp's wording when a request does not fit the window.
 _OVERFLOW = "exceeds the available context size"
 
@@ -75,6 +79,14 @@ _FINISH_TOOL: dict[str, Any] = {
                         },
                         "required": ["participant", "start"],
                     },
+                },
+                "make": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(MAKE_KINDS)},
+                    "description": (
+                        "Only when the researcher asks for clips, screenshots, "
+                        "GIFs or a reel: cut the evidence moments into these."
+                    ),
                 },
             },
             "required": ["answer"],
@@ -168,6 +180,55 @@ def _evidence(raw: Any) -> list[dict[str, Any]]:
     return kept[:MAX_EVIDENCE]
 
 
+def _make_artifacts(
+    evidence: list[dict[str, Any]],
+    make: Any,
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    on_step: Callable[[dict[str, Any]], None] | None,
+    cancel_event: threading.Event | None,
+) -> list[dict[str, str]]:
+    """Cut *evidence* into the kinds *make* names; returns ``{id, type}`` refs.
+
+    Each cut is a registry call reported as a step. A failed cut is a failed
+    step; the answer stands.
+    """
+    kinds = [k for k in MAKE_KINDS if isinstance(make, list) and k in make]
+    spans = [
+        {
+            "participant": e["participant"],
+            "start": e["start"],
+            "end": e["end"] if e["end"] > e["start"] else e["start"] + SPAN_SECONDS,
+            "label": e["note"],
+        }
+        for e in evidence
+    ]
+    refs: list[dict[str, str]] = []
+    for kind in kinds if spans else []:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        if kind == "reel":
+            name, arguments = "make_reel", {"segments": spans}
+        else:
+            name, arguments = "make_clips", {"clips": spans, "format": kind}
+        step: dict[str, Any] = {"tool": name, "arguments": arguments, "ok": True}
+        started = time.monotonic()
+        try:
+            result = call_tool(name, arguments, ACTOR)
+        except Exception as exc:
+            result = None
+            step.update(ok=False, error=str(getattr(exc, "message", exc)))
+        if isinstance(result, dict) and kind == "reel":
+            refs.append({"id": result["id"], "type": "reel"})
+        elif isinstance(result, dict):
+            refs.extend({"id": c["id"], "type": kind} for c in result["clips"])
+            if result.get("failed"):
+                step.update(ok=False, error=f"{len(result['failed'])} cuts failed")
+        step["ms"] = round((time.monotonic() - started) * 1000)
+        if on_step is not None:
+            on_step(step)
+    return refs
+
+
 def _ask(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
@@ -228,8 +289,9 @@ def run_investigation(
     *tools* is ``openai_tools(...)`` output; *call_tool* runs one by name and
     raises on refusal (its message goes back to the model). *on_step* receives
     each tool call as it finishes. *history* is the thread's earlier turns.
-    Returns ``{status, answer, evidence, error}`` with status ``done``,
-    ``failed`` or ``cancelled``.
+    Returns ``{status, answer, evidence, artifacts, error}`` with status
+    ``done``, ``failed`` or ``cancelled``. ``finish`` may ask for the evidence
+    to be cut into clips, stills or a reel; ``artifacts`` names them.
     """
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM},
@@ -242,6 +304,7 @@ def run_investigation(
             "status": status,
             "answer": answer.strip(),
             "evidence": _evidence(evidence),
+            "artifacts": [],
             "error": error,
         }
 
@@ -294,7 +357,15 @@ def run_investigation(
             arguments = call["arguments"]
             if call["name"] == "finish" and arguments is not None:
                 answer = str(arguments.get("answer") or turn["content"] or prose)
-                return outcome("done", answer, arguments.get("evidence"))
+                done = outcome("done", answer, arguments.get("evidence"))
+                done["artifacts"] = _make_artifacts(
+                    done["evidence"],
+                    arguments.get("make"),
+                    call_tool,
+                    on_step,
+                    cancel_event,
+                )
+                return done
             step: dict[str, Any] = {"tool": call["name"], "arguments": arguments}
             started = time.monotonic()
             if arguments is None:
@@ -382,6 +453,7 @@ def save_finding(
     evidence: Any = None,
     created_by: str = "",
     model: str = "",
+    artifacts: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Store a finished finding; outside agents record theirs through this."""
     turn: dict[str, Any] = {
@@ -391,6 +463,7 @@ def save_finding(
         "steps": [],
         "answer": answer.strip(),
         "evidence": _evidence(evidence),
+        "artifacts": list(artifacts or []),
         "error": "",
         "created_at": _now(),
         "finished_at": _now(),
@@ -437,6 +510,7 @@ def start_investigation(
         "steps": [],
         "answer": "",
         "evidence": [],
+        "artifacts": [],
         "error": "",
         "created_at": _now(),
     }
@@ -477,6 +551,7 @@ def start_investigation(
                 "status": "failed",
                 "answer": "",
                 "evidence": [],
+                "artifacts": [],
                 "error": str(exc),
             }
         with _lock:

@@ -382,6 +382,7 @@ WRITE_TOPICS = {
     "event": "screenspace.events",
     "analysis": "transcripts.analysis",
     "clip": "clips",
+    "reel": "clips",
     "finding": "investigations",
     "transcription": "transcripts",
 }

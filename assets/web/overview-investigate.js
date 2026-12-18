@@ -2,7 +2,8 @@
  *
  * The local model works the question out with the agent tools (transcript
  * search, the evidence join, Screenspace reads and scans) and ends with an
- * answer plus the moments that support it. Each investigation is a thread:
+ * answer plus the moments that support it. Clips, stills and reels it cut
+ * show under the answer, resolved through ../studio/api/manifest. Each investigation is a thread:
  * a follow-up asks the model again with the earlier answers in view. Findings
  * an outside agent saved with save_finding land in the same list.
  *
@@ -27,7 +28,12 @@
     stepsOpen: {},
     // Painted cards by id: {sig, node, sendBtn}; unchanged ones are kept.
     cards: {},
+    // Studio artifact and reel records by id, from the manifest.
+    media: {},
+    // The artifact ids the last manifest fetch was for.
+    mediaKey: "",
   };
+  var MEDIA_LABELS = { clip: "Clip", screen: "Screenshot", gif: "GIF", reel: "Reel" };
   var dom = {};
   var poller = createPoller(load, POLL_MS, { runImmediately: false });
 
@@ -73,7 +79,39 @@
       ivState.running = data.running || "";
       render();
       if (!ivState.running) poller.stop();
+      return loadMedia();
     }).catch(function () { /* keep the painted list */ });
+  }
+
+  function mediaIds() {
+    var ids = [];
+    for (var i = 0; i < ivState.items.length; i++) {
+      var turns = ivState.items[i].turns || [];
+      for (var t = 0; t < turns.length; t++) {
+        var refs = turns[t].artifacts || [];
+        for (var r = 0; r < refs.length; r++) ids.push(refs[r].id);
+      }
+    }
+    return ids;
+  }
+
+  // Fetch the manifest when a finding names an artifact not yet known.
+  function loadMedia() {
+    var ids = mediaIds();
+    var key = ids.join(",");
+    var missing = ids.some(function (id) { return !ivState.media[id]; });
+    if (!missing || key === ivState.mediaKey) return null;
+    ivState.mediaKey = key;
+    return apiGet("../studio/api/manifest").then(function (data) {
+      if (!data || !data.ok) return;
+      var media = {};
+      var arts = data.artifacts || [];
+      for (var i = 0; i < arts.length; i++) media[arts[i].id] = arts[i];
+      var reels = data.reels || [];
+      for (var r = 0; r < reels.length; r++) media[reels[r].id] = reels[r];
+      ivState.media = media;
+      if (ivState.active) render();
+    });
   }
 
   // A new question, or a follow-up when thread names an investigation.
@@ -132,7 +170,8 @@
     var nodes = [];
     for (var i = ivState.items.length - 1; i >= 0; i--) {
       var item = ivState.items[i];
-      var sig = JSON.stringify(item);
+      // Repaint once the manifest resolves this card's artifacts.
+      var sig = JSON.stringify(item) + mediaSig(item);
       var entry = ivState.cards[item.id];
       if (!entry || entry.sig !== sig) entry = card(item, sig);
       cards[item.id] = entry;
@@ -147,6 +186,16 @@
       if (dom.list.children[n] !== nodes[n]) dom.list.insertBefore(nodes[n], dom.list.children[n] || null);
     }
     ivState.cards = cards;
+  }
+
+  function mediaSig(item) {
+    var sig = "";
+    var turns = item.turns || [];
+    for (var t = 0; t < turns.length; t++) {
+      var refs = turns[t].artifacts || [];
+      for (var r = 0; r < refs.length; r++) sig += ivState.media[refs[r].id] ? "1" : "0";
+    }
+    return sig;
   }
 
   function statusLine(turn) {
@@ -218,6 +267,9 @@
       block.appendChild(chips);
     }
 
+    var refs = turn.artifacts || [];
+    if (refs.length) block.appendChild(mediaStrip(refs, evidence));
+
     var steps = turn.steps || [];
     if (steps.length) block.appendChild(stepList(id + ":" + index, steps));
 
@@ -267,6 +319,83 @@
       chip.setAttribute("data-tooltip", ev.note);
     }
     return chip;
+  }
+
+  // Clips, stills and reels the answer made; videos play in place.
+  function mediaStrip(refs, evidence) {
+    var wrap = el("div", "iv-media");
+    var strip = el("div", "iv-media-strip");
+    var player = el("div", "iv-player");
+    player.hidden = true;
+    for (var i = 0; i < refs.length; i++) strip.appendChild(mediaTile(refs[i], evidence, player));
+    wrap.appendChild(strip);
+    wrap.appendChild(player);
+    return wrap;
+  }
+
+  function mediaTile(ref, evidence, player) {
+    var label = MEDIA_LABELS[ref.type] || "Clip";
+    var rec = ivState.media[ref.id];
+    if (!rec) return el("span", "iv-media-gone", label + " removed");
+    var src = "../studio/media/" + encodeURIComponent(rec.file);
+    var still = ref.type === "screen" || ref.type === "gif";
+    var tile = el(still ? "a" : "button", "iv-media-tile");
+    var thumb;
+    if (still) {
+      tile.href = src;
+      tile.target = "_blank";
+      tile.rel = "noopener";
+      thumb = mediaImg(src, tile);
+    } else {
+      tile.type = "button";
+      // A reel has no participant; its first moment posters it.
+      var first = evidence[0] || {};
+      var pid = rec.participant || first.participant;
+      var at = rec.participant ? rec.start : first.start;
+      thumb = pid
+        ? mediaImg("../studio/api/thumbnail/" + encodeURIComponent(pid) + "/" + Math.max(0, Math.floor(at || 0)), tile)
+        : el("span", "iv-media-thumb");
+      tile.classList.add("is-video");
+      if (!pid) tile.classList.add("is-noposter");
+      tile.addEventListener("click", function () { playMedia(rec, src, player, tile); });
+    }
+    tile.appendChild(thumb);
+    var meta = el("span", "iv-media-meta");
+    meta.appendChild(el("span", "iv-media-kind", label));
+    if (rec.participant) {
+      var when = rec.participant + " " + formatTime(rec.start || 0);
+      meta.appendChild(el("span", "iv-media-time cg-mono", when));
+    }
+    tile.appendChild(meta);
+    if (rec.description) tile.setAttribute("data-tooltip", rec.description);
+    return tile;
+  }
+
+  function mediaImg(src, tile) {
+    var img = document.createElement("img");
+    img.className = "iv-media-thumb";
+    img.loading = "lazy";
+    img.alt = "";
+    img.src = src;
+    img.addEventListener("error", function () { tile.classList.add("is-noposter"); });
+    return img;
+  }
+
+  // One player per strip; a second click on the playing tile closes it.
+  function playMedia(rec, src, player, tile) {
+    var playing = tile.classList.contains("is-playing");
+    var tiles = tile.parentNode.children;
+    for (var i = 0; i < tiles.length; i++) tiles[i].classList.remove("is-playing");
+    player.textContent = "";
+    player.hidden = playing;
+    if (playing) return;
+    tile.classList.add("is-playing");
+    var vid = document.createElement("video");
+    vid.className = "iv-player-video";
+    vid.controls = true;
+    vid.autoplay = true;
+    vid.src = src;
+    player.appendChild(vid);
   }
 
   function stepList(id, steps) {

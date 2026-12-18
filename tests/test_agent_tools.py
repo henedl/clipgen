@@ -204,6 +204,7 @@ def test_the_local_model_sees_the_core_loop_only():
         "cancel_scan",
         "exclude_events",
         "make_clips",
+        "make_reel",
         "start_transcription",
         "run_analysis",
     }
@@ -910,6 +911,7 @@ def test_make_clips_maps_spans_to_intake_items(project, monkeypatch, tmp_path):
         made = {
             "_ok": True,
             "id": "intake_1",
+            "type": "gif",
             "file": "clip one.mp4",
             "participant": "P01",
             "start": 1,
@@ -952,6 +954,7 @@ def test_make_clips_maps_spans_to_intake_items(project, monkeypatch, tmp_path):
         "clips": [
             {
                 "id": "intake_1",
+                "type": "gif",
                 "path": str(tmp_path / "clip one.mp4"),
                 "participant": "P01",
                 "start": 1,
@@ -964,6 +967,70 @@ def test_make_clips_maps_spans_to_intake_items(project, monkeypatch, tmp_path):
         {"kind": "clip", "id": "intake_1", "participant": "P01"}
     ]
     json.dumps(result)
+
+
+def test_make_reel_joins_spans_into_one_reel(project, monkeypatch, tmp_path):
+    seen = []
+
+    def fake_reel(segments, titlecards_enabled, created_by):
+        seen.append((segments, titlecards_enabled, created_by))
+        return {"id": "reel_intake_1", "file": "study intake reel.mp4"}
+
+    monkeypatch.setattr(server, "make_segment_reel", fake_reel)
+
+    result = _call(
+        "make_reel",
+        segments=[
+            {"participant": "P01", "start": 1, "end": 5, "label": " hunt "},
+            {"participant": "P01", "start": 8, "end": 9},
+        ],
+        titlecards=False,
+    )
+
+    segments, cards, created_by = seen[0]
+    assert (cards, created_by) == (False, "agent:test")
+    assert segments == [
+        {"participant": "P01", "start": 1, "end": 5, "desc": "hunt"},
+        {"participant": "P01", "start": 8, "end": 9, "desc": ""},
+    ]
+    assert result == {
+        "id": "reel_intake_1",
+        "path": str(tmp_path / "study intake reel.mp4"),
+        "segments": 2,
+    }
+    assert _last_activity()["writes"] == [{"kind": "reel", "id": "reel_intake_1"}]
+    backwards = _refusal(
+        "make_reel", segments=[{"participant": "P01", "start": 5, "end": 5}]
+    )
+    assert "segments[0].end must be greater than start" in backwards.message
+    assert len(seen) == 1
+
+
+def test_make_segment_reel_holds_the_reel_slot(monkeypatch):
+    monkeypatch.setattr(
+        server, "build_segment_reel", lambda *_a: pytest.fail("no build while busy")
+    )
+    token = server._try_claim_busy("reel")
+    try:
+        with pytest.raises(ApiError) as busy:
+            server.make_segment_reel([{"participant": "P01", "start": 0, "end": 1}])
+        assert busy.value.code == 409
+    finally:
+        server._release_busy("reel", token)
+
+    def failing_build(segments, emit_event, cards, duration, created_by):
+        emit_event({"ok": False, "error": "Reel aborted", "failedSegments": ["s1"]})
+
+    monkeypatch.setattr(server, "build_segment_reel", failing_build)
+    with pytest.raises(ApiError) as failed:
+        server.make_segment_reel([{"participant": "P01", "start": 0, "end": 1}])
+    assert (failed.value.message, failed.value.fields) == (
+        "Reel aborted",
+        {"failed_segments": ["s1"]},
+    )
+    # The slot is free again after a failure.
+    assert server._try_claim_busy("reel") is not None
+    server._release_busy("reel")
 
 
 def test_make_clips_rejects_bad_requests(project, monkeypatch):

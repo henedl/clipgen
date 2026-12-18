@@ -128,6 +128,7 @@ def test_a_run_calls_tools_then_finishes_with_evidence(model):
         "evidence": [
             {"participant": "P01", "start": 1.0, "end": 4.13, "note": "asked"}
         ],
+        "artifacts": [],
         "error": "",
     }
     assert [(s["tool"], s["arguments"], s["ok"]) for s in steps] == [
@@ -151,6 +152,58 @@ def test_a_run_calls_tools_then_finishes_with_evidence(model):
     }
     assert last[3]["tool_call_id"] == "c1"
     assert (last[4]["content"], last[5]["role"]) == ("Looking.", "tool")
+
+
+def test_finish_can_ask_for_the_evidence_to_be_cut(model):
+    script, _sent = model
+    script += [
+        _finish(
+            "P01 got lost.",
+            evidence=[
+                {"participant": "P01", "start": 4, "note": "lost"},
+                {"participant": "P02", "start": 9, "end": 12},
+            ],
+            make=["reel", "clip", "poster"],
+        )
+    ]
+    calls: list = []
+
+    def cut(name, arguments, actor):
+        calls.append((name, arguments, actor))
+        if name == "make_reel":
+            raise server_utils.ApiError("A reel build is already in progress", 409)
+        return {"clips": [{"id": "c1"}, {"id": "c2"}], "failed": []}
+
+    result, steps = _run(model, cut)
+
+    spans = [
+        {"participant": "P01", "start": 4.0, "end": 14.0, "label": "lost"},
+        {"participant": "P02", "start": 9.0, "end": 12.0, "label": ""},
+    ]
+    # Kinds run in a fixed order; an unknown kind is ignored.
+    assert calls == [
+        ("make_clips", {"clips": spans, "format": "clip"}, "agent:local"),
+        ("make_reel", {"segments": spans}, "agent:local"),
+    ]
+    assert result["status"] == "done"
+    assert result["artifacts"] == [
+        {"id": "c1", "type": "clip"},
+        {"id": "c2", "type": "clip"},
+    ]
+    assert [(s["tool"], s["ok"]) for s in steps] == [
+        ("make_clips", True),
+        ("make_reel", False),
+    ]
+    assert steps[1]["error"] == "A reel build is already in progress"
+
+
+def test_finish_without_evidence_cuts_nothing(model):
+    script, _sent = model
+    script += [_finish("Nothing found.", make=["clip"])]
+
+    result, steps = _run(model, lambda *a: pytest.fail("nothing to cut"))
+
+    assert (result["artifacts"], steps) == ([], [])
 
 
 def test_a_refused_tool_call_goes_back_to_the_model_as_an_error(model):
@@ -618,9 +671,37 @@ def test_save_finding_tool_records_an_outside_agents_finding(study):
         "agent:scout",
     )
     (stored,) = _saved(study)
-    assert result == {"id": stored["id"], "evidence": 1}
+    assert result == {"id": stored["id"], "evidence": 1, "artifacts": 0}
     (turn,) = stored["turns"]
     assert (turn["created_by"], turn["model"]) == ("agent:scout", "scout-1")
     assert agent_tools.recent_activity()[-1]["writes"] == [
         {"kind": "finding", "id": stored["id"]}
     ]
+
+
+def test_a_finding_names_the_clips_and_reels_it_made(study, monkeypatch):
+    import server
+
+    monkeypatch.setattr(
+        server, "_generated_artifacts", [{"id": "a1", "type": "gif"}, {"id": "a2"}]
+    )
+    monkeypatch.setattr(server, "_generated_reels", [{"id": "r1"}])
+    finding = {"question": "Why?", "answer": "Because."}
+
+    result = agent_tools.call_tool(
+        "save_finding", {**finding, "artifacts": ["r1", "a1", "a2", "r1"]}, "agent:x"
+    )
+
+    assert result["artifacts"] == 3
+    (stored,) = _saved(study)
+    assert stored["turns"][0]["artifacts"] == [
+        {"id": "r1", "type": "reel"},
+        {"id": "a1", "type": "gif"},
+        {"id": "a2", "type": "clip"},
+    ]
+    with pytest.raises(server_utils.ApiError) as refused:
+        agent_tools.call_tool(
+            "save_finding", {**finding, "artifacts": ["gone"]}, "agent:x"
+        )
+    assert refused.value.fields["reason"] == "bad_args"
+    assert len(_saved(study)) == 1

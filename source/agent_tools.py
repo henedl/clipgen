@@ -578,16 +578,26 @@ def _save_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import agent_loop
 
+    import server
+
+    ids = list(dict.fromkeys(args.get("artifacts") or []))
+    refs, unknown = server.artifact_refs(ids)
+    if unknown:
+        raise ApiError(
+            f"No such clips or reels: {', '.join(unknown[:5])}", reason="bad_args"
+        )
     record = agent_loop.save_finding(
         args["question"],
         args["answer"],
         args.get("evidence"),
         actor,
         args.get("model", "").strip(),
+        refs,
     )
     return {
         "id": record["id"],
         "evidence": len(record["turns"][0]["evidence"]),
+        "artifacts": len(refs),
         "writes": [{"kind": "finding", "id": record["id"]}],
     }
 
@@ -806,6 +816,7 @@ def _make_clips(args: dict[str, Any], actor: str) -> dict[str, Any]:
         clips.append(
             {
                 "id": made["id"],
+                "type": made["type"],
                 "path": str(utils.resolve_output_path(made["file"])),
                 "participant": made["participant"],
                 "start": made["start"],
@@ -819,6 +830,34 @@ def _make_clips(args: dict[str, Any], actor: str) -> dict[str, Any]:
             {"kind": "clip", "id": clip["id"], "participant": clip["participant"]}
             for clip in clips
         ],
+    }
+
+
+def _make_reel(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import server
+
+    segments: list[dict[str, Any]] = []
+    for i, segment in enumerate(args["segments"]):
+        if segment["end"] <= segment["start"]:
+            raise ApiError(
+                f"arguments.segments[{i}].end must be greater than start",
+                reason="bad_args",
+            )
+        segments.append(
+            {
+                "participant": segment["participant"],
+                "start": segment["start"],
+                "end": segment["end"],
+                # Titlecards read the segment's text from here.
+                "desc": segment.get("label", "").strip(),
+            }
+        )
+    reel = server.make_segment_reel(segments, args.get("titlecards"), actor)
+    return {
+        "id": reel["id"],
+        "path": str(utils.resolve_output_path(reel["file"])),
+        "segments": len(segments),
+        "writes": [{"kind": "reel", "id": reel["id"]}],
     }
 
 
@@ -1198,7 +1237,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "save_finding",
         "description": (
             "Records a finding in the app's Investigate tab: the question, your "
-            "answer, and the moments that support it."
+            "answer, the moments that support it, and the clips or reels you made."
         ),
         "params": _params(
             {
@@ -1228,6 +1267,11 @@ TOOLS: list[dict[str, Any]] = [
                         "participant",
                         "start",
                     ),
+                },
+                "artifacts": {
+                    **_ID_LIST,
+                    "maxItems": 40,
+                    "description": "Clip and reel ids from make_clips or make_reel.",
                 },
                 "model": {
                     "type": "string",
@@ -1389,6 +1433,45 @@ TOOLS: list[dict[str, Any]] = [
             "clips",
         ),
         "handler": _make_clips,
+        "writes": True,
+        "tier": "extended",
+    },
+    {
+        "name": "make_reel",
+        "description": (
+            "Cuts time spans in order and joins them into one reel video in the "
+            "output folder."
+        ),
+        "params": _params(
+            {
+                "segments": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "description": "Spans, in reel order.",
+                    "items": _params(
+                        {
+                            "participant": _PARTICIPANT,
+                            "start": {**_SECONDS, "description": "Video seconds."},
+                            "end": {**_SECONDS, "description": "Video seconds."},
+                            "label": {
+                                "type": "string",
+                                "description": "Title card text.",
+                            },
+                        },
+                        "participant",
+                        "start",
+                        "end",
+                    ),
+                },
+                "titlecards": {
+                    "type": "boolean",
+                    "description": "Title cards between spans; omit to follow Settings.",
+                },
+            },
+            "segments",
+        ),
+        "handler": _make_reel,
         "writes": True,
         "tier": "extended",
     },
