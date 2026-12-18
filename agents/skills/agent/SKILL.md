@@ -80,7 +80,8 @@ One JSON object on stdout, nothing else. `-o` may be left out when one server is
    time window. `search_transcript` finds a phrase. Both name participants with no
    transcript under `untranscribed`; `start_transcription` queues them (minutes per
    video; `get_project` shows each transcript when done).
-6. `add_marks` on the lines that support the finding; `make_clips` to cut it.
+6. `add_marks` on the lines that support the finding; `make_clips` to cut it into
+   clips, screenshots or GIFs, `make_reel` to join spans into one reel.
    `exclude_events` hides false positives.
 
 All times are video seconds. `get_frame` returns a JPEG path (an image over MCP).
@@ -109,7 +110,8 @@ participant alone; the researcher can still run any pass by hand.
 
 `save_finding` records a question, your answer and the moments that support it
 (`evidence`: participant, start, end, note) in the app's Overview → Investigate tab, next to
-the investigations the app's own local model runs.
+the investigations the app's own local model runs. Pass the ids `make_clips` and `make_reel`
+returned as `artifacts`; the tab shows them under the answer and plays them.
 
 ## Rules
 

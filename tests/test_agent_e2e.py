@@ -307,6 +307,30 @@ def test_agent_finds_supports_and_records_a_finding(served):
     assert clip_path.is_file() and clip_path.stat().st_size > 0
     assert clip_path.parent == out.resolve()
 
+    # A reel joins spans; the finding names both, and Investigate shows them.
+    reel = call(
+        "make_reel",
+        segments=[
+            {"participant": "P01", "start": 1, "end": 3, "label": "first"},
+            {"participant": "P01", "start": 4, "end": 6},
+        ],
+        titlecards=False,
+    )
+    reel_path = Path(reel["path"])
+    assert reel_path.is_file() and reel_path.stat().st_size > 0
+    clip_id = clip["clips"][0]["id"]
+    finding = call(
+        "save_finding",
+        question="Where did P01 look?",
+        answer="In the toolbar.",
+        artifacts=[clip_id, reel["id"]],
+    )
+    assert finding["artifacts"] == 2
+    assert (
+        refusal("save_finding", question="Q", answer="A", artifacts=["nope"])["reason"]
+        == "bad_args"
+    )
+
     # False positives can be hidden, and the activity feed names every write.
     assert call("exclude_events", event_ids=[event["id"]])["updated"] == 1
     hidden = call("find_evidence", participant="P01", start=at, end=at + 5)
@@ -358,6 +382,13 @@ def test_agent_finds_supports_and_records_a_finding(served):
     assert all(e["created_by"] == ACTOR for e in screenspace["events"])
     by_segment = {m["segment_id"]: m for m in saved["transcripts"]["marks"]}
     assert by_segment["P01:1"]["created_by"] == ACTOR
+    (stored_reel,) = saved["clips"]["reels"]
+    assert stored_reel["created_by"] == ACTOR
+    (found,) = saved["investigations"]["items"]
+    assert found["turns"][0]["artifacts"] == [
+        {"id": clip_id, "type": "clip"},
+        {"id": reel["id"], "type": "reel"},
+    ]
     assert by_segment["P01:1"]["label"] == "export hunt"
     assert by_segment["P01:0"] == {
         "id": "m_human",

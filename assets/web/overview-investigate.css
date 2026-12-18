@@ -181,6 +181,94 @@
   white-space: nowrap;
 }
 
+/* ---- Clips, stills and reels the answer made ---- */
+
+.iv-media-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.iv-media-tile {
+  display: flex;
+  flex-direction: column;
+  width: calc(var(--space-8) * 3);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  overflow: hidden;
+  cursor: pointer;
+}
+.iv-media-tile:hover { border-color: var(--fg-faint); }
+.iv-media-tile.is-playing { border-color: var(--accent); }
+
+.iv-media-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--bg-active);
+  outline: 1px solid var(--outline-media);
+  outline-offset: -1px;
+}
+.iv-media-tile.is-noposter .iv-media-thumb { visibility: hidden; }
+
+/* Videos carry a play glyph before their kind. */
+.iv-media-tile.is-video .iv-media-kind::before {
+  content: "";
+  display: inline-block;
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+  margin-right: var(--space-1);
+  vertical-align: -0.15em;
+  background-color: currentColor;
+  mask: url("icons/play-circle.svg") center / contain no-repeat;
+  -webkit-mask: url("icons/play-circle.svg") center / contain no-repeat;
+}
+
+.iv-media-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  padding: var(--space-1) var(--space-1-5);
+  font-size: var(--text-2xs);
+}
+.iv-media-kind { font-weight: 600; }
+.iv-media-time {
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iv-media-gone {
+  align-self: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  color: var(--fg-faint);
+  font-size: var(--text-xs);
+}
+
+.iv-player {
+  margin-top: var(--space-2);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.iv-player-video {
+  display: block;
+  width: 100%;
+  max-height: calc(var(--space-8) * 8);
+  background: var(--bg-active);
+}
+
 /* ---- Tool calls ---- */
 
 .iv-steps {
