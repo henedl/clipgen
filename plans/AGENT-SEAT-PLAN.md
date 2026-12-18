@@ -51,9 +51,11 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | P8. Overview "Investigate" tab | Done |
 | P9. Vision for the local model | Open, not started; brief below |
 | P10. Agents make artifacts; Investigate shows them | Done |
+| P11. Local model reads stored analyses; Stop cancels its scans | Done |
 
 ### Changed while building
 
+- P11: `get_analysis` joined the core tier (about 200 schema tokens) and takes an optional `kind`, so a result the loop clips can be narrowed; friction moments now carry `start` / `end` seconds from their lines, so any agent can cite them. `LLM_INVESTIGATE_SYSTEM` tells the model to read it before searching. Stop on an investigation cancels the scans that turn started, each a `cancel_scan` step; scans that already ended are skipped, and a finished turn leaves its scans running. A test keeps the core schemas under 9000 characters. Not watched with a real local model.
 - P10: `make_reel` (extended) builds a reel from spans through `server.make_segment_reel`, which holds Studio's reel slot, so Studio's progress and Cancel see an agent's build; `api_reel_direct` and the tool share `build_segment_reel`. The local model does not get the cut tools (token budget): `finish` takes `make: [clip|screen|gif|reel]` and the loop cuts the evidence moments through `call_tool` as `agent:local`, each cut a step; a moment with no end gets 10 s. A failed cut leaves the answer standing. Turns and `save_finding` carry `artifacts: [{id, type}]`; unknown ids are refused. The tab resolves ids through `../studio/api/manifest` and shows a "removed" chip for a deleted one. Checked in Chromium on fixture media, both themes; not watched with a real local model.
 - P8: the tab is a question box, a Stop button while a run is live, and a card per investigation: answer, evidence chips that open the participant's transcript (there is no time deep link, so they open the participant only), a collapsible list of tool calls with failures marked, and the model or outside agent that made it. Findings saved with `save_finding` show in the same list with the agent badge. The UI fixture seeds two records so the smoke photographs the tab. The live flow was driven in Chromium with a scripted loop; it was not watched in a browser with a real model, which the P7 smoke covered over the API.
 - P7: the manual smoke passed on the three local models at hand, against a fixture study and a real `--serve` process: Qwen 3.5 9B (transcript question in 29 s with model load, an unanswerable one, and a visual one that read frames and ran two color scans in 141 s), Qwen 3.5 2B and Gemma 4 E2B (transcript and unanswerable questions; visual questions not tried on the small ones). The smoke found three things, all fixed: the tool schemas alone cost about 1800 tokens, so the history budget counts the whole serialized conversation and a reported overflow is retried once with older results dropped; long floats in results are rounded; and a prose answer gets one nudge to call `finish`. The loop ends with a loop-local `finish(answer, evidence)` tool, so evidence is `{participant, start, end, note}`, not record ids. `save_region` joined the core tools, since the local model could not scan part of the screen without it. The page routes are on the Overview blueprint (`/overview/api/investigations`), not `agent_server`, because the pages hold no agent token. A running investigation is memory-only and stored when it ends; a stopped one is kept only if it called a tool. Its writes carry `agent:local`. One investigation runs at a time.
@@ -68,14 +70,16 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 
 ## Coverage gaps
 
-Major actions a researcher can take that agents cannot, as of P10. "Local" is the Investigate model, which sees the core tools only: the tool schemas take about 1800 of its 8192 tokens. Close a gap by adding a tool (and a row change here), or record why it stays closed. Reasons cite this plan's cut list ([Tool set](#tool-set-v1)), the Decisions table's rule that agents never overwrite or delete what they did not make, `server._HOST_ONLY_PATH`, or the AI switches.
+Major actions a researcher can take that agents cannot, as of P11. "Local" is the Investigate model, which sees the core tools only: the tool schemas take about 1800 of its 8192 tokens. Close a gap by adding a tool (and a row change here), or record why it stays closed. Reasons cite this plan's cut list ([Tool set](#tool-set-v1)), the Decisions table's rule that agents never overwrite or delete what they did not make, `server._HOST_ONLY_PATH`, or the AI switches.
 
 | Action | Outside agents | Local model | Reason it is missing |
 |---|---|---|---|
-| Read transcript pages, stored analyses | yes | no | Token budget (extended tier) |
+| Read stored analyses (`get_analysis`) | yes | yes (P11) | — |
+| Read transcript pages | yes | no | Token budget (extended tier) |
 | Run or save summary, citations, friction, report | yes | no | Token budget |
 | Grab a frame as an image | yes | no | The local model cannot see images yet (P9) |
-| Cancel its own scan, exclude events | yes | no | Token budget |
+| Cancel its own scan | yes | on Stop, for the turn's scans (P11) | Token budget for a tool |
+| Exclude events | yes | no | Token budget |
 | Cut clips, screenshots, GIFs | yes | yes, through `finish` (P10) | — |
 | Build a reel from spans | yes (P10) | yes, through `finish` (P10) | — |
 | Clips, reels, highlights reel, viewer, gallery from sheet cells | no | no | Spreadsheet work cut from v1 |
@@ -107,6 +111,7 @@ Core, the only tools the local model sees:
 - `start_scan`, `get_scan` (`wait_seconds` ≤ 25)
 - `find_evidence(participant, start, end, kinds?, limit?)`: events, transcript segments, marks and sheet rows overlapping the window
 - `search_transcript` (participant filter, context lines)
+- `get_analysis` (P11): stored summary, citations, friction moments, report
 - `add_marks`
 
 Extended, external agents only: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP), `save_region`, `cancel_scan`, `exclude_events`, `make_clips`. P7 adds `save_finding`.

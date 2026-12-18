@@ -41,6 +41,7 @@ _EVENT_KEYS = (
     "task_id",
 )
 _LINE_KEYS = ("segment_id", "start", "end", "text", "speaker_name")
+_ANALYSIS_KINDS = ("summary", "citations", "friction", "report")
 
 _activity: collections.deque[dict[str, Any]] = collections.deque(maxlen=200)
 _activity_lock = threading.Lock()
@@ -493,9 +494,12 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     # The local model wrote it from the real text.
     _require_screened(pid, state, args)
     made_by = state["analyses"]
+    if args.get("kind"):
+        made_by = {k: v for k, v in made_by.items() if k == args["kind"]}
     with transcripts_server._manifest_lock:
         entry = transcripts_server._manifest["source_transcripts"][pid]
         ids = [seg.get("id", "") for seg in entry["segments"]]
+        spans = {seg.get("id"): (seg["start"], seg["end"]) for seg in entry["segments"]}
         stored = {kind: entry.get(kind) for kind in made_by}
     # The local model wrote real names; hide them as the transcript does.
     placeholders = transcripts_server._agent_placeholders(pid, strict=True)
@@ -515,8 +519,16 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
             if claim["refs"]
         ]
     if stored.get("friction"):
+        moments = []
+        for moment in stored["friction"].get("moments", []):
+            # Seconds let an agent cite the moment without another lookup.
+            times = [spans[s] for s in moment.get("segment_ids", []) if s in spans]
+            if times:
+                start = min(t[0] for t in times)
+                moment = {**moment, "start": start, "end": max(t[1] for t in times)}
+            moments.append(moment)
         result["friction"] = {
-            "moments": stored["friction"].get("moments", []),
+            "moments": moments,
             "stale": bool(stored["friction"].get("stale")),
         }
     if stored.get("report"):
@@ -1059,6 +1071,29 @@ TOOLS: list[dict[str, Any]] = [
         "tier": "core",
     },
     {
+        "name": "get_analysis",
+        "description": (
+            "Returns a participant's stored summary with numbered claims, "
+            "citations, friction moments and report, who made each, and what "
+            "run_analysis is still writing."
+        ),
+        "params": _params(
+            {
+                "participant": _PARTICIPANT,
+                "kind": {
+                    "type": "string",
+                    "enum": list(_ANALYSIS_KINDS),
+                    "description": "Return only this one.",
+                },
+                "allow_unredacted": _ALLOW_UNREDACTED,
+            },
+            "participant",
+        ),
+        "handler": _get_analysis,
+        "writes": False,
+        "tier": "core",
+    },
+    {
         "name": "start_transcription",
         "description": (
             "Transcribes participants that have no transcript yet. Runs in the "
@@ -1105,21 +1140,6 @@ TOOLS: list[dict[str, Any]] = [
         "tier": "extended",
     },
     {
-        "name": "get_analysis",
-        "description": (
-            "Returns a participant's stored summary with numbered claims, "
-            "citations, friction moments and report, who made each, and what "
-            "run_analysis is still writing."
-        ),
-        "params": _params(
-            {"participant": _PARTICIPANT, "allow_unredacted": _ALLOW_UNREDACTED},
-            "participant",
-        ),
-        "handler": _get_analysis,
-        "writes": False,
-        "tier": "extended",
-    },
-    {
         "name": "run_analysis",
         "description": (
             "Asks the app's local model to write a participant's summary, "
@@ -1131,7 +1151,7 @@ TOOLS: list[dict[str, Any]] = [
                 "participant": _PARTICIPANT,
                 "kind": {
                     "type": "string",
-                    "enum": ["summary", "citations", "friction", "report"],
+                    "enum": list(_ANALYSIS_KINDS),
                     "description": "What to write. All but summary need a summary.",
                 },
                 "regenerate": {
@@ -1159,7 +1179,7 @@ TOOLS: list[dict[str, Any]] = [
                 "participant": _PARTICIPANT,
                 "kind": {
                     "type": "string",
-                    "enum": ["summary", "citations", "friction", "report"],
+                    "enum": list(_ANALYSIS_KINDS),
                     "description": "What you are saving.",
                 },
                 "text": {
