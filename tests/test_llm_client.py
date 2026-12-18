@@ -1305,3 +1305,163 @@ class TestInstallGuidance:
         lines = llm_client.install_guidance_lines()
         assert lines
         assert any("llama" in line.lower() for line in lines)
+
+
+_SEEING = "unsloth/Qwen3.5-2B-GGUF:Q4_K_M"
+
+
+def _install(value: str, projector: bool = True) -> None:
+    """Put a model file, and by default its projector, on disk."""
+    target = llm_client.model_file(value)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"GGUF")
+    if projector:
+        llm_client.projectors_dir().mkdir(parents=True, exist_ok=True)
+        llm_client.projector_file(value).write_bytes(b"MMPROJ")
+
+
+class TestVision:
+    """Projector files, the router preset that loads them, and the switch."""
+
+    def test_a_model_sees_once_its_projector_is_on_disk(self):
+        assert llm_client.can_see(_SEEING) is False
+        _install(_SEEING)
+        assert llm_client.can_see(_SEEING) is True
+        assert llm_client.can_see(llm_client.model_name(_SEEING)) is True
+        assert llm_client.can_see("") is False
+
+    def test_the_switch_turns_sight_off(self, monkeypatch):
+        _install(_SEEING)
+        monkeypatch.setattr(llm_client.config, "LLM_VISION_ENABLED", False)
+        assert llm_client.can_see(_SEEING) is False
+        assert llm_client._preset_text() == ""
+
+    def test_the_catalog_says_which_models_have_a_projector(self):
+        info = llm_client.projector_info(_SEEING)
+        assert info == {"available": True, "installed": False, "size_mb": 637}
+        gemma = llm_client.projector_info("unsloth/gemma-4-E2B-it-GGUF:Q4_K_M")
+        assert gemma["available"] is False
+        # A hand-placed projector counts for a model outside the catalog.
+        _install("handmade")
+        assert llm_client.projector_info("handmade") == {
+            "available": False,
+            "installed": True,
+            "size_mb": 0,
+        }
+
+    def test_the_preset_names_each_projector_with_a_model(self):
+        _install(_SEEING)
+        # A projector whose model is gone loads nothing.
+        llm_client.projector_file("orphan").write_bytes(b"MMPROJ")
+        stem = llm_client.model_name(_SEEING)
+        assert llm_client._preset_text() == (
+            "version = 1\n\n"
+            f"[{stem}]\n"
+            f"mmproj = {llm_client.projector_file(_SEEING)}\n"
+            "image-max-tokens = 400\n"
+        )
+
+    @patch("llm_client.subprocess.Popen")
+    @patch("llm_client.is_available")
+    @patch("llm_client.shutil.which")
+    def test_the_router_gets_the_preset_only_when_there_is_one(
+        self, mock_which, mock_available, mock_popen, monkeypatch
+    ):
+        mock_which.return_value = "/usr/local/bin/llama-server"
+        mock_popen.return_value.poll.return_value = None
+        monkeypatch.setattr(llm_client, "_START_POLL_INTERVAL", 0.01)
+        # start_server rebinds both; restore them for the tests that follow.
+        monkeypatch.setattr(llm_client, "_server_proc", None)
+        monkeypatch.setattr(llm_client, "_started_presets", "")
+        _install(_SEEING, projector=False)
+        mock_available.side_effect = [False, True]
+        assert llm_client.start_server() is True
+        assert "--models-preset" not in mock_popen.call_args[0][0]
+        assert llm_client._started_presets == ""
+
+        _install(_SEEING)
+        mock_available.side_effect = [False, True]
+        assert llm_client.start_server() is True
+        args = mock_popen.call_args[0][0]
+        preset = Path(args[args.index("--models-preset") + 1])
+        assert preset.read_text(encoding="utf-8") == llm_client._preset_text()
+        assert llm_client._started_presets == llm_client._preset_text()
+
+    @patch("llm_client.start_server")
+    @patch("llm_client._terminate_server")
+    @patch("llm_client._router_model_ids")
+    def test_a_new_projector_restarts_our_router(
+        self, mock_ids, mock_term, mock_start, monkeypatch
+    ):
+        _install(_SEEING)
+        mock_ids.return_value = [llm_client.model_name(_SEEING)]
+        monkeypatch.setattr(llm_client, "_server_proc", MagicMock())
+        monkeypatch.setattr(llm_client, "_started_presets", "")
+        llm_client._ensure_registered(_SEEING)
+        mock_term.assert_called_once()
+        mock_start.assert_called_once()
+
+    @patch("llm_client.start_server")
+    @patch("llm_client._router_model_ids")
+    def test_an_unchanged_preset_restarts_nothing(
+        self, mock_ids, mock_start, monkeypatch
+    ):
+        _install(_SEEING)
+        mock_ids.return_value = [llm_client.model_name(_SEEING)]
+        monkeypatch.setattr(llm_client, "_server_proc", MagicMock())
+        monkeypatch.setattr(llm_client, "_started_presets", llm_client._preset_text())
+        llm_client._ensure_registered(_SEEING)
+        mock_start.assert_not_called()
+        # Someone else's router is left alone, whatever it loaded.
+        monkeypatch.setattr(llm_client, "_server_proc", None)
+        monkeypatch.setattr(llm_client, "_started_presets", "")
+        llm_client._ensure_registered(_SEEING)
+        mock_start.assert_not_called()
+
+    def test_downloads_the_projector_the_catalog_names(self):
+        import hashlib
+
+        payload = b"MMPROJ-payload"
+        sha = hashlib.sha256(payload).hexdigest()
+        tree = [
+            _tree_entry("Qwen3.5-2B-Q4_K_M.gguf", 99),
+            _tree_entry("mmproj-BF16.gguf", 98),
+            _tree_entry("mmproj-F16.gguf", len(payload), sha),
+        ]
+        with patch("llm_client.urllib.request.urlopen") as mock_urlopen:
+            mock_urlopen.side_effect = TestDownloadModel()._mock_hf(tree, payload)
+            assert llm_client.download_projector(_SEEING) is True
+            fetched = mock_urlopen.call_args[0][0].full_url
+        assert fetched.endswith("/unsloth/Qwen3.5-2B-GGUF/resolve/main/mmproj-F16.gguf")
+        assert llm_client.projector_file(_SEEING).read_bytes() == payload
+        # Not a model: the models dir, which the router scans flat, stays empty.
+        assert not list(llm_client.models_dir().glob("*.gguf"))
+
+    def test_no_projector_download_outside_the_catalog(self):
+        with patch("llm_client.urllib.request.urlopen") as mock_urlopen:
+            assert llm_client.download_projector("acme/tiny:Q8_0") is False
+            gemma = "unsloth/gemma-4-E2B-it-GGUF:Q4_K_M"
+            assert llm_client.download_projector(gemma) is False
+        mock_urlopen.assert_not_called()
+
+    @patch("llm_client.urllib.request.urlopen")
+    def test_an_image_part_reaches_the_router_unchanged(self, mock_urlopen):
+        """Replays a stream recorded from a live router answering about a frame."""
+        _install(_SEEING)
+        recorded = Path(__file__).parent / "fixtures" / "llm_image_turn.sse"
+        lines = [line + b"\n" for line in recorded.read_bytes().splitlines()]
+        mock_urlopen.return_value = _make_streaming_resp(lines)
+        picture = {
+            "type": "image_url",
+            "image_url": {"url": "data:image/jpeg;base64,anBlZw=="},
+        }
+        label = {"type": "text", "text": "Frame P01 at 0s:"}
+        messages = [{"role": "user", "content": [label, picture]}]
+
+        with patch("llm_client._ensure_registered"):
+            turn = llm_client.chat(messages, tools=_TOOLS, model=_SEEING)
+
+        assert turn is not None and turn["tool_calls"] == []
+        assert "white box" in turn["content"]
+        sent = json.loads(mock_urlopen.call_args[0][0].data)
+        assert sent["messages"] == messages

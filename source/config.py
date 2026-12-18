@@ -578,6 +578,8 @@ LLM_REPORT_MODEL: str = (
 LLM_INVESTIGATE_MODEL: str = (
     ""  # investigation agent model; blank → use LLM_SUMMARY_MODEL, set to override
 )
+# Off: no model is sent video frames and no vision projector is loaded.
+LLM_VISION_ENABLED: bool = True
 LLM_BASE_URL: str = "http://127.0.0.1:8790"  # llama-server router address
 LLM_UNLOAD_DELAY_SECONDS: float = 15.0  # after Stop, evict the model from memory if no new run starts within this delay
 
@@ -663,6 +665,13 @@ LLM_INVESTIGATE_SYSTEM: str = (
     "Use few tool calls. When you know enough, call finish with a short answer "
     "and the moments that support it. If the data cannot answer the question, "
     "say so in finish."
+)
+# Added to LLM_INVESTIGATE_SYSTEM only when the model can see frames.
+LLM_INVESTIGATE_VISION: str = (
+    "You can see the video. For any question about what is on screen, call "
+    "get_frame first: it shows you one frame. Look before you scan, and look "
+    "at a scan's hits to check them. Small text is unreadable in a whole "
+    "frame: pass rect to zoom in on that part."
 )
 LLM_REPORT_PROMPT: str = """\
 Write a concise research mini-report for participant {participant}, using only \
@@ -1214,6 +1223,13 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "emptyLabel": "Same as Summary",
         "description": "AI model for Overview investigations, which call tools. Larger models use tools more reliably.",
     },
+    "LLM_VISION_ENABLED": {
+        "tab": "Models",
+        "ai": "ai",
+        "group": "Vision",
+        "type": "bool",
+        "description": "Lets the Investigate model look at video frames. Add vision to a downloaded model with the eye on its row. Off sends no frames and loads no vision files, which saves memory.",
+    },
     "LLM_BASE_URL": {
         "tab": "Summaries",
         "ai": "ai",
@@ -1276,6 +1292,14 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "prompt",
         "placeholders": [],
         "description": "System instruction for Overview investigations: how the agent should use its tools and finish. Sent verbatim; no placeholders.",
+    },
+    "LLM_INVESTIGATE_VISION": {
+        "tab": "Summaries",
+        "ai": "ai",
+        "group": "Agent prompts",
+        "type": "prompt",
+        "placeholders": [],
+        "description": "Added to the investigation instruction when the model can see video frames. Sent verbatim; no placeholders.",
     },
     "LLM_REPORT_PROMPT": {
         "tab": "Summaries",

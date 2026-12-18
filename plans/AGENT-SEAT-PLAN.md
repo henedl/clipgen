@@ -49,12 +49,14 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | P6. Tool calling in `llm_client` | Done |
 | P7. In-app loop and investigations | Done |
 | P8. Overview "Investigate" tab | Done |
-| P9. Vision for the local model | Open, not started; brief below |
+| P9. Vision for the local model | Done |
 | P10. Agents make artifacts; Investigate shows them | Done |
 | P11. Local model reads stored analyses; Stop cancels its scans | Done |
 
 ### Changed while building
 
+- P9: vision is an opt-in file per model. The three Qwen catalog models carry a `projector` (`mmproj-F16.gguf`, 637 to 876 MB) that Settings → Models downloads into the config dir's `projectors/`; `llm_client.start_server` writes `llama-presets.ini` with one `[stem]` section per installed projector (`mmproj`, `image-max-tokens = 400`) and passes `--models-preset`, and a changed preset restarts our router on the next request. The flat models dir is unchanged. `LLM_VISION_ENABLED` (Settings → Models) turns it all off: no frames are sent and no projector loads, and a settings reset leaves it off. A model that can see is offered the registry's `get_frame` without `width`; the loop sends every frame 768 px wide as one user message after the step's tool results, two frames a step, two kept in the conversation, each charged 1400 characters of the history budget. `get_frame` takes `rect` to zoom, for outside agents too, and the frame route takes `rect=x,y,w,h`. `LLM_INVESTIGATE_VISION` is the prompt line a seeing model gets. Investigate lists the frames a turn looked at; hover shows one, a click pins it, and a pinned zoom shows where it sits. The loop now hands handlers a copy of the arguments: `read_frame` and `start_scan` load reference images into theirs, which made the running turn unserializable.
+  Smoke, on Homebrew llama.cpp build 12359 (commit b1b770d90): a preset section named like a models-dir model merges into it (each id listed once, `/props` reports vision and 8192), and a path with a space parses; the pinned b10588 was read in source only (`common/preset.cpp`, `server-models.cpp`). A 16:9 frame costs about 150 tokens at 512 px, 340 at 768, 580 at 1024, 885 at 1280 and 2045 at 1920; the cap holds a 1080p or a portrait frame near 400. Both Qwen sizes read subtitles at 768 px; a small watermark was misread in the whole frame and read correctly in a crop. An image part works in a `tool` message and in a `user` message; the loop uses the `user` form. A model without a projector answers 500, "image input is not supported". The tool schemas with `get_frame` are about 9650 characters, near 2700 tokens. Whole loop on a fixture study plus one real 1080p recording, Qwen 3.5 9B: a scene description from one frame in 28 s (50 s and text only without the projector), a zoomed watermark read in 12 s, a digit read and then confirmed with its own region and the numbers detector in 42 s. Qwen 3.5 2B is offered `get_frame` and never calls it. Not checked: the pinned binary, Windows, Gemma's projector, Safari and the desktop app.
 - P11: `get_analysis` joined the core tier (about 200 schema tokens) and takes an optional `kind`, so a result the loop clips can be narrowed; friction moments now carry `start` / `end` seconds from their lines, so any agent can cite them. `LLM_INVESTIGATE_SYSTEM` tells the model to read it before searching. Stop on an investigation cancels the scans that turn started, each a `cancel_scan` step; scans that already ended are skipped, and a finished turn leaves its scans running. A test keeps the core schemas under 9000 characters. Not watched with a real local model.
 - P10: `make_reel` (extended) builds a reel from spans through `server.make_segment_reel`, which holds Studio's reel slot, so Studio's progress and Cancel see an agent's build; `api_reel_direct` and the tool share `build_segment_reel`. The local model does not get the cut tools (token budget): `finish` takes `make: [clip|screen|gif|reel]` and the loop cuts the evidence moments through `call_tool` as `agent:local`, each cut a step; a moment with no end gets 10 s. A failed cut leaves the answer standing. Turns and `save_finding` carry `artifacts: [{id, type}]`; unknown ids are refused. The tab resolves ids through `../studio/api/manifest` and shows a "removed" chip for a deleted one. Checked in Chromium on fixture media, both themes; not watched with a real local model.
 - P8: the tab is a question box, a Stop button while a run is live, and a card per investigation: answer, evidence chips that open the participant's transcript (there is no time deep link, so they open the participant only), a collapsible list of tool calls with failures marked, and the model or outside agent that made it. Findings saved with `save_finding` show in the same list with the agent badge. The UI fixture seeds two records so the smoke photographs the tab. The live flow was driven in Chromium with a scripted loop; it was not watched in a browser with a real model, which the P7 smoke covered over the API.
@@ -77,7 +79,7 @@ Major actions a researcher can take that agents cannot, as of P11. "Local" is th
 | Read stored analyses (`get_analysis`) | yes | yes (P11) | — |
 | Read transcript pages | yes | no | Token budget (extended tier) |
 | Run or save summary, citations, friction, report | yes | no | Token budget |
-| Grab a frame as an image | yes | no | The local model cannot see images yet (P9) |
+| Grab a frame as an image, zoomed or whole | yes | yes, with vision added (P9) | — |
 | Cancel its own scan | yes | on Stop, for the turn's scans (P11) | Token budget for a tool |
 | Exclude events | yes | no | Token budget |
 | Cut clips, screenshots, GIFs | yes | yes, through `finish` (P10) | — |
@@ -114,7 +116,7 @@ Core, the only tools the local model sees:
 - `get_analysis` (P11): stored summary, citations, friction moments, report
 - `add_marks`
 
-Extended, external agents only: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP), `save_region`, `cancel_scan`, `exclude_events`, `make_clips`. P7 adds `save_finding`.
+Extended, external agents only: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP; `rect` zooms; also offered to a local model that can see, P9), `save_region`, `cancel_scan`, `exclude_events`, `make_clips`. P7 adds `save_finding`.
 
 Cut from v1: preview panels, pins and calibrate, multitool (`start_scan` refuses a detector without a schema), workflows, stashes, corrections, deletes. Transcription and thinking agents came later (`start_transcription`, `run_analysis`). Dirs, spreadsheet and settings switching are never exposed. What is still missing: [Coverage gaps](#coverage-gaps).
 
@@ -188,7 +190,7 @@ Cut from v1: preview panels, pins and calibrate, multitool (`start_scan` refuses
 
 - New `overview-investigate.js` satellite: question box with `data-ai="ai"`, step list, evidence links through `#P07`-style hashes. Polls only while a run is live. Update the satellite inventory in `agents/ARCHITECTURE.md` and the wiring test.
 
-### P9 — `feat:` vision for the local model (open; the maintainer wants it built)
+### P9 — `feat:` vision for the local model (done; what was built is under "Changed while building")
 
 **Why.** The local model in Overview → Investigate cannot see the video. It only gets what detectors report: a mean color, OCR lines, a change score. Outside agents already receive frames as images (`get_frame` over MCP, `agent_client._mcp_tool_result`), so this phase is for the local model only.
 
@@ -235,7 +237,7 @@ Not verified anywhere in this work:
 - `--mcp` and `--agent` from a frozen bundle.
 - The pinned llama.cpp b10588 with `--jinja`, `--ctx-size` and tool calling.
 - The summary and report agents on real data under the new 8192-token window (it was the model's own maximum before).
-- Visual investigations on the small models (Qwen 3.5 2B, Gemma 4 E2B); only the 9B was tried.
+- Visual investigations on Gemma 4 E2B. Qwen 3.5 2B was tried in P9 and does not look at frames.
 - The Copy button on the MCP command, and the pages refreshing live when an agent writes.
 
 Known limits, by design for now:

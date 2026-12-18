@@ -86,6 +86,7 @@ def test_llm_refuses_without_touching_the_server(ai_off, no_network, monkeypatch
     assert llm_client.ensure_server() is False
     assert llm_client.start_server() is False
     assert llm_client.download_model("org/repo:Q4_K_M") is False
+    assert llm_client.download_projector("unsloth/Qwen3.5-2B-GGUF:Q4_K_M") is False
 
 
 def test_redact_refuses_detection_and_download(ai_off, no_network, monkeypatch):
@@ -205,6 +206,11 @@ AI_ROUTES = [
     ("post", "/t/api/agent/summary/P01/regenerate", None),
     ("post", "/t/api/models/llm/download", {"model": "org/repo:Q4_K_M"}),
     ("post", "/t/api/models/redact/download", None),
+    (
+        "post",
+        "/t/api/models/llm/projector/download",
+        {"model": "unsloth/Qwen3.5-2B-GGUF:Q4_K_M"},
+    ),
     ("post", "/t/api/models/llm/start", None),
 ]
 
@@ -290,6 +296,16 @@ def test_reset_never_turns_a_switch_back_on(monkeypatch):
     assert config.AI_ENABLED is False
     assert config.AI_TRANSCRIPTION_ENABLED is False
     assert config.AI_CHOICE_MADE is True
+
+
+def test_reset_never_turns_vision_back_on(monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "LLM_VISION_ENABLED", False)
+    for directive in ("all", "tab:Models"):
+        applied, error = server._apply_settings_payload({"reset": directive})
+        assert error is None
+        assert "LLM_VISION_ENABLED" not in applied
+    assert config.LLM_VISION_ENABLED is False
 
 
 def test_switches_lead_the_general_tab():
@@ -530,6 +546,61 @@ def test_removal_only_unlinks_a_symlinked_model(models_client, tmp_path):
     assert client.delete("/t/api/models/downloaded/ai").status_code == 200
     assert not (llm_dir / "linked.gguf").exists()
     assert shared.is_file()
+
+
+def test_vision_files_count_and_go_with_the_ai_models(models_client):
+    client = models_client[0]
+    projector = llm_client.projector_file("tiny")
+    projector.parent.mkdir(parents=True)
+    projector.write_bytes(b"p" * 4)
+    data = client.get("/t/api/models/downloaded").get_json()
+    assert data["ai"]["count"] == 2 + len(redact.ASSETS)
+    assert data["ai"]["bytes"] == 7 + 4 + len(redact.ASSETS)
+    assert client.delete("/t/api/models/downloaded/ai").status_code == 200
+    assert not projector.exists()
+
+
+def test_deleting_a_model_takes_its_vision_file(models_client, monkeypatch):
+    client, _whisper, llm_dir, _redact_dir = models_client
+    monkeypatch.setattr(llm_client, "unload_model", lambda _name: True)
+    projector = llm_client.projector_file("tiny")
+    projector.parent.mkdir(parents=True)
+    projector.write_bytes(b"p")
+    assert client.delete("/t/api/models/llm/tiny").status_code == 200
+    assert not (llm_dir / "tiny.gguf").exists()
+    assert not projector.exists()
+
+
+def test_vision_can_be_removed_on_its_own(models_client, monkeypatch):
+    client, _whisper, llm_dir, _redact_dir = models_client
+    unloaded = []
+    monkeypatch.setattr(llm_client, "unload_model", unloaded.append)
+    assert client.delete("/t/api/models/llm/projector/tiny").status_code == 404
+    projector = llm_client.projector_file("tiny")
+    projector.parent.mkdir(parents=True)
+    projector.write_bytes(b"p")
+    assert client.delete("/t/api/models/llm/projector/tiny").status_code == 200
+    assert not projector.exists()
+    assert (llm_dir / "tiny.gguf").is_file()
+    assert unloaded == ["tiny"]
+
+
+def test_vision_download_is_for_catalog_models_only(models_client, monkeypatch):
+    client = models_client[0]
+    started = []
+    monkeypatch.setattr(
+        transcripts_server._llm_downloads,
+        "start",
+        lambda key, run, name: started.append(key) or object(),
+    )
+    path = "/t/api/models/llm/projector/download"
+    assert client.post(path, json={"model": "tiny"}).status_code == 404
+    assert client.post(path, json={}).status_code == 400
+    model = "unsloth/Qwen3.5-2B-GGUF:Q4_K_M"
+    assert client.post(path, json={"model": model}).get_json()["started"] is True
+    assert started == ["projector:" + model]
+    status = client.get(path + "-status?model=" + model).get_json()
+    assert status == {"ok": True, "found": False}
 
 
 def test_removal_is_refused_while_models_are_in_use(models_client, monkeypatch):

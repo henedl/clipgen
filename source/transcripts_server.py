@@ -57,6 +57,9 @@ API endpoints (all under /transcripts/):
   POST /api/models/llm/download                 - download a GGUF model in the background
   GET  /api/models/llm/download-status          - poll progress of an in-flight model download
   DELETE /api/models/llm/<name>                   - delete a downloaded GGUF (or unlink an external model)
+  POST /api/models/llm/projector/download       - download a model's vision projector in the background
+  GET  /api/models/llm/projector/download-status - poll progress of that download
+  DELETE /api/models/llm/projector/<name>         - delete a model's vision projector
 """
 
 import atexit
@@ -3097,6 +3100,62 @@ def api_llm_delete(name: str) -> FlaskResponse:
     llm_client.unload_model(name)
     try:
         target.unlink()
+        # Its vision file is useless without it.
+        llm_client.projector_file(name).unlink(missing_ok=True)
+    except OSError as exc:
+        return err(f"Delete failed: {exc}")
+    return ok(deleted=True)
+
+
+@transcripts_bp.route("/api/models/llm/projector/download", methods=["POST"])
+@require_ai()
+def api_projector_download() -> FlaskResponse:
+    """Download a catalog model's vision projector in the background."""
+    data = request.get_json(silent=True) or {}
+    model = (data.get("model") or "").strip()
+    if not model:
+        return err("Missing model")
+    if not llm_client.projector_info(model)["available"]:
+        return err("No vision download for this model", 404)
+
+    key = f"projector:{model}"
+    run = _download_job(
+        _llm_downloads,
+        key,
+        lambda on_progress: llm_client.download_projector(
+            model, on_progress=on_progress
+        ),
+    )
+    if _llm_downloads.start(key, run, name=f"projector-download-{model}") is None:
+        return ok(already_downloading=True)
+    return ok(started=True)
+
+
+@transcripts_bp.route("/api/models/llm/projector/download-status")
+def api_projector_download_status() -> FlaskResponse:
+    """Progress of a download started via /api/models/llm/projector/download."""
+    model = (request.args.get("model") or "").strip()
+    if not model:
+        return err("Missing model")
+    snapshot = _llm_downloads.get(f"projector:{model}")
+    if snapshot is None:
+        return ok(found=False)
+    return ok(found=True, **snapshot)
+
+
+@transcripts_bp.route("/api/models/llm/projector/<name>", methods=["DELETE"])
+def api_projector_delete(name: str) -> FlaskResponse:
+    """Delete a model's vision projector; refused while the model is in use."""
+    target = llm_client.projector_file((name or "").strip())
+    if target.parent != llm_client.projectors_dir() or not target.is_file():
+        return err("Vision is not installed for this model", 404)
+    busy = {llm_client.model_name(m) for m in _orchestrator.busy_models()}
+    if llm_client.model_name(name) in busy:
+        return err("Model is in use")
+    # The loaded instance holds the file; the next request restarts the router.
+    llm_client.unload_model(name)
+    try:
+        target.unlink()
     except OSError as exc:
         return err(f"Delete failed: {exc}")
     return ok(deleted=True)
@@ -3147,6 +3206,9 @@ def _downloaded_model_paths(kind: str) -> list[Path]:
     directory = llm_client.models_dir()
     if directory.is_dir():
         paths.extend(sorted(directory.glob("*.gguf")))
+    projectors = llm_client.projectors_dir()
+    if projectors.is_dir():
+        paths.extend(sorted(projectors.glob("*.gguf")))
     base = redact.models_dir()
     paths.extend(
         base / a["filename"] for a in redact.ASSETS if (base / a["filename"]).is_file()

@@ -84,7 +84,7 @@ One JSON object on stdout, nothing else. `-o` may be left out when one server is
    clips, screenshots or GIFs, `make_reel` to join spans into one reel.
    `exclude_events` hides false positives.
 
-All times are video seconds. `get_frame` returns a JPEG path (an image over MCP).
+All times are video seconds. `get_frame` returns a JPEG path (an image over MCP); pass `rect` (frame fractions) to zoom into part of it.
 
 ## Summaries without a local model
 

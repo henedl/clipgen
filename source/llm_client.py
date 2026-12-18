@@ -69,11 +69,17 @@ _SERVER_LOG_TAIL = 12  # lines shown in the terminal when a start fails
 _MODELS_MAX = "2"
 # Context tokens per slot; unset, a child takes the model's maximum (262144).
 _CTX_SIZE = "8192"
+# Router preset file: one section per model that has a projector.
+_PRESETS_FILE = "llama-presets.ini"
+# Token cap per image, whatever its size or shape.
+_IMAGE_MAX_TOKENS = 400
 
-# Settings → Models download catalog; "rank" orders quality for recommend_model.
+# Models download catalog: "rank" orders quality, "projector" is the repo's vision file.
 SUGGESTED_MODELS: list[dict[str, Any]] = [
     {
         "name": "unsloth/Qwen3.5-2B-GGUF:Q4_K_M",
+        "projector": "mmproj-F16.gguf",
+        "projector_mb": 637,
         "label": "Qwen 3.5 Small (2B)",
         "rank": 1,
         "size_mb": 1222,
@@ -81,6 +87,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+        "projector": "mmproj-F16.gguf",
+        "projector_mb": 641,
         "label": "Qwen 3.5 Medium (4B)",
         "rank": 2,
         "size_mb": 2614,
@@ -88,6 +96,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+        "projector": "mmproj-F16.gguf",
+        "projector_mb": 876,
         "label": "Qwen 3.5 Large (9B)",
         "rank": 3,
         "size_mb": 5417,
@@ -111,6 +121,8 @@ _thread_state = threading.local()
 # Router we spawned, terminated at exit. SIGTERM only: SIGKILL orphans its
 # per-model children.
 _server_proc: subprocess.Popen[bytes] | None = None
+# Preset text our router started with; a changed one needs a restart.
+_started_presets = ""
 
 
 # Runtime buffers over the GGUF's file size (compute graph, mmap slack).
@@ -234,6 +246,57 @@ def model_path(value: str) -> Path | None:
     if target.is_file() or target.is_symlink():
         return target
     return _find_external_gguf(value)
+
+
+def projectors_dir() -> Path:
+    """Where vision projector files live, beside the models dir."""
+    return start_settings.config_dir() / "projectors"
+
+
+def projector_file(value: str) -> Path:
+    """Local projector path for a settings value; it may not exist."""
+    return projectors_dir() / f"{model_name(value)}.gguf"
+
+
+def projector_info(value: str) -> dict[str, Any]:
+    """``{available, installed, size_mb}`` for a model's vision projector.
+
+    ``available`` means the catalog names a projector to download; a
+    hand-placed file counts as installed without it.
+    """
+    entry = _catalog_entry(value) or {}
+    return {
+        "available": bool(entry.get("projector")),
+        "installed": projector_file(value).is_file(),
+        "size_mb": int(entry.get("projector_mb") or 0),
+    }
+
+
+def can_see(value: str) -> bool:
+    """True when *value*'s model may be sent images.
+
+    Needs the vision switch on and the model's projector on disk.
+    """
+    return bool(value) and config.LLM_VISION_ENABLED and projector_file(value).is_file()
+
+
+def _preset_text() -> str:
+    """Router preset INI naming each usable projector; empty when there is none.
+
+    A section named like a models-dir model merges into it (checked against
+    the pinned llama.cpp source and a live router).
+    """
+    if not config.LLM_VISION_ENABLED:
+        return ""
+    directory = projectors_dir()
+    sections = []
+    for path in sorted(directory.glob("*.gguf")) if directory.is_dir() else []:
+        if not (models_dir() / path.name).exists():
+            continue
+        sections.append(
+            f"[{path.stem}]\nmmproj = {path}\nimage-max-tokens = {_IMAGE_MAX_TOKENS}\n"
+        )
+    return "version = 1\n\n" + "\n".join(sections) if sections else ""
 
 
 def _llama_cache_dir() -> Path:
@@ -600,7 +663,11 @@ def _ensure_registered(value: str) -> None:
     if not model_file(value).is_file():
         return
     ids = _router_model_ids()
-    if ids is None or model_name(value) in ids:
+    if ids is None:
+        return
+    # A projector added or removed since the start changes the preset file.
+    stale = _server_proc is not None and _preset_text() != _started_presets
+    if model_name(value) in ids and not stale:
         return
     if _server_proc is None:
         utils.warning_print("Restart llama-server to pick up new models.")
@@ -703,7 +770,7 @@ def start_server() -> bool:
 
     Returns True if the server is responding after startup, False otherwise.
     """
-    global _server_proc
+    global _server_proc, _started_presets
     if utils.ai_blocked():
         _fail(utils.ai_off_message())
         return False
@@ -745,6 +812,18 @@ def start_server() -> bool:
             "--ctx-size",
             _CTX_SIZE,
         ]
+        presets = _preset_text()
+        if presets:
+            preset_path = start_settings.config_json_path(_PRESETS_FILE)
+            try:
+                preset_path.write_text(presets, encoding="utf-8")
+            except OSError as exc:
+                # Text-only is better than no AI server at all.
+                utils.warning_print(f"Vision is off for this run: {exc}")
+                presets = ""
+            else:
+                command += ["--models-preset", str(preset_path)]
+        _started_presets = presets
         log_path = start_settings.config_json_path(_SERVER_LOG)
         utils.info_print("Starting AI server...")
         utils.verbose_print(f"AI server command: {' '.join(command)}")
@@ -1197,11 +1276,12 @@ def _split_hf_ref(ref: str) -> tuple[str, str]:
     return ref, "Q4_K_M"
 
 
-def _resolve_hf_file(ref: str) -> dict[str, Any] | None:
+def _resolve_hf_file(ref: str, filename: str = "") -> dict[str, Any] | None:
     """Find the single GGUF file for *ref* in its Hugging Face repo.
 
     Lists the repo tree and matches the requested quant against GGUF
-    filenames (case-insensitive). Returns ``{path, size, sha256}`` (sha256
+    filenames (case-insensitive), or *filename* exactly when given (a
+    projector). Returns ``{path, size, sha256}`` (sha256
     may be empty when the API omits the LFS oid), or None with a warning on
     any failure — repo missing, gated (HTTP 401/403), quant absent, or the
     match being a sharded multi-file model, which clipgen does not support.
@@ -1236,11 +1316,15 @@ def _resolve_hf_file(ref: str) -> dict[str, Any] | None:
         entry
         for entry in tree
         if isinstance(entry, dict)
-        and entry.get("path", "").lower().endswith(".gguf")
-        and _quant_in_name(Path(entry.get("path", "")).stem, quant)
+        and (
+            entry.get("path", "") == filename
+            if filename
+            else entry.get("path", "").lower().endswith(".gguf")
+            and _quant_in_name(Path(entry.get("path", "")).stem, quant)
+        )
     ]
     if not matches:
-        utils.warning_print(f"No {quant} GGUF found in {repo}.")
+        utils.warning_print(f"No {filename or quant + ' GGUF'} found in {repo}.")
         return None
     if len(matches) > 1 or "-of-" in matches[0].get("path", "").lower():
         utils.warning_print(f"{repo}:{quant} is sharded; not supported.")
@@ -1301,6 +1385,46 @@ def download_model(
     ):
         return False
     utils.info_print(f"Downloaded model {ref}.")
+    return True
+
+
+def download_projector(
+    ref: str,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+) -> bool:
+    """Download a catalog model's vision projector into the projectors dir.
+
+    Opt-in like :func:`download_model`: reached only from the Models page.
+    Never raises; False on any failure or for a model the catalog gives no
+    projector. The router picks it up on the next request.
+    """
+    if utils.ai_blocked():
+        _fail(utils.ai_off_message())
+        return False
+    entry = _catalog_entry(ref)
+    if not entry or not entry.get("projector"):
+        utils.warning_print(f"No vision download for {ref}.")
+        return False
+    target = projector_file(entry["name"])
+    if target.is_file():
+        return True
+    resolved = _resolve_hf_file(entry["name"], entry["projector"])
+    if resolved is None:
+        return False
+    repo, _ = _split_hf_ref(entry["name"])
+    url = (
+        f"https://huggingface.co/{repo}/resolve/main/"
+        f"{urllib.parse.quote(resolved['path'])}"
+    )
+    if not stream_download(
+        url,
+        target,
+        sha256=resolved["sha256"],
+        size=resolved["size"],
+        on_progress=on_progress,
+    ):
+        return False
+    utils.info_print(f"Downloaded vision for {entry['label']}.")
     return True
 
 

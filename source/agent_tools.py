@@ -227,11 +227,19 @@ def _get_frame(args: dict[str, Any], actor: str) -> dict[str, Any]:
     del actor
     participant, ts = args["participant"], args["timestamp"]
     width = args.get("width", 1280)
-    data = screenspace_server.frame_jpeg(participant, ts, width)
+    rect = args.get("rect")
+    if rect and (rect["w"] <= 0 or rect["h"] <= 0):
+        raise ApiError("arguments.rect needs a width and a height", reason="bad_args")
+    if rect and (rect["x"] + rect["w"] > 1 or rect["y"] + rect["h"] > 1):
+        raise ApiError("arguments.rect reaches past the frame", reason="bad_args")
+    crop = tuple(rect[key] for key in "xywh") if rect else None
+    data = screenspace_server.frame_jpeg(participant, ts, width, crop)
     folder = start_settings.config_dir() / "agent_frames"
     folder.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", participant)
-    path = folder / f"{safe}_{round(ts * 1000)}_{width}.jpg"
+    # A crop gets its own file, named by its rect.
+    zoom = "_" + "-".join(str(round(value * 1000)) for value in crop) if crop else ""
+    path = folder / f"{safe}_{round(ts * 1000)}_{width}{zoom}.jpg"
     path.write_bytes(data)
     # Keep the folder small: the newest frames only.
     kept = sorted(folder.glob("*.jpg"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -1332,11 +1340,15 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "get_frame",
-        "description": "Saves one video frame as a JPEG and returns its path.",
+        "description": (
+            "Grabs one video frame as an image to look at. Pass rect to zoom "
+            "into part of it."
+        ),
         "params": _params(
             {
                 "participant": _PARTICIPANT,
                 "timestamp": {**_SECONDS, "description": "Video second to grab."},
+                "rect": {**_RECT, "description": "Part to zoom into, as fractions."},
                 "width": {
                     "type": "integer",
                     "minimum": 0,
