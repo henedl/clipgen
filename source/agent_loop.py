@@ -16,12 +16,14 @@ half-written record. Outside agents add findings to the same section through
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import collab
@@ -46,6 +48,13 @@ MAX_HISTORY_TURNS = 4
 SPAN_SECONDS = 10
 # What finish may ask the loop to cut from the evidence.
 MAKE_KINDS = ("clip", "screen", "gif", "reel")
+# Pixel width of a frame the model looks at; about 340 tokens at 16:9.
+FRAME_WIDTH = 768
+# Frames per step, and frames kept in the conversation.
+MAX_IMAGES = 2
+# One frame's share of HISTORY_CHARS; the router caps a frame at 400 tokens.
+IMAGE_CHARS = 1400
+_FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
 # llama.cpp's wording when a request does not fit the window.
 _OVERFLOW = "exceeds the available context size"
 
@@ -111,6 +120,19 @@ def openai_tools(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*tools, _FINISH_TOOL]
 
 
+def frame_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    """The registry's ``get_frame`` as a model that can see is offered it.
+
+    Without ``width``: the loop sends every frame at ``FRAME_WIDTH``.
+    """
+    properties = {
+        key: value
+        for key, value in tool["params"]["properties"].items()
+        if key != "width"
+    }
+    return {**tool, "params": {**tool["params"], "properties": properties}}
+
+
 def investigate_model() -> str:
     """Blank ``LLM_INVESTIGATE_MODEL`` follows the summary model."""
     return config.LLM_INVESTIGATE_MODEL or config.LLM_SUMMARY_MODEL
@@ -136,12 +158,46 @@ def _clip(result: Any) -> str:
     return text[:RESULT_CHARS] + f"… [{cut} more characters cut; narrow the request]"
 
 
+def _is_image(part: Any) -> bool:
+    return isinstance(part, dict) and part.get("type") == "image_url"
+
+
+def _chars(messages: list[dict[str, Any]]) -> int:
+    """The conversation's size as JSON, each frame counted as ``IMAGE_CHARS``."""
+    total = 2 * len(messages)
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list):
+            text = [part for part in content if not _is_image(part)]
+            total += IMAGE_CHARS * (len(content) - len(text))
+            message = {**message, "content": text}
+        total += len(json.dumps(message, ensure_ascii=False))
+    return total
+
+
+def _drop_frames(messages: list[dict[str, Any]], keep: int) -> None:
+    """Keep the newest *keep* frames; an older one becomes a short note."""
+    for message in reversed(messages):
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for index in range(len(content) - 1, -1, -1):
+            if not _is_image(content[index]):
+                continue
+            if keep > 0:
+                keep -= 1
+            else:
+                content[index] = {"type": "text", "text": _FRAME_DROPPED}
+
+
 def _compact(messages: list[dict[str, Any]], budget: int = HISTORY_CHARS) -> None:
     """Drop the oldest tool results until the conversation fits *budget*.
 
     Results after the last model turn are unread, so they stay; only the
     overflow retry (budget 0) drops them. The newest result always stays.
+    Frames go first: ``MAX_IMAGES`` stay, one on the overflow retry.
     """
+    _drop_frames(messages, MAX_IMAGES if budget else 1)
     results = [m for m in messages if m.get("role") == "tool"]
     keep = 1
     if budget:
@@ -151,11 +207,62 @@ def _compact(messages: list[dict[str, Any]], budget: int = HISTORY_CHARS) -> Non
         )
         keep = max(1, sum(1 for m in messages[last + 1 :] if m.get("role") == "tool"))
     for message in results[: len(results) - keep]:
-        if len(json.dumps(messages, ensure_ascii=False)) <= budget:
+        if _chars(messages) <= budget:
             return
         if not message.get("dropped"):
             message["content"] = '{"note": "older result dropped to save space"}'
             message["dropped"] = True
+
+
+def _frame_part(result: Any) -> dict[str, Any] | None:
+    """A ``get_frame`` result's JPEG as an image content part; None if unreadable."""
+    try:
+        data = Path(str(result["path"])).read_bytes()
+    except (KeyError, TypeError, OSError):
+        return None
+    if not data:
+        return None
+    url = "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+    return {"type": "image_url", "image_url": {"url": url}}
+
+
+def _frame_label(arguments: dict[str, Any]) -> str:
+    """What a frame shows, in words the model can cite."""
+    label = f"{arguments.get('participant')} at {arguments.get('timestamp')}s"
+    return label + (", zoomed in" if arguments.get("rect") else "")
+
+
+def _run_tool(
+    name: str,
+    arguments: dict[str, Any],
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    frames: list[dict[str, Any]],
+) -> Any:
+    """Run one offered tool; a refusal comes back as ``{"error": ...}``.
+
+    A frame ``get_frame`` grabbed joins *frames* as a label and an image part,
+    and the model reads a short note in its place.
+    """
+    looking = name == "get_frame"
+    if looking and len(frames) >= 2 * MAX_IMAGES:
+        return {"error": f"Only {MAX_IMAGES} frames per step."}
+    # A copy: handlers load media into their arguments, the step must not.
+    sent = json.loads(json.dumps(arguments))
+    if looking:
+        sent["width"] = FRAME_WIDTH
+    try:
+        result = call_tool(name, sent, ACTOR)
+    except Exception as exc:
+        # The registry's refusals are instructions for the next try.
+        return {"error": str(getattr(exc, "message", exc))}
+    if not looking:
+        return result
+    part = _frame_part(result)
+    if part is None:
+        return {"error": "The frame could not be read."}
+    label = _frame_label(arguments)
+    frames += [{"type": "text", "text": f"Frame {label}:"}, part]
+    return {"frame": label, "note": "The image follows."}
 
 
 def _evidence(raw: Any) -> list[dict[str, Any]]:
@@ -294,8 +401,12 @@ def run_investigation(
     to be cut into clips, stills or a reel; ``artifacts`` names them. A
     cancelled turn cancels the scans it started.
     """
+    system = config.LLM_INVESTIGATE_SYSTEM
+    if any(tool["function"]["name"] == "get_frame" for tool in tools):
+        # Only a model that can see is told about looking.
+        system += "\n" + config.LLM_INVESTIGATE_VISION
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM},
+        {"role": "system", "content": system},
         *_history(history),
         {"role": "user", "content": question},
     ]
@@ -374,6 +485,8 @@ def run_investigation(
                 ],
             }
         )
+        # Frames this step grabbed; they follow the tool results as one message.
+        frames: list[dict[str, Any]] = []
         for call in calls:
             arguments = call["arguments"]
             if call["name"] == "finish" and arguments is not None:
@@ -395,11 +508,7 @@ def run_investigation(
                 # Small models invent tools; only the offered ones may run.
                 result = {"error": f"No tool named {call['name']} here."}
             else:
-                try:
-                    result = call_tool(call["name"], arguments, ACTOR)
-                except Exception as exc:
-                    # The registry's refusals are instructions for the next try.
-                    result = {"error": str(getattr(exc, "message", exc))}
+                result = _run_tool(call["name"], arguments, call_tool, frames)
             step["ok"] = not (isinstance(result, dict) and "error" in result)
             started_scan = call["name"] == "start_scan" and step["ok"]
             if started_scan and isinstance(result, dict) and result.get("task_id"):
@@ -414,6 +523,8 @@ def run_investigation(
             )
             if cancel_event is not None and cancel_event.is_set():
                 return cancelled()
+        if frames:
+            messages.append({"role": "user", "content": frames})
     if prose:
         return outcome("done", prose)
     return outcome("failed", error="The model did not finish within its steps.")

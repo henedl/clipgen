@@ -3385,7 +3385,7 @@ def test_api_settings_reset_tab(client, monkeypatch):
 
 
 def test_api_settings_reset_all(client, monkeypatch):
-    """PUT {reset: 'all'} resets every setting but the AI, agent and sharing ones."""
+    """PUT {reset: 'all'} resets all but the AI, vision, agent and sharing settings."""
     import config
 
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
@@ -3404,7 +3404,7 @@ def test_api_settings_reset_all(client, monkeypatch):
 
         for name, default in server._settings_defaults.items():
             group = config.STUDIO_SETTINGS[name].get("group")
-            if group in ("AI", "Agents", "Sharing"):
+            if group in ("AI", "Vision", "Agents", "Sharing"):
                 assert name not in applied
                 continue
             assert applied[name] == default

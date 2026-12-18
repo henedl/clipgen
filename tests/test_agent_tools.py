@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 import types
 
 import pytest
@@ -400,6 +401,44 @@ def test_read_frame_rejects_a_partial_rect(project, readout_bodies):
         rect={"x": 0.1, "y": 0.2},
     )
     assert "arguments.rect needs 'w'" in refusal.message
+
+
+def test_get_frame_zooms_into_a_rect(project, monkeypatch):
+    seen = []
+
+    def fake_jpeg(participant, ts, width, rect):
+        seen.append((participant, ts, width, rect))
+        return b"\xff\xd8crop"
+
+    monkeypatch.setattr(screenspace_server, "frame_jpeg", fake_jpeg)
+    rect = {"x": 0.5, "y": 0.25, "w": 0.4, "h": 0.5}
+
+    result = _call("get_frame", participant="P01", timestamp=2, width=768, rect=rect)
+
+    assert seen == [("P01", 2, 768, (0.5, 0.25, 0.4, 0.5))]
+    # A crop never overwrites the whole frame's file.
+    assert Path(result["path"]).name == "P01_2000_768_500-250-400-500.jpg"
+    _call("get_frame", participant="P01", timestamp=2, width=768)
+    assert seen[1][3] is None
+
+
+def test_get_frame_refuses_a_rect_outside_the_frame(project, monkeypatch):
+    monkeypatch.setattr(screenspace_server, "frame_jpeg", lambda *_a: b"x")
+    past = _refusal(
+        "get_frame",
+        participant="P01",
+        timestamp=2,
+        rect={"x": 0.8, "y": 0, "w": 0.4, "h": 0.5},
+    )
+    assert past.message == "arguments.rect reaches past the frame"
+    assert past.fields["reason"] == "bad_args"
+    empty = _refusal(
+        "get_frame",
+        participant="P01",
+        timestamp=2,
+        rect={"x": 0, "y": 0, "w": 0, "h": 0.5},
+    )
+    assert empty.message == "arguments.rect needs a width and a height"
 
 
 def test_get_frame_writes_a_jpeg_and_prunes_old_ones(project, monkeypatch):

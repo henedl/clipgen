@@ -400,12 +400,12 @@
     var fill = el("div", "settings-llm-model-bar-fill");
     bar.appendChild(fill);
     // The Models tab's rows take an icon; the Redact row keeps the labelled button.
-    var dlBtn = el("button", spec.iconOnly ? "settings-llm-model-reveal settings-model-row-download" : "btn btn-small btn-icon");
+    var dlBtn = el("button", spec.iconOnly ? "settings-llm-model-reveal " + (spec.rowClass || "settings-model-row-download") : "btn btn-small btn-icon");
     dlBtn.type = "button";
-    dlBtn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--download"));
+    dlBtn.appendChild(el("span", "settings-llm-model-icon " + (spec.iconClass || "settings-llm-model-icon--download")));
     if (spec.iconOnly) {
-      dlBtn.title = "Download";
-      dlBtn.setAttribute("aria-label", "Download");
+      dlBtn.title = spec.title || "Download";
+      dlBtn.setAttribute("aria-label", spec.title || "Download");
     } else {
       dlBtn.appendChild(document.createTextNode("Download"));
     }
@@ -416,7 +416,7 @@
         if (!st.succeeded) {
           bar.remove();
           dlBtn.disabled = false;
-          size.textContent = formatModelSize(sizeMb);
+          size.textContent = spec.idleText != null ? spec.idleText : formatModelSize(sizeMb);
           _setStatus(st.error || "Download failed");
         }
         return;
@@ -541,6 +541,7 @@
         value: byStem[m.name] ? byStem[m.name].name : m.name,
         stem: m.name, label: m.label, model_url: m.model_url, size_mb: m.size_mb,
         fit: m.fit, unusable: m.unusable, source: m.source, installed: true,
+        vision: m.vision || {},
       });
     }
     for (var k = 0; k < suggested.length; k++) {
@@ -549,6 +550,7 @@
       out.push({
         value: s.name, stem: s.stem, label: s.label, model_url: s.model_url,
         size_mb: s.size_mb, fit: s.fit, unusable: s.unusable, installed: !!s.installed,
+        vision: s.vision || {},
       });
     }
     return out;
@@ -693,6 +695,17 @@
 
     var title = entry ? (entry.label || entry.stem) : own;
     tile.appendChild(el("div", "settings-model-slot-name", own ? title : s.emptyLabel));
+    // Only investigations send frames, so only that tile says it can see.
+    if (s.name === "LLM_INVESTIGATE_MODEL" && entry && entry.installed &&
+        entry.vision.installed && _visionOn()) {
+      var eye = el("span", "settings-llm-model-icon settings-llm-model-icon--vision settings-model-slot-sees");
+      eye.title = "Looks at video frames";
+      // Keep the eye beside the role word; the clear button stays at the far end.
+      var roleLabel = el("span", "settings-model-slot-label");
+      roleLabel.appendChild(head.firstChild);
+      roleLabel.appendChild(eye);
+      head.insertBefore(roleLabel, head.firstChild);
+    }
     if (!own) {
       tile.appendChild(el("div", "settings-model-slot-meta", title || ""));
     } else if (entry && entry.installed) {
@@ -710,6 +723,68 @@
         watch ? "Downloading" : entry ? "Not downloaded" : "Not found"));
     }
     return tile;
+  }
+
+  function _visionOn() {
+    var s = _findSetting("LLM_VISION_ENABLED");
+    return !s || !!s.value;
+  }
+
+  // The eye on a downloaded row: add vision, or click twice to remove it.
+  function _visionAction(entry, name, meta, action) {
+    var vision = entry.vision;
+    if (!vision.available && !vision.installed) return;
+    var off = !_visionOn();
+    if (!vision.installed) {
+      // Nothing to offer while the switch is off.
+      if (off) return;
+      // Progress gets its own span; the model's size stays put.
+      var progress = meta.appendChild(el("span", "settings-model-row-vision"));
+      var addBtn = _downloadAction(name, progress, action, vision.size_mb, {
+        key: "projector:" + entry.value,
+        startUrl: API_ROOT + "/models/llm/projector/download",
+        body: { model: entry.value },
+        statusUrl: API_ROOT + "/models/llm/projector/download-status?model=" + encodeURIComponent(entry.value),
+        label: "settings.visionDownload",
+        iconOnly: true,
+        iconClass: "settings-llm-model-icon--vision",
+        rowClass: "settings-model-row-vision-add",
+        title: "Add vision, " + formatModelSize(vision.size_mb),
+        idleText: "",
+      });
+      addBtn.setAttribute("data-ai", "ai");
+      return;
+    }
+    var btn = el("button", "settings-llm-model-reveal settings-model-row-vision-on");
+    btn.type = "button";
+    btn.setAttribute("data-ai", "ai");
+    btn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--vision"));
+    var idle = off ? "Vision added, off below" : "Vision added. Click to remove";
+    function disarm() {
+      btn.classList.remove("is-armed");
+      btn.title = idle;
+      btn.setAttribute("aria-label", idle);
+    }
+    disarm();
+    if (off) btn.classList.add("is-off");
+    btn.addEventListener("mouseleave", disarm);
+    btn.addEventListener("blur", disarm);
+    btn.addEventListener("click", function () {
+      if (!btn.classList.contains("is-armed")) {
+        btn.classList.add("is-armed");
+        btn.title = "Click again to remove vision";
+        btn.setAttribute("aria-label", btn.title);
+        return;
+      }
+      btn.disabled = true;
+      apiDelete(API_ROOT + "/models/llm/projector/" + encodeURIComponent(entry.stem))
+        .then(function () { _refreshLlmViews(); })
+        .catch(function (e) {
+          btn.disabled = false;
+          _setStatus((e && e.message) || "Delete failed");
+        });
+    });
+    action.appendChild(btn);
   }
 
   function _paintModelCols() {
@@ -771,6 +846,8 @@
       dlBtn.setAttribute("data-model-download", entry.value);
       return row;
     }
+
+    _visionAction(entry, name, meta, action);
 
     var showBtn = el("button", "settings-llm-model-reveal");
     showBtn.type = "button";
@@ -1449,6 +1526,8 @@
       if (setting) setting.value = v;
       _updateChanged(settingName);
       _scheduleSave();
+      // The model rows' eyes follow the vision switch.
+      if (settingName === "LLM_VISION_ENABLED" && _mv) _paintModels();
     }
 
     if (s.type === "bool") {
@@ -2182,6 +2261,8 @@
         }
         groups[g].push(it);
       }
+      // The model tiles lead their tab; its plain settings follow.
+      if (slots.length) panel.appendChild(_buildModelsBlock(slots));
       for (var go = 0; go < groupOrder.length; go++) {
         var gname = groupOrder[go];
         if (gname) panel.appendChild(el("div", "settings-group-label", gname));
@@ -2205,7 +2286,6 @@
         }
       }
 
-      if (slots.length) panel.appendChild(_buildModelsBlock(slots));
       if (name === "Transcription") panel.appendChild(_buildRedactModelBlock());
       if (name === "Collaboration" && window.ClipgenCollab) panel.appendChild(_buildCollabIdentityBlock());
 

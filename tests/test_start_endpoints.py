@@ -1832,6 +1832,16 @@ def test_models_payload_lists_suggested_models_with_install_state(client, monkey
     for agent in llm["agents"]:
         assert agent["fit"]["level"] in {"fits", "tight", "too_big", "unknown"}
 
+    # Each model says whether vision can be added; Gemma's file is untested.
+    assert [m["vision"]["available"] for m in suggested] == [True, True, True, False]
+    assert suggested[1]["vision"] == {
+        "available": True,
+        "installed": False,
+        "size_mb": llm_client.SUGGESTED_MODELS[1]["projector_mb"],
+    }
+    assert llm["models"][0]["vision"] == suggested[1]["vision"]
+    assert llm["vision_enabled"] is True
+
     # The downloaded list and the agent gate name and link the same model.
     installed = body["llm"]["models"][0]
     catalog = llm_client.SUGGESTED_MODELS[1]

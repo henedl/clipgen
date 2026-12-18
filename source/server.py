@@ -2528,12 +2528,12 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             ]
         else:
             return {}, f"Invalid reset directive: {reset!r}"
-        # A reset never flips the AI switches, agent access or sharing back.
+        # A reset never flips the AI switches, vision, agent access or sharing back.
         target_names = [
             name
             for name in target_names
             if config.STUDIO_SETTINGS[name].get("group")
-            not in ("AI", "Agents", "Sharing")
+            not in ("AI", "Vision", "Agents", "Sharing")
         ]
 
         applied: dict[str, Any] = {}
@@ -4928,6 +4928,24 @@ def _register_settings_routes(combined: Flask) -> None:
             ["GET"],
         ),
         (
+            "/api/models/llm/projector/download",
+            "combined_projector_download",
+            transcripts_server.api_projector_download,
+            ["POST"],
+        ),
+        (
+            "/api/models/llm/projector/download-status",
+            "combined_projector_download_status",
+            transcripts_server.api_projector_download_status,
+            ["GET"],
+        ),
+        (
+            "/api/models/llm/projector/<name>",
+            "combined_projector_delete",
+            transcripts_server.api_projector_delete,
+            ["DELETE"],
+        ),
+        (
             "/api/models/redact/download",
             "combined_redact_download",
             transcripts_server.api_redact_download,
@@ -4998,6 +5016,7 @@ def api_models() -> Response:
             "unusable": failures.get(m["name"], ""),
             "fit": llm_client.model_fit(round(m["size_bytes"] / (1024 * 1024)), hw),
             "source": m.get("source", "local"),
+            "vision": llm_client.projector_info(m["name"]),
         }
         for m in raw
     ]
@@ -5017,6 +5036,7 @@ def api_models() -> Response:
             "installed": llm_client.is_model_installed(m["name"], raw),
             "unusable": failures.get(llm_client.model_name(m["name"]), ""),
             "fit": llm_client.model_fit(m["size_mb"], hw),
+            "vision": llm_client.projector_info(m["name"]),
         }
         for m in llm_client.SUGGESTED_MODELS
     ]
@@ -5065,6 +5085,7 @@ def api_models() -> Response:
             "suggested": llm_suggested,
             "agents": llm_agents,
             "base_url": config.LLM_BASE_URL,
+            "vision_enabled": config.LLM_VISION_ENABLED,
             "hardware": dict(hw, note=llm_client.fit_note(hw)),
             "recommended": llm_client.recommend_model(hw),
         },

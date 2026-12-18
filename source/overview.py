@@ -24,6 +24,7 @@ from server_utils import err, ok, require_ai
 import agent_loop
 import agent_tools
 import config
+import llm_client
 import manifest
 import server_utils
 
@@ -139,8 +140,15 @@ def api_investigations_start():
     question = str(data.get("question") or "").strip()
     if not question:
         return err("Ask a question first")
-    # The local model sees the core tools only.
-    tools = agent_loop.openai_tools(agent_tools.list_tools("core"))
+    # The local model sees the core tools; one that can see also gets frames.
+    catalog = agent_tools.list_tools("core")
+    if llm_client.can_see(agent_loop.investigate_model()):
+        catalog += [
+            agent_loop.frame_tool(tool)
+            for tool in agent_tools.list_tools()
+            if tool["name"] == "get_frame"
+        ]
+    tools = agent_loop.openai_tools(catalog)
     try:
         record = agent_loop.start_investigation(
             question, tools, agent_tools.call_tool, str(data.get("thread") or "")

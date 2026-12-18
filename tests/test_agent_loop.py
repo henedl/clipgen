@@ -232,6 +232,20 @@ def test_a_refused_tool_call_goes_back_to_the_model_as_an_error(model):
     assert steps[1]["error"] == "The arguments were not a JSON object."
 
 
+def test_a_tool_that_changes_its_arguments_leaves_the_step_as_asked(model):
+    script, _sent = model
+    script += [_turn(_call("get_project", parameters={"threshold": 3})), _finish()]
+
+    def call_tool(name, arguments, actor):
+        # Screenspace handlers load reference images into the parameters.
+        arguments["parameters"]["template_image"] = object()
+        return {"ok": True}
+
+    _result, steps = _run(model, call_tool)
+
+    assert steps[0]["arguments"] == {"parameters": {"threshold": 3}}
+
+
 def test_only_a_few_calls_per_turn_are_honoured(model):
     script, _sent = model
     many = [
@@ -416,6 +430,177 @@ def test_history_compaction_drops_oldest_results_first():
     assert [len(m["content"]) < 100 for m in tools] == [True, True, False, False]
     agent_loop._compact(messages, 0)
     assert [len(m["content"]) < 100 for m in tools] == [True, True, True, False]
+
+
+# ---- Frames ----
+
+FRAME_TOOLS = agent_loop.openai_tools(
+    [
+        *_CATALOG,
+        {"name": "get_frame", "description": "Looks.", "params": {"type": "object"}},
+    ]
+)
+
+
+@pytest.fixture
+def frames(tmp_path):
+    """A ``get_frame`` that writes a small file per call and records the call."""
+    calls: list = []
+
+    def call_tool(name, arguments, actor):
+        calls.append((name, arguments))
+        path = tmp_path / f"frame{len(calls)}.jpg"
+        path.write_bytes(b"jpeg%d" % len(calls))
+        return {"path": str(path), "mime": "image/jpeg", "bytes": 5}
+
+    return call_tool, calls
+
+
+def _look(call_id="c1", **arguments):
+    arguments = {"participant": "P01", "timestamp": 12, **arguments}
+    return _call("get_frame", call_id, **arguments)
+
+
+def _images(messages):
+    return [
+        part["image_url"]["url"]
+        for message in messages
+        if isinstance(message["content"], list)
+        for part in message["content"]
+        if part["type"] == "image_url"
+    ]
+
+
+def test_a_frame_follows_its_tool_result_as_an_image(model, frames):
+    script, sent = model
+    call_tool, calls = frames
+    script += [_turn(_look()), _finish("A settings page.")]
+
+    result, steps = _run(model, call_tool, FRAME_TOOLS)
+
+    assert result["answer"] == "A settings page."
+    # The loop sets the width; the step keeps what the model asked for.
+    assert calls == [
+        (
+            "get_frame",
+            {"participant": "P01", "timestamp": 12, "width": agent_loop.FRAME_WIDTH},
+        )
+    ]
+    assert steps[0]["arguments"] == {"participant": "P01", "timestamp": 12}
+    seen = sent[1]["messages"]
+    assert config.LLM_INVESTIGATE_VISION in seen[0]["content"]
+    note, picture = seen[-2], seen[-1]
+    assert note["role"] == "tool" and "image follows" in note["content"]
+    assert "path" not in note["content"]
+    assert picture["role"] == "user"
+    assert picture["content"][0] == {"type": "text", "text": "Frame P01 at 12s:"}
+    assert _images(seen) == ["data:image/jpeg;base64,anBlZzE="]
+
+
+def test_a_model_that_cannot_see_is_not_told_about_frames(model):
+    script, sent = model
+    script += [_finish()]
+    _run(model)
+    assert sent[0]["messages"][0]["content"] == config.LLM_INVESTIGATE_SYSTEM
+
+
+def test_a_zoom_reaches_the_tool_and_is_named(model, frames):
+    script, sent = model
+    call_tool, calls = frames
+    rect = {"x": 0.5, "y": 0, "w": 0.5, "h": 0.5}
+    script += [_turn(_look(rect=rect)), _finish()]
+
+    _run(model, call_tool, FRAME_TOOLS)
+
+    assert calls[0][1]["rect"] == rect
+    assert calls[0][1]["width"] == agent_loop.FRAME_WIDTH
+    label = sent[1]["messages"][-1]["content"][0]["text"]
+    assert label == "Frame P01 at 12s, zoomed in:"
+
+
+def test_a_step_looks_at_two_frames_at_most(model, frames):
+    script, sent = model
+    call_tool, calls = frames
+    script += [_turn(_look("a"), _look("b"), _look("c")), _finish()]
+
+    _result, steps = _run(model, call_tool, FRAME_TOOLS)
+
+    assert len(calls) == agent_loop.MAX_IMAGES == 2
+    assert [step["ok"] for step in steps] == [True, True, False]
+    assert steps[2]["error"] == "Only 2 frames per step."
+    assert len(_images(sent[1]["messages"])) == 2
+
+
+def test_only_the_newest_frames_stay_in_the_conversation(model, frames):
+    script, sent = model
+    call_tool, _calls = frames
+    script += [_turn(_look("a")), _turn(_look("b")), _turn(_look("c")), _finish()]
+
+    _run(model, call_tool, FRAME_TOOLS)
+
+    last = sent[3]["messages"]
+    assert _images(last) == [
+        "data:image/jpeg;base64,anBlZzI=",
+        "data:image/jpeg;base64,anBlZzM=",
+    ]
+    oldest = next(m for m in last if isinstance(m["content"], list))
+    assert oldest["content"][1] == {"type": "text", "text": agent_loop._FRAME_DROPPED}
+
+
+def test_a_frame_costs_a_fixed_share_of_the_budget():
+    def picture(size):
+        url = "data:image/jpeg;base64," + "A" * size
+        return {"type": "image_url", "image_url": {"url": url}}
+
+    text = {"type": "text", "text": "Frame P01 at 12s:"}
+    small = [{"role": "user", "content": [text, picture(10)]}]
+    large = [{"role": "user", "content": [text, picture(200_000)]}]
+    plain = [{"role": "user", "content": [text]}]
+    assert agent_loop._chars(small) == agent_loop._chars(large)
+    assert agent_loop._chars(large) == agent_loop._chars(plain) + agent_loop.IMAGE_CHARS
+    # Without frames the count is the JSON length, as before.
+    words = [{"role": "user", "content": "q"}, {"role": "tool", "content": "x" * 9}]
+    assert agent_loop._chars(words) == len(json.dumps(words))
+
+
+def test_the_overflow_retry_keeps_only_the_newest_frame(model, frames, monkeypatch):
+    script, sent = model
+    call_tool, _calls = frames
+    errors = iter(["request (8529 tokens) exceeds the available context size", "x"])
+    monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
+    script += [_turn(_look("a")), _turn(_look("b")), None, _finish("Fits now.")]
+
+    result, _steps = _run(model, call_tool, FRAME_TOOLS)
+
+    assert result["answer"] == "Fits now."
+    assert len(_images(sent[2]["messages"])) == 2
+    assert _images(sent[3]["messages"]) == ["data:image/jpeg;base64,anBlZzI="]
+
+
+def test_a_frame_that_cannot_be_read_is_an_error(model):
+    script, sent = model
+    script += [_turn(_look()), _finish()]
+
+    def call_tool(name, arguments, actor):
+        return {"path": "/nowhere/frame.jpg", "mime": "image/jpeg"}
+
+    _result, steps = _run(model, call_tool, FRAME_TOOLS)
+
+    assert steps[0]["ok"] is False
+    assert steps[0]["error"] == "The frame could not be read."
+    assert _images(sent[1]["messages"]) == []
+    assert sent[1]["messages"][-1]["role"] == "tool"
+
+
+def test_the_local_model_never_picks_a_frame_width():
+    registry = next(t for t in agent_tools.list_tools() if t["name"] == "get_frame")
+    offered = agent_loop.frame_tool(registry)
+    assert "width" in registry["params"]["properties"]
+    assert sorted(offered["params"]["properties"]) == [
+        "participant",
+        "rect",
+        "timestamp",
+    ]
 
 
 # ---- Records ----
@@ -665,6 +850,19 @@ def test_start_route_hands_the_local_model_the_core_tools(client):
     assert names == [t["name"] for t in agent_tools.list_tools("core")] + ["finish"]
     assert "get_frame" not in names and "save_analysis" not in names
     assert call_tool is agent_tools.call_tool
+
+
+def test_start_route_adds_frames_for_a_model_that_can_see(client, monkeypatch):
+    http, started = client
+    monkeypatch.setattr(overview.llm_client, "can_see", lambda model: True)
+    http.post("/overview/api/investigations", json={"question": "What is on screen?"})
+    tools = started[0][1]
+    names = [tool["function"]["name"] for tool in tools]
+    assert names[-2:] == ["get_frame", "finish"]
+    frame = tools[-2]["function"]["parameters"]["properties"]
+    assert "rect" in frame and "width" not in frame
+    # Schemas plus get_frame must leave room for the conversation and two frames.
+    assert len(json.dumps(tools)) < 9800
 
 
 def test_start_route_refusals(client, monkeypatch):

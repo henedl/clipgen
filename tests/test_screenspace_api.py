@@ -2465,6 +2465,47 @@ def test_video_frame_cache_invalidates_on_mtime_change(client, tmp_path, monkeyp
     assert len(calls) == 2
 
 
+def test_video_frame_crops_to_a_rect(client, tmp_path, monkeypatch):
+    """``rect`` returns the part an agent zoomed into, scaled down to ``w``."""
+    import cv2
+    import numpy as np
+
+    import video as video_mod
+
+    video_file = tmp_path / "study_P04.mp4"
+    video_file.write_bytes(b"\x00original")
+    monkeypatch.setattr(
+        screenspace_server,
+        "_participants",
+        [{"id": "P04", "video_paths": [str(video_file)], "has_video": True}],
+    )
+    monkeypatch.setattr(screenspace_server, "_frame_cache", server_utils.MediaCache(8))
+    # Left half black, right half white, 400 x 200.
+    frame = np.zeros((200, 400, 3), dtype=np.uint8)
+    frame[:, 200:] = 255
+    monkeypatch.setattr(
+        video_mod, "extract_frame_at_timestamp", lambda path, ts: frame.copy()
+    )
+    url = "/screenspace/api/video/frame/P04/0.0"
+
+    def decoded(query):
+        resp = client.get(url + query)
+        assert resp.status_code == 200
+        return cv2.imdecode(np.frombuffer(resp.data, np.uint8), cv2.IMREAD_COLOR)
+
+    right = decoded("?rect=0.5,0,0.5,0.5")
+    assert right.shape[:2] == (100, 200)
+    assert right.mean() > 250
+    # Wider than w: scaled down, same shape.
+    assert decoded("?rect=0.5,0,0.5,0.5&w=100").shape[:2] == (50, 100)
+    # Narrower than w: kept at its own size.
+    assert decoded("?rect=0,0,0.25,0.5&w=768").shape[:2] == (100, 100)
+    assert decoded("?rect=0,0,0.25,0.5").mean() < 5
+
+    for bad in ("0.5,0,0.5", "a,b,c,d", "0.8,0,0.4,0.5", "0,0,0,0.5"):
+        assert client.get(url + "?rect=" + bad).status_code == 400, bad
+
+
 def test_preview_change_cache_reuses_decoded_frames_until_mtime_changes(
     client, tmp_path, monkeypatch
 ):

@@ -899,6 +899,17 @@ html[data-theme="light"] .settings-sidebar {
   mask-image: url("icons/arrow-up-right.svg");
 }
 
+.settings-llm-model-icon--vision {
+  -webkit-mask-image: url("icons/eye.svg");
+  mask-image: url("icons/eye.svg");
+}
+
+/* Armed: the next click removes vision. */
+.is-armed > .settings-llm-model-icon--vision {
+  -webkit-mask-image: url("icons/eye-slash.svg");
+  mask-image: url("icons/eye-slash.svg");
+}
+
 .settings-llm-model-icon--delete {
   width: var(--icon-size-sm);
   height: var(--icon-size-sm);
@@ -1188,6 +1199,42 @@ html[data-theme="light"] .settings-sidebar {
 .settings-model-row:focus-within .settings-llm-model-reveal,
 .settings-model-row-actions .settings-model-row-download {
   opacity: 1;
+}
+
+/* Installed vision is a state, so its eye always shows. */
+.settings-model-row-actions .settings-model-row-vision-on {
+  opacity: 1;
+  color: var(--color-accent);
+}
+
+.settings-model-row-actions .settings-model-row-vision-on.is-off {
+  color: var(--color-text-dim);
+}
+
+.settings-model-row-actions .settings-model-row-vision-on.is-armed {
+  color: var(--danger);
+}
+
+/* Add-vision waits for hover like the other actions, but shows while it downloads. */
+.settings-model-row-actions .settings-model-row-vision-add:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settings-model-slot-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.settings-model-slot-sees {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  color: var(--color-accent);
+}
+
+.settings-model-row-vision:not(:empty)::before {
+  content: " · ";
 }
 
 .settings-model-row-actions .settings-model-row-download:disabled {

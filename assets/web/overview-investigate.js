@@ -6,6 +6,8 @@
  * show under the answer, resolved through ../studio/api/manifest. Each investigation is a thread:
  * a follow-up asks the model again with the earlier answers in view. Findings
  * an outside agent saved with save_finding land in the same list.
+ * A model with vision looks at frames (get_frame); each one is a link that
+ * shows the frame on hover and pins it on click.
  *
  * Owns no hub data: everything comes from api/investigations on the Overview
  * blueprint. It polls only while a run is live. Lifecycle:
@@ -34,6 +36,17 @@
     mediaKey: "",
   };
   var MEDIA_LABELS = { clip: "Clip", screen: "Screenshot", gif: "GIF", reel: "Reel" };
+  // Request widths for a hovered and a pinned frame, and a crop's locator.
+  var FRAME_HOVER_W = 320;
+  var FRAME_PIN_W = 960;
+  var FRAME_LOCATOR_W = 320;
+  // Largest box a frame is shown in, as [width px, share of the window height].
+  var FRAME_HOVER_BOX = [320, 0.4];
+  var FRAME_PIN_BOX = [720, 0.6];
+  // A small crop is enlarged at most this much.
+  var FRAME_MAX_UPSCALE = 3;
+  // The one frame popover, the link that opened it, and its pinned state.
+  var framePop = { node: null, link: null, pinned: false };
   var dom = {};
   var poller = createPoller(load, POLL_MS, { runImmediately: false });
 
@@ -271,6 +284,13 @@
     if (refs.length) block.appendChild(mediaStrip(refs, evidence));
 
     var steps = turn.steps || [];
+    var looked = steps.filter(isFrameStep);
+    if (looked.length) {
+      var frames = el("div", "iv-frames");
+      frames.appendChild(el("span", "iv-frames-label", "Frames looked at"));
+      for (var f = 0; f < looked.length; f++) frames.appendChild(frameLink(looked[f].arguments));
+      block.appendChild(frames);
+    }
     if (steps.length) block.appendChild(stepList(id + ":" + index, steps));
 
     var meta = el("div", "iv-meta");
@@ -398,6 +418,116 @@
     player.appendChild(vid);
   }
 
+  // ---- Frames the model looked at ----
+
+  function isFrameStep(step) {
+    return step.tool === "get_frame" && step.ok && step.arguments && step.arguments.participant;
+  }
+
+  // The frame as the model saw it; whole drops a zoom's crop.
+  function frameUrl(args, width, whole) {
+    var url = "../screenspace/api/video/frame/" + encodeURIComponent(args.participant) +
+      "/" + encodeURIComponent(args.timestamp || 0) + "?w=" + width;
+    var r = args.rect;
+    if (r && !whole) url += "&rect=" + [r.x, r.y, r.w, r.h].join(",");
+    return url;
+  }
+
+  // Hover or focus shows the frame; a click pins it.
+  function frameLink(args) {
+    var link = el("button", "iv-frame");
+    link.type = "button";
+    link.setAttribute("aria-haspopup", "dialog");
+    link.appendChild(el("span", "iv-frame-icon"));
+    link.appendChild(el("span", "iv-chip-who", args.participant));
+    link.appendChild(el("span", "iv-chip-time cg-mono", formatTime(args.timestamp || 0)));
+    if (args.rect) link.appendChild(el("span", "iv-chip-note", "zoomed"));
+    function peek() { if (!framePop.pinned) showFrame(link, args, false); }
+    function leave() { if (!framePop.pinned && framePop.link === link) hideFrame(); }
+    link.addEventListener("mouseenter", peek);
+    link.addEventListener("focus", peek);
+    link.addEventListener("mouseleave", leave);
+    link.addEventListener("blur", leave);
+    link.addEventListener("click", function () {
+      if (framePop.pinned && framePop.link === link) hideFrame();
+      else showFrame(link, args, true);
+    });
+    return link;
+  }
+
+  function showFrame(link, args, pinned) {
+    hideFrame();
+    var pop = el("div", "iv-frame-pop" + (pinned ? " is-pinned" : ""));
+    pop.setAttribute("role", "dialog");
+    var caption = args.participant + " " + formatTime(args.timestamp || 0) + (args.rect ? ", zoomed" : "");
+    pop.setAttribute("aria-label", "Frame " + caption);
+    var img = document.createElement("img");
+    img.className = "iv-frame-img";
+    img.alt = "Frame " + caption;
+    // The image sets the popover's size, so place it again once it loads.
+    img.addEventListener("load", function () {
+      if (framePop.node !== pop) return;
+      var box = pinned ? FRAME_PIN_BOX : FRAME_HOVER_BOX;
+      var scale = Math.min(
+        Math.min(box[0], window.innerWidth * 0.9) / img.naturalWidth,
+        (window.innerHeight * box[1]) / img.naturalHeight,
+        FRAME_MAX_UPSCALE
+      );
+      img.style.width = Math.round(img.naturalWidth * scale) + "px";
+      img.classList.add("is-loaded");
+      positionPopoverAnchored(pop, link.getBoundingClientRect());
+    });
+    img.src = frameUrl(args, pinned ? FRAME_PIN_W : FRAME_HOVER_W, false);
+    pop.appendChild(img);
+    if (pinned) {
+      var foot = el("div", "iv-frame-foot");
+      foot.appendChild(el("span", "", caption));
+      if (args.rect) foot.appendChild(frameLocator(args));
+      pop.appendChild(foot);
+    }
+    document.body.appendChild(pop);
+    positionPopoverAnchored(pop, link.getBoundingClientRect());
+    link.classList.toggle("is-pinned", pinned);
+    framePop.node = pop;
+    framePop.link = link;
+    framePop.pinned = pinned;
+    if (pinned) document.addEventListener("mousedown", frameOutside, true);
+  }
+
+  // Where a zoom sits: the whole frame with the crop outlined.
+  function frameLocator(args) {
+    var r = args.rect;
+    var box = el("div", "iv-frame-locator");
+    var whole = document.createElement("img");
+    whole.alt = "";
+    whole.src = frameUrl(args, FRAME_LOCATOR_W, true);
+    box.appendChild(whole);
+    var mark = el("span", "iv-frame-locator-rect");
+    mark.style.left = r.x * 100 + "%";
+    mark.style.top = r.y * 100 + "%";
+    mark.style.width = r.w * 100 + "%";
+    mark.style.height = r.h * 100 + "%";
+    box.appendChild(mark);
+    return box;
+  }
+
+  function hideFrame() {
+    if (!framePop.node) return false;
+    framePop.node.remove();
+    if (framePop.link) framePop.link.classList.remove("is-pinned");
+    document.removeEventListener("mousedown", frameOutside, true);
+    framePop.node = null;
+    framePop.link = null;
+    framePop.pinned = false;
+    return true;
+  }
+
+  // A click outside a pinned frame closes it; its own link toggles it instead.
+  function frameOutside(e) {
+    if (framePop.node.contains(e.target) || framePop.link.contains(e.target)) return;
+    hideFrame();
+  }
+
   function stepList(id, steps) {
     var details = document.createElement("details");
     details.className = "iv-steps";
@@ -411,7 +541,8 @@
       var row = el("div", "iv-step" + (step.ok ? "" : " is-error"));
       row.appendChild(el("span", "iv-step-tool cg-mono", step.tool));
       var args = step.arguments ? JSON.stringify(step.arguments) : "";
-      row.appendChild(el("span", "iv-step-args cg-mono", args === "{}" ? "" : args));
+      if (isFrameStep(step)) row.appendChild(frameLink(step.arguments));
+      else row.appendChild(el("span", "iv-step-args cg-mono", args === "{}" ? "" : args));
       if (!step.ok && step.error) row.appendChild(el("span", "iv-step-error", step.error));
       details.appendChild(row);
     }
@@ -431,7 +562,12 @@
   function deactivate() {
     ivState.active = false;
     poller.stop();
+    hideFrame();
   }
+
+  window.ClipgenHotkeys.registerEscape(function () {
+    return ivState.active && framePop.pinned && hideFrame();
+  });
 
   window.addEventListener("pagehide", function () { poller.stop(); });
 

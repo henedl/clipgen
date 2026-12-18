@@ -650,6 +650,27 @@ def _seed_investigations() -> None:
                                     "ok": True,
                                     "ms": 3,
                                 },
+                                {
+                                    "tool": "get_frame",
+                                    "arguments": {"participant": "P01", "timestamp": 2},
+                                    "ok": True,
+                                    "ms": 40,
+                                },
+                                {
+                                    "tool": "get_frame",
+                                    "arguments": {
+                                        "participant": "P01",
+                                        "timestamp": 2,
+                                        "rect": {
+                                            "x": 0.5,
+                                            "y": 0.2,
+                                            "w": 0.4,
+                                            "h": 0.5,
+                                        },
+                                    },
+                                    "ok": True,
+                                    "ms": 38,
+                                },
                             ],
                             "answer": (
                                 "**P01** asked where the export button was and "

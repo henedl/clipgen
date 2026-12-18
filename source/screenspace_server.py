@@ -1114,7 +1114,18 @@ def api_video_frame(participant: str, timestamp: str) -> FlaskResponse:
     ``immutable`` ``Cache-Control`` below.
     """
     ts = parse_number_arg(timestamp, "timestamp")
-    jpeg_bytes = frame_jpeg(participant, ts, request.args.get("w", 0, type=int))
+    rect = None
+    raw_rect = request.args.get("rect", "")
+    if raw_rect:
+        # "x,y,w,h" as frame fractions: the crop an agent zoomed into.
+        try:
+            rect = tuple(float(part) for part in raw_rect.split(","))
+        except ValueError:
+            rect = ()
+        if len(rect) != 4:
+            raise ApiError("rect must be x,y,w,h")
+    width = request.args.get("w", 0, type=int)
+    jpeg_bytes = frame_jpeg(participant, ts, width, rect)
     return Response(
         jpeg_bytes,
         mimetype="image/jpeg",
@@ -1122,8 +1133,17 @@ def api_video_frame(participant: str, timestamp: str) -> FlaskResponse:
     )
 
 
-def frame_jpeg(participant: str, ts: float, width: int = 0) -> bytes:
-    """Cached JPEG of the frame at global *ts*; *width* 0 keeps the source size."""
+def frame_jpeg(
+    participant: str,
+    ts: float,
+    width: int = 0,
+    rect: "tuple[float, ...] | None" = None,
+) -> bytes:
+    """Cached JPEG of the frame at global *ts*; *width* 0 keeps the source size.
+
+    *rect* is ``(x, y, w, h)`` as frame fractions: the frame is cropped to it
+    first, then scaled down to *width* if it is wider.
+    """
     # Map the global time into the owning sub-video; single-video is unchanged.
     mapped = _map_participant_time(participant, ts)
     if mapped is None:
@@ -1131,19 +1151,40 @@ def frame_jpeg(participant: str, ts: float, width: int = 0) -> bytes:
     video_path, local_ts = mapped
     mtime_ns = mtime_or_zero(video_path)
 
-    cache_key = (video_path, mtime_ns, round(local_ts, 3), width)
+    if rect is not None:
+        x, y, w, h = rect
+        if min(x, y) < 0 or w <= 0 or h <= 0:
+            raise ApiError("rect needs a width and a height")
+        if x + w > 1 or y + h > 1:
+            raise ApiError("rect reaches past the frame")
+        rect = tuple(round(value, 4) for value in rect)
+    cache_key = (video_path, mtime_ns, round(local_ts, 3), width, rect)
     failure = "Could not extract frame"
 
     def _encode() -> bytes | None:
         nonlocal failure
-        if width > 0:
+        if width > 0 and rect is None:
             return video.extract_thumbnail_bytes(video_path, local_ts, width=width)
-        frame = video.extract_frame_at_timestamp(video_path, local_ts)
+        if rect is None:
+            frame = video.extract_frame_at_timestamp(video_path, local_ts)
+        else:
+            frame = _decoded_video_frame(video_path, mtime_ns, local_ts)
         if frame is None:
             failure = "Could not read frame at timestamp"
             return None
         import cv2
 
+        if rect is not None:
+            x, y, w, h = rect
+            full_h, full_w = frame.shape[:2]
+            left, top = round(x * full_w), round(y * full_h)
+            right = max(left + 1, round((x + w) * full_w))
+            bottom = max(top + 1, round((y + h) * full_h))
+            frame = frame[top:bottom, left:right]
+            crop_h, crop_w = frame.shape[:2]
+            if 0 < width < crop_w:
+                size = (width, max(1, round(crop_h * width / crop_w)))
+                frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
         success, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
         return jpeg.tobytes() if success else None
 
