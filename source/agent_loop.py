@@ -291,7 +291,8 @@ def run_investigation(
     each tool call as it finishes. *history* is the thread's earlier turns.
     Returns ``{status, answer, evidence, artifacts, error}`` with status
     ``done``, ``failed`` or ``cancelled``. ``finish`` may ask for the evidence
-    to be cut into clips, stills or a reel; ``artifacts`` names them.
+    to be cut into clips, stills or a reel; ``artifacts`` names them. A
+    cancelled turn cancels the scans it started.
     """
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM},
@@ -308,6 +309,26 @@ def run_investigation(
             "error": error,
         }
 
+    # Scans this turn queued; Stop cancels the ones still running.
+    scans: list[str] = []
+
+    def cancelled() -> dict[str, Any]:
+        for task_id in scans:
+            arguments = {"task_id": task_id}
+            step: dict[str, Any] = {"tool": "cancel_scan", "arguments": arguments}
+            started = time.monotonic()
+            try:
+                call_tool("cancel_scan", arguments, ACTOR)
+                step["ok"] = True
+            except Exception as exc:
+                if getattr(exc, "fields", {}).get("reason") == "already_ended":
+                    continue
+                step.update(ok=False, error=str(getattr(exc, "message", exc)))
+            step["ms"] = round((time.monotonic() - started) * 1000)
+            if on_step is not None:
+                on_step(step)
+        return outcome("cancelled")
+
     # A prose answer the model gave before being asked to call finish.
     prose = ""
     for turn_number in range(1, MAX_TURNS + 1):
@@ -321,7 +342,7 @@ def run_investigation(
         _compact(messages)
         turn = _ask(messages, offered, model, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
-            return outcome("cancelled")
+            return cancelled()
         if isinstance(turn, str):
             # The prose answer stands if the follow-up turn went wrong.
             return outcome("done", prose) if prose else outcome("failed", error=turn)
@@ -380,6 +401,9 @@ def run_investigation(
                     # The registry's refusals are instructions for the next try.
                     result = {"error": str(getattr(exc, "message", exc))}
             step["ok"] = not (isinstance(result, dict) and "error" in result)
+            started_scan = call["name"] == "start_scan" and step["ok"]
+            if started_scan and isinstance(result, dict) and result.get("task_id"):
+                scans.append(result["task_id"])
             if not step["ok"]:
                 step["error"] = str(result["error"])
             step["ms"] = round((time.monotonic() - started) * 1000)
@@ -389,7 +413,7 @@ def run_investigation(
                 {"role": "tool", "tool_call_id": call["id"], "content": _clip(result)}
             )
             if cancel_event is not None and cancel_event.is_set():
-                return outcome("cancelled")
+                return cancelled()
     if prose:
         return outcome("done", prose)
     return outcome("failed", error="The model did not finish within its steps.")

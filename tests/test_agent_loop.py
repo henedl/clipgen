@@ -22,6 +22,9 @@ _CATALOG = [
     },
 ]
 TOOLS = agent_loop.openai_tools(_CATALOG)
+SCAN_TOOLS = agent_loop.openai_tools(
+    [{"name": "start_scan", "description": "Scans.", "params": {"type": "object"}}]
+)
 
 
 def _call(name, call_id="c1", **arguments):
@@ -58,7 +61,7 @@ def model(monkeypatch):
     return script, sent
 
 
-def _run(model, call_tool=None, **kwargs):
+def _run(model, call_tool=None, tools=TOOLS, **kwargs):
     steps: list = []
 
     def default_tool(name, arguments, actor):
@@ -66,7 +69,7 @@ def _run(model, call_tool=None, **kwargs):
 
     result = agent_loop.run_investigation(
         "What happened?",
-        TOOLS,
+        tools,
         call_tool or default_tool,
         on_step=steps.append,
         **kwargs,
@@ -312,6 +315,62 @@ def test_stop_ends_the_run_between_tool_calls(model):
     result, steps = _run(model, stopping, cancel_event=cancel)
     assert result["status"] == "cancelled"
     assert len(steps) == 1
+
+
+def _scanning_tool(cancel, refuse=None):
+    """Queues scans t1, t2; stops on the second; *refuse* maps ids to reasons."""
+    calls: list = []
+
+    def call_tool(name, arguments, actor):
+        calls.append((name, arguments, actor))
+        if name == "start_scan":
+            task_id = f"t{sum(1 for c in calls if c[0] == 'start_scan')}"
+            if task_id == "t2":
+                cancel.set()
+            return {"task_id": task_id, "status": "queued"}
+        reason = (refuse or {}).get(arguments.get("task_id"))
+        if reason:
+            raise server_utils.ApiError("No", 409, reason=reason)
+        return {"task_id": arguments["task_id"]}
+
+    return call_tool, calls
+
+
+def test_stop_cancels_the_scans_the_turn_started(model):
+    script, _sent = model
+    cancel = threading.Event()
+    script += [_turn(_call("start_scan"), _call("start_scan", "c2")), _finish()]
+    call_tool, calls = _scanning_tool(cancel, {"t1": "already_ended"})
+    result, steps = _run(model, call_tool, SCAN_TOOLS, cancel_event=cancel)
+    assert result["status"] == "cancelled"
+    cancels = [c for c in calls if c[0] == "cancel_scan"]
+    assert cancels == [
+        ("cancel_scan", {"task_id": "t1"}, "agent:local"),
+        ("cancel_scan", {"task_id": "t2"}, "agent:local"),
+    ]
+    # A scan that already ended needs no step.
+    assert [s["tool"] for s in steps] == ["start_scan", "start_scan", "cancel_scan"]
+    assert steps[-1]["ok"] and steps[-1]["arguments"] == {"task_id": "t2"}
+
+
+def test_a_failed_cancel_is_a_failed_step(model):
+    script, _sent = model
+    cancel = threading.Event()
+    script += [_turn(_call("start_scan"), _call("start_scan", "c2")), _finish()]
+    call_tool, _calls = _scanning_tool(cancel, {"t1": "not_owner"})
+    _result, steps = _run(model, call_tool, SCAN_TOOLS, cancel_event=cancel)
+    failed = [s for s in steps if s["tool"] == "cancel_scan" and not s["ok"]]
+    assert [s["arguments"] for s in failed] == [{"task_id": "t1"}]
+    assert failed[0]["error"] == "No"
+
+
+def test_a_finished_turn_leaves_its_scans_running(model):
+    script, _sent = model
+    script += [_turn(_call("start_scan")), _finish()]
+    call_tool, calls = _scanning_tool(threading.Event())
+    result, _steps = _run(model, call_tool, SCAN_TOOLS)
+    assert result["status"] == "done"
+    assert [c[0] for c in calls] == ["start_scan"]
 
 
 def test_an_overfull_request_is_retried_with_older_results_dropped(model, monkeypatch):

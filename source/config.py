@@ -647,6 +647,8 @@ LLM_INVESTIGATE_SYSTEM: str = (
     "or said.\n"
     "How to work:\n"
     "- Call get_project first to see the participants and what data exists.\n"
+    "- get_analysis returns a participant's stored summary and friction "
+    "moments. Read it before searching.\n"
     "- search_transcript finds what was said.\n"
     "- find_evidence shows everything known about one participant's time "
     "window: events on screen, transcript lines, marks and observations.\n"

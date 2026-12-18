@@ -9,6 +9,7 @@ from flask import Flask
 from werkzeug.exceptions import HTTPException
 
 import agent_server
+import agent_loop
 import agent_tools
 import config
 import manifest
@@ -190,10 +191,14 @@ def test_the_local_model_sees_the_core_loop_only():
         "get_scan",
         "find_evidence",
         "search_transcript",
+        "get_analysis",
         "start_transcription",
         "add_marks",
         "save_region",
     ]
+    # Schemas share the local model's 8192-token window; grow it on purpose.
+    schema = agent_loop.openai_tools(agent_tools.list_tools("core"))
+    assert len(json.dumps(schema)) < 9000
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
         "start_scan",
@@ -1298,7 +1303,22 @@ def test_save_friction_and_report_take_the_apps_shapes(analyses, monkeypatch):
     assert report["sources"] == {"observations": 2, "bookmarks": 1}
     read = _call("get_analysis", participant="P01")
     assert read["friction"]["moments"][0]["category"] == "confusion"
+    # The moment's line gives it seconds.
+    assert (
+        read["friction"]["moments"][0]["start"],
+        read["friction"]["moments"][0]["end"],
+    ) == (
+        analyses["segments"][1]["start"],
+        analyses["segments"][1]["end"],
+    )
     assert read["report"] == "## P01\nStruggled."
+    # kind narrows the read to one analysis.
+    only = _call("get_analysis", participant="P01", kind="friction")
+    assert only["made_by"] == {"friction": "agent:test"}
+    assert "friction" in only and not {"summary", "claims", "report"} & set(only)
+    summary = _call("get_analysis", participant="P01", kind="summary")
+    assert {"summary", "claims"} <= set(summary) and "friction" not in summary
+    assert _refusal("get_analysis", participant="P01", kind="x").code == 400
 
 
 @pytest.mark.parametrize(
