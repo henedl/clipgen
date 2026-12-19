@@ -193,13 +193,14 @@ def test_the_local_model_sees_the_core_loop_only():
         "find_evidence",
         "search_transcript",
         "get_analysis",
-        "start_transcription",
         "add_marks",
         "save_region",
+        "cancel_scan",
+        "exclude_events",
     ]
     # Schemas share the local model's 8192-token window; grow it on purpose.
-    schema = agent_loop.openai_tools(agent_tools.list_tools("core"))
-    assert len(json.dumps(schema)) < 9000
+    offered = [agent_loop.local_tool(t) for t in agent_tools.list_tools("core")]
+    assert len(json.dumps(agent_loop.openai_tools(offered))) < 9000
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
         "start_scan",
@@ -834,17 +835,80 @@ def test_cancel_scan_only_stops_its_own(scan):
     assert _refusal("cancel_scan", task_id="ss_a").fields == {"reason": "already_ended"}
 
 
+def _excluded():
+    return {e["id"] for e in screenspace_server._manifest["events"] if e["excluded"]}
+
+
 def test_exclude_events_hides_and_restores(scan):
     hidden = _call("exclude_events", event_ids=["ev_1", "ev_1", "nope"])
     assert hidden == {"updated": 1}
-    assert _last_activity()["writes"] == [
-        {"kind": "event", "id": "ev_1"},
-        {"kind": "event", "id": "nope"},
-    ]
+    assert _last_activity()["writes"] == [{"kind": "event", "id": "ev_1"}]
     assert _call("find_evidence", participant="P01", start=9, end=16)["events"] == []
     _call("exclude_events", event_ids=["ev_1"], excluded=False)
     found = _call("find_evidence", participant="P01", start=9, end=16)["events"]
     assert [event["id"] for event in found] == ["ev_1"]
+
+
+def test_exclude_events_by_scan_participant_and_time(scan):
+    # ev_1 (11 s), ev_2 (30 s), ev_4 (12 s, excluded) are P01's; ev_3 is P02's.
+    assert _call("exclude_events", task_id="ss_a", start=20) == {"updated": 1}
+    assert _excluded() == {"ev_2", "ev_4"}
+    restored = _call("exclude_events", participant="P01", excluded=False)
+    assert restored == {"updated": 3}
+    assert _excluded() == set()
+    # A point event at the window's start belongs; one at its end does not.
+    _call("exclude_events", participant="P01", start=11, end=30)
+    assert _excluded() == {"ev_1", "ev_4"}
+    assert _last_activity()["writes"] == [
+        {"kind": "event", "id": "ev_1"},
+        {"kind": "event", "id": "ev_4"},
+    ]
+    _call("exclude_events", task_id="ss_a", event_ids=["ev_3", "nope"])
+    assert _excluded() == {"ev_1", "ev_3", "ev_4"}
+
+
+def test_exclude_events_needs_a_selector(scan):
+    everything = _refusal("exclude_events", start=0, end=100)
+    assert everything.fields == {"reason": "bad_args"}
+    backwards = _refusal("exclude_events", task_id="ss_a", start=20, end=10)
+    assert "end must be greater" in backwards.message
+    assert _excluded() == {"ev_4"}
+
+
+def test_list_findings_reads_the_investigate_tab(project, monkeypatch):
+    monkeypatch.setattr(agent_loop, "_live", {})
+    first = agent_loop.save_finding("Why?", "Because.", None, "agent:scout")
+    second = agent_loop.save_finding("Where?", "There.", None, "agent:local")
+    live = {
+        "id": "inv_live",
+        "created_at": "now",
+        "turns": [
+            {
+                "question": "Still?",
+                "status": "running",
+                "steps": [{"tool": "get_project"}, {"tool": "start_scan"}],
+            }
+        ],
+    }
+    monkeypatch.setattr(agent_loop, "_live", {"record": live})
+
+    page = _call("list_findings", limit=2)
+
+    assert (page["total"], page["running"], page["next_offset"]) == (3, "inv_live", 2)
+    assert [item["id"] for item in page["items"]] == ["inv_live", second["id"]]
+    assert page["items"][0]["turns"] == [
+        {"question": "Still?", "status": "running", "steps": 2}
+    ]
+    turn = page["items"][1]["turns"][0]
+    assert (turn["answer"], turn["created_by"], turn["steps"]) == (
+        "There.",
+        "agent:local",
+        0,
+    )
+    rest = _call("list_findings", offset=2)
+    assert [item["id"] for item in rest["items"]] == [first["id"]]
+    assert "next_offset" not in rest
+    json.dumps(page)
 
 
 def test_save_region_stores_frame_fractions(scan, monkeypatch):

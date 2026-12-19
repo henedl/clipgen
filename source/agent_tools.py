@@ -40,6 +40,18 @@ _EVENT_KEYS = (
     "region",
     "task_id",
 )
+_FINDING_KEYS = (
+    "question",
+    "status",
+    "answer",
+    "evidence",
+    "artifacts",
+    "model",
+    "created_by",
+    "error",
+    "created_at",
+    "finished_at",
+)
 _LINE_KEYS = ("segment_id", "start", "end", "text", "speaker_name")
 _ANALYSIS_KINDS = ("summary", "citations", "friction", "report")
 
@@ -622,6 +634,36 @@ def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
     }
 
 
+def _list_findings(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import agent_loop
+
+    del actor
+    items = list(reversed(agent_loop.list_investigations()))
+    offset, limit = args.get("offset", 0), args.get("limit", 20)
+    page = items[offset : offset + limit]
+    result: dict[str, Any] = {
+        "total": len(items),
+        "running": agent_loop.running_id(),
+        "items": [
+            {
+                "id": item["id"],
+                "created_at": item.get("created_at", ""),
+                "turns": [
+                    {
+                        **{key: turn.get(key) for key in _FINDING_KEYS if key in turn},
+                        "steps": len(turn.get("steps") or []),
+                    }
+                    for turn in item["turns"]
+                ],
+            }
+            for item in page
+        ],
+    }
+    if offset + limit < len(items):
+        result["next_offset"] = offset + limit
+    return result
+
+
 def _start_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import screenspace_server
 
@@ -717,13 +759,20 @@ def _exclude_events(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import screenspace_server
 
     del actor
-    ids = list(dict.fromkeys(args["event_ids"]))
-    updated = screenspace_server.set_events_excluded(
-        set(ids), args.get("excluded", True)
+    ids, task_id = args.get("event_ids"), args.get("task_id", "")
+    participant = args.get("participant", "")
+    start, end = args.get("start"), args.get("end")
+    if not (ids or task_id or participant):
+        raise ApiError("Name event_ids, a task_id or a participant", reason="bad_args")
+    if start is not None and end is not None and end <= start:
+        raise ApiError("arguments.end must be greater than start", reason="bad_args")
+    picked = screenspace_server.select_event_ids(
+        set(ids) if ids else None, task_id, participant, start, end
     )
+    updated = screenspace_server.set_events_excluded(picked, args.get("excluded", True))
     return {
         "updated": updated,
-        "writes": [{"kind": "event", "id": event_id} for event_id in ids],
+        "writes": [{"kind": "event", "id": event_id} for event_id in sorted(picked)],
     }
 
 
@@ -1119,7 +1168,7 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "handler": _start_transcription,
         "writes": True,
-        "tier": "core",
+        "tier": "extended",
     },
     {
         "name": "get_transcript",
@@ -1314,6 +1363,27 @@ TOOLS: list[dict[str, Any]] = [
         "tier": "extended",
     },
     {
+        "name": "list_findings",
+        "description": (
+            "Lists the Investigate tab's findings, newest first: each question, "
+            "its answer and evidence, who made it, and the run still going."
+        ),
+        "params": _params(
+            {
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Findings to skip; use next_offset.",
+                },
+                "limit": {**_LIMIT, "default": 20},
+            }
+        ),
+        "handler": _list_findings,
+        "writes": False,
+        "tier": "extended",
+    },
+    {
         "name": "add_marks",
         "description": (
             "Marks transcript lines as evidence. Lines someone else marked are "
@@ -1397,31 +1467,37 @@ TOOLS: list[dict[str, Any]] = [
         "params": _params({"task_id": _TASK_ID}, "task_id"),
         "handler": _cancel_scan,
         "writes": True,
-        "tier": "extended",
+        "tier": "core",
     },
     {
         "name": "exclude_events",
         "description": (
-            "Hides false-positive events from clips and exports, or restores them."
+            "Hides false-positive events from clips and exports, or restores them. "
+            "Pick them by id, scan or participant; start and end narrow it."
         ),
         "params": _params(
             {
                 "event_ids": {
                     **_ID_LIST,
-                    "minItems": 1,
                     "description": "Event ids from get_scan or find_evidence.",
                 },
+                "task_id": {**_TASK_ID, "description": "Every event of this scan."},
+                "participant": {
+                    **_PARTICIPANT,
+                    "description": "Every event of this participant.",
+                },
+                "start": {**_SECONDS, "description": "Only events from this second."},
+                "end": {**_SECONDS, "description": "Only events before this second."},
                 "excluded": {
                     "type": "boolean",
                     "default": True,
                     "description": "False restores the events.",
                 },
             },
-            "event_ids",
         ),
         "handler": _exclude_events,
         "writes": True,
-        "tier": "extended",
+        "tier": "core",
     },
     {
         "name": "make_clips",

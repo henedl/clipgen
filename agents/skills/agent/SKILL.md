@@ -76,13 +76,15 @@ One JSON object on stdout, nothing else. `-o` may be left out when one server is
    measured (`facts`), and reread until `passed`.
 4. `save_region` if the query needs a named region, then `start_scan` and
    `get_scan` with `wait_seconds` (up to 25; call again while it runs).
+   `cancel_scan` stops a scan you started that is going wrong.
 5. `find_evidence` — events, transcript lines, marks and sheet observations for one
    time window. `search_transcript` finds a phrase. Both name participants with no
    transcript under `untranscribed`; `start_transcription` queues them (minutes per
    video; `get_project` shows each transcript when done).
 6. `add_marks` on the lines that support the finding; `make_clips` to cut it into
    clips, screenshots or GIFs, `make_reel` to join spans into one reel.
-   `exclude_events` hides false positives.
+   `exclude_events` hides false positives: name event ids, a scan's `task_id` or a
+   participant, and narrow with `start` / `end`. `excluded: false` restores them.
 
 All times are video seconds. `get_frame` returns a JPEG path (an image over MCP); pass `rect` (frame fractions) to zoom into part of it.
 
@@ -112,6 +114,10 @@ participant alone; the researcher can still run any pass by hand.
 (`evidence`: participant, start, end, note) in the app's Overview → Investigate tab, next to
 the investigations the app's own local model runs. Pass the ids `make_clips` and `make_reel`
 returned as `artifacts`; the tab shows them under the answer and plays them.
+
+`list_findings` reads the tab back, newest first, in pages (`next_offset`): every thread's
+questions, answers, evidence and maker, including the local model's, and under `running`
+the investigation still going.
 
 ## Rules
 
