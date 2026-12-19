@@ -223,6 +223,37 @@ def test_ss_task_omitted_region_defaults_to_full_frame(monkeypatch, capsys):
     assert "P01" in capsys.readouterr().out
 
 
+def test_ss_task_help_names_every_type():
+    import argparse
+
+    import cli_args
+
+    parser = argparse.ArgumentParser()
+    cli_args._add_screenspace_args(parser)
+    action = next(a for a in parser._actions if "--ss-task" in a.option_strings)
+    help_text = " ".join((action.help or "").split())
+    missing = [t for t in cli_screenspace._ss_task_types() if t not in help_text]
+    assert not missing, f"--ss-task help leaves out {missing}"
+
+
+def test_ss_task_boundary_forces_full_frame(monkeypatch, capsys):
+    fake_manifest = {"regions": {}, "stashes": [], "tasks": [], "events": []}
+    import screenspace
+
+    monkeypatch.setattr(screenspace, "load_screenspace_manifest", lambda: fake_manifest)
+    monkeypatch.setattr(
+        cli_screenspace, "_ss_resolve_videos_for_participant", lambda pid: []
+    )
+    args = _ss_args(ss_task=["boundary", "P01", "btn"])
+    with pytest.raises(SystemExit) as exc:
+        cli_screenspace._run_ss_task(args)
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "Unknown screenspace task type" not in out
+    assert "boundary is full-frame only" in out
+    assert "P01" in out
+
+
 def test_ss_build_params_color_presence():
     region = {"x": 0, "y": 0, "w": 100, "h": 100}
     args = _ss_args(

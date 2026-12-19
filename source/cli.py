@@ -989,6 +989,8 @@ _SELECTION_ATTRS = (
 _BASE_SELECTOR_ATTRS = _SELECTION_ATTRS + ("screen", "gif", "viewer", "regenerate")
 # Headless CLI modes additionally conflict with --highlights.
 _CLI_SELECTOR_ATTRS = _BASE_SELECTOR_ATTRS + ("highlights",)
+# Flags a served web page accepts, named in its conflict hint.
+_WEB_PAGE_FLAGS = "-s, -i/-o, -v, --desktop, --browser, --serve, --port, --host"
 
 
 class _ModeSpec(NamedTuple):
@@ -1018,48 +1020,48 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
     _ModeSpec(
         key="timeline_viewer",
         error="--timeline-viewer cannot be combined with mode, format, or --viewer/--regenerate flags.",
-        hint="Only -s (spreadsheet) and -v (verbose) may be used alongside --timeline-viewer.",
+        hint="Allowed with --timeline-viewer: -s, -i/-o, -v.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
     ),
     _ModeSpec(
         key="studio",
         error="--studio cannot be combined with mode, format, or --viewer/--regenerate flags.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --studio.",
+        hint=f"Allowed with --studio: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
         implies_cli_mode=False,
     ),
     _ModeSpec(
         key="screenspace",
         error="--screenspace cannot be combined with mode, format, or --viewer/--regenerate/--studio flags.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --screenspace.",
+        hint=f"Allowed with --screenspace: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
         implies_cli_mode=False,
     ),
     _ModeSpec(
         key="transcripts",
         error="--transcripts cannot be combined with mode, format, or --viewer/--regenerate/--studio/--screenspace flags.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --transcripts.",
+        hint=f"Allowed with --transcripts: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
         implies_cli_mode=False,
     ),
     _ModeSpec(
         key="workflows",
         error="--workflows cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --workflows.",
+        hint=f"Allowed with --workflows: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
         implies_cli_mode=False,
     ),
     _ModeSpec(
         key="composer",
         error="--composer cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --composer.",
+        hint=f"Allowed with --composer: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
         implies_cli_mode=False,
     ),
     _ModeSpec(
         key="overview",
         error="--overview cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --overview.",
+        hint=f"Allowed with --overview: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
         implies_cli_mode=False,
     ),

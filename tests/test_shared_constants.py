@@ -380,7 +380,7 @@ def test_detector_palette_stays_aligned():
 # CSS mask classes that are not engine tools (workflow toolbar chrome).
 _SS_TASK_ICON_NON_TOOLS = frozenset({"info", "play"})
 # CLI --ss-task has no create path for these (rerun-only / UI-only).
-_CLI_TASK_EXCLUDES = frozenset({"boundary", "multitool"})
+_CLI_TASK_EXCLUDES = frozenset({"multitool"})
 # Own NODE_TYPES entries, not generated ss_* detect nodes.
 _WORKFLOWS_SEPARATE_NODES = frozenset({"multitool", "timelapse"})
 # In TOOLS but not yet a workflows node. A 14th tool must join specs, a
@@ -445,9 +445,9 @@ def test_detector_registries_stay_aligned():
         f"js={sorted(js_steps)} vs server={sorted(screenspace_server._VALID_STEP_TYPES)}."
     )
 
-    assert set(cli_screenspace._SS_VALID_TASK_TYPES) == engine - _CLI_TASK_EXCLUDES, (
-        f"cli_screenspace._SS_VALID_TASK_TYPES drifted from TOOLS minus {_CLI_TASK_EXCLUDES}. "
-        f"CLI={sorted(cli_screenspace._SS_VALID_TASK_TYPES)} vs expected="
+    assert set(cli_screenspace._ss_task_types()) == engine - _CLI_TASK_EXCLUDES, (
+        f"cli_screenspace._ss_task_types() drifted from TOOLS minus {_CLI_TASK_EXCLUDES}. "
+        f"CLI={sorted(cli_screenspace._ss_task_types())} vs expected="
         f"{sorted(engine - _CLI_TASK_EXCLUDES)}."
     )
 
