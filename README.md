@@ -47,11 +47,11 @@ Select clips by batch (`-b`), line (`-l`), range (`-r`), category (`-C`), cell (
 
 ## Local AI
 
-Summaries, reports and Overview's Investigate tab run on a local model through [llama.cpp](https://github.com/ggml-org/llama.cpp). Models download on first use after you confirm, and Settings → Models picks which one each task uses. Two switches in Settings → General turn AI features and transcription off; results you already have stay readable.
+The Summaries, Reports and Investigate features run on local models, downloaded on first use. Local AI can be completely disabled in Settings.
 
 ## AI agents
 
-An outside agent can work in a study the way you do: scan video, read transcripts and notes, mark lines and cut clips. Connect one over MCP:
+An outside agent can work in a study too. Connect one over MCP:
 
 ```json
 {
@@ -65,9 +65,7 @@ An outside agent can work in a study the way you do: scan video, read transcript
 }
 ```
 
-In Claude Code: `claude mcp add clipgen -- uv run --project /path/to/clipgen /path/to/clipgen/clipgen.py --mcp -i /path/to/videos -o /path/to/output`. Use absolute paths, and add `-s` with your sheet to include your notes.
-
-Agent access is off until you turn it on in Settings → General or start with `--mcp` or `--serve`. Agents see transcripts with detected names hidden, but frames and sheet text as they are. They can't replace your own regions, marks or summaries. [agents/skills/agent/SKILL.md](agents/skills/agent/SKILL.md) covers the tools and privacy rules.
+Agent access is off until you turn it on in Settings or start with `--mcp` or `--serve`. Agents can't replace your own regions, marks or summaries. [agents/skills/agent/SKILL.md](agents/skills/agent/SKILL.md) covers the tools and privacy rules.
 
 ## Development
 
@@ -87,4 +85,4 @@ clipgen is MIT licensed. The desktop builds bundle third-party software under MI
 
 ## AI disclosure
 
-The author used an LLM coding agent to help write parts of this program. If you want to avoid software connected to LLMs, I get it. All code in this repository from before 2026 was written by a human, if you would like to fork the project.
+The author used LLM coding agents to help write large parts of new versions of this program. If you want to avoid software connected to LLMs, I get it. All code in this repository before 2026 was written by a human, if you would like to fork the project.
