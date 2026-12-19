@@ -4,6 +4,7 @@ import pytest
 
 import cli
 import cli_event_clips
+import config
 import files
 
 # Reuse the comprehensive Namespace factory from the screenspace test file so that
@@ -765,6 +766,46 @@ def test_run_transcript_mark_creates_marks(
     assert sorted(m["segment_id"] for m in saved["marks"]) == expected_seg_ids
     assert all(m["category"] == "insight" for m in saved["marks"])
     assert all(m["label"] is None for m in saved["marks"])
+
+
+def _mark_with_category(monkeypatch, category):
+    import transcripts
+
+    monkeypatch.setattr(transcripts, "load_transcripts_manifest", _mark_manifest)
+    saved: dict = {}
+    monkeypatch.setattr(
+        transcripts,
+        "save_transcripts_manifest",
+        lambda src, corr, marks=None: saved.update({"marks": marks}),
+    )
+    args = _ss_args(transcript_mark="checkout", transcript_mark_category=category)
+    cli_event_clips._run_transcript_mark(args)
+    return saved
+
+
+def test_run_transcript_mark_accepts_saved_category(monkeypatch, no_running_server):
+    import start_settings
+
+    custom = {"usability": {"label": "Usability", "color": "#123456"}}
+    start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"MARK_CATEGORIES": custom}
+    )
+    saved = _mark_with_category(monkeypatch, "usability")
+    assert {m["category"] for m in saved["marks"]} == {"usability"}
+
+
+def test_run_transcript_mark_rejects_unknown_category(
+    monkeypatch, no_running_server, capsys
+):
+    import start_settings
+
+    custom = {"usability": {"label": "Usability", "color": "#123456"}}
+    start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"MARK_CATEGORIES": custom}
+    )
+    # A saved list replaces the built-in one, as in the GUI.
+    assert _mark_with_category(monkeypatch, "insight") == {}
+    assert "usability" in capsys.readouterr().out
 
 
 def test_run_transcript_mark_updates_existing_in_place(monkeypatch, no_running_server):

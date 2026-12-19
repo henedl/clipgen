@@ -63,7 +63,7 @@ Friction detection (depends on `summary`; surfaces moments of likely interest):
   Friction tile in Settings → Models) only to pin friction to a different model
   (blank = follow the summary model).
 - Run it headlessly with `uv run clipgen.py --friction [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR`
-  (existing results are kept unless `--no-input` is passed), or from the **Transcripts UI**: the **Friction tab** is a control surface over the
+  (existing results are kept unless `--overwrite` is passed; `--no-input` never replaces them), or from the **Transcripts UI**: the **Friction tab** is a control surface over the
   transcript below it — an `Off / Highlight / Isolate` mode switch, a score histogram whose
   marker is the threshold, category chips, "Mark all matching", and a jump strip of the LLM
   moments (whose rationales render as inline callouts under the segments they quote).
@@ -113,7 +113,7 @@ uv run clipgen.py --transcript-mark TERM --transcript-mark-category CAT [filters
 
 Required:
 - `--transcript-mark "checkout flow"` — word or phrase to find (quote multi-word terms). Case-insensitive substring match against corrected segment text.
-- `--transcript-mark-category insight` — one of `pain_point`, `delight`, `quote`, `insight`, `task`, `bookmark`.
+- `--transcript-mark-category insight` — a category key from Settings → Transcription → Markers, custom ones included. The built-in keys are `pain_point`, `delight`, `quote`, `insight`, `task`, `bookmark` and `friction`; an unknown key prints the valid list.
 
 Optional:
 - `--transcript-mark-participant P01,P02` — restrict to specific participants. Omit to mark across all transcripts.

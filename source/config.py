@@ -112,6 +112,8 @@ REQUIRE_REDACTION_FOR_AGENTS: bool = True
 COLLAB_ENABLED: bool = False
 # A network --host turns collaboration on for one run; never saved.
 COLLAB_FORCED: bool = False
+# Settings an explicit CLI flag set for this run, mapped to the value it replaced.
+CLI_PINNED: dict[str, Any] = {}
 # Folders a remote browser may open; the host's own browser is unrestricted.
 COLLAB_SHARED_FOLDERS: list[str] = []
 # Address the server binds: --host, else the saved switch, else loopback.

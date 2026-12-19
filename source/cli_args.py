@@ -208,7 +208,7 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
         metavar="ID",
         default=None,
         help="Run the summary thinking agent over already-transcribed participants. "
-        "No IDs = all transcribed. Existing summaries are kept unless --no-input is passed.",
+        "No IDs = all transcribed. Existing summaries are kept unless --overwrite is passed.",
     )
     transcription.add_argument(
         "--citations",
@@ -216,7 +216,7 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
         metavar="ID",
         default=None,
         help="Run the citation thinking agent over participants that already have a summary. "
-        "No IDs = all eligible. Existing citations are kept unless --no-input is passed.",
+        "No IDs = all eligible. Existing citations are kept unless --overwrite is passed.",
     )
     transcription.add_argument(
         "--friction",
@@ -224,7 +224,12 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
         metavar="ID",
         default=None,
         help="Run the friction thinking agent over participants that already have a summary. "
-        "No IDs = all eligible. Existing friction results are kept unless --no-input is passed.",
+        "No IDs = all eligible. Existing friction results are kept unless --overwrite is passed.",
+    )
+    transcription.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace existing --summarize, --citations or --friction results",
     )
 
 
@@ -701,8 +706,8 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         type=str,
         metavar="CATEGORY",
         help=(
-            "Mark category to apply (e.g. 'pain_point', 'insight'). "
-            "Must be a key in config.MARK_CATEGORIES."
+            "Mark category key to apply (e.g. 'pain_point', 'insight'), "
+            "including custom categories saved in Settings."
         ),
     )
     event_clips.add_argument(

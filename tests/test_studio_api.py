@@ -3440,6 +3440,58 @@ def test_load_studio_settings(monkeypatch, tmp_path):
     assert config.REENCODING is True
 
 
+def _pin_model_flag(monkeypatch, saved):
+    """Fake `--whisper-model small` over a saved settings file."""
+    import config
+
+    monkeypatch.setattr(config, "CLI_PINNED", {"TRANSCRIBE_MODEL": "base"})
+    monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "small")
+    monkeypatch.setattr(config, "REENCODING", config.REENCODING)
+    monkeypatch.setattr(server, "_pinned_saved", {})
+    server.start_settings.save_config_json(config.STUDIO_SETTINGS_FILENAME, saved)
+    server._load_studio_settings()
+    return config
+
+
+def test_load_studio_settings_keeps_cli_flag(monkeypatch):
+    config = _pin_model_flag(monkeypatch, {"TRANSCRIBE_MODEL": "medium"})
+    assert config.TRANSCRIBE_MODEL == "small"
+
+
+def test_settings_put_never_saves_cli_flag(client, monkeypatch):
+    config = _pin_model_flag(monkeypatch, {"TRANSCRIBE_MODEL": "medium"})
+    # The modal sends every key, the pinned one unchanged.
+    resp = client.put(
+        "/studio/api/settings",
+        json={"settings": {"REENCODING": True, "TRANSCRIBE_MODEL": "small"}},
+    )
+    assert resp.get_json()["ok"] is True
+    saved = server.start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME)
+    assert saved["REENCODING"] is True
+    assert saved["TRANSCRIBE_MODEL"] == "medium"
+    assert config.TRANSCRIBE_MODEL == "small"
+
+
+def test_settings_put_unsaved_flag_stays_out(client, monkeypatch):
+    config = _pin_model_flag(monkeypatch, {})
+    client.put("/studio/api/settings", json={"settings": {"REENCODING": True}})
+    saved = server.start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME)
+    assert saved["REENCODING"] is True
+    assert "TRANSCRIBE_MODEL" not in saved
+
+
+def test_settings_put_change_releases_cli_flag(client, monkeypatch):
+    config = _pin_model_flag(monkeypatch, {"TRANSCRIBE_MODEL": "medium"})
+    resp = client.put(
+        "/studio/api/settings", json={"settings": {"TRANSCRIBE_MODEL": "tiny"}}
+    )
+    assert resp.get_json()["ok"] is True
+    assert config.TRANSCRIBE_MODEL == "tiny"
+    assert "TRANSCRIBE_MODEL" not in config.CLI_PINNED
+    saved = server.start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME)
+    assert saved["TRANSCRIBE_MODEL"] == "tiny"
+
+
 def test_load_studio_settings_missing_file(monkeypatch, tmp_path):
     """Missing settings file returns empty dict without error."""
     monkeypatch.setattr(server.start_settings, "config_dir", lambda: tmp_path)

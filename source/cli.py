@@ -808,9 +808,9 @@ def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
             )
             skipped += 1
             continue
-        if entry.get(field) and not args.no_input:
+        if entry.get(field) and not getattr(args, "overwrite", False):
             utils.info_print(
-                f"{pid}: {field} already present; skip (--no-input to overwrite)."
+                f"{pid}: {field} already present; skip (--overwrite to replace)."
             )
             skipped += 1
             continue
@@ -1202,6 +1202,10 @@ def _validate_mode_conflicts(args: Any) -> dict[str, Any]:
         if any(conflicts):
             utils.error_print(spec.error, [spec.hint])
             sys.exit(1)
+    agent_modes = (active[key] for key in ("summarize", "citations", "friction"))
+    if getattr(args, "overwrite", False) and not any(agent_modes):
+        utils.error_print("--overwrite needs --summarize, --citations or --friction.")
+        sys.exit(1)
 
     result: dict[str, Any] = dict(active)
     result["gallery_arg"] = getattr(args, "gallery", None)
@@ -1220,7 +1224,7 @@ _AI_GATED_FLAGS = (
 def _apply_ai_switches(args: Any) -> None:
     """Load the AI switches from ``studio_settings.json`` and refuse blocked modes.
 
-    CLI runs read nothing else from that file; the switches must hold everywhere.
+    CLI runs read only these and mark categories from that file; switches hold everywhere.
     """
     import start_settings
 
@@ -1257,6 +1261,12 @@ def _apply_share_settings(args: Any) -> None:
         config.BIND_HOST = "0.0.0.0"
 
 
+def _pin_setting(name: str, value: Any) -> None:
+    """Set a studio setting from a flag; saved settings cannot replace it this run."""
+    config.CLI_PINNED.setdefault(name, getattr(config, name))
+    setattr(config, name, value)
+
+
 def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     """Apply per-run config overrides from CLI args.
 
@@ -1279,7 +1289,7 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
         profiling.sample_start(args.profile_sample)
 
     if getattr(args, "titlecards", None) is not None:
-        config.TITLECARDS_ENABLED = bool(args.titlecards)
+        _pin_setting("TITLECARDS_ENABLED", bool(args.titlecards))
     if getattr(args, "filmstrip", None) is not None:
         config.FILMSTRIP_ENABLED = bool(args.filmstrip)
     # Absolute before main() changes directory: relative paths mean the caller's cwd.
@@ -1293,21 +1303,22 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     if getattr(args, "serve", False):
         config.AGENT_ACCESS_FORCED = True
     if getattr(args, "transcribe", False):
-        config.TRANSCRIBE_ENABLED = True
+        _pin_setting("TRANSCRIBE_ENABLED", True)
     if getattr(args, "transcript_format", None):
-        config.TRANSCRIBE_FORMAT = args.transcript_format
+        _pin_setting("TRANSCRIBE_FORMAT", args.transcript_format)
     if getattr(args, "whisper_model", None):
-        config.TRANSCRIBE_MODEL = args.whisper_model
+        _pin_setting("TRANSCRIBE_MODEL", args.whisper_model)
     if getattr(args, "no_whisper_vad", False):
-        config.TRANSCRIBE_VAD_FILTER = False
+        _pin_setting("TRANSCRIBE_VAD_FILTER", False)
     if getattr(args, "speakers", False):
-        config.TRANSCRIBE_SPEAKERS = True
+        _pin_setting("TRANSCRIBE_SPEAKERS", True)
     if getattr(args, "whisper_hallucination_silence", None) is not None:
-        config.TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD = (
-            args.whisper_hallucination_silence
+        _pin_setting(
+            "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD",
+            args.whisper_hallucination_silence,
         )
     if getattr(args, "llm_model", None):
-        config.LLM_SUMMARY_MODEL = args.llm_model
+        _pin_setting("LLM_SUMMARY_MODEL", args.llm_model)
 
     return parse_cli_mode_args(args)
 

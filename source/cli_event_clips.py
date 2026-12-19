@@ -528,6 +528,15 @@ def _post_marks_to_running_server(
     return "rejected"
 
 
+def _saved_mark_categories() -> dict[str, dict[str, str]]:
+    """The mark categories saved in Settings, else the built-in ones."""
+    import start_settings
+
+    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
+    cleaned = utils.coerce_mark_categories(saved.get("MARK_CATEGORIES"))
+    return config.MARK_CATEGORIES if cleaned is None else cleaned
+
+
 def _run_transcript_mark(args: argparse.Namespace) -> None:
     """Batch-mark transcript segments whose text contains a search term.
 
@@ -543,8 +552,9 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
         return
 
     category = (args.transcript_mark_category or "").strip()
-    if category not in config.MARK_CATEGORIES:
-        valid = ", ".join(sorted(config.MARK_CATEGORIES.keys()))
+    categories = _saved_mark_categories()
+    if category not in categories:
+        valid = ", ".join(sorted(categories.keys()))
         utils.error_print(
             "--transcript-mark-category is required and must be a known category.",
             [f"Valid categories: {valid}"],

@@ -1987,6 +1987,31 @@ def coerce_bool(value: Any) -> bool:
     return str(value).strip().lower() in ("true", "1", "yes", "on")
 
 
+_MARK_KEY_RE = re.compile(r"^[a-z0-9_]+$")
+_MARK_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def coerce_mark_categories(value: Any) -> dict[str, dict[str, str]] | None:
+    """Clean a ``MARK_CATEGORIES`` value; None when its shape is wrong."""
+    if not isinstance(value, dict):
+        return None
+    cleaned: dict[str, dict[str, str]] = {}
+    for raw_key, raw_entry in value.items():
+        if not isinstance(raw_key, str):
+            return None
+        key = raw_key.strip()
+        if not key or not _MARK_KEY_RE.match(key):
+            return None
+        if not isinstance(raw_entry, dict):
+            return None
+        label = str(raw_entry.get("label", "")).strip()
+        color = str(raw_entry.get("color", "")).strip()
+        if not label or not _MARK_COLOR_RE.match(color):
+            return None
+        cleaned[key] = {"label": label, "color": color}
+    return cleaned
+
+
 def validate_prompt(text: str, placeholders: list[str]) -> str | None:
     """Validate a user-edited thinking-agent prompt.
 
