@@ -50,8 +50,8 @@ API endpoints (all under /screenspace/):
   GET  /api/export/events                  – export events as analysis-ready JSON (default) or CSV (?format=csv)
   PUT  /api/events/<event_id>/exclude      – mark an event excluded
   PUT  /api/events/<event_id>/include      – mark an event included
-  PUT  /api/events/bulk-exclude            – bulk exclude events by task/time range
-  PUT  /api/events/bulk-include            – bulk include events by task/time range
+  PUT  /api/events/bulk-exclude            – bulk exclude events by id, task, participant, time range
+  PUT  /api/events/bulk-include            – bulk include events by id, task, participant, time range
 """
 
 import atexit
@@ -2555,12 +2555,49 @@ def _set_event_excluded(event_id: str, excluded: bool) -> FlaskResponse:
 
 
 def _bulk_set_excluded(excluded: bool) -> FlaskResponse:
-    """Set the excluded flag on every event named in the request's id list."""
+    """Flag the events picked by ``ids``, ``task_id`` or ``participant``, in ``start``..``end``."""
     data = request.get_json(silent=True) or {}
-    ids = set(data.get("ids", []))
-    if not ids:
-        return err("ids list required")
-    return ok(updated=set_events_excluded(ids, excluded))
+    ids = data.get("ids") or None
+    task_id = str(data.get("task_id") or "")
+    participant = str(data.get("participant") or "")
+    if not (ids or task_id or participant):
+        return err("ids, task_id or participant required")
+    try:
+        start = _coerce_float(data.get("start"), "start")
+        end = _coerce_float(data.get("end"), "end")
+    except ValueError as exc:
+        return err(str(exc))
+    if start is not None and end is not None and end <= start:
+        return err("end must be greater than start")
+    picked = select_event_ids(
+        set(ids) if ids else None, task_id, participant, start, end
+    )
+    return ok(updated=set_events_excluded(picked, excluded))
+
+
+def select_event_ids(
+    ids: set[str] | None = None,
+    task_id: str = "",
+    participant: str = "",
+    start: float | None = None,
+    end: float | None = None,
+) -> set[str]:
+    """Ids of events matching every given filter; the window overlaps an event."""
+    picked = set()
+    with _manifest_lock:
+        for e in _manifest.get("events", []):
+            time_in = float(e.get("time_in") or 0.0)
+            # A point event (no or equal time_out) at start belongs.
+            time_out = float(e.get("time_out") or time_in)
+            if (
+                (ids is None or e.get("id") in ids)
+                and (not task_id or e.get("task_id") == task_id)
+                and (not participant or e.get("participant") == participant)
+                and (end is None or time_in < end)
+                and (start is None or time_out >= start)
+            ):
+                picked.add(e.get("id"))
+    return picked
 
 
 def set_events_excluded(ids: set[str], excluded: bool) -> int:

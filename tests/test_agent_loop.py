@@ -594,13 +594,38 @@ def test_a_frame_that_cannot_be_read_is_an_error(model):
 
 def test_the_local_model_never_picks_a_frame_width():
     registry = next(t for t in agent_tools.list_tools() if t["name"] == "get_frame")
-    offered = agent_loop.frame_tool(registry)
+    offered = agent_loop.local_tool(registry)
     assert "width" in registry["params"]["properties"]
     assert sorted(offered["params"]["properties"]) == [
         "participant",
         "rect",
         "timestamp",
     ]
+
+
+def test_the_local_model_cannot_consent_to_unredacted_text(model):
+    readers = [
+        t
+        for t in agent_tools.list_tools()
+        if "allow_unredacted" in t["params"]["properties"]
+    ]
+    assert readers
+    for tool in readers:
+        assert (
+            "allow_unredacted"
+            not in agent_loop.local_tool(tool)["params"]["properties"]
+        )
+    # An invented flag is dropped before the registry sees it.
+    script, _sent = model
+    script += [
+        _turn(_call("search_transcript", query="save", allow_unredacted=True)),
+        _finish(),
+    ]
+    seen: list = []
+
+    _run(model, lambda name, args, actor: seen.append(args) or {})
+
+    assert seen == [{"query": "save"}]
 
 
 # ---- Records ----
@@ -849,7 +874,11 @@ def test_start_route_hands_the_local_model_the_core_tools(client):
     names = [tool["function"]["name"] for tool in tools]
     assert names == [t["name"] for t in agent_tools.list_tools("core")] + ["finish"]
     assert "get_frame" not in names and "save_analysis" not in names
+    assert {"exclude_events", "cancel_scan"} <= set(names)
+    assert "allow_unredacted" not in json.dumps(tools)
     assert call_tool is agent_tools.call_tool
+    # Schemas share the local model's 8192-token window; grow it on purpose.
+    assert len(json.dumps(tools)) < 9000
 
 
 def test_start_route_adds_frames_for_a_model_that_can_see(client, monkeypatch):

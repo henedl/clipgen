@@ -2903,6 +2903,27 @@ def test_events_bulk_include(client):
     assert screenspace_server._manifest["events"][0]["excluded"] is False
 
 
+def test_events_bulk_exclude_by_task_and_time(client):
+    late = {**_sample_event("ev_2"), "time_in": 40.0, "time_out": 45.0}
+    screenspace_server._manifest["events"] = [
+        _sample_event("ev_1"),
+        late,
+        _sample_event("ev_3", task_id="ss_other"),
+    ]
+    resp = client.put(
+        "/screenspace/api/events/bulk-exclude",
+        json={"task_id": "ss_t1", "start": 20, "end": 60},
+    )
+    assert resp.get_json() == {"ok": True, "updated": 1}
+    flags = [e["excluded"] for e in screenspace_server._manifest["events"]]
+    assert flags == [False, True, False]
+    backwards = client.put(
+        "/screenspace/api/events/bulk-exclude",
+        json={"participant": "P01", "start": 20, "end": 10},
+    )
+    assert backwards.status_code == 400
+
+
 def test_events_bulk_exclude_empty_ids(client):
     resp = client.put(
         "/screenspace/api/events/bulk-exclude",

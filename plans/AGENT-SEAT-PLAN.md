@@ -52,9 +52,11 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | P9. Vision for the local model | Done |
 | P10. Agents make artifacts; Investigate shows them | Done |
 | P11. Local model reads stored analyses; Stop cancels its scans | Done |
+| P12. Tool parity: `list_findings`, local cancel and exclude, exclude filters | Done |
 
 ### Changed while building
 
+- P12: `start_transcription` left core to pay for `cancel_scan` and `exclude_events`; the loop's offers also drop `allow_unredacted` (`agent_loop.local_tool`), since a small model retried with it straight after the redaction refusal. Core schemas: 8821 → 8899 characters, 9644 → 9722 with `get_frame`. `exclude_events` and the bulk exclude route select by ids, scan, participant and time range through `screenspace_server.select_event_ids`. `LLM_INVESTIGATE_SYSTEM` names the two new tools and drops `start_transcription`.
 - P9: vision is an opt-in file per model. The three Qwen catalog models carry a `projector` (`mmproj-F16.gguf`, 637 to 876 MB) that Settings → Models downloads into the config dir's `projectors/`; `llm_client.start_server` writes `llama-presets.ini` with one `[stem]` section per installed projector (`mmproj`, `image-max-tokens = 400`) and passes `--models-preset`, and a changed preset restarts our router on the next request. The flat models dir is unchanged. `LLM_VISION_ENABLED` (Settings → Models) turns it all off: no frames are sent and no projector loads, and a settings reset leaves it off. A model that can see is offered the registry's `get_frame` without `width`; the loop sends every frame 768 px wide as one user message after the step's tool results, two frames a step, two kept in the conversation, each charged 1400 characters of the history budget. `get_frame` takes `rect` to zoom, for outside agents too, and the frame route takes `rect=x,y,w,h`. `LLM_INVESTIGATE_VISION` is the prompt line a seeing model gets. Investigate lists the frames a turn looked at; hover shows one, a click pins it, and a pinned zoom shows where it sits. The loop now hands handlers a copy of the arguments: `read_frame` and `start_scan` load reference images into theirs, which made the running turn unserializable.
   Smoke, on Homebrew llama.cpp build 12359 (commit b1b770d90): a preset section named like a models-dir model merges into it (each id listed once, `/props` reports vision and 8192), and a path with a space parses; the pinned b10588 was read in source only (`common/preset.cpp`, `server-models.cpp`). A 16:9 frame costs about 150 tokens at 512 px, 340 at 768, 580 at 1024, 885 at 1280 and 2045 at 1920; the cap holds a 1080p or a portrait frame near 400. Both Qwen sizes read subtitles at 768 px; a small watermark was misread in the whole frame and read correctly in a crop. An image part works in a `tool` message and in a `user` message; the loop uses the `user` form. A model without a projector answers 500, "image input is not supported". The tool schemas with `get_frame` are about 9650 characters, near 2700 tokens. Whole loop on a fixture study plus one real 1080p recording, Qwen 3.5 9B: a scene description from one frame in 28 s (50 s and text only without the projector), a zoomed watermark read in 12 s, a digit read and then confirmed with its own region and the numbers detector in 42 s. Qwen 3.5 2B is offered `get_frame` and never calls it. Not checked: the pinned binary, Windows, Gemma's projector, Safari and the desktop app.
 - P11: `get_analysis` joined the core tier (about 200 schema tokens) and takes an optional `kind`, so a result the loop clips can be narrowed; friction moments now carry `start` / `end` seconds from their lines, so any agent can cite them. `LLM_INVESTIGATE_SYSTEM` tells the model to read it before searching. Stop on an investigation cancels the scans that turn started, each a `cancel_scan` step; scans that already ended are skipped, and a finished turn leaves its scans running. A test keeps the core schemas under 9000 characters. Not watched with a real local model.
@@ -72,20 +74,21 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 
 ## Coverage gaps
 
-Major actions a researcher can take that agents cannot, as of P11. "Local" is the Investigate model, which sees the core tools only: the tool schemas take about 1800 of its 8192 tokens. Close a gap by adding a tool (and a row change here), or record why it stays closed. Reasons cite this plan's cut list ([Tool set](#tool-set-v1)), the Decisions table's rule that agents never overwrite or delete what they did not make, `server._HOST_ONLY_PATH`, or the AI switches.
+Major actions a researcher can take that agents cannot, as of P12. "Local" is the Investigate model, which sees the core tools only: the tool schemas take about 1800 of its 8192 tokens. Close a gap by adding a tool (and a row change here), or record why it stays closed. Reasons cite this plan's cut list ([Tool set](#tool-set-v1)), the Decisions table's rule that agents never overwrite or delete what they did not make, `server._HOST_ONLY_PATH`, or the AI switches.
 
 | Action | Outside agents | Local model | Reason it is missing |
 |---|---|---|---|
 | Read stored analyses (`get_analysis`) | yes | yes (P11) | — |
 | Read transcript pages | yes | no | Token budget (extended tier) |
-| Run or save summary, citations, friction, report | yes | no | Token budget |
+| Save summary, citations, friction, report | yes | no | Token budget |
 | Grab a frame as an image, zoomed or whole | yes | yes, with vision added (P9) | — |
-| Cancel its own scan | yes | on Stop, for the turn's scans (P11) | Token budget for a tool |
-| Exclude events | yes | no | Token budget |
+| Cancel its own scan | yes | yes | — |
+| Exclude events, by ids, scan, participant or time range | yes | yes | — |
+| Transcribe a participant (`start_transcription`) | yes | no | Token budget; traded for cancel and exclude |
+| Run summary, citations, friction, report (`run_analysis`) | yes | no | Token budget |
 | Cut clips, screenshots, GIFs | yes | yes, through `finish` (P10) | — |
 | Build a reel from spans | yes (P10) | yes, through `finish` (P10) | — |
 | Clips, reels, highlights reel, viewer, gallery from sheet cells | no | no | Spreadsheet work cut from v1 |
-| Exclude events by task or time range | ids only | no | None recorded |
 | Pause, resume or reorder the scan queue | no | no | None recorded |
 | Delete regions, marks or tasks; edit someone else's mark | no | no | Never overwrite or delete what you did not make |
 | Pins, calibrate, multitool scans | no | no | Cut from v1 |
@@ -101,6 +104,7 @@ Major actions a researcher can take that agents cannot, as of P11. "Local" is th
 | Write convergence offsets | no (read through `find_evidence`) | no | None recorded |
 | Data export bundle | no | no | None recorded |
 | Settings, folders, spreadsheet, model downloads, updates | no | no | Never exposed; host-only routes |
+| Read the Investigate tab | yes (`list_findings`) | the thread's own history | — |
 | Start, stop or delete an investigation | no (`save_finding` only) | n/a | The pages hold no agent token |
 
 ## Tool set (v1)
@@ -114,9 +118,12 @@ Core, the only tools the local model sees:
 - `find_evidence(participant, start, end, kinds?, limit?)`: events, transcript segments, marks and sheet rows overlapping the window
 - `search_transcript` (participant filter, context lines)
 - `get_analysis` (P11): stored summary, citations, friction moments, report
-- `add_marks`
+- `add_marks`, `save_region`
+- `cancel_scan` (its own scans), `exclude_events` (by ids, scan, participant, time range)
 
-Extended, external agents only: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP; `rect` zooms; also offered to a local model that can see, P9), `save_region`, `cancel_scan`, `exclude_events`, `make_clips`. P7 adds `save_finding`.
+The loop offers core tools without `allow_unredacted`: consent to send unchecked text is the researcher's, so a refusal ends in `finish`.
+
+Extended, external agents only: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP; `rect` zooms; also offered to a local model that can see, P9), `start_transcription`, `get_transcript`, `run_analysis`, `save_analysis`, `make_clips`, `make_reel`, `save_finding` (P7) and `list_findings`, which reads the Investigate tab back.
 
 Cut from v1: preview panels, pins and calibrate, multitool (`start_scan` refuses a detector without a schema), workflows, stashes, corrections, deletes. Transcription and thinking agents came later (`start_transcription`, `run_analysis`). Dirs, spreadsheet and settings switching are never exposed. What is still missing: [Coverage gaps](#coverage-gaps).
 

@@ -120,15 +120,16 @@ def openai_tools(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*tools, _FINISH_TOOL]
 
 
-def frame_tool(tool: dict[str, Any]) -> dict[str, Any]:
-    """The registry's ``get_frame`` as a model that can see is offered it.
+# Params the loop sets itself (width) or the model must not (consent is the researcher's).
+_LOOP_PARAMS = ("width", "allow_unredacted")
 
-    Without ``width``: the loop sends every frame at ``FRAME_WIDTH``.
-    """
+
+def local_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    """A registry tool as the local model is offered it, without ``_LOOP_PARAMS``."""
     properties = {
         key: value
         for key, value in tool["params"]["properties"].items()
-        if key != "width"
+        if key not in _LOOP_PARAMS
     }
     return {**tool, "params": {**tool["params"], "properties": properties}}
 
@@ -248,6 +249,8 @@ def _run_tool(
         return {"error": f"Only {MAX_IMAGES} frames per step."}
     # A copy: handlers load media into their arguments, the step must not.
     sent = json.loads(json.dumps(arguments))
+    # Small models invent params; a refusal's hint must not become consent.
+    sent.pop("allow_unredacted", None)
     if looking:
         sent["width"] = FRAME_WIDTH
     try:
