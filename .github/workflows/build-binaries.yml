@@ -212,6 +212,16 @@ jobs:
           done
           "$FF" -hide_banner -filters | grep -q " drawtext " \
             || { echo "::error::bundled ffmpeg lacks the drawtext filter"; exit 1; }
+          # THIRD-PARTY-LICENSES names this release and its GPL-3.0 build flags.
+          V="$(sed -nE 's/^FFmpeg ([0-9.]+) \(ffmpeg.*/\1/p' build/THIRD-PARTY-LICENSES)"
+          test -n "$V" || { echo "::error::no FFmpeg row in THIRD-PARTY-LICENSES"; exit 1; }
+          "$FF" -version | head -1 | grep -qE "^ffmpeg version ${V//./\\.}([^0-9.]|$)" \
+            || { echo "::error::bundled ffmpeg is not the $V the notice names"; exit 1; }
+          CONF="$("$FF" -version | grep '^configuration:')"
+          for flag in --enable-gpl --enable-version3; do
+            grep -q -- "$flag" <<<"$CONF" \
+              || { echo "::error::bundled ffmpeg lacks $flag; fix the notice's license"; exit 1; }
+          done
           # The bundled AI runtime must run from the bundle — a missing dylib
           # in its closure (fetch_binaries member drift) dies right here.
           LS="$(find dist/clipgen.app -type f -name llama-server -path "*/bin/*" | head -1)"
@@ -309,6 +319,18 @@ jobs:
           $filters = & $ff -hide_banner -filters
           if (-not ($filters | Select-String -Quiet " drawtext ")) {
             throw "bundled ffmpeg lacks the drawtext filter"
+          }
+          # THIRD-PARTY-LICENSES names this release and its GPL-3.0 build flags.
+          $row = Select-String -Path build/THIRD-PARTY-LICENSES -Pattern '^FFmpeg ([0-9.]+) \(ffmpeg'
+          if (-not $row) { throw "no FFmpeg row in THIRD-PARTY-LICENSES" }
+          $v = $row.Matches[0].Groups[1].Value
+          $info = & $ff -version
+          if ($info[0] -notmatch "^ffmpeg version $([regex]::Escape($v))([^0-9.]|$)") {
+            throw "bundled ffmpeg is not the $v the notice names: $($info[0])"
+          }
+          $conf = ($info | Where-Object { $_ -like 'configuration:*' }) -join ' '
+          foreach ($flag in "--enable-gpl", "--enable-version3") {
+            if (-not $conf.Contains($flag)) { throw "bundled ffmpeg lacks $flag; fix the notice's license" }
           }
           # faster-whisper's Silero VAD model must ship, or every default
           # (VAD-on) transcription dies with NO_SUCHFILE. Match *.onnx, not the

@@ -2134,7 +2134,6 @@
       var row = el("div", "attribution__row");
       if (item.nested) row.classList.add("attribution__row--nested");
       row.appendChild(el("div", "attribution__name", item.component || ""));
-      row.appendChild(el("div", "attribution__version", item.version || ""));
       // The full cell, not the group: platform caveats like "MIT (macOS only)" matter.
       row.appendChild(el("div", "attribution__license", item.license || ""));
       frag.appendChild(row);

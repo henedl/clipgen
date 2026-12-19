@@ -6,18 +6,19 @@ The notice file opens with a fixed-width table listing every bundled component::
     SUMMARY
     ===============================================================================
 
-    Component                   Version    License
-    -------------------------   --------   ---------------
-    FFmpeg (ffmpeg + ffprobe)   8.1.x      GPL-3.0-or-later
-    gspread                     6.2.1      MIT
+    Component                       License
+    -----------------------------   ---------------
+    FFmpeg 9.1 (ffmpeg + ffprobe)   GPL-3.0-or-later
+    gspread                         MIT
 
-Two shapes complicate a naive line split, and both are load-bearing:
+Only FFmpeg names a version, since its build decides GPL versus LGPL. Two
+shapes complicate a naive line split:
 
 * **Indented sub-rows** (``  FFmpeg DLL (in cv2)``, ``  PP-OCR models (bundled)``)
   belong to the component above them. They are flagged ``nested`` and never start
   a new license group.
 * **Wrapped license cells.** A long license note continues on the next line with
-  nothing in the component/version columns. Dropping that line would silently
+  nothing in the component column. Dropping that line would silently
   truncate the notice, so a lone field is appended to the previous row.
 
 Columns are split on runs of two or more spaces rather than by character offset:
@@ -40,7 +41,7 @@ import utils
 # A section rule in the notice file: a run of '=' on its own line.
 _RULE_RE = re.compile(r"^={10,}$")
 # The table header, whose following '-----' divider is skipped with it.
-_HEADER_RE = re.compile(r"^Component\s+Version\s+License\s*$")
+_HEADER_RE = re.compile(r"^Component\s+License\s*$")
 _COLUMN_SPLIT_RE = re.compile(r"\s{2,}")
 # Where a compound cell stops naming one family: "MIT (macOS only)", "MPL-2.0 AND MIT".
 _GROUP_SEPARATORS = (" (", " + ", " AND ", " OR ")
@@ -67,7 +68,7 @@ def _license_group(license_text: str) -> str:
 def load_components() -> list[dict[str, Any]]:
     """Return the SUMMARY table rows in file order.
 
-    Each row is ``{"component", "version", "license", "group", "nested"}``.
+    Each row is ``{"component", "license", "group", "nested"}``.
     Returns ``[]`` when the notice file is missing or has no parseable table —
     a source checkout stripped of `build/` must not break the About tab.
     """
@@ -93,12 +94,11 @@ def load_components() -> list[dict[str, Any]]:
         if not stripped or stripped.startswith("---"):
             continue
         parts = _COLUMN_SPLIT_RE.split(stripped)
-        if len(parts) >= 3:
-            license_text = " ".join(parts[2:])
+        if len(parts) >= 2:
+            license_text = " ".join(parts[1:])
             rows.append(
                 {
                     "component": parts[0],
-                    "version": parts[1],
                     "license": license_text,
                     "group": _license_group(license_text),
                     "nested": raw.startswith("  "),
