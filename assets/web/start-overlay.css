@@ -2052,7 +2052,7 @@
 
 .start-overlay .attribution__row {
   display: grid;
-  grid-template-columns: 1fr auto minmax(0, 40%);
+  grid-template-columns: 1fr minmax(0, 40%);
   align-items: baseline;
   gap: var(--space-2-5);
   padding: var(--space-1) 0;
@@ -2078,13 +2078,6 @@
 
 .start-overlay .attribution__row--nested .attribution__name {
   color: var(--fg-muted);
-}
-
-.start-overlay .attribution__version {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--fg-faint);
-  white-space: nowrap;
 }
 
 .start-overlay .attribution__license {

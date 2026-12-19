@@ -110,7 +110,7 @@ def test_export_status_reports_only_exportable_sections(client, monkeypatch):
 def test_licenses_lists_the_notice_summary(client, monkeypatch):
     import licenses
 
-    rows = [{"component": "ffmpeg", "version": "8", "license": "LGPL"}]
+    rows = [{"component": "ffmpeg", "license": "LGPL"}]
     monkeypatch.setattr(licenses, "load_components", lambda: rows)
     assert client.get("/api/licenses").get_json() == {"ok": True, "components": rows}
 

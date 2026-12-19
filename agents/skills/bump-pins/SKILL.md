@@ -37,8 +37,10 @@ One pin per `build(deps):` PR. No `build/VERSION` bump.
    provider's `<url>.sha256` when one is published, re-hashes every member the old entry
    pinned, and rewrites the entry in place. A member missing from the new archive aborts
    with the list — the provider's closure changed, edit by hand.
-3. Update the provenance block at the top of `fetch_binaries.py` and the matching
-   paragraph in `build/THIRD-PARTY-LICENSES`.
+3. Update the provenance block at the top of `fetch_binaries.py`. For an FFmpeg bump, also
+   update the version and build IDs in `build/THIRD-PARTY-LICENSES` (its SUMMARY row and
+   GPL section); `tests/test_licenses.py` and the release build check them. Other pins
+   carry no version in the notice.
 4. `rm -rf build/vendor && uv run build/fetch_binaries.py` — the real fetch, against the
    rewritten hashes.
 5. `uv run --extra dev pytest -c tests/pytest.ini tests/test_packaging.py` — member paths

@@ -76,7 +76,6 @@ def test_attribution_classes_built_by_js_have_css():
         ".attribution__row",
         ".attribution__row--nested",
         ".attribution__name",
-        ".attribution__version",
         ".attribution__license",
         ".attribution__more",
     ):
