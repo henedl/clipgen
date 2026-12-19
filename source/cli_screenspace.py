@@ -20,20 +20,11 @@ import utils
 import video
 
 
-_SS_VALID_TASK_TYPES = (
-    "color",
-    "change",
-    "similarity",
-    "text",
-    "numbers",
-    "timelapse",
-    "template",
-    "shape",
-    "flow",
-    "inactivity",
-    "scene",
-    "attention",
-)
+def _ss_task_types() -> tuple[str, ...]:
+    """Tool names ``--ss-task`` accepts; multitool needs steps the CLI cannot express."""
+    import screenspace
+
+    return tuple(name for name in screenspace.TOOLS if name != "multitool")
 
 
 def _ss_resolve_videos_for_participant(participant_id: str) -> list[str]:
@@ -450,20 +441,21 @@ def _run_ss_task(args: argparse.Namespace) -> None:
         )
         sys.exit(1)
     task_type, participant, region_name = ss_task
-    if task_type not in _SS_VALID_TASK_TYPES:
+    task_types = _ss_task_types()
+    if task_type not in task_types:
         utils.error_print(
             f"Unknown screenspace task type {task_type!r}.",
-            [f"Valid types: {', '.join(_SS_VALID_TASK_TYPES)}"],
+            [f"Valid types: {', '.join(task_types)}"],
         )
         sys.exit(1)
     if screenspace.task_uses_ai(task_type, {}) and utils.ai_blocked():
         utils.error_print(f"--ss-task {task_type}: {utils.ai_off_message()}")
         sys.exit(1)
-    if task_type == "attention" and region_name != screenspace.FULL_FRAME_REGION_NAME:
-        # Attention is full-frame only (the server forces this too); a region would
-        # mislabel events.
+    full_frame_only = task_type in ("boundary", "attention")
+    if full_frame_only and region_name != screenspace.FULL_FRAME_REGION_NAME:
+        # The server forces full frame too; a region would mislabel events.
         utils.warning_print(
-            f"attention is full-frame only; ignoring region {region_name!r}."
+            f"{task_type} is full-frame only; ignoring region {region_name!r}."
         )
         region_name = screenspace.FULL_FRAME_REGION_NAME
 

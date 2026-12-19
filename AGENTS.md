@@ -13,7 +13,7 @@ uv run clipgen.py --help                                    # full mode and flag
 uv run --extra dev pytest -c tests/pytest.ini               # tests (see agents/skills/test/SKILL.md)
 uv run ruff format --check && uv run ruff check --fix && uv run ty check  # pre-commit (see agents/skills/check/SKILL.md)
 
-uv run clipgen.py --studio                                  # spreadsheet UI (requires -s)
+uv run clipgen.py --studio                                  # spreadsheet UI (-s optional)
 uv run clipgen.py --screenspace -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/screenspace/
 uv run clipgen.py --transcripts -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/transcripts/
 uv run clipgen.py --composer -i INPUT_DIR -o OUTPUT_DIR     # http://127.0.0.1:8089/composer/

@@ -87,7 +87,7 @@ Opt-in via `--gallery [VIDEO]` or interactive `gv`/`gallery`. Uses the same inje
 
 ## Studio Web Interface ([server.py](../source/server.py))
 
-Opt-in via `--studio`; requires a spreadsheet. Starts a Flask app via `start_combined_server()` at `config.SERVER_PORT` (8089), serving `assets/web/studio.html`.
+Opt-in via `--studio`; `-s` opens a spreadsheet, else the Start overlay picks one. Starts a Flask app via `start_combined_server()` at `config.SERVER_PORT` (8089), serving `assets/web/studio.html`.
 
 ## Screenspace ([screenspace.py](../source/screenspace.py) facade over `screenspace_primitives`/`_ocr`/`_frames`/`_scans`/`_heatmap`/`_tools`/`_multitool`/`_manifest`/`_worker`, [screenspace_server.py](../source/screenspace_server.py))
 

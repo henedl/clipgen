@@ -332,7 +332,7 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
     viewer_manifest.add_argument(
         "--browser",
         action="store_true",
-        help="Force the web frontend into the default browser, even for a double-clicked bundle",
+        help="Open the web frontend in the default browser; overrides --desktop (implies --studio when no frontend is given)",
     )
     viewer_manifest.add_argument(
         "--serve",
@@ -399,7 +399,7 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
         help=(
             "Run a Screenspace analysis task headlessly. "
             "TYPE is one of color, change, similarity, text, numbers, timelapse, "
-            "template, shape, flow, inactivity, scene, attention. REGION is optional "
+            "template, shape, flow, inactivity, scene, boundary, attention. REGION is optional "
             "and must "
             "already "
             "exist in the active manifest or in a stash (use --ss-list-regions / "
@@ -475,7 +475,7 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
         "--ss-threshold",
         type=float,
         metavar="FLOAT",
-        help="Match threshold (color, change, similarity, template, shape, flow, inactivity).",
+        help="Match threshold (change, similarity, template, shape, flow, inactivity, scene, attention).",
     )
     screenspace_cli.add_argument(
         "--ss-reference-timestamp",
@@ -843,13 +843,13 @@ def _add_filmstrip_args(parser: argparse.ArgumentParser) -> None:
         "--filmstrip",
         dest="filmstrip",
         action="store_true",
-        help="Enable filmstrip thumbnail mode on timeline markers in the HTML viewer",
+        help="Default viewer filmstrip thumbnails to on; the viewer's saved toggle wins",
     )
     filmstrip_group.add_argument(
         "--no-filmstrip",
         dest="filmstrip",
         action="store_false",
-        help="Disable filmstrip thumbnail mode on timeline markers in the HTML viewer",
+        help="Default viewer filmstrip thumbnails to off; the viewer's saved toggle wins",
     )
     parser.set_defaults(filmstrip=None)
 
@@ -904,7 +904,7 @@ Examples:
   python clipgen.py -b --titlecards        Enable titlecards for this run
   python clipgen.py -b --no-titlecards     Disable titlecards for this run
 
-Note: Non-interactive mode (using -b, -l, -r, -C, -c, -p, -k, -S, -M, -R, or -T) is silent by default,
+Note: Non-interactive mode (using -b, -l, -r, -C, -c, -p, -k, -S, -M, -R, -T, or -H) is silent by default,
       only showing errors and the final summary. Use -v for full output.
 
 Exit status: 0 when a selection run created at least one output, 1 when it created none
