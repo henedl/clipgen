@@ -2500,16 +2500,23 @@ def api_artifact_stashes_post() -> FlaskResponse:
 def _settings_records() -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for name, meta in config.STUDIO_SETTINGS.items():
+        kind = meta.get("type", "str")
+        # A desktop window has no terminal to style.
+        if meta.get("terminal") and utils.GUI_LAUNCH:
+            kind = "hidden"
         records.append(
             {
                 "name": name,
                 "value": getattr(config, name),
                 "default": _settings_defaults.get(name),
+                "label": meta["label"],
                 "description": meta["description"],
                 "tab": meta.get("tab", "General"),
                 "group": meta.get("group", ""),
-                "type": meta.get("type", "str"),
+                "advanced": bool(meta.get("advanced")),
+                "type": kind,
                 "options": meta.get("options"),
+                "optionLabels": meta.get("option_labels"),
                 "min": meta.get("min"),
                 "max": meta.get("max"),
                 "step": meta.get("step"),
@@ -5066,6 +5073,8 @@ def api_models() -> Response:
             "name": m["name"],
             "size_mb": m["size_mb"],
             "description": m["description"],
+            "license": m["license"],
+            "license_url": m["license_url"],
             "selected": m["name"] == config.TRANSCRIBE_MODEL,
             "cached": transcripts.is_whisper_model_cached(m["name"]),
         }
@@ -5088,6 +5097,7 @@ def api_models() -> Response:
             "fit": llm_client.model_fit(round(m["size_bytes"] / (1024 * 1024)), hw),
             "source": m.get("source", "local"),
             "vision": llm_client.projector_info(m["name"]),
+            **llm_client.model_license(m["name"]),
         }
         for m in raw
     ]
@@ -5108,6 +5118,8 @@ def api_models() -> Response:
             "unusable": failures.get(llm_client.model_name(m["name"]), ""),
             "fit": llm_client.model_fit(m["size_mb"], hw),
             "vision": llm_client.projector_info(m["name"]),
+            "license": m["license"],
+            "license_url": m["license_url"],
         }
         for m in llm_client.SUGGESTED_MODELS
     ]
@@ -5124,6 +5136,7 @@ def api_models() -> Response:
                 "model": model,
                 "label": llm_client.model_label(model),
                 "model_url": llm_client.model_card_url(model),
+                **llm_client.model_license(model),
                 "installed": llm_client.is_model_installed(model, raw),
                 "unusable": failures.get(llm_client.model_name(model), ""),
                 # Unknown size (a hand-dropped, absent file) reads as unknown fit.

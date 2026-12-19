@@ -355,7 +355,26 @@ def test_settings_records_include_update_toggle(client):
     data = client.get("/studio/api/settings").get_json()
     by_name = {s["name"]: s for s in data["settings"]}
     assert by_name["UPDATE_CHECK_ON_LAUNCH"]["type"] == "bool"
-    assert by_name["UPDATE_CHECK_ON_LAUNCH"]["group"] == "Updates"
+    assert by_name["UPDATE_CHECK_ON_LAUNCH"]["group"] == "System"
+
+
+def test_settings_records_hide_terminal_rows_in_desktop(client, monkeypatch):
+    """The desktop app has no terminal, so its styling row ships hidden."""
+    rows = {
+        s["name"]: s for s in client.get("/studio/api/settings").get_json()["settings"]
+    }
+    assert rows["RICH_OUTPUT"]["type"] == "bool"
+    assert rows["RICH_OUTPUT"]["label"] == "Rich terminal output"
+    monkeypatch.setattr(server.utils, "GUI_LAUNCH", True)
+    rows = {
+        s["name"]: s for s in client.get("/studio/api/settings").get_json()["settings"]
+    }
+    assert rows["RICH_OUTPUT"]["type"] == "hidden"
+    # Select rows carry readable option names.
+    assert (
+        rows["TRANSCRIBE_PREWARM"]["optionLabels"]["queue_open"]
+        == "When a pill needs it"
+    )
 
 
 def test_settings_records_include_agent_prompts(client):
@@ -372,7 +391,8 @@ def test_settings_records_include_agent_prompts(client):
     ):
         assert by_name[name]["type"] == "prompt"
         assert by_name[name]["tab"] == "Summaries"
-        assert by_name[name]["group"] == "Agent prompts"
+        assert by_name[name]["group"] == "AI prompts"
+        assert by_name[name]["advanced"] is True
     # User prompts are .format()-ed; their placeholders drive validation.
     assert by_name["LLM_SUMMARY_PROMPT"]["placeholders"] == ["text"]
     assert by_name["LLM_CITATIONS_PROMPT"]["placeholders"] == [
@@ -3220,7 +3240,7 @@ def test_api_settings_includes_source_filename_pattern(client):
     by_name = {s["name"]: s for s in resp.get_json()["settings"]}
     s = by_name["SOURCE_FILENAME_PATTERN"]
     assert s["tab"] == "Video & Clips"
-    assert s["group"] == "Source Videos"
+    assert s["group"] == "Source videos"
     assert s["type"] == "str"
     assert s["default"] == "{study}_{participant}"
 
@@ -5243,12 +5263,12 @@ def test_metadata_cluster_flag_in_sheet_payload(client):
 
 
 def test_api_settings_includes_metadata_cluster_toggle(client):
-    """GET /api/settings exposes the Metadata clustering toggle (General tab)."""
+    """GET /api/settings exposes the Metadata clustering toggle (Display tab)."""
     data = client.get("/studio/api/settings").get_json()
     by_name = {s["name"]: s for s in data["settings"]}
     s = by_name["STUDIO_METADATA_CLUSTER_SCREENSPACE"]
-    assert s["tab"] == "General"
-    assert s["group"] == "Metadata Overview"
+    assert s["tab"] == "Display"
+    assert s["group"] == "Overview"
     assert s["type"] == "bool"
     assert s["default"] is True
 

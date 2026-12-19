@@ -1672,7 +1672,7 @@
     }
     if (window.wireSettingsButton) {
       window.wireSettingsButton({
-        initialTab: "Composer",
+        initialTab: "Video & Clips",
         onApply: function (_applied, settings) { syncComposerSettings(settings); },
       });
     }
