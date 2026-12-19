@@ -278,6 +278,22 @@ def _reset_no_input_mode():
 
 
 @pytest.fixture(autouse=True)
+def _reset_cli_pins():
+    """Forget CLI flag pins, or a later settings load skips the pinned names."""
+    import sys
+
+    import config
+
+    try:
+        yield
+    finally:
+        config.CLI_PINNED = {}
+        server = sys.modules.get("server")
+        if server is not None:
+            vars(server)["_pinned_saved"].clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_collab_state():
     """Forget collaboration state after every test.
 

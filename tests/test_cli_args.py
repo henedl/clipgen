@@ -139,6 +139,18 @@ def test_profile_flag_enables_profiling(monkeypatch):
     profiling.reset()
 
 
+def test_setting_flags_pin_config(monkeypatch):
+    import config
+
+    monkeypatch.setattr(config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
+    args = _base_args(titlecards=False, whisper_model="small")
+    cli._apply_config_overrides(args, cli_mode=True)
+    assert config.TITLECARDS_ENABLED is False
+    assert config.TRANSCRIBE_MODEL == "small"
+    assert config.CLI_PINNED == {"TITLECARDS_ENABLED": True, "TRANSCRIBE_MODEL": "base"}
+
+
 def test_profile_output_enables_profiling(monkeypatch, tmp_path):
     import atexit
 

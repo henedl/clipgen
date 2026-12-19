@@ -24,6 +24,7 @@ def _agent_args(**overrides):
         "screen": False,
         "gif": False,
         "no_input": False,
+        "overwrite": False,
         "verbose": False,
         "spreadsheet": None,
         "viewer": False,
@@ -107,7 +108,25 @@ def test_parse_citations_with_llm_model(monkeypatch):
     assert args.llm_model == "gemma3:4b"
 
 
+def test_parse_overwrite(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--summarize", "--overwrite"])
+    args = cli.parse_arguments()
+    assert args.overwrite is True
+    assert args.summarize == []
+
+
 # ---- Conflict validation ----
+
+
+def test_overwrite_needs_agent_flag(capsys):
+    with pytest.raises(SystemExit):
+        cli._validate_mode_conflicts(_agent_args(overwrite=True))
+    assert "--overwrite" in capsys.readouterr().out
+
+
+def test_overwrite_with_agent_flag_passes():
+    modes = cli._validate_mode_conflicts(_agent_args(friction=[], overwrite=True))
+    assert modes["friction"]
 
 
 def test_summarize_conflicts_with_screenspace_ui():
@@ -177,7 +196,8 @@ def test_summarize_specific_ids_only(monkeypatch):
     assert "summary" not in final.get("P01", {})
 
 
-def test_summarize_skips_existing_without_no_input(monkeypatch, capsys):
+@pytest.mark.parametrize("no_input", [False, True])
+def test_summarize_skips_existing_without_overwrite(monkeypatch, capsys, no_input):
     saved = []
 
     def fake_save(source_transcripts, corrections, marks=None, known_terms=None):
@@ -195,16 +215,17 @@ def test_summarize_skips_existing_without_no_input(monkeypatch, capsys):
         thinking_agents, "summarize_transcript", lambda segs, **kw: "NEW"
     )
 
-    args = _agent_args(summarize=["P01"], no_input=False)
+    args = _agent_args(summarize=["P01"], no_input=no_input)
     cli._run_summarize(args)
 
     out = capsys.readouterr().out
     assert "already present" in out
+    assert "--overwrite" in out
     # Manifest must NOT have been overwritten — summarize should not have been called
     assert manifest["source_transcripts"]["P01"]["summary"] == "old"
 
 
-def test_summarize_overwrites_with_no_input(monkeypatch):
+def test_summarize_overwrites_with_overwrite(monkeypatch):
     saved = []
 
     def fake_save(source_transcripts, corrections, marks=None, known_terms=None):
@@ -222,7 +243,7 @@ def test_summarize_overwrites_with_no_input(monkeypatch):
         thinking_agents, "summarize_transcript", lambda segs, **kw: "NEW"
     )
 
-    args = _agent_args(summarize=["P01"], no_input=True)
+    args = _agent_args(summarize=["P01"], overwrite=True)
     cli._run_summarize(args)
 
     assert saved[-1]["P01"]["summary"] == "NEW"
@@ -366,7 +387,8 @@ def test_friction_requires_summary(monkeypatch, capsys):
     assert "friction" not in manifest["source_transcripts"]["P01"]
 
 
-def test_friction_skips_existing_without_no_input(monkeypatch, capsys):
+@pytest.mark.parametrize("no_input", [False, True])
+def test_friction_skips_existing_without_overwrite(monkeypatch, capsys, no_input):
     manifest = _make_manifest(
         P01={
             "segments": [{"start": 0, "end": 1, "text": "hi"}],
@@ -380,14 +402,14 @@ def test_friction_skips_existing_without_no_input(monkeypatch, capsys):
     )
     calls = _fake_friction_agent(monkeypatch, {"moments": [], "llm_ok": True})
 
-    args = _agent_args(friction=["P01"], no_input=False)
+    args = _agent_args(friction=["P01"], no_input=no_input)
     cli._run_friction_agent(args)
 
     assert "already present" in capsys.readouterr().out
     assert calls == []
 
 
-def test_friction_writes_result_with_no_input(monkeypatch):
+def test_friction_writes_result_with_overwrite(monkeypatch):
     saved = []
 
     def fake_save(source_transcripts, corrections, marks=None, known_terms=None):
@@ -405,7 +427,7 @@ def test_friction_writes_result_with_no_input(monkeypatch):
     fake_result = {"moments": [{"reason": "r"}], "llm_ok": True}
     _fake_friction_agent(monkeypatch, fake_result)
 
-    args = _agent_args(friction=["P01"], no_input=True)
+    args = _agent_args(friction=["P01"], overwrite=True)
     cli._run_friction_agent(args)
 
     assert saved[-1]["P01"]["friction"] == fake_result

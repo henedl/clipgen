@@ -227,16 +227,17 @@ _google_auth = _GoogleAuthState()
 # Why a `-s` boot loaded no sheet; /api/status surfaces it until a sheet opens.
 _startup_notice: dict[str, str] | None = None
 
-# Config defaults before any settings file loads; deep-copied so dict values aren't aliased.
+# Config defaults before any settings file or CLI flag; deep-copied so dicts aren't aliased.
 _settings_defaults: dict[str, Any] = {
-    name: copy.deepcopy(getattr(config, name))
+    name: copy.deepcopy(config.CLI_PINNED.get(name, getattr(config, name)))
     for name in getattr(config, "STUDIO_SETTINGS", {})
 }
+# Saved values a CLI flag overrode this run; saves write these back, not the flag.
+_pinned_saved: dict[str, Any] = {}
 # A saved "off" is already applied here; without this the next save drops it.
 _settings_defaults.update(config.AI_SWITCH_DEFAULTS)
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-_MARK_KEY_RE = re.compile(r"^[a-z0-9_]+$")
 
 # Structural validation only; the action catalog lives in assets/web/hotkeys.js, unknown ids never dispatch.
 _HOTKEY_ID_RE = re.compile(r"^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)+$")
@@ -269,30 +270,6 @@ def _coerce_hotkey_overrides(value: Any) -> dict[str, str] | None:
             if token.split("+")[-1] in _HOTKEY_RESERVED_KEYS:
                 return None
         cleaned[raw_key] = combo
-    return cleaned
-
-
-def _coerce_mark_categories(value: Any) -> dict[str, dict[str, str]] | None:
-    """Validate and normalize a mark_categories payload.
-
-    Returns the cleaned dict, or None if the payload is structurally invalid.
-    """
-    if not isinstance(value, dict):
-        return None
-    cleaned: dict[str, dict[str, str]] = {}
-    for raw_key, raw_entry in value.items():
-        if not isinstance(raw_key, str):
-            return None
-        key = raw_key.strip()
-        if not key or not _MARK_KEY_RE.match(key):
-            return None
-        if not isinstance(raw_entry, dict):
-            return None
-        label = str(raw_entry.get("label", "")).strip()
-        color = str(raw_entry.get("color", "")).strip()
-        if not label or not _HEX_COLOR_RE.match(color):
-            return None
-        cleaned[key] = {"label": label, "color": color}
     return cleaned
 
 
@@ -1330,7 +1307,7 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
     stype = meta.get("type")
 
     if stype == "mark_categories":
-        cleaned = _coerce_mark_categories(value)
+        cleaned = utils.coerce_mark_categories(value)
         if cleaned is None:
             return False, None, f"Invalid {name} payload"
         return True, cleaned, None
@@ -1416,9 +1393,27 @@ def _load_studio_settings() -> dict[str, Any]:
             ok, coerced, _ = _coerce_studio_setting(name, value)
             if not ok:
                 continue
+            if name in config.CLI_PINNED:
+                _pinned_saved[name] = coerced
+                continue
             setattr(config, name, coerced)
             applied[name] = coerced
     return applied
+
+
+def _settings_snapshot() -> dict[str, Any]:
+    """Every setting's value to save; CLI-pinned names keep their saved value."""
+    snapshot = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
+    for name in config.CLI_PINNED:
+        if name in snapshot:
+            snapshot[name] = _pinned_saved.get(name, _settings_defaults.get(name))
+    return snapshot
+
+
+def _release_pin(name: str) -> None:
+    """Let a settings change replace a CLI flag's value for the rest of the run."""
+    config.CLI_PINNED.pop(name, None)
+    _pinned_saved.pop(name, None)
 
 
 def _revert_unsupported_formats() -> None:
@@ -2572,11 +2567,11 @@ def _apply_settings_payload(
                 default = copy.deepcopy(_settings_defaults.get(name))
                 setattr(config, name, default)
                 applied[name] = default
+                _release_pin(name)
 
         # Snapshot every setting; _save_studio_settings drops defaults, keeping other
         # overrides intact.
-        merged = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
-        _save_studio_settings(merged)
+        _save_studio_settings(_settings_snapshot())
         return applied, None, {"skipped": skipped}
 
     settings_data = data.get("settings")
@@ -2651,6 +2646,9 @@ def _apply_settings_payload(
     was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
     with config.SETTINGS_LOCK:
         for name, coerced in applied.items():
+            # The modal sends every key; only a real change replaces a flag.
+            if name in config.CLI_PINNED and coerced != getattr(config, name):
+                _release_pin(name)
             setattr(config, name, coerced)
     # A switch that just turned off stops its live work.
     for kind, before in was_blocked.items():
@@ -2670,8 +2668,7 @@ def _apply_settings_payload(
 
     # Snapshot every setting, not just submitted keys, so a partial PUT keeps other
     # overrides.
-    merged = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
-    _save_studio_settings(merged)
+    _save_studio_settings(_settings_snapshot())
     return applied, None, {}
 
 
@@ -2880,8 +2877,7 @@ def api_titlecard_delete(name: str) -> FlaskResponse:
                 setattr(config, setting, "")
                 reset[setting] = ""
     if reset:
-        merged = {n: getattr(config, n) for n in config.STUDIO_SETTINGS}
-        _save_studio_settings(merged)
+        _save_studio_settings(_settings_snapshot())
     return ok(reset=reset)
 
 
