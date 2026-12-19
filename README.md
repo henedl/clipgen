@@ -85,7 +85,7 @@ uv run --no-sync pyinstaller --clean --noconfirm build/clipgen.spec
 
 ## License
 
-clipgen is MIT licensed. The desktop builds bundle third-party software under its own licenses; see [build/THIRD-PARTY-LICENSES](build/THIRD-PARTY-LICENSES). Icons are [Heroicons](https://heroicons.com) and [Octicons](https://primer.style/octicons/), both MIT.
+clipgen is MIT licensed. The desktop builds bundle third-party software under MIT, MIT-CMU, BSD, ISC, Apache-2.0, MPL-2.0, PSF-2.0 (the Python runtime), LGPL, SIL OFL and GPL terms, including FFmpeg 9.1 (GPL-3.0-or-later builds). Full notices are in [build/THIRD-PARTY-LICENSES](build/THIRD-PARTY-LICENSES). Models you download are not part of clipgen and keep their own licenses. Icons are [Heroicons](https://heroicons.com) and [Octicons](https://primer.style/octicons/), both MIT.
 
 ## AI disclosure
 

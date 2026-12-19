@@ -76,4 +76,5 @@ node_modules/
 !assets/icons/*
 !assets/logos/*
 !assets/web/*
+!docs/readme/*
 !tests/fixtures/*.mindnode/
