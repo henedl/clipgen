@@ -155,9 +155,12 @@ def test_form_hotkeys_require_the_open_tab():
         "start.tabNone",
         "start.browseInput",
         "start.browseOutput",
-        "start.confirm",
     ):
-        assert "isOpenForm" in _hotkey_entry(block, hid), hid
+        # The local form's keys also stay off while the remote form shows.
+        assert "when: isLocalForm" in _hotkey_entry(block, hid), hid
+    assert "isOpenForm" in _hotkey_entry(block, "start.confirm")
+    src = strip_comments(read("start-overlay.js"))
+    assert 'isOpenForm() && state.where === "local"' in src
     for hid in ("start.tabOpen", "start.tabAbout", "start.tabUpdates"):
         entry = _hotkey_entry(block, hid)
         assert "when: isOpen," in entry, hid
@@ -304,3 +307,58 @@ def test_close_failures_do_not_record_a_session_or_reload():
     assert ok_gate < body.index("window.location.reload()"), (
         "the reload must not run when the close was refused"
     )
+
+
+# ---- Where to work: this computer or a remote host ----
+
+
+def test_where_picker_is_a_radio_group_above_the_form():
+    html = read("start-overlay.html")
+    group = re.search(r'<div class="where" role="radiogroup"[^>]*>', html)
+    assert group, "no where radiogroup"
+    opts = re.findall(r'<button[^>]*class="where__opt[^"]*"[^>]*>', html)
+    assert [re.findall(r'data-where="(\w+)"', o) for o in opts] == [
+        ["local"],
+        ["remote"],
+    ]
+    assert 'aria-checked="true"' in opts[0] and 'tabindex="-1"' in opts[1]
+    # It heads the form: before the name, folders and spreadsheet sections.
+    assert html.index('data-role="where-section"') < html.index("startProjectName")
+    assert html.count("data-local-only") == 4
+
+
+def test_remote_form_hides_the_local_one():
+    src = strip_comments(read("start-overlay.js"))
+    body = src[src.index("function setWhere") :]
+    body = body[: body.index("\n  function ")]
+    assert "els.localOnly" in body and "els.remoteSection" in body
+    assert '"Connect"' in body
+    # The radio keys move between the two options.
+    assert '"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"' in src
+    # A guest is already in someone's session; no picker.
+    assert 'hasAttribute("data-collab-guest")' in src
+    assert "setHidden(els.whereSection, true)" in src
+
+
+def test_confirm_connects_in_remote_mode():
+    src = strip_comments(read("start-overlay.js"))
+    body = src[src.index("function confirm()") :]
+    assert body.index('state.where === "remote"') < body.index("confirmInFlight")
+    assert '"/api/remote-hosts/connect"' in src
+    assert '"/api/remote-hosts/forget"' in src
+    # The desktop window hands the host to the browser; a tab navigates.
+    join = src[src.index("function joinHost") :]
+    assert "open_external" in join and "window.location.assign" in join
+
+
+def test_escape_closes_the_host_menu_first():
+    src = strip_comments(read("start-overlay.js"))
+    escape = src[src.index("onEscape:") :]
+    assert escape.index("isHostMenuOpen()") < escape.index("close();")
+
+
+def test_where_css_restates_hidden():
+    css = strip_comments(read("start-overlay.css"))
+    assert ".start-overlay .start-section[hidden]" in css
+    for cls in (".where__opt.is-active", ".host-row__forget", ".host-error"):
+        assert cls in css, cls

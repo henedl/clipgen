@@ -3757,7 +3757,7 @@ _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # Mutating routes that act on the host machine: dialogs, file manager, updates, models.
 _HOST_ONLY_PATH = re.compile(
     r"/api/(folder-picker|open-viewer|reveal-artifact|settings/reveal"
-    r"|update/(check|download|apply|skip|reveal)|start-settings"
+    r"|update/(check|download|apply|skip|reveal)|start-settings|remote-hosts/.+"
     r"|spreadsheets/google/auth|models/(?!llm/start$).+)$"
 )
 # Request fields that name a folder or file on the host.
@@ -4811,6 +4811,35 @@ def api_start_settings_post() -> FlaskResponse:
     return ok(settings=start_settings.load_start_settings())
 
 
+_JOIN_REFUSALS = {
+    "unreachable": "Could not reach that host. Check the address and network.",
+    "collab_off": "Sharing is off on that host. Ask them to turn it on.",
+    "not_clipgen": "That address is not a clipgen host.",
+}
+
+
+def api_remote_hosts_connect() -> FlaskResponse:
+    """Check a host shares before the browser joins it; save it on success."""
+    data = request.get_json(silent=True) or {}
+    url = collab.host_url(str(data.get("host") or ""))
+    if url is None:
+        return err("Enter a host address.", 400, reason="bad_host")
+    info, reason = collab.probe_host(url)
+    if info is None:
+        return err(_JOIN_REFUSALS[reason], 400, reason=reason)
+    # The host saw this request as its own: joining it would not make a guest.
+    if info.get("is_host"):
+        return err("That is this computer.", 400, reason="self")
+    name = str(info.get("name") or "")[:80]
+    hosts = start_settings.record_remote_host(url, name)
+    return ok(url=url + "/", hosts=hosts)
+
+
+def api_remote_hosts_forget() -> FlaskResponse:
+    data = request.get_json(silent=True) or {}
+    return ok(hosts=start_settings.forget_remote_host(str(data.get("url") or "")))
+
+
 # ---- Combined-app routes: Self-update (frozen desktop app only). ----
 
 
@@ -5178,6 +5207,8 @@ def api_collab_info() -> Response:
         pending_restart=collab.active() and not collab.shared(),
         urls=collab.share_urls(int(port)) if port.isdigit() else [],
         is_host=server_utils.is_local_request(),
+        # Labels this host in a guest's saved-host list.
+        name=socket.gethostname(),
     )
 
 
@@ -5221,6 +5252,8 @@ _ROOT_ROUTES = (
     ("/api/licenses", api_licenses, ["GET"]),
     ("/api/start-settings", api_start_settings_get, ["GET"]),
     ("/api/start-settings", api_start_settings_post, ["POST"]),
+    ("/api/remote-hosts/connect", api_remote_hosts_connect, ["POST"]),
+    ("/api/remote-hosts/forget", api_remote_hosts_forget, ["POST"]),
     # Self-update (frozen desktop app only).
     ("/api/update/status", api_update_status, ["GET"]),
     ("/api/update/check", api_update_check, ["POST"]),

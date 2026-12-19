@@ -18,7 +18,9 @@ import re
 import socket
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -121,6 +123,66 @@ def share_urls(port: int) -> list[str]:
     host = config.BIND_HOST
     hosts = lan_addresses() if host in _WILDCARD_HOSTS else [host]
     return [f"http://{address}:{port}/" for address in hosts]
+
+
+# ---- Joining another host ----
+
+_PROBE_TIMEOUT = 3.0
+# LAN hosts never go through a proxy from the environment.
+_PROBE_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def host_url(text: str) -> str | None:
+    """Turn a typed host into ``http://host:port``; None when unusable."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        return None
+    host = parts.hostname
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{parts.scheme}://{host}:{port or config.SERVER_PORT}"
+
+
+def probe_host(url: str) -> tuple[dict[str, Any] | None, str]:
+    """Ask a host for its sharing state: ``(info, "")`` or ``(None, reason)``.
+
+    Reasons: ``unreachable``, ``collab_off``, ``not_clipgen``.
+    """
+    try:
+        with _PROBE_OPENER.open(
+            url + "/api/collab/info", timeout=_PROBE_TIMEOUT
+        ) as response:
+            body = response.read(65536)
+    except urllib.error.HTTPError as exc:
+        refused = _json_object(exc.read(65536))
+        if refused.get("reason") == "collab_off":
+            return None, "collab_off"
+        return None, "not_clipgen"
+    except (OSError, ValueError):
+        return None, "unreachable"
+    info = _json_object(body)
+    if info.get("ok") is not True or "active" not in info:
+        return None, "not_clipgen"
+    if not info["active"]:
+        return None, "collab_off"
+    return info, ""
+
+
+def _json_object(body: bytes) -> dict[str, Any]:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 # ---- Identity ----

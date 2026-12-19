@@ -2351,3 +2351,129 @@ html[data-theme="light"] .start-overlay .rail__shimmer::before {
   background: var(--bg-hover);
   outline: none;
 }
+
+/* ---- Where to work: this computer or a remote host ---- */
+
+/* The display rules here outrank the UA [hidden] rule, so restate it. */
+.start-overlay .start-section[hidden],
+.start-overlay .start-footer-checks[hidden] {
+  display: none;
+}
+
+/* With the checks hidden, keep the action button on the right. */
+.start-overlay .start-footer [data-role="confirm"] {
+  margin-left: auto;
+}
+
+.start-overlay .where {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.start-overlay .where__opt {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--fg-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out),
+              background var(--duration-fast) var(--ease-out),
+              color var(--duration-fast) var(--ease-out);
+}
+
+.start-overlay .where__opt:hover {
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+
+.start-overlay .where__opt.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-input));
+  color: var(--fg);
+}
+
+.start-overlay .where__opt:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.start-overlay .where__icon {
+  flex-shrink: 0;
+  margin-top: calc(var(--space-1) / 2);
+  color: var(--fg-faint);
+}
+
+.start-overlay .where__opt.is-active .where__icon {
+  color: var(--accent);
+}
+
+.start-overlay .where__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.start-overlay .where__title {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.start-overlay .where__hint {
+  font-size: var(--text-sm);
+  color: var(--fg-faint);
+}
+
+/* Saved hosts: pick fills the field, the cross forgets the host. */
+.start-overlay .host-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.start-overlay .host-row__pick {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-sans);
+}
+
+.start-overlay .host-row__pick:focus-visible,
+.start-overlay .host-row__forget:focus-visible {
+  outline: none;
+  background: var(--bg-hover);
+  box-shadow: var(--shadow-focus);
+}
+
+.start-overlay .host-row__forget {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--space-6);
+  height: var(--space-6);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+
+.start-overlay .host-row__forget:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.start-overlay .host-error {
+  margin: 0;
+  color: var(--severity-critical);
+  font-size: var(--text-sm);
+}

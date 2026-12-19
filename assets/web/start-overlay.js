@@ -13,6 +13,7 @@
  *     spreadsheet + the confirm footer), About (tool tiles + about rows),
  *     Recent updates (changelog)
  *   • folder + spreadsheet picker (Google / Excel / No spreadsheet)
+ *   • work here or join a remote host's shared session (saved hosts list)
  *   • persistence via the existing /api/start-settings endpoint
  *
  * Public API on window.ClipgenStartOverlay: open(tab) and checkForUpdates().
@@ -64,6 +65,9 @@
     confirmInFlight: false,
     // Set once the person saw who else a switch would move.
     switchConfirmed: false,
+    where: "local",         // 'local' | 'remote'
+    remoteHosts: [],        // [{url, name, last_used}] from start settings
+    connecting: false,      // a host probe is in flight
     activeTab: "google",    // 'google' | 'excel' | 'mindnode' | 'none'
     startTab: "open",       // right column: 'open' | 'about' | 'updates'
     changelogLoaded: false,
@@ -272,6 +276,17 @@
     els.rememberWindow = root.querySelector("#startRememberWindow");
     els.rememberWindowRow = root.querySelector("#startRememberWindowRow");
     els.confirmBtn = root.querySelector('[data-role="confirm"]');
+    els.confirmLabel = root.querySelector('[data-role="confirm-label"]');
+
+    els.whereSection = root.querySelector('[data-role="where-section"]');
+    els.whereOpts = root.querySelectorAll(".where__opt");
+    els.localOnly = root.querySelectorAll("[data-local-only]");
+    els.remoteSection = root.querySelector('[data-role="remote-section"]');
+    els.hostField = root.querySelector('[data-role="host-field"]');
+    els.hostInput = root.querySelector("#startHost");
+    els.hostRecentsBtn = root.querySelector('[data-role="host-recents-toggle"]');
+    els.hostRecentsList = root.querySelector('[data-role="host-recents-list"]');
+    els.hostError = root.querySelector('[data-role="host-error"]');
   }
 
   function bind() {
@@ -310,6 +325,7 @@
       e.stopPropagation();
       toggleRecents("output");
     });
+    bindRemote();
     on(els.inputBrowseBtn, "click", function () { browseFolder("input"); });
     on(els.outputBrowseBtn, "click", function () { browseFolder("output"); });
 
@@ -364,6 +380,7 @@
       if (!root || !state.open) return;
       closeRecentsIfOutside(e);
       closePickersIfOutside(e);
+      if (isHostMenuOpen() && !els.hostField.contains(e.target)) hideHostMenu();
       if (state.recentsExpanded && els.railRecentsSection &&
           !els.railRecentsSection.contains(e.target)) {
         setRecentsExpanded(false);
@@ -426,16 +443,18 @@
       var isOpen = function () { return state.open; };
       // Form shortcuts need the Open pane, else they mutate a hidden form from About/Updates.
       var isOpenForm = function () { return state.open && state.startTab === "open"; };
+      // Local-form keys stay off while the remote form shows.
+      var isLocalForm = function () { return isOpenForm() && state.where === "local"; };
       ClipgenHotkeys.register([
         { id: "start.tabOpen",      inModal: true, when: isOpen, handler: function () { setStartTab("open"); } },
         { id: "start.tabAbout",     inModal: true, when: isOpen, handler: function () { setStartTab("about"); } },
         { id: "start.tabUpdates",   inModal: true, when: isOpen, handler: function () { setStartTab("updates"); } },
-        { id: "start.tabGoogle",    inModal: true, when: isOpenForm, handler: function () { setTab("google"); } },
-        { id: "start.tabExcel",     inModal: true, when: isOpenForm, handler: function () { setTab("excel"); } },
-        { id: "start.tabMindnode",  inModal: true, when: isOpenForm, handler: function () { setTab("mindnode"); } },
-        { id: "start.tabNone",      inModal: true, when: isOpenForm, handler: function () { setTab("none"); } },
-        { id: "start.browseInput",  inModal: true, when: isOpenForm, handler: function () { browseFolder("input"); } },
-        { id: "start.browseOutput", inModal: true, when: isOpenForm, handler: function () { browseFolder("output"); } },
+        { id: "start.tabGoogle",    inModal: true, when: isLocalForm, handler: function () { setTab("google"); } },
+        { id: "start.tabExcel",     inModal: true, when: isLocalForm, handler: function () { setTab("excel"); } },
+        { id: "start.tabMindnode",  inModal: true, when: isLocalForm, handler: function () { setTab("mindnode"); } },
+        { id: "start.tabNone",      inModal: true, when: isLocalForm, handler: function () { setTab("none"); } },
+        { id: "start.browseInput",  inModal: true, when: isLocalForm, handler: function () { browseFolder("input"); } },
+        { id: "start.browseOutput", inModal: true, when: isLocalForm, handler: function () { browseFolder("output"); } },
         { id: "start.confirm",      inModal: true, allowInInput: true, when: isOpenForm, handler: function () { confirm(); } }
       ]);
     }
@@ -485,6 +504,221 @@
     if (!list) return;
     list.classList.add("hidden");
     if (field) field.classList.remove("has-popover");
+  }
+
+  // ---- Remote host ----
+
+  var isGuest = document.documentElement.hasAttribute("data-collab-guest");
+
+  function bindRemote() {
+    // A guest already sits in someone's session; the picker is for the host side.
+    if (isGuest) setHidden(els.whereSection, true);
+    Array.prototype.forEach.call(els.whereOpts, function (opt) {
+      on(opt, "click", function () { setWhere(opt.getAttribute("data-where"), true); });
+      // Radio-group keys: any arrow moves to the other option.
+      on(opt, "keydown", function (e) {
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].indexOf(e.key) < 0) return;
+        e.preventDefault();
+        setWhere(state.where === "local" ? "remote" : "local", true);
+      });
+    });
+    on(els.hostRecentsBtn, "click", function (e) {
+      e.stopPropagation();
+      if (isHostMenuOpen()) hideHostMenu();
+      else showHostMenu(e.detail === 0);
+    });
+    on(els.hostInput, "input", clearHostError);
+    on(els.hostInput, "keydown", function (e) {
+      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        connectRemote();
+      } else if (e.key === "ArrowDown" && state.remoteHosts.length) {
+        e.preventDefault();
+        showHostMenu(true);
+      }
+    });
+    on(els.hostRecentsList, "keydown", moveInHostMenu);
+  }
+
+  function setWhere(mode, focusIt) {
+    if (isGuest) mode = "local";
+    state.where = mode;
+    var remote = mode === "remote";
+    Array.prototype.forEach.call(els.whereOpts, function (opt) {
+      var active = opt.getAttribute("data-where") === mode;
+      opt.classList.toggle("is-active", active);
+      opt.setAttribute("aria-checked", active ? "true" : "false");
+      opt.tabIndex = active ? 0 : -1;
+      if (active && focusIt) opt.focus();
+    });
+    Array.prototype.forEach.call(els.localOnly, function (node) { setHidden(node, remote); });
+    setHidden(els.remoteSection, !remote);
+    if (els.confirmLabel) els.confirmLabel.textContent = remote ? "Connect" : "Open workspace";
+    // The switch warning names who a local open would move; it means nothing here.
+    var warning = root.querySelector(".so-switch-warning");
+    if (warning) warning.parentNode.removeChild(warning);
+    state.switchConfirmed = false;
+    if (!remote) hideHostMenu();
+    updateConfirmEnabled();
+  }
+
+  function hostLabel(url) {
+    return String(url || "").replace(/^http:\/\//, "").replace(/\/+$/, "");
+  }
+
+  function isHostMenuOpen() {
+    return !!els.hostRecentsList && !els.hostRecentsList.classList.contains("hidden");
+  }
+
+  function showHostMenu(focusFirst) {
+    if (!els.hostRecentsList) return;
+    els.hostRecentsList.classList.remove("hidden");
+    els.hostField.classList.add("has-popover");
+    els.hostRecentsBtn.setAttribute("aria-expanded", "true");
+    if (focusFirst) {
+      var first = els.hostRecentsList.querySelector("button");
+      if (first) first.focus();
+    }
+  }
+
+  function hideHostMenu(refocus) {
+    if (!isHostMenuOpen()) return;
+    els.hostRecentsList.classList.add("hidden");
+    els.hostField.classList.remove("has-popover");
+    els.hostRecentsBtn.setAttribute("aria-expanded", "false");
+    if (refocus) els.hostRecentsBtn.focus();
+  }
+
+  // Up and Down walk every button in the menu, Forget included.
+  function moveInHostMenu(e) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    var items = Array.prototype.slice.call(els.hostRecentsList.querySelectorAll("button"));
+    if (!items.length) return;
+    e.preventDefault();
+    var at = items.indexOf(document.activeElement);
+    var step = e.key === "ArrowDown" ? 1 : -1;
+    items[(at + step + items.length) % items.length].focus();
+  }
+
+  function renderHostMenu() {
+    var list = els.hostRecentsList;
+    if (!list) return;
+    list.innerHTML = "";
+    if (!state.remoteHosts.length) {
+      list.appendChild(el("div", "recent-pop__empty", "Hosts you join show up here."));
+      return;
+    }
+    state.remoteHosts.forEach(function (host) {
+      if (!host || !host.url) return;
+      var address = hostLabel(host.url);
+      var row = el("div", "host-row");
+      row.setAttribute("role", "none");
+      var pick = el("button", "recent-pop__item host-row__pick", host.name || address);
+      pick.type = "button";
+      pick.setAttribute("role", "menuitem");
+      var when = clipgenTimeAgo(host.last_used);
+      var meta = el("small", "", host.name ? address : "");
+      if (when) meta.textContent += (meta.textContent ? " · " : "") + "joined " + when;
+      if (meta.textContent) pick.appendChild(meta);
+      on(pick, "click", function () {
+        els.hostInput.value = address;
+        clearHostError();
+        hideHostMenu();
+        els.hostInput.focus();
+      });
+      var forget = el("button", "host-row__forget");
+      forget.type = "button";
+      forget.setAttribute("role", "menuitem");
+      forget.setAttribute("aria-label", "Forget " + (host.name || address));
+      forget.setAttribute("data-tooltip", "Forget host");
+      var glyph = el("span", "so-icon so-icon--xs");
+      glyph.setAttribute("data-icon", "x-mark");
+      forget.appendChild(glyph);
+      on(forget, "click", function (e) {
+        e.stopPropagation();
+        forgetHost(host.url);
+      });
+      row.appendChild(pick);
+      row.appendChild(forget);
+      list.appendChild(row);
+    });
+    applyIcons(list);
+  }
+
+  function forgetHost(url) {
+    postForResult("/api/remote-hosts/forget", { url: url }).then(function (res) {
+      if (!res.ok) {
+        showToast((res.body && res.body.error) || "Could not forget that host.");
+        return;
+      }
+      state.remoteHosts = res.body.hosts || [];
+      renderHostMenu();
+      // Keep focus inside the menu, or on its button once it empties.
+      var next = els.hostRecentsList.querySelector("button");
+      if (next) next.focus();
+      else hideHostMenu(true);
+    }).catch(function (err) {
+      console.error("Forget host failed", err);
+    });
+  }
+
+  function showHostError(message) {
+    markFieldError(els.hostField);
+    els.hostError.textContent = message;
+    setHidden(els.hostError, false);
+  }
+
+  function clearHostError() {
+    clearFieldError(els.hostField);
+    setHidden(els.hostError, true);
+  }
+
+  function finishConnect() {
+    state.connecting = false;
+    if (els.confirmLabel && state.where === "remote") els.confirmLabel.textContent = "Connect";
+    updateConfirmEnabled();
+  }
+
+  // The server checks the host shares, saves it, and returns the URL to open.
+  function connectRemote() {
+    if (state.connecting) return;
+    var host = (els.hostInput.value || "").trim();
+    hideHostMenu();
+    if (!host) {
+      showHostError("Enter a host address.");
+      els.hostInput.focus();
+      return;
+    }
+    clearHostError();
+    state.connecting = true;
+    if (els.confirmLabel) els.confirmLabel.textContent = "Connecting…";
+    updateConfirmEnabled();
+    postForResult("/api/remote-hosts/connect", { host: host }).then(function (res) {
+      if (!res.ok) {
+        finishConnect();
+        showHostError((res.body && res.body.error) || "Could not connect to that host.");
+        els.hostInput.focus();
+        return;
+      }
+      state.remoteHosts = res.body.hosts || state.remoteHosts;
+      renderHostMenu();
+      joinHost(res.body.url);
+    }).catch(function (err) {
+      finishConnect();
+      showHostError("Could not connect: " + err.message);
+    });
+  }
+
+  // Remote pages get no desktop chrome; the desktop app opens them in the browser.
+  function joinHost(url) {
+    var api = window.pywebview && window.pywebview.api;
+    if (api && typeof api.open_external === "function") {
+      api.open_external(url);
+      finishConnect();
+      showToast("Opened in your browser.");
+      return;
+    }
+    window.location.assign(url);
   }
 
   // ---- Native folder browse ----
@@ -1122,9 +1356,12 @@
   // Hold Confirm until worksheets list, so a fast click can't open an unseen tab.
   function updateConfirmEnabled() {
     if (!els.confirmBtn) return;
-    els.confirmBtn.disabled = state.confirmInFlight || state.worksheetLoading;
+    var remote = state.where === "remote";
+    els.confirmBtn.disabled = remote
+      ? state.connecting
+      : state.confirmInFlight || state.worksheetLoading;
     // Set-or-remove: an empty data-tooltip would leave the button a hover anchor.
-    if (state.worksheetLoading) {
+    if (state.worksheetLoading && !remote) {
       els.confirmBtn.setAttribute("data-tooltip", "Checking worksheets…");
     } else {
       els.confirmBtn.removeAttribute("data-tooltip");
@@ -1392,6 +1629,8 @@
       // Only a desktop launch has a window to place.
       if (els.rememberWindowRow) els.rememberWindowRow.hidden = !r.desktop;
       state.recentProjects = r.settings.recent_projects || [];
+      state.remoteHosts = r.settings.remote_hosts || [];
+      renderHostMenu();
       renderRailRecents(state.recentProjects);
       applyAiChoice(r.ai);
     }).catch(function (err) {
@@ -2181,6 +2420,10 @@
   }
 
   function confirm() {
+    if (state.where === "remote") {
+      connectRemote();
+      return;
+    }
     // Re-entry guard: Cmd/Ctrl+Enter bypasses the disabled button and would race _swap_worksheet.
     if (state.confirmInFlight) return;
     if (warnOthersOnce()) return;
@@ -2326,6 +2569,10 @@
       onEscape: function () {
         if (state.cancelPreviewEdit) {
           state.cancelPreviewEdit();
+          return;
+        }
+        if (isHostMenuOpen()) {
+          hideHostMenu(true);
           return;
         }
         if (state.recentsExpanded) {

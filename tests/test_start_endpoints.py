@@ -2136,3 +2136,70 @@ def test_agent_status_serves_the_page_without_a_token(client, agent_access, tmp_
     assert seen[-1]["ok"] is False
     later = client.get(f"/api/agent/status?since={seen[-1]['seq']}").get_json()
     assert later["activity"] == []
+
+
+# ---------- /api/remote-hosts ------------------------------------------------
+
+
+def _probe(monkeypatch, info, reason=""):
+    seen = []
+
+    def fake(url):
+        seen.append(url)
+        return info, reason
+
+    monkeypatch.setattr(server.collab, "probe_host", fake)
+    return seen
+
+
+def test_connect_saves_a_sharing_host(client, monkeypatch):
+    seen = _probe(monkeypatch, {"ok": True, "active": True, "name": "lab-mac"})
+    body = client.post(
+        "/api/remote-hosts/connect", json={"host": "10.0.0.7"}
+    ).get_json()
+    url = f"http://10.0.0.7:{config.SERVER_PORT}"
+    assert seen == [url]
+    assert body["ok"] and body["url"] == url + "/"
+    assert body["hosts"][0]["url"] == url and body["hosts"][0]["name"] == "lab-mac"
+    saved = start_settings.load_start_settings()["remote_hosts"]
+    assert [h["url"] for h in saved] == [url]
+
+
+@pytest.mark.parametrize(
+    "reason, words",
+    [
+        ("unreachable", "Could not reach"),
+        ("collab_off", "Sharing is off"),
+        ("not_clipgen", "not a clipgen host"),
+    ],
+)
+def test_connect_refusals_save_nothing(client, monkeypatch, reason, words):
+    _probe(monkeypatch, None, reason)
+    reply = client.post("/api/remote-hosts/connect", json={"host": "10.0.0.7"})
+    assert reply.status_code == 400
+    body = reply.get_json()
+    assert body["reason"] == reason and words in body["error"]
+    assert start_settings.load_start_settings()["remote_hosts"] == []
+
+
+def test_connect_refuses_a_blank_host_and_this_computer(client, monkeypatch):
+    seen = _probe(monkeypatch, {"ok": True, "active": True, "is_host": True})
+    blank = client.post("/api/remote-hosts/connect", json={"host": " "})
+    assert blank.get_json()["reason"] == "bad_host"
+    assert seen == []
+    self_ = client.post("/api/remote-hosts/connect", json={"host": "127.0.0.1"})
+    assert self_.get_json()["reason"] == "self"
+    assert start_settings.load_start_settings()["remote_hosts"] == []
+
+
+def test_forget_drops_one_host(client):
+    start_settings.record_remote_host("http://a:8089", "")
+    start_settings.record_remote_host("http://b:8089", "")
+    body = client.post(
+        "/api/remote-hosts/forget", json={"url": "http://a:8089"}
+    ).get_json()
+    assert [h["url"] for h in body["hosts"]] == ["http://b:8089"]
+
+
+def test_collab_info_names_the_host(client):
+    assert client.get("/api/collab/info").get_json()["name"]
