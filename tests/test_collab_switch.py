@@ -300,6 +300,8 @@ def test_remote_browser_is_served_while_on(client, collab_on):
         "/api/settings/reveal",
         "/api/update/apply",
         "/api/start-settings",
+        "/api/remote-hosts/connect",
+        "/api/remote-hosts/forget",
         "/api/spreadsheets/google/auth",
         "/transcripts/api/models/llm/download",
     ],

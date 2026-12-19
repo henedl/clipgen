@@ -83,6 +83,13 @@ A Studio queue card for a Composer cut keeps its own `studio-clip` thread.
 
 ### Changed while building
 
+- Start overlay join (2026-12-19): the Open tab opens with a This computer / Remote host
+  picker. Connect has the local server GET the host's `/api/collab/info` (the pages send
+  no CORS headers), saves the host in `start.json` `remote_hosts` on success, then opens the
+  share URL: in place in a browser tab, in the default browser from the desktop window (a
+  remote page gets no desktop chrome). Hidden for guests. Not built: switching hosts as a
+  guest, a version check against the host.
+
 - After review: the writer merges a sender's queued `peer` frames instead of keeping the
   newest, so a pause is never lost behind a cursor move. A performance pass followed:
   `focus` / `editing` changes go only to the sender's room; the comment read path fetches a

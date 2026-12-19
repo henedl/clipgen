@@ -80,6 +80,7 @@ def test_save_and_reload_roundtrip(settings_file):
         "window": None,
         "remember_window": True,
         "filename_overrides": {},
+        "remote_hosts": [],
     }
     start_settings.save_start_settings(payload)
     assert settings_file.is_file()
@@ -418,3 +419,35 @@ def test_server_record_failure_warns_and_leaves_no_temp(config_dir, monkeypatch)
 
     assert "disk full" in warnings[0]
     assert list((config_dir / "servers").iterdir()) == []
+
+
+def test_remote_hosts_default_to_empty(settings_file):
+    assert start_settings.load_start_settings()["remote_hosts"] == []
+
+
+def test_record_remote_host_prepends_dedupes_caps(settings_file):
+    for i in range(start_settings.RECENTS_CAP + 2):
+        start_settings.record_remote_host(f"http://10.0.0.{i}:8089", f"pc{i}")
+    hosts = start_settings.record_remote_host("http://10.0.0.3:8089", "lab")
+    assert len(hosts) == start_settings.RECENTS_CAP
+    assert hosts[0]["url"] == "http://10.0.0.3:8089"
+    assert hosts[0]["name"] == "lab"
+    assert hosts[0]["last_used"]
+    assert [h["url"] for h in hosts].count("http://10.0.0.3:8089") == 1
+    assert start_settings.load_start_settings()["remote_hosts"] == hosts
+
+
+def test_forget_remote_host(settings_file):
+    start_settings.record_remote_host("http://a:8089", "")
+    start_settings.record_remote_host("http://b:8089", "")
+    kept = start_settings.forget_remote_host("http://a:8089")
+    assert [h["url"] for h in kept] == ["http://b:8089"]
+    assert start_settings.load_start_settings()["remote_hosts"] == kept
+
+
+def test_remote_hosts_ignore_persist_enabled(settings_file):
+    start_settings.set_persist_enabled(False)
+    start_settings.record_remote_host("http://a:8089", "")
+    assert start_settings.load_start_settings()["remote_hosts"][0]["url"] == (
+        "http://a:8089"
+    )

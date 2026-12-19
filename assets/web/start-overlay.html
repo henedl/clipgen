@@ -78,7 +78,47 @@
               <button type="button" class="so-btn so-btn--sm" data-role="ai-choice-save">Save choice</button>
             </section>
 
-            <section class="start-section cascade-in" data-cascade="1">
+            <!-- Work here, or join a host that shares its session. Hidden for guests. -->
+            <section class="start-section cascade-in" data-cascade="1" data-role="where-section">
+              <div class="where" role="radiogroup" aria-label="Where to work">
+                <button type="button" class="where__opt is-active" role="radio" aria-checked="true" data-where="local">
+                  <span class="where__icon so-icon so-icon--sm" data-icon="computer-desktop" aria-hidden="true"></span>
+                  <span class="where__text">
+                    <span class="where__title">This computer</span>
+                    <span class="where__hint">Open folders and a spreadsheet here</span>
+                  </span>
+                </button>
+                <button type="button" class="where__opt" role="radio" aria-checked="false" tabindex="-1" data-where="remote">
+                  <span class="where__icon so-icon so-icon--sm" data-icon="users" aria-hidden="true"></span>
+                  <span class="where__text">
+                    <span class="where__title">Remote host</span>
+                    <span class="where__hint">Join a colleague's shared session</span>
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            <section class="start-section cascade-in" data-cascade="2" data-role="remote-section" hidden>
+              <div class="path-field" data-role="host-field">
+                <label for="startHost">
+                  <span>Host</span>
+                  <span class="hint">shown in their Settings → Collaboration</span>
+                </label>
+                <div class="path-input">
+                  <div class="path-input__field">
+                    <span class="path-input__icon so-icon so-icon--sm" data-icon="server"></span>
+                    <input type="text" id="startHost" class="path-input__input" autocomplete="off" spellcheck="false" placeholder="192.168.1.20:8089" aria-describedby="startHostError">
+                  </div>
+                  <button type="button" class="path-input__btn path-input__btn--icon" data-role="host-recents-toggle" aria-label="Saved hosts" aria-haspopup="menu" aria-expanded="false" data-tooltip="Saved hosts">
+                    <span class="so-icon so-icon--sm" data-icon="chevron-down"></span>
+                  </button>
+                </div>
+                <div class="recent-pop cg-menu hidden" data-role="host-recents-list" role="menu" aria-label="Saved hosts"></div>
+                <p class="host-error" id="startHostError" data-role="host-error" role="alert" hidden></p>
+              </div>
+            </section>
+
+            <section class="start-section cascade-in" data-cascade="1" data-local-only>
               <div class="path-field" data-role="name-field">
                 <label for="startProjectName">
                   <span>Project name</span>
@@ -93,7 +133,7 @@
               </div>
             </section>
 
-            <section class="start-section cascade-in" data-cascade="2">
+            <section class="start-section cascade-in" data-cascade="2" data-local-only>
               <div class="eyebrow">Folders</div>
 
               <div class="path-field" data-role="input-field">
@@ -133,7 +173,7 @@
               </div>
             </section>
 
-            <section class="start-section cascade-in" data-cascade="3">
+            <section class="start-section cascade-in" data-cascade="3" data-local-only>
               <div class="eyebrow">Spreadsheet</div>
               <div class="sheet-card">
                 <div class="sheet-card__tabs" role="tablist">
@@ -292,7 +332,7 @@
           </div>
 
           <footer class="start-footer cascade-in" data-cascade="4">
-            <div class="start-footer-checks">
+            <div class="start-footer-checks" data-local-only>
               <label class="persist-check">
                 <input type="checkbox" id="startPersistEnabled" checked>
                 <span>Remember my choices across launches</span>
@@ -304,7 +344,7 @@
               </label>
             </div>
             <button type="button" class="so-btn so-btn--primary so-btn--lg" data-role="confirm" data-hotkey="start.confirm">
-              <span>Open workspace</span>
+              <span data-role="confirm-label">Open workspace</span>
               <span class="so-icon so-icon--sm" data-icon="arrow-right"></span>
             </button>
           </footer>

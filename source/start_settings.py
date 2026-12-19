@@ -8,13 +8,13 @@ than in whichever output directory happens to be open.
 
 Stores last-used input/output directories and last-used spreadsheet so the
 frontend Start overlay can prefill its inputs across launches, plus the desktop
-window's last size and position, plus the per-source source-video filename
-overrides the Start overlay's preview rows edit. Two independent user-facing
-toggles gate the recording: ``persist_enabled`` for the project history and
-``remember_window`` for the window rect. When one is off its recording helpers
-short-circuit, but the flag itself is still written so the toggle survives
-sessions. Filename overrides are ungated by both — they are configuration, not
-history (see :func:`set_filename_override`).
+window's last size and position, the per-source source-video filename overrides
+the Start overlay's preview rows edit, and the remote hosts the user joined. Two
+independent user-facing toggles gate the recording: ``persist_enabled`` for the
+project history and ``remember_window`` for the window rect. When one is off its
+recording helpers short-circuit, but the flag itself is still written so the
+toggle survives sessions. Filename overrides and remote hosts are ungated by
+both — they are configuration, not history (see :func:`set_filename_override`).
 
 Settings file location:
 
@@ -183,6 +183,8 @@ def _defaults() -> dict[str, Any]:
         "remember_window": True,
         # {"<type>|<id_or_path>|<worksheet>": {pid: name}}; independent of persist_enabled (see set_filename_override).
         "filename_overrides": {},
+        # [{url, name, last_used}], newest first; ungated, like filename overrides.
+        "remote_hosts": [],
     }
 
 
@@ -391,6 +393,40 @@ def set_filename_override(
         settings["filename_overrides"] = stored
         save_start_settings(settings)
         return entry
+
+
+def record_remote_host(url: str, name: str = "") -> list[dict[str, Any]]:
+    """Put a host the user joined at the head of the saved list; returns the list."""
+    with _settings_lock():
+        settings = load_start_settings()
+        hosts = settings.get("remote_hosts")
+        entry = {
+            "url": url,
+            "name": name,
+            "last_used": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        settings["remote_hosts"] = _prepend_dedup(
+            hosts if isinstance(hosts, list) else [],
+            entry,
+            key=lambda x: x.get("url"),
+        )
+        save_start_settings(settings)
+        return settings["remote_hosts"]
+
+
+def forget_remote_host(url: str) -> list[dict[str, Any]]:
+    """Drop one saved host; returns the remaining list."""
+    with _settings_lock():
+        settings = load_start_settings()
+        hosts = settings.get("remote_hosts")
+        kept = [
+            h
+            for h in (hosts if isinstance(hosts, list) else [])
+            if isinstance(h, dict) and h.get("url") != url
+        ]
+        settings["remote_hosts"] = kept
+        save_start_settings(settings)
+        return kept
 
 
 def load_window_geometry() -> dict[str, int] | None:
