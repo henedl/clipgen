@@ -93,6 +93,9 @@ on a `pageerror` or a throwing snippet, so it composes in a shell chain.
 Do not loop `shot.py` over all six pages — it boots its own server per invocation.
 That is what the suite is for.
 
+`tests/ui/readme_shot.py` wraps `shot.py` to rewrite the README screenshot at
+`docs/readme/studio.webp`. Rerun it after a visible Studio change.
+
 For performance questions ("is this render slow?", "does that poller pause when
 hidden?") don't eyeball — `shot.py --perf` captures CDP metrics, timing entries and
 the page's profiling spans as grep-able `perf | ` lines, and `--trace` writes a
