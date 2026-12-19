@@ -140,22 +140,23 @@ def test_reset_never_flips_sharing(monkeypatch, collab_on):
     monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", ["/srv/studies"])
     for directive in ("all", "tab:Collaboration"):
-        applied, error = server._apply_settings_payload({"reset": directive})
+        applied, error, extra = server._apply_settings_payload({"reset": directive})
         assert error is None
         assert not any(name.startswith("COLLAB_") for name in applied)
+        assert {"COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"} <= set(extra["skipped"])
     assert config.COLLAB_ENABLED is True
     assert config.COLLAB_SHARED_FOLDERS == ["/srv/studies"]
 
 
 def test_saved_switch_survives_a_later_save(monkeypatch):
     monkeypatch.setattr(config, "COLLAB_ENABLED", False)
-    monkeypatch.setattr(config, "MANIFEST_ENABLED", False)
+    monkeypatch.setattr(config, "REENCODING", False)
     start_settings.save_config_json(
         config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ENABLED": True}
     )
     server._load_studio_settings()
     assert config.COLLAB_ENABLED is True
-    _, error = server._apply_settings_payload({"settings": {"MANIFEST_ENABLED": True}})
+    _, error, _ = server._apply_settings_payload({"settings": {"REENCODING": True}})
     assert error is None
     saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
     assert saved["COLLAB_ENABLED"] is True
@@ -164,7 +165,9 @@ def test_saved_switch_survives_a_later_save(monkeypatch):
 def test_turning_the_switch_off_drops_live_state(monkeypatch, collab_on):
     monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     collab.bump("marks")
-    _, error = server._apply_settings_payload({"settings": {"COLLAB_ENABLED": False}})
+    _, error, _ = server._apply_settings_payload(
+        {"settings": {"COLLAB_ENABLED": False}}
+    )
     assert error is None
     assert collab.versions() == {}
 
@@ -325,17 +328,21 @@ def test_host_keeps_its_own_dialogs(client, collab_on, monkeypatch):
 
 def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkeypatch):
     monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "REENCODING", config.REENCODING)
     changed = client.put(
         "/studio/api/settings",
         json={"settings": {"COLLAB_SHARED_FOLDERS": ["/"]}},
         environ_base=REMOTE,
     )
-    assert changed.status_code == 400
+    assert changed.status_code == 403
+    body = changed.get_json()
+    assert body["error"] == "Only the host computer can change this setting."
+    assert body["setting"] == "COLLAB_SHARED_FOLDERS"
     assert config.COLLAB_SHARED_FOLDERS == []
     # The modal re-sends every key; an unchanged one must not block the save.
     same = client.put(
         "/studio/api/settings",
-        json={"settings": {"COLLAB_SHARED_FOLDERS": [], "MANIFEST_ENABLED": True}},
+        json={"settings": {"COLLAB_SHARED_FOLDERS": [], "REENCODING": True}},
         environ_base=REMOTE,
     )
     assert same.status_code == 200
@@ -346,8 +353,18 @@ def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkey
         json={"settings": {"REQUIRE_REDACTION_FOR_AGENTS": False}},
         environ_base=REMOTE,
     )
-    assert looser.status_code == 400
+    assert looser.status_code == 403
     assert config.REQUIRE_REDACTION_FOR_AGENTS is True
+    # Nor turn AI off for the host.
+    monkeypatch.setattr(config, "AI_ENABLED", True)
+    ai_off = client.put(
+        "/studio/api/settings",
+        json={"settings": {"AI_ENABLED": False}},
+        environ_base=REMOTE,
+    )
+    assert ai_off.status_code == 403
+    assert ai_off.get_json()["reason"] == "host_only"
+    assert config.AI_ENABLED is True
 
 
 def test_remote_browser_opens_only_shared_folders(
@@ -471,7 +488,8 @@ def test_settings_save_sends_only_changed_keys():
     save = source[
         source.index("function _save(done)") : source.index("function _reset(")
     ]
-    assert "JSON.stringify(s.value) === _sent[s.name]" in save
+    assert "var json = JSON.stringify(s.value);" in save
+    assert "if (json === _sent[s.name])" in save
     # Both loads snapshot what the server holds.
     assert source.count("_noteSent();") == 2
 

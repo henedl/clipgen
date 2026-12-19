@@ -96,9 +96,7 @@ def _duration(path: Path) -> float:
 
 
 def test_line_mode_cuts_each_participant_and_records_the_manifest(project, tmp_path):
-    process, out = _run_cli(
-        tmp_path, project, project / "clipgen-ui.xlsx", "-l", "6", "--manifest"
-    )
+    process, out = _run_cli(tmp_path, project, project / "clipgen-ui.xlsx", "-l", "6")
 
     assert process.returncode == 0, process.stdout + process.stderr
     assert "created 2 videos" in process.stdout
@@ -125,7 +123,6 @@ def test_reel_mode_joins_the_selected_cells_into_one_video(project, tmp_path):
         "-R",
         "P01.6, P01.8",
         "--no-titlecards",
-        "--manifest",
     )
 
     assert process.returncode == 0, process.stdout + process.stderr

@@ -494,15 +494,14 @@ def _record_interactive_artifacts(
     (viewer.INTERACTIVE_REELS if reels else viewer.INTERACTIVE_ARTIFACTS).extend(
         artifacts
     )
-    if config.MANIFEST_ENABLED:
-        viewer.save_manifest(
-            viewer.INTERACTIVE_ARTIFACTS,
-            new_reels=viewer.INTERACTIVE_REELS,
-            study=artifacts[0].get("study", ""),
-            worksheet_title=getattr(worksheet, "title", ""),
-            is_excel=_is_excel_worksheet(worksheet),
-            mode=mode,
-        )
+    viewer.save_manifest(
+        viewer.INTERACTIVE_ARTIFACTS,
+        new_reels=viewer.INTERACTIVE_REELS,
+        study=artifacts[0].get("study", ""),
+        worksheet_title=getattr(worksheet, "title", ""),
+        is_excel=_is_excel_worksheet(worksheet),
+        mode=mode,
+    )
 
 
 def _print_run_summary(message: str) -> None:
@@ -872,7 +871,7 @@ def _run_viewer_mode(worksheet: Any) -> None:
         if not manifest_artifacts:
             utils.info_print(
                 "No artifacts in this session and no manifest file found.\n"
-                "Generate clips first, or run a prior session with --manifest to save one."
+                "Generate clips first to save one."
             )
             return
         count = len(manifest_artifacts)
@@ -908,9 +907,7 @@ def _run_regenerate_mode() -> None:
     """Regenerate all media artifacts and reels from saved manifest."""
     existing_artifacts, existing_reels = viewer.load_manifest_both()
     if not existing_artifacts and not existing_reels:
-        utils.info_print(
-            "No manifest file found.\nGenerate clips first with --manifest to save one."
-        )
+        utils.info_print("No manifest file found.\nGenerate clips first to save one.")
         return
     media_count = sum(1 for a in existing_artifacts if a.get("type") != "transcript")
     reel_count = len(existing_reels)

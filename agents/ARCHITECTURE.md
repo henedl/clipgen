@@ -107,7 +107,7 @@ Opt-in via `--composer`; no spreadsheet required. Served at `/composer/` by the 
 
 ## Artifact Manifest ([viewer.py](../source/viewer.py))
 
-Opt-in via `--manifest` or `config.MANIFEST_ENABLED`. Writes the `clips` section of `clipgen.json` alongside artifacts. Key functions: `save_manifest`, `load_manifest_artifacts`, `load_manifest_both` (reels are its second return value). Consumed by `--regenerate` and standalone `--viewer`.
+Always on: every clip run, CLI or web, writes the `clips` section of `clipgen.json` alongside artifacts. Key functions: `save_manifest`, `load_manifest_artifacts`, `load_manifest_both` (reels are its second return value). Consumed by `--regenerate` and standalone `--viewer`.
 
 ## Transcription ([transcripts.py](../source/transcripts.py))
 

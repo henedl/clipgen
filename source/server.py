@@ -55,6 +55,7 @@ import copy
 import functools
 import hashlib
 import json
+import math
 import os
 import queue
 import re
@@ -1315,7 +1316,8 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
 
       - ok=True                     -> ``coerced`` is the value to setattr on config.
       - ok=False, error is not None -> hard validation failure (bad mark_categories /
-                                       card_picker / prompt / color). The PUT path surfaces
+                                       card_picker / prompt / color, out of range, not an
+                                       option, bad URL). The PUT path surfaces
                                        ``error``; the load path skips the key (keeps the
                                        default), so a stale/tampered studio_settings.json can
                                        never apply a value the PUT path would reject.
@@ -1377,6 +1379,23 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
             coerced = str(value)
     except (ValueError, TypeError):
         return False, None, None  # soft skip in both paths
+    # Bounds and options come from the setting's own STUDIO_SETTINGS entry.
+    options = meta.get("options")
+    if stype == "select" and options and coerced not in options:
+        return False, None, f"Invalid {name}: expected one of {', '.join(options)}"
+    if expected_type in (int, float) and isinstance(coerced, (int, float)):
+        if not math.isfinite(coerced):
+            return False, None, f"Invalid {name}: expected a number"
+        low, high = meta.get("min"), meta.get("max")
+        if low is not None and coerced < low:
+            return False, None, f"Invalid {name}: must be at least {low}"
+        if high is not None and coerced > high:
+            return False, None, f"Invalid {name}: must be at most {high}"
+    if meta.get("format") == "url" and isinstance(coerced, str):
+        coerced = coerced.strip()
+        parts = urlsplit(coerced)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            return False, None, f"Invalid {name}: expected an http:// address"
     return True, coerced, None
 
 
@@ -2505,15 +2524,20 @@ def _settings_records() -> list[dict[str, Any]]:
                 "ai": meta.get("ai"),
                 "emptyLabel": meta.get("emptyLabel"),
                 "placeholders": meta.get("placeholders"),
+                # A guest browser sees these read-only.
+                "hostOnly": name in config.HOST_ONLY_SETTINGS,
             }
         )
     return records
 
 
-def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+def _apply_settings_payload(
+    data: dict[str, Any],
+) -> tuple[dict[str, Any], str | None, dict[str, Any]]:
     """Apply a settings PUT payload (direct values or a reset directive).
 
-    Returns (applied, error). `error` is None on success.
+    Returns (applied, error, extra). `error` is None on success; `extra` holds
+    response fields: `setting` names a refused key, `skipped` the keys a reset kept.
     """
     reset = data.get("reset")
     if reset is not None:
@@ -2527,13 +2551,19 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
                 if meta.get("tab", "General") == tab_name
             ]
         else:
-            return {}, f"Invalid reset directive: {reset!r}"
+            return {}, f"Invalid reset directive: {reset!r}", {}
         # A reset never flips the AI switches, vision, agent access or sharing back.
+        kept = ("AI", "Vision", "Agents", "Sharing")
+        skipped = [
+            name
+            for name in target_names
+            if config.STUDIO_SETTINGS[name].get("group") in kept
+            and config.STUDIO_SETTINGS[name].get("type") != "hidden"
+        ]
         target_names = [
             name
             for name in target_names
-            if config.STUDIO_SETTINGS[name].get("group")
-            not in ("AI", "Vision", "Agents", "Sharing")
+            if config.STUDIO_SETTINGS[name].get("group") not in kept
         ]
 
         applied: dict[str, Any] = {}
@@ -2547,11 +2577,11 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
         # overrides intact.
         merged = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
         _save_studio_settings(merged)
-        return applied, None
+        return applied, None, {"skipped": skipped}
 
     settings_data = data.get("settings")
     if not isinstance(settings_data, dict):
-        return {}, "Invalid settings payload"
+        return {}, "Invalid settings payload", {}
 
     for format_name in ("SCREENSHOT_FORMAT", "GIF_FORMAT"):
         if format_name not in settings_data:
@@ -2562,14 +2592,22 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
         if new_value == current_value:
             continue
         if new_value == ".webp" and not video.check_webp_support():
-            return {}, (
-                f"WebP not available: ffmpeg has no libwebp encoder. "
-                f"Install an ffmpeg build with libwebp to set {format_name} to .webp."
+            return (
+                {},
+                (
+                    f"WebP not available: ffmpeg has no libwebp encoder. "
+                    f"Install an ffmpeg build with libwebp to set {format_name} to .webp."
+                ),
+                {"setting": format_name},
             )
         if new_value == ".webm" and not video.check_vp9_support():
-            return {}, (
-                f"WebM not available: ffmpeg has no libvpx-vp9 encoder. "
-                f"Install an ffmpeg build with libvpx to set {format_name} to .webm."
+            return (
+                {},
+                (
+                    f"WebM not available: ffmpeg has no libvpx-vp9 encoder. "
+                    f"Install an ffmpeg build with libvpx to set {format_name} to .webm."
+                ),
+                {"setting": format_name},
             )
 
     if "TITLECARDS_ENABLED" in settings_data:
@@ -2580,9 +2618,13 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
             and not getattr(config, "TITLECARDS_ENABLED", False)
             and not video.check_drawtext_support()
         ):
-            return {}, (
-                "Titlecards not available: ffmpeg lacks the drawtext filter "
-                "(requires libfreetype). Install an ffmpeg build with libfreetype to enable titlecards."
+            return (
+                {},
+                (
+                    "Titlecards not available: ffmpeg lacks the drawtext filter "
+                    "(requires libfreetype). Install an ffmpeg build with libfreetype to enable titlecards."
+                ),
+                {"setting": "TITLECARDS_ENABLED"},
             )
 
     # Coerce every key before applying any, so one bad value changes nothing.
@@ -2594,12 +2636,16 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
         ok, coerced, error = _coerce_studio_setting(name, value)
         if not ok:
             if error is not None:
-                return {}, error
+                return {}, error, {"setting": name}
             continue
         if remote and name in config.HOST_ONLY_SETTINGS:
             # The modal sends every key; only a real change is refused.
             if coerced != getattr(config, name):
-                return {}, "Only the host computer can change sharing settings."
+                return (
+                    {},
+                    "Only the host computer can change this setting.",
+                    {"setting": name, "reason": "host_only"},
+                )
             continue
         applied[name] = coerced
     was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
@@ -2626,7 +2672,7 @@ def _apply_settings_payload(data: dict[str, Any]) -> tuple[dict[str, Any], str |
     # overrides.
     merged = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
     _save_studio_settings(merged)
-    return applied, None
+    return applied, None, {}
 
 
 @studio_bp.route("/api/settings", methods=["GET"])
@@ -2642,10 +2688,10 @@ def api_settings_get() -> FlaskResponse:
 @studio_bp.route("/api/settings", methods=["PUT"])
 def api_settings_put() -> FlaskResponse:
     data = request.get_json(silent=True) or {}
-    applied, error = _apply_settings_payload(data)
+    applied, error, extra = _apply_settings_payload(data)
     if error is not None:
-        return err(error)
-    return ok(applied=applied)
+        return err(error, 403 if extra.get("reason") == "host_only" else 400, **extra)
+    return ok(applied=applied, **extra)
 
 
 # ── Titlecard / endcard background picker ────────────────────────────────

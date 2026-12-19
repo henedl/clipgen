@@ -10,6 +10,7 @@
 
 /* Fixed size: pages differ in length and the sidebar must not jump. */
 .settings-panel {
+  position: relative;
   background: var(--color-surface);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-panel-border);
@@ -904,12 +905,6 @@ html[data-theme="light"] .settings-sidebar {
   mask-image: url("icons/eye.svg");
 }
 
-/* Armed: the next click removes vision. */
-.is-armed > .settings-llm-model-icon--vision {
-  -webkit-mask-image: url("icons/eye-slash.svg");
-  mask-image: url("icons/eye-slash.svg");
-}
-
 .settings-llm-model-icon--delete {
   width: var(--icon-size-sm);
   height: var(--icon-size-sm);
@@ -1211,10 +1206,6 @@ html[data-theme="light"] .settings-sidebar {
   color: var(--color-text-dim);
 }
 
-.settings-model-row-actions .settings-model-row-vision-on.is-armed {
-  color: var(--danger);
-}
-
 /* Add-vision waits for hover like the other actions, but shows while it downloads. */
 .settings-model-row-actions .settings-model-row-vision-add:disabled {
   opacity: 0.4;
@@ -1336,3 +1327,52 @@ html[data-theme="light"] .settings-sidebar {
   box-shadow: var(--shadow-focus);
 }
 
+
+/* A value the server refused: the row turns red and says why. */
+.settings-row--rejected .settings-label-name,
+.settings-row-error {
+  color: var(--danger);
+}
+.settings-row-error {
+  font-size: var(--text-xs);
+  padding-top: var(--space-1);
+}
+.settings-row--rejected input,
+.settings-row--rejected textarea,
+.settings-row--rejected select {
+  border-color: var(--danger);
+}
+
+/* Confirm over the panel, for deletes and Reset all. */
+.settings-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-float);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-backdrop);
+  border-radius: var(--radius-lg);
+}
+.settings-confirm-card {
+  max-width: 26rem;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-xl);
+}
+.settings-confirm-text {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.settings-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.settings-confirm-yes {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--color-surface);
+}

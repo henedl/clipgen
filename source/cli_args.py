@@ -275,11 +275,6 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         help="Generate a timeline HTML viewer file (clips_viewer.html). With a mode flag, creates viewer from that run's artifacts. Alone, regenerates from saved manifest.",
     )
     viewer_manifest.add_argument(
-        "--manifest",
-        action="store_true",
-        help="Write artifact metadata to a cumulative manifest JSON file alongside generated clips",
-    )
-    viewer_manifest.add_argument(
         "--export",
         action="store_true",
         help="Export analysis-ready JSON+CSV from manifests in the output directory (Screenspace events, Transcripts). Skips manifests that aren't present.",
@@ -895,7 +890,7 @@ Examples:
   python clipgen.py --timeline-viewer      Generate per-participant timeline viewer
   python clipgen.py -b --transcribe        Batch with Markdown transcripts per clip
   python clipgen.py -b --transcribe --transcript-format vtt
-  python clipgen.py -b --viewer --manifest Timeline viewer + manifest after batch run
+  python clipgen.py -b --viewer            Timeline viewer after batch run
   python clipgen.py --viewer               Regenerate clips_viewer.html from saved manifest
   python clipgen.py --regenerate            Regenerate all media artifacts from saved manifest
   python clipgen.py --studio                  Launch Studio web interface

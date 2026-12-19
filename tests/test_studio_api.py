@@ -3507,6 +3507,119 @@ def test_load_studio_settings_skips_invalid_prompt(monkeypatch, tmp_path):
     assert server.config.REENCODING is True
 
 
+@pytest.mark.parametrize(
+    ("name", "value", "fragment"),
+    [
+        ("TRANSCRIBE_BEAM_SIZE", 0, "at least 1"),
+        ("TRANSCRIBE_BEAM_SIZE", 6, "at most 5"),
+        ("CLIP_PARALLEL_WORKERS", -2, "at least 0"),
+        ("TRANSCRIBE_VAD_THRESHOLD", 1.5, "at most 1.0"),
+        ("TRANSCRIBE_VAD_THRESHOLD", "nan", "expected a number"),
+        ("FILEFORMAT", ".avi", "expected one of"),
+        ("LLM_BASE_URL", "", "http://"),
+        ("LLM_BASE_URL", "ftp://127.0.0.1:8790", "http://"),
+    ],
+)
+def test_settings_put_rejects_out_of_range(client, monkeypatch, name, value, fragment):
+    """Bounds and options declared in STUDIO_SETTINGS hold on save; the reply names the key."""
+    import config
+
+    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
+    monkeypatch.setattr(config, name, getattr(config, name))
+    monkeypatch.setattr(config, "REENCODING", config.REENCODING)
+    before = getattr(config, name)
+    resp = client.put(
+        "/studio/api/settings",
+        json={"settings": {name: value, "REENCODING": not config.REENCODING}},
+    )
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["setting"] == name
+    assert fragment in body["error"]
+    # All or nothing: the valid key in the same payload is not applied either.
+    assert getattr(config, name) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("TRANSCRIBE_BEAM_SIZE", 1),
+        ("TRANSCRIBE_BEAM_SIZE", 5),
+        ("CLIP_PARALLEL_WORKERS", 0),
+        ("FILEFORMAT", ".mkv"),
+        ("LLM_BASE_URL", " https://models.local:8790 "),
+    ],
+)
+def test_settings_put_accepts_bounds(client, monkeypatch, name, value):
+    import config
+
+    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
+    monkeypatch.setattr(config, name, getattr(config, name))
+    resp = client.put("/studio/api/settings", json={"settings": {name: value}})
+    assert resp.status_code == 200
+    expected = value.strip() if isinstance(value, str) else value
+    assert getattr(config, name) == expected
+
+
+def test_load_studio_settings_skips_out_of_range(monkeypatch, tmp_path):
+    """A stored value outside its bounds keeps the default on load."""
+    monkeypatch.setattr(server.start_settings, "config_dir", lambda: tmp_path)
+    default = server.config.TRANSCRIBE_BEAM_SIZE
+    monkeypatch.setattr(server.config, "TRANSCRIBE_BEAM_SIZE", default)
+    settings_file = tmp_path / server.config.STUDIO_SETTINGS_FILENAME
+    settings_file.write_text(json.dumps({"TRANSCRIBE_BEAM_SIZE": 0}))
+    applied = server._load_studio_settings()
+    assert "TRANSCRIBE_BEAM_SIZE" not in applied
+    assert server.config.TRANSCRIBE_BEAM_SIZE == default
+
+
+def test_numeric_settings_declare_a_minimum():
+    """Every number row has a floor, so the server can refuse a negative."""
+    import config
+
+    for name, meta in config.STUDIO_SETTINGS.items():
+        if meta.get("type") in ("int", "float"):
+            assert meta.get("min") is not None, name
+
+
+def test_settings_records_mark_host_only(client):
+    records = {
+        r["name"]: r for r in client.get("/studio/api/settings").get_json()["settings"]
+    }
+    assert records["AI_ENABLED"]["hostOnly"] is True
+    assert records["AGENT_ACCESS_ENABLED"]["hostOnly"] is True
+    assert records["REENCODING"]["hostOnly"] is False
+
+
+def test_settings_put_names_the_refused_ffmpeg_setting(client, monkeypatch):
+    import config
+
+    monkeypatch.setattr(server.video, "check_drawtext_support", lambda: False)
+    monkeypatch.setattr(config, "TITLECARDS_ENABLED", False)
+    resp = client.put(
+        "/studio/api/settings", json={"settings": {"TITLECARDS_ENABLED": True}}
+    )
+    assert resp.status_code == 400
+    assert resp.get_json()["setting"] == "TITLECARDS_ENABLED"
+
+
+def test_settings_reset_reports_what_it_kept(client, monkeypatch):
+    """Collaboration holds only sharing settings, which a reset never touches."""
+    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
+    data = client.put(
+        "/studio/api/settings", json={"reset": "tab:Collaboration"}
+    ).get_json()
+    assert data["ok"] is True
+    assert data["applied"] == {}
+    assert sorted(data["skipped"]) == ["COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"]
+    everything = client.put("/studio/api/settings", json={"reset": "all"}).get_json()
+    assert {"AI_ENABLED", "AGENT_ACCESS_ENABLED", "LLM_VISION_ENABLED"} <= set(
+        everything["skipped"]
+    )
+    # Hidden settings have no row to name.
+    assert "AI_CHOICE_MADE" not in everything["skipped"]
+
+
 def test_save_studio_settings_non_defaults_only(monkeypatch, tmp_path):
     """Only non-default values are written; all-defaults deletes the file."""
     import config

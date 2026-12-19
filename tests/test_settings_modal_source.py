@@ -254,3 +254,85 @@ def test_sidebar_lists_every_settings_tab():
     assert 'setAttribute("aria-orientation", "vertical")' in dom
     # Icon-only at narrow widths, so each page button names itself.
     assert "tabBtn.title = name;" in _fn("_render", "_makeTabClickHandler")
+
+
+# ---- Saves, guests, resets and confirms ----
+
+
+def test_a_refused_value_does_not_block_later_saves():
+    save = _fn("_save", "_markRejected")
+    # The server names the key; the modal parks it and sends the rest again.
+    assert "err.body.setting" in save
+    assert "_rejected[name] = JSON.stringify(payload[name])" in save
+    assert "_markRejected(name, msg)" in save
+    assert save.index("_markRejected(name, msg)") < save.index("_scheduleSave()")
+    # A parked value stays out of the payload until it is edited.
+    assert "if (json === _rejected[s.name]) continue;" in save
+    # A save that lands, or an edit back to the stored value, clears the mark.
+    assert save.count("_clearRejected(") == 2
+    assert "_rejected = {};" in _fn("_noteSent", "_save")
+
+
+def test_refused_row_shows_the_reason():
+    mark = _fn("_markRejected", "_clearRejected")
+    assert "settings-row--rejected" in mark
+    assert '"settings-row-error"' in mark
+    css = read("settings-modal.css")
+    assert ".settings-row--rejected" in css and ".settings-row-error" in css
+
+
+def test_guests_get_read_only_host_controls():
+    assert 'hasAttribute("data-collab-guest")' in _fn("_isGuest", "_guestLock")
+    # The switches and any host-only plain row lock for a guest.
+    for start, end in (
+        ("_buildAiSwitchRow", "_buildAgentSwitchRow"),
+        ("_buildAgentSwitchRow", "_fitNote"),
+        ("_buildRow", "_hkStopRecording"),
+    ):
+        assert "s.hostOnly && _isGuest()" in _fn(start, end), start
+    # Model actions touch the host's disk: no button for a guest.
+    assert "if (!_isGuest()) line.appendChild(removeBtn)" in _fn(
+        "_buildModelUsage", "_buildAiSwitchRow"
+    )
+    download = _fn("_downloadAction", "_buildRedactModelBlock")
+    assert 'if (_isGuest()) dlBtn.classList.add("hidden")' in download
+    assert '_aiBlocked("ai") || _isGuest()' in download
+    row = _fn("_buildModelRow", "_assignModel")
+    assert row.index("if (_isGuest()) return row;") < row.index("_visionAction(")
+    assert "if (_isGuest()) return row;" in _fn(
+        "_buildRedactModelBlock", "_modelEntries"
+    )
+    assert "HOST_MODELS_NOTE" in _fn("_buildModelsBlock", "_refreshModelsBlock")
+    # The folder list reads the same helper.
+    assert "var guest = _isGuest();" in _fn("_buildFolderListRow", "_findSetting")
+
+
+def test_reset_says_what_it_kept():
+    label = _fn("_resetLabel", "_resetTab")
+    assert "data.skipped" in label
+    assert '"Nothing to reset; "' in label
+    assert "_resetLabel(okLabel, data)" in _fn("_reset", "_resetLabel")
+
+
+def test_destructive_actions_share_one_confirm():
+    assert "window.confirm" not in _JS
+    assert "_confirm(" in _fn("_buildModelUsage", "_buildAiSwitchRow")
+    assert "_confirm(" in _fn("_buildRedactModelBlock", "_modelEntries")
+    assert "_confirm(" in _fn("_buildModelRow", "_assignModel")
+    vision = _fn("_visionAction", "_paintModelCols")
+    assert "_confirm(" in vision and "is-armed" not in vision
+    # Reset all confirms, and Shift+R goes through the same function.
+    assert "_confirm(" in _fn("_resetAll", "_reloadAfterReset")
+    assert 'id: "settings.resetAll"' in _JS
+    assert "handler: function () { _resetAll(); }" in _JS
+
+
+def test_confirm_owns_escape_and_pauses_the_list():
+    assert "!_confirmEl" in _fn("_navActive", "_isModalOpen")
+    assert "_closeConfirm();" in _fn("_close", "_load")
+    escape = _JS[_JS.index("if (_confirmEl) {") :]
+    assert escape.index("_closeConfirm();") < escape.index("_close();")
+    # Cancel takes focus, so a stray Enter never deletes.
+    assert "cancel.focus();" in _fn("_confirm", "_closeConfirm")
+    # Page hotkeys wait while it is open.
+    assert "when: _isModalOpen" not in _JS
