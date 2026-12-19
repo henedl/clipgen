@@ -855,16 +855,15 @@ def _run_timeline_viewer_mode(worksheet: Any, args: Any) -> None:
 
     app._build_timeline_viewer(worksheet, artifacts)
 
-    if getattr(args, "manifest", False):
-        manifest_path = viewer.save_manifest(
-            artifacts,
-            study=artifacts[0].get("study", ""),
-            worksheet_title=getattr(worksheet, "title", ""),
-            is_excel=app._is_excel_worksheet(worksheet),
-            mode="timeline-viewer",
-        )
-        if manifest_path:
-            utils.info_print(f"Manifest updated: {manifest_path}")
+    manifest_path = viewer.save_manifest(
+        artifacts,
+        study=artifacts[0].get("study", ""),
+        worksheet_title=getattr(worksheet, "title", ""),
+        is_excel=app._is_excel_worksheet(worksheet),
+        mode="timeline-viewer",
+    )
+    if manifest_path:
+        utils.info_print(f"Manifest updated: {manifest_path}")
 
 
 def run_cli_mode(worksheet: Any, args: Any, cli_mode_args: CliModeArgs) -> None:
@@ -930,10 +929,7 @@ def run_cli_mode(worksheet: Any, args: Any, cli_mode_args: CliModeArgs) -> None:
     is_excel = app._is_excel_worksheet(worksheet)
     effective_mode = output_format if output_format != "clip" else "batch"
 
-    wants_viewer_or_manifest = getattr(args, "viewer", False) or getattr(
-        args, "manifest", False
-    )
-    if wants_viewer_or_manifest and (artifacts or reel_records):
+    if artifacts or reel_records:
         primary = artifacts[0] if artifacts else reel_records[0]
         study = primary.get("study", "")
         participant = primary.get("participant", "")
@@ -954,18 +950,17 @@ def run_cli_mode(worksheet: Any, args: Any, cli_mode_args: CliModeArgs) -> None:
             if viewer_path:
                 utils.info_print(f"Timeline viewer created: {viewer_path}")
 
-        if getattr(args, "manifest", False):
-            manifest_path = viewer.save_manifest(
-                artifacts,
-                new_reels=reel_records or None,
-                study=study,
-                participant=participant,
-                worksheet_title=ws_title,
-                is_excel=is_excel,
-                mode="reel" if is_reel and not artifacts else effective_mode,
-            )
-            if manifest_path:
-                utils.info_print(f"Manifest updated: {manifest_path}")
+        manifest_path = viewer.save_manifest(
+            artifacts,
+            new_reels=reel_records or None,
+            study=study,
+            participant=participant,
+            worksheet_title=ws_title,
+            is_excel=is_excel,
+            mode="reel" if is_reel and not artifacts else effective_mode,
+        )
+        if manifest_path:
+            utils.info_print(f"Manifest updated: {manifest_path}")
 
     # Nothing produced is a failed run, so scripts and agents can tell.
     if outputs_generated == 0:
@@ -1295,8 +1290,6 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
         args.spreadsheet = os.path.abspath(sheet_arg)
     if getattr(args, "serve", False):
         config.AGENT_ACCESS_FORCED = True
-    if getattr(args, "manifest", False):
-        config.MANIFEST_ENABLED = True
     if getattr(args, "transcribe", False):
         config.TRANSCRIBE_ENABLED = True
     if getattr(args, "transcript_format", None):
@@ -1490,9 +1483,7 @@ def _load_manifest_or_exit() -> tuple[list[dict[str, Any]], list[dict[str, Any]]
     if not artifacts and not reels:
         utils.error_print(
             "No manifest found or manifest is empty.",
-            [
-                f"Run a clip generation mode with --manifest first to create {config.MANIFEST_FILENAME}."
-            ],
+            [f"Run a clip generation mode first to create {config.MANIFEST_FILENAME}."],
         )
         sys.exit(1)
     return artifacts, reels

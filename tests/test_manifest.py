@@ -4,6 +4,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 import config
 import manifest
 import viewer
@@ -198,20 +200,28 @@ def test_load_manifest_both_returns_empty_when_no_file(tmp_path, monkeypatch):
     assert viewer.load_manifest_both() == ([], [])
 
 
-def test_cli_manifest_flag_parsed(monkeypatch):
+def test_cli_has_no_manifest_flag(monkeypatch):
+    """The manifest is always written, so the old opt-in flag is gone."""
     import cli
 
     monkeypatch.setattr("sys.argv", ["clipgen.py", "-b", "--manifest"])
-    args = cli.parse_arguments()
-    assert args.manifest is True
+    with pytest.raises(SystemExit) as exc:
+        cli.parse_arguments()
+    assert exc.value.code == 2
+    assert not hasattr(config, "MANIFEST_ENABLED")
+    assert "MANIFEST_ENABLED" not in config.STUDIO_SETTINGS
 
 
-def test_cli_manifest_flag_defaults_false(monkeypatch):
-    import cli
+def test_interactive_artifacts_always_save_the_manifest(tmp_path, monkeypatch):
+    import app
 
-    monkeypatch.setattr("sys.argv", ["clipgen.py"])
-    args = cli.parse_arguments()
-    assert args.manifest is False
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(viewer, "INTERACTIVE_ARTIFACTS", [])
+    monkeypatch.setattr(viewer, "INTERACTIVE_REELS", [])
+    saved = []
+    monkeypatch.setattr(viewer, "save_manifest", lambda *a, **k: saved.append(a))
+    app._record_interactive_artifacts([{"id": "a1", "study": "s"}], None)
+    assert len(saved) == 1
 
 
 def _make_reel(reel_id):

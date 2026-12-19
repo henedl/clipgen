@@ -123,6 +123,8 @@ COLLAB_LEAVE_GRACE_SECONDS: float = 8.0
 # Settings only a browser on the host machine may change.
 HOST_ONLY_SETTINGS: frozenset[str] = frozenset(
     {
+        "AI_ENABLED",
+        "AI_TRANSCRIPTION_ENABLED",
         "COLLAB_ENABLED",
         "COLLAB_SHARED_FOLDERS",
         "AGENT_ACCESS_ENABLED",
@@ -176,9 +178,7 @@ IGNORED_TIMESTAMP_TOKENS: set[str] = {
 
 # ── Files & Durations ────────────────────────────────────────────────
 MAX_FILENAME_LENGTH: int = 255
-MAX_CLIP_DURATION_SECONDS: int = (
-    600  # 10 min; prompts user for confirmation before generating longer clips
-)
+MAX_CLIP_DURATION_SECONDS: int = 600  # 10 min; the CLI asks before cutting longer clips
 DEFAULT_DURATION_SECONDS: int = 60  # clip length when only a start time is given
 EVENT_CLUSTER_GAP_SECONDS: float = 5.0  # events this close merge into one clip
 DEFAULT_GIF_DURATION_SECONDS: int = (
@@ -192,9 +192,6 @@ CLIP_PARALLEL_WORKERS: int = 0  # Max concurrent ffmpeg processes for clip/scree
 MAX_FILESIZE_MB: int = 0  # Maximum output file size in MB (0 = disabled)
 MIN_SOURCE_VIDEO_SIZE_MB: int = 100  # Minimum file size (MB) to consider as a source video candidate during fuzzy matching
 MANIFEST_FILENAME: str = "clipgen.json"  # one sectioned state file per output dir; see manifest.load_manifest_section
-MANIFEST_ENABLED: bool = (
-    False  # use --manifest CLI flag or set True to write manifest alongside artifacts
-)
 SERVER_PORT: int = (
     8089  # port for the combined Studio/Screenspace/Transcripts Flask server
 )
@@ -779,12 +776,6 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "folder_list",
         "description": "Folders people on other computers may open as the input folder, the output folder or a spreadsheet location. Your own browser on this computer is not limited.",
     },
-    "MANIFEST_ENABLED": {
-        "tab": "General",
-        "group": "Manifest",
-        "type": "bool",
-        "description": "Write a manifest JSON file alongside generated artifacts for session tracking.",
-    },
     "UPDATE_CHECK_ON_LAUNCH": {
         "tab": "General",
         "group": "Updates",
@@ -900,7 +891,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "int",
         "min": 1,
         "step": 1,
-        "description": "Prompt for confirmation before generating clips longer than this.",
+        "description": "Clips longer than this need a yes at the command line. The web tools cut them anyway and log a warning.",
     },
     "TITLECARDS_ENABLED": {
         "tab": "Video & Clips",
@@ -1134,7 +1125,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "tab": "Transcription",
         "group": "Redaction",
         "type": "bool",
-        "description": "Find personal data (names, emails, phones, addresses, ids) in transcripts and show placeholders instead. Runs the Redact model after transcription; each participant pill can override this. Needs the model download below.",
+        "description": "Find personal data (names, emails, phones, addresses, ids) in transcripts and show placeholders instead. Runs the Redact model after transcription; each participant pill can override this. Needs the model download below. With AI off it still hides earlier finds and study terms.",
     },
     "TRANSCRIBE_REDACT_MIN_SCORE": {
         "tab": "Transcription",
@@ -1143,12 +1134,14 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "min": 0.3,
         "max": 0.95,
         "step": 0.05,
+        "ai": "ai",
         "description": "Confidence a detection needs before it is redacted. Lower catches more, with more false positives.",
     },
     "TRANSCRIBE_REDACT_ORG": {
         "tab": "Transcription",
         "group": "Redaction",
         "type": "bool",
+        "ai": "ai",
         "description": "Also redact organisation and company names.",
     },
     "HOTKEY_OVERRIDES": {
@@ -1236,6 +1229,8 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "ai": "ai",
         "group": "AI Summary",
         "type": "str",
+        # Checked as an http(s) address on save.
+        "format": "url",
         "description": "Base URL of the local llama-server router.",
     },
     "LLM_SUMMARY_PROMPT": {

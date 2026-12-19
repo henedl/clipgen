@@ -64,6 +64,13 @@
   var _sent = {};
   // Set by a sharing edit; other saves leave the host-only Sharing group out.
   var _collabDirty = false;
+  // Setting name -> JSON of a value the server refused; saves skip it until edited.
+  var _rejected = {};
+  // The open confirm layer, if any.
+  var _confirmEl = null;
+  var _confirmReturn = null;
+  var HOST_ONLY_NOTE = "Only the host computer can change this.";
+  var HOST_MODELS_NOTE = "Only the host computer can download or delete models.";
   // Survives the reload a switch toggle triggers; names the tab to reopen.
   var REOPEN_KEY = "clipgen-settings-reopen";
   var AI_SWITCHES = {
@@ -119,6 +126,62 @@
     return false;
   }
 
+  // A browser on another computer; host-only controls show read-only.
+  function _isGuest() {
+    return document.documentElement.hasAttribute("data-collab-guest");
+  }
+
+  // Guest view of a host-only row: controls off, note under *noteParent*.
+  function _guestLock(row, noteParent) {
+    var controls = row.querySelectorAll("input, select, textarea, button");
+    for (var i = 0; i < controls.length; i++) controls[i].disabled = true;
+    noteParent.appendChild(el("div", "settings-label-desc", HOST_ONLY_NOTE));
+  }
+
+  // One confirm for every destructive action; Escape, Cancel or the backdrop dismiss.
+  function _confirm(message, actionLabel, onYes) {
+    _closeConfirm();
+    var panel = _root && _root.querySelector(".settings-panel");
+    if (!panel) return;
+    var layer = el("div", "settings-confirm");
+    var card = el("div", "settings-confirm-card");
+    card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-modal", "true");
+    card.setAttribute("aria-label", message);
+    card.appendChild(el("p", "settings-confirm-text", message));
+    var buttons = el("div", "settings-confirm-actions");
+    var cancel = el("button", "btn btn-small", "Cancel");
+    cancel.type = "button";
+    var yes = el("button", "btn btn-small settings-confirm-yes", actionLabel);
+    yes.type = "button";
+    buttons.appendChild(cancel);
+    buttons.appendChild(yes);
+    card.appendChild(buttons);
+    layer.appendChild(card);
+    cancel.addEventListener("click", _closeConfirm);
+    yes.addEventListener("click", function () {
+      _closeConfirm();
+      onYes();
+    });
+    layer.addEventListener("click", function (e) {
+      if (e.target === layer) _closeConfirm();
+    });
+    _confirmReturn = document.activeElement;
+    panel.appendChild(layer);
+    _confirmEl = layer;
+    // Cancel takes focus, so a stray Enter keeps the data.
+    cancel.focus();
+  }
+
+  function _closeConfirm() {
+    if (!_confirmEl) return;
+    _confirmEl.remove();
+    _confirmEl = null;
+    var back = _confirmReturn;
+    _confirmReturn = null;
+    if (back && back.focus && document.body.contains(back)) back.focus();
+  }
+
   // Count and size of one switch's downloaded models, with a Remove action.
   function _buildModelUsage(kind) {
     var line = el("div", "settings-ai-usage");
@@ -127,7 +190,8 @@
     var removeBtn = el("button", "btn btn-small", "Remove");
     removeBtn.type = "button";
     removeBtn.classList.add("hidden");
-    line.appendChild(removeBtn);
+    // Removing touches the host's disk; a guest only sees the count.
+    if (!_isGuest()) line.appendChild(removeBtn);
 
     function refresh() {
       apiGet(API_ROOT + "/models/downloaded").then(function (data) {
@@ -148,15 +212,16 @@
 
     removeBtn.addEventListener("click", function () {
       var what = kind === "transcription" ? "Whisper models" : "AI and Redact models";
-      if (!window.confirm("Delete the downloaded " + what + " from this computer?")) return;
-      removeBtn.disabled = true;
-      apiDelete(API_ROOT + "/models/downloaded/" + kind).then(function () {
-        _setStatus("Models removed");
-        refresh();
-        _refreshLlmViews();
-      }).catch(function (err) {
-        removeBtn.disabled = false;
-        _setStatus((err && err.serverMessage) || "Remove failed");
+      _confirm("Delete the downloaded " + what + " from this computer?", "Delete", function () {
+        removeBtn.disabled = true;
+        apiDelete(API_ROOT + "/models/downloaded/" + kind).then(function () {
+          _setStatus("Models removed");
+          refresh();
+          _refreshLlmViews();
+        }).catch(function (err) {
+          removeBtn.disabled = false;
+          _setStatus((err && err.serverMessage) || "Remove failed");
+        });
       });
     });
     refresh();
@@ -200,6 +265,7 @@
     row.appendChild(head);
     row.appendChild(el("div", "settings-label-desc", s.description));
     row.appendChild(_buildModelUsage(kind));
+    if (s.hostOnly && _isGuest()) _guestLock(row, row);
     return row;
   }
 
@@ -236,6 +302,7 @@
     row.appendChild(el("div", "settings-label-desc", s.description));
     var connect = el("div", "settings-agent-connect hidden");
     row.appendChild(connect);
+    if (s.hostOnly && _isGuest()) _guestLock(row, row);
 
     // Past any real cursor: the card wants the state, not the activity list.
     apiGet(API_ROOT + "/agent/status?since=2147483647").then(function (data) {
@@ -434,7 +501,9 @@
       _watchDownload(spec, onProgress);
     }
     dlBtn.addEventListener("click", startWatching);
-    if (_aiBlocked("ai")) {
+    // Downloads land on the host's disk; a guest gets no button.
+    if (_isGuest()) dlBtn.classList.add("hidden");
+    if (_aiBlocked("ai") || _isGuest()) {
       dlBtn.disabled = true;
       return dlBtn;
     }
@@ -451,6 +520,7 @@
     var wrap = el("div", "settings-llm-models settings-redact-model");
     wrap.appendChild(el("div", "settings-group-label", "Redact model"));
     if (_aiBlocked("ai")) wrap.appendChild(_aiNote("ai"));
+    if (_isGuest()) wrap.appendChild(el("div", "settings-ai-note", HOST_MODELS_NOTE));
     var list = el("div", "settings-llm-models-list");
     wrap.appendChild(list);
 
@@ -490,20 +560,24 @@
 
       if (rd.installed) {
         action.appendChild(_downloadedState());
+        if (_isGuest()) return row;
         var delBtn = el("button", "btn btn-small btn-icon", "Remove");
         delBtn.type = "button";
         delBtn.addEventListener("click", function () {
-          delBtn.disabled = true;
-          apiDelete(API_ROOT + "/models/redact").then(function (r) {
-            if (!r || !r.ok) {
+          var again = rd.size_mb ? " Downloading it again takes " + formatModelSize(rd.size_mb) + "." : "";
+          _confirm("Remove the Redact model?" + again, "Remove", function () {
+            delBtn.disabled = true;
+            apiDelete(API_ROOT + "/models/redact").then(function (r) {
+              if (!r || !r.ok) {
+                delBtn.disabled = false;
+                _setStatus((r && r.error) || "Remove failed");
+                return;
+              }
+              _refreshLlmViews();
+            }).catch(function () {
               delBtn.disabled = false;
-              _setStatus((r && r.error) || "Remove failed");
-              return;
-            }
-            _refreshLlmViews();
-          }).catch(function () {
-            delBtn.disabled = false;
-            _setStatus("Remove failed");
+              _setStatus("Remove failed");
+            });
           });
         });
         action.appendChild(delBtn);
@@ -583,6 +657,7 @@
       wrap.classList.add("is-locked");
       wrap.appendChild(_aiNote("ai"));
     }
+    if (_isGuest()) wrap.appendChild(el("div", "settings-ai-note", HOST_MODELS_NOTE));
     _mv = {
       wrap: wrap, slots: slots, llm: {}, entries: [], armed: null, dragValue: "", stale: false,
       reco: wrap.appendChild(el("div", "settings-models-reco")),
@@ -730,7 +805,7 @@
     return !s || !!s.value;
   }
 
-  // The eye on a downloaded row: add vision, or click twice to remove it.
+  // The eye on a downloaded row: add vision, or remove it after a confirm.
   function _visionAction(entry, name, meta, action) {
     var vision = entry.vision;
     if (!vision.available && !vision.installed) return;
@@ -760,29 +835,20 @@
     btn.setAttribute("data-ai", "ai");
     btn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--vision"));
     var idle = off ? "Vision added, off below" : "Vision added. Click to remove";
-    function disarm() {
-      btn.classList.remove("is-armed");
-      btn.title = idle;
-      btn.setAttribute("aria-label", idle);
-    }
-    disarm();
+    btn.title = idle;
+    btn.setAttribute("aria-label", idle);
     if (off) btn.classList.add("is-off");
-    btn.addEventListener("mouseleave", disarm);
-    btn.addEventListener("blur", disarm);
     btn.addEventListener("click", function () {
-      if (!btn.classList.contains("is-armed")) {
-        btn.classList.add("is-armed");
-        btn.title = "Click again to remove vision";
-        btn.setAttribute("aria-label", btn.title);
-        return;
-      }
-      btn.disabled = true;
-      apiDelete(API_ROOT + "/models/llm/projector/" + encodeURIComponent(entry.stem))
-        .then(function () { _refreshLlmViews(); })
-        .catch(function (e) {
-          btn.disabled = false;
-          _setStatus((e && e.message) || "Delete failed");
-        });
+      var again = vision.size_mb ? " Adding it back downloads " + formatModelSize(vision.size_mb) + "." : "";
+      _confirm("Remove vision from " + (entry.label || entry.stem) + "?" + again, "Remove", function () {
+        btn.disabled = true;
+        apiDelete(API_ROOT + "/models/llm/projector/" + encodeURIComponent(entry.stem))
+          .then(function () { _refreshLlmViews(); })
+          .catch(function (e) {
+            btn.disabled = false;
+            _setStatus((e && e.message) || "Delete failed");
+          });
+      });
     });
     action.appendChild(btn);
   }
@@ -847,6 +913,8 @@
       return row;
     }
 
+    // Vision, reveal and delete all act on the host's disk.
+    if (_isGuest()) return row;
     _visionAction(entry, name, meta, action);
 
     var showBtn = el("button", "settings-llm-model-reveal");
@@ -876,13 +944,16 @@
     delBtn.setAttribute("aria-label", "Delete");
     delBtn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--delete"));
     delBtn.addEventListener("click", function () {
-      delBtn.disabled = true;
-      apiDelete(API_ROOT + "/models/llm/" + encodeURIComponent(entry.stem))
-        .then(function () { _refreshLlmViews(); })
-        .catch(function (e) {
-          delBtn.disabled = false;
-          _setStatus((e && e.message) || "Delete failed");
-        });
+      var again = entry.size_mb ? " Downloading it again takes " + formatModelSize(entry.size_mb) + "." : "";
+      _confirm("Delete " + (entry.label || entry.stem) + "?" + again, "Delete", function () {
+        delBtn.disabled = true;
+        apiDelete(API_ROOT + "/models/llm/" + encodeURIComponent(entry.stem))
+          .then(function () { _refreshLlmViews(); })
+          .catch(function (e) {
+            delBtn.disabled = false;
+            _setStatus((e && e.message) || "Delete failed");
+          });
+      });
     });
     action.appendChild(delBtn);
     return row;
@@ -1136,6 +1207,7 @@
 
   function _close() {
     if (!_root || _root.classList.contains("hidden")) return;
+    _closeConfirm();
     // Release the root now; showHints() keeps hints suppressed through the fade-out.
     setActiveModalRoot(null);
     // A hotkey recording capture-listener must never outlive the modal.
@@ -1286,7 +1358,7 @@
 
   // Shared folders: one path per line, typed or picked, with remove.
   function _buildFolderListRow(s) {
-    var guest = document.documentElement.hasAttribute("data-collab-guest");
+    var guest = _isGuest();
     var row = el("div", "settings-row settings-row-stacked");
     if (_isChanged(s)) row.classList.add("settings-changed");
     row.setAttribute("data-setting", s.name);
@@ -1398,6 +1470,7 @@
 
   function _noteSent() {
     _sent = {};
+    _rejected = {};
     for (var i = 0; i < _settings.length; i++) {
       _sent[_settings[i].name] = JSON.stringify(_settings[i].value);
     }
@@ -1414,8 +1487,14 @@
       // A stale modal in another tab must not re-save an old switch value.
       if (s.group === "AI" && !_aiDirty) continue;
       if (s.group === "Sharing" && !_collabDirty) continue;
+      var json = JSON.stringify(s.value);
       // Unchanged keys stay home, so another person's edit is never reverted.
-      if (JSON.stringify(s.value) === _sent[s.name]) continue;
+      if (json === _sent[s.name]) {
+        if (_rejected[s.name]) _clearRejected(s.name);
+        continue;
+      }
+      // A refused value waits for an edit, so the other keys still save.
+      if (json === _rejected[s.name]) continue;
       payload[s.name] = s.value;
       changed++;
     }
@@ -1434,7 +1513,10 @@
         }
         _setStatus("Saved");
         setTimeout(function () { _setStatus(""); }, 2000);
-        for (var sentName in payload) _sent[sentName] = JSON.stringify(payload[sentName]);
+        for (var sentName in payload) {
+          _sent[sentName] = JSON.stringify(payload[sentName]);
+          if (_rejected[sentName]) _clearRejected(sentName);
+        }
         // Save already persisted; isolate the hook so its errors don't read as "Save failed".
         if (typeof _opts.onSave === "function") {
           try {
@@ -1448,9 +1530,44 @@
         done(true);
       })
       .catch(function (err) {
-        _setStatus(err.serverMessage ? "Save failed: " + err.serverMessage : "Save failed");
+        var msg = (err && err.serverMessage) || "";
+        var name = err && err.body && err.body.setting;
+        if (name && Object.prototype.hasOwnProperty.call(payload, name)) {
+          _rejected[name] = JSON.stringify(payload[name]);
+          _markRejected(name, msg);
+          _setStatus("Not saved: " + msg);
+          done(false);
+          // Send the rest again without the refused key.
+          _scheduleSave();
+          return;
+        }
+        _setStatus(msg ? "Save failed: " + msg : "Save failed");
         done(false);
       });
+  }
+
+  // Red row and the server's reason under its label.
+  function _markRejected(name, message) {
+    var row = _panelsEl && _panelsEl.querySelector('.settings-row[data-setting="' + name + '"]');
+    if (!row) return;
+    row.classList.add("settings-row--rejected");
+    var note = row.querySelector(".settings-row-error");
+    if (!note) {
+      note = el("div", "settings-row-error");
+      note.setAttribute("role", "alert");
+      (row.querySelector(".settings-label") || row).appendChild(note);
+    }
+    // The row already names the setting.
+    note.textContent = String(message || "Not saved").replace(/^Invalid [A-Z0-9_]+: /, "");
+  }
+
+  function _clearRejected(name) {
+    delete _rejected[name];
+    var row = _panelsEl && _panelsEl.querySelector('.settings-row[data-setting="' + name + '"]');
+    if (!row) return;
+    row.classList.remove("settings-row--rejected");
+    var note = row.querySelector(".settings-row-error");
+    if (note) note.remove();
   }
 
   function _reset(payload, okLabel, scope) {
@@ -1460,8 +1577,9 @@
           _setStatus("Reset failed");
           return;
         }
-        _setStatus(okLabel);
-        setTimeout(function () { _setStatus(""); }, 2000);
+        var label = _resetLabel(okLabel, data);
+        _setStatus(label);
+        setTimeout(function () { _setStatus(""); }, label === okLabel ? 2000 : 4000);
         _reloadAfterReset(scope);
       })
       .catch(function () {
@@ -1469,12 +1587,30 @@
       });
   }
 
+  // Names the groups a reset leaves alone (AI, Agents, Sharing, Vision).
+  function _resetLabel(okLabel, data) {
+    var groups = [];
+    var skipped = data.skipped || [];
+    for (var i = 0; i < skipped.length; i++) {
+      var s = _findSetting(skipped[i]);
+      if (s && s.group && groups.indexOf(s.group) === -1) groups.push(s.group);
+    }
+    if (!groups.length) return okLabel;
+    var kept = groups.join(", ") + (groups.length === 1 ? " stays as set" : " stay as set");
+    for (var name in data.applied || {}) {
+      if (Object.prototype.hasOwnProperty.call(data.applied, name)) return okLabel + "; " + kept;
+    }
+    return "Nothing to reset; " + kept;
+  }
+
   function _resetTab(tabName) {
     _reset("tab:" + tabName, "Reset " + tabName, tabName);
   }
 
   function _resetAll() {
-    _reset("all", "Reset to defaults", "all");
+    _confirm("Reset every setting to its default?", "Reset all", function () {
+      _reset("all", "Reset to defaults", "all");
+    });
   }
 
   function _reloadAfterReset(scope) {
@@ -1647,6 +1783,7 @@
     row.appendChild(labelDiv);
     row.appendChild(controlDiv);
     if (s.ai && _aiBlocked(s.ai)) _lockRow(row, s.ai);
+    if (s.hostOnly && _isGuest()) _guestLock(row, labelDiv);
     return row;
   }
 
@@ -2449,7 +2586,7 @@
   }
 
   function _navActive() {
-    return _isModalOpen() && !_hkRecordCleanup &&
+    return _isModalOpen() && !_hkRecordCleanup && !_confirmEl &&
       !window.ClipgenColorPicker.isOpen();
   }
 
@@ -2501,11 +2638,21 @@
     if (!_root || _root.classList.contains("hidden")) return;
     if (window.ClipgenColorPicker.isOpen()) return;
     e.preventDefault();
+    // An open confirm closes first; the modal stays.
+    if (_confirmEl) {
+      _closeConfirm();
+      return;
+    }
     _close();
   });
 
   function _isModalOpen() {
     return !!_root && !_root.classList.contains("hidden");
+  }
+
+  // Hotkeys wait while a confirm is open.
+  function _modalIdle() {
+    return _isModalOpen() && !_confirmEl;
   }
 
   // Cycle tabs with wrap via the buttons' click path (keeps aria state right).
@@ -2525,7 +2672,7 @@
     {
       id: "settings.tab",
       inModal: true,
-      when: _isModalOpen,
+      when: _modalIdle,
       handler: function (e, combo) {
         var n = parseInt(combo, 10);
         if (!_tabsEl || isNaN(n)) return;
@@ -2534,11 +2681,11 @@
         if (btn) btn.click();
       }
     },
-    { id: "settings.cyclePrev", inModal: true, when: _isModalOpen, handler: function () { _cycleTab(-1); } },
-    { id: "settings.cycleNext", inModal: true, when: _isModalOpen, handler: function () { _cycleTab(1); } },
-    // Reset hotkeys reuse the buttons' unconfirmed handlers; Shift+R resets everything.
-    { id: "settings.resetTab", inModal: true, when: _isModalOpen, handler: function () { _resetTab(_activeTab); } },
-    { id: "settings.resetAll", inModal: true, when: _isModalOpen, handler: function () { _resetAll(); } }
+    { id: "settings.cyclePrev", inModal: true, when: _modalIdle, handler: function () { _cycleTab(-1); } },
+    { id: "settings.cycleNext", inModal: true, when: _modalIdle, handler: function () { _cycleTab(1); } },
+    // Reset hotkeys reuse the buttons' handlers; Shift+R confirms first, like its button.
+    { id: "settings.resetTab", inModal: true, when: _modalIdle, handler: function () { _resetTab(_activeTab); } },
+    { id: "settings.resetAll", inModal: true, when: _modalIdle, handler: function () { _resetAll(); } }
   ]);
 
   window.openSettingsModal = function (options) {

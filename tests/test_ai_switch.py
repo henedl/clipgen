@@ -290,7 +290,7 @@ def test_reset_never_turns_a_switch_back_on(monkeypatch):
     monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", False)
     monkeypatch.setattr(config, "AI_CHOICE_MADE", True)
     for directive in ("all", "tab:General"):
-        applied, error = server._apply_settings_payload({"reset": directive})
+        applied, error, _ = server._apply_settings_payload({"reset": directive})
         assert error is None
         assert not any(name.startswith("AI_") for name in applied)
     assert config.AI_ENABLED is False
@@ -302,7 +302,7 @@ def test_reset_never_turns_vision_back_on(monkeypatch):
     monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "LLM_VISION_ENABLED", False)
     for directive in ("all", "tab:Models"):
-        applied, error = server._apply_settings_payload({"reset": directive})
+        applied, error, _ = server._apply_settings_payload({"reset": directive})
         assert error is None
         assert "LLM_VISION_ENABLED" not in applied
     assert config.LLM_VISION_ENABLED is False
@@ -323,9 +323,11 @@ def test_settings_records_carry_the_gate():
     assert records["LLM_SUMMARY_MODEL"]["ai"] == "ai"
     assert records["TRANSCRIBE_SPEAKERS"]["ai"] == "ai"
     assert records["TRANSCRIBE_MODEL"]["ai"] == "transcription"
-    assert records["MANIFEST_ENABLED"]["ai"] is None
-    # Redaction settings also govern stored spans and manual terms.
+    assert records["REENCODING"]["ai"] is None
+    # The switch also governs stored spans and manual terms; the tuning knobs only the model.
     assert records["TRANSCRIBE_REDACT"]["ai"] is None
+    assert records["TRANSCRIBE_REDACT_MIN_SCORE"]["ai"] == "ai"
+    assert records["TRANSCRIBE_REDACT_ORG"]["ai"] == "ai"
 
 
 def test_every_summaries_setting_is_gated():
