@@ -5,8 +5,6 @@
 
 clipgen turns user research recordings into clips, screenshots, GIFs and highlight reels, using the timestamps in your notes (a Google Sheet, an Excel file or a MindNode mind map). It also transcribes and analyses the recordings. It is built for UX and games user researchers, and everything runs on your computer.
 
-![Studio, with a study sheet and queued clips](docs/readme/studio.webp)
-
 ## Tools
 
 - **Studio** makes clips, screenshots, GIFs and reels from your notes.
@@ -81,7 +79,7 @@ uv run build/fetch_binaries.py
 uv run --no-sync pyinstaller --clean --noconfirm build/clipgen.spec
 ```
 
-[AGENTS.md](AGENTS.md) and [agents/ARCHITECTURE.md](agents/ARCHITECTURE.md) describe the code. Regenerate the screenshot above with `uv run --extra ui python tests/ui/readme_shot.py`.
+[AGENTS.md](AGENTS.md) and [agents/ARCHITECTURE.md](agents/ARCHITECTURE.md) describe the code.
 
 ## License
 
