@@ -2630,6 +2630,14 @@
       var hintEl = qs("#modelInstallHint");
       var licenseEl = qs("#modelInstallLicense");
       var licenseLink = qs("#modelInstallLicenseLink");
+      var licenseName = qs("#modelInstallLicenseName");
+      // Catalog models name their license; anything else shows no line.
+      function showLicense(name, url) {
+        if (!url) return;
+        licenseName.textContent = name || "model license";
+        licenseLink.href = url;
+        licenseEl.classList.remove("hidden");
+      }
 
       // Shimmer only while moving; pass working=false for terminal states.
       function setProgressText(text, working) {
@@ -2670,16 +2678,21 @@
             " isn't downloaded yet. It will be downloaded and stored locally before transcription begins.";
         }
         confirmBtn.textContent = "Download";
+        // The catalog entry carries the license; a custom model name has none.
+        _trFetchModels().then(function (data) {
+          if (cancelled) return;
+          var list = (data && data.whisper && data.whisper.models) || [];
+          for (var i = 0; i < list.length; i++) {
+            if (list[i].name === opts.model) showLicense(list[i].license, list[i].license_url);
+          }
+        });
       } else {
         titleEl.textContent = "Download AI model?";
         msgEl.textContent = 'The AI model "' + (opts.label || opts.model) +
           '" used by the ' + (opts.agentKey || "analysis") +
           " agent isn't downloaded. Download it now? The model is stored locally and may take several minutes.";
         // Curated models only; shows whose terms a multi-GB download accepts.
-        if (opts.modelUrl) {
-          licenseLink.href = opts.modelUrl;
-          licenseEl.classList.remove("hidden");
-        }
+        showLicense(opts.license, opts.licenseUrl);
         confirmBtn.textContent = "Download";
       }
 
@@ -2837,7 +2850,8 @@
       agentKey: agentKey,
       model: info.model,
       label: info.label,
-      modelUrl: info.model_url,
+      license: info.license,
+      licenseUrl: info.license_url,
     });
   }
 

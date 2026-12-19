@@ -964,11 +964,6 @@ html[data-theme="light"] .settings-sidebar {
   color: var(--color-text-dim);
 }
 
-/* A narrow model row wraps the sentence, never the license name. */
-.settings-model-license a {
-  white-space: nowrap;
-}
-
 .settings-llm-model-state {
   display: inline-flex;
   align-items: center;
@@ -1415,6 +1410,11 @@ html[data-theme="light"] .settings-sidebar {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+.settings-confirm-license {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+}
 .settings-confirm-actions {
   display: flex;
   justify-content: flex-end;
@@ -1424,4 +1424,10 @@ html[data-theme="light"] .settings-sidebar {
   background: var(--danger);
   border-color: var(--danger);
   color: var(--color-surface);
+}
+/* A download is not destructive; it takes the accent instead of red. */
+.settings-confirm-yes--go {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
 }

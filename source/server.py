@@ -5136,6 +5136,7 @@ def api_models() -> Response:
                 "model": model,
                 "label": llm_client.model_label(model),
                 "model_url": llm_client.model_card_url(model),
+                **llm_client.model_license(model),
                 "installed": llm_client.is_model_installed(model, raw),
                 "unusable": failures.get(llm_client.model_name(model), ""),
                 # Unknown size (a hand-dropped, absent file) reads as unknown fit.

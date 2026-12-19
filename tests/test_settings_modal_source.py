@@ -342,9 +342,25 @@ def test_every_downloadable_model_declares_a_license():
     for m in catalog:
         assert m.get("license"), m
         assert str(m.get("license_url", "")).startswith("https://"), m
-    # The modal draws them through one helper; no license text lives in JS.
-    assert _JS.count("_licenseLine(") == 4
+    # No license text lives in JS; the names come from the catalog.
     assert "Apache" not in _JS and "MIT License" not in _JS
+
+
+def test_license_shows_in_the_download_confirm_not_the_rows():
+    """Download asks first with the license; the model rows stay one line tall."""
+    action = _fn("_downloadAction", "_buildRedactModelBlock")
+    assert "if (!spec.license_url) { startWatching(); return; }" in action
+    assert "_licenseLine(spec.license, spec.license_url)" in action
+    assert "if (detail) card.appendChild(detail);" in _fn("_confirm", "_closeConfirm")
+    assert "_licenseLine" not in _fn("_buildModelRow", "_assignModel")
+    # Each download spec passes its catalog license through.
+    assert _JS.count("license_url: rd.license_url") == 1
+    assert _JS.count("license_url: entry.license_url") == 2
+    # The Transcripts install dialog reads the same catalog fields.
+    tr = strip_comments(read("transcripts.js"))
+    assert "showLicense(opts.license, opts.licenseUrl)" in tr
+    assert "showLicense(list[i].license, list[i].license_url)" in tr
+    assert "modelUrl" not in tr
 
 
 # ---- Saves, guests, resets and confirms ----

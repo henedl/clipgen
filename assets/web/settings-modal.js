@@ -140,8 +140,8 @@
     noteParent.appendChild(el("div", "settings-label-desc", HOST_ONLY_NOTE));
   }
 
-  // One confirm for every destructive action; Escape, Cancel or the backdrop dismiss.
-  function _confirm(message, actionLabel, onYes) {
+  // One confirm for destructive actions and downloads; a *detail* node marks a download.
+  function _confirm(message, actionLabel, onYes, detail) {
     _closeConfirm();
     var panel = _root && _root.querySelector(".settings-panel");
     if (!panel) return;
@@ -151,10 +151,12 @@
     card.setAttribute("aria-modal", "true");
     card.setAttribute("aria-label", message);
     card.appendChild(el("p", "settings-confirm-text", message));
+    if (detail) card.appendChild(detail);
     var buttons = el("div", "settings-confirm-actions");
     var cancel = el("button", "btn btn-small", "Cancel");
     cancel.type = "button";
-    var yes = el("button", "btn btn-small settings-confirm-yes", actionLabel);
+    var yes = el("button", "btn btn-small settings-confirm-yes" +
+      (detail ? " settings-confirm-yes--go" : ""), actionLabel);
     yes.type = "button";
     buttons.appendChild(cancel);
     buttons.appendChild(yes);
@@ -502,7 +504,13 @@
       name.appendChild(bar);
       _watchDownload(spec, onProgress);
     }
-    dlBtn.addEventListener("click", startWatching);
+    // A licensed model asks first, so the license shows before any bytes move.
+    dlBtn.addEventListener("click", function () {
+      if (!spec.license_url) { startWatching(); return; }
+      var what = spec.what + (sizeMb ? ", " + formatModelSize(sizeMb) : "");
+      _confirm("Download " + what + "?", "Download", startWatching,
+        _licenseLine(spec.license, spec.license_url));
+    });
     // Downloads land on the host's disk; a guest gets no button.
     if (_isGuest()) dlBtn.classList.add("hidden");
     if (_aiBlocked("ai") || _isGuest()) {
@@ -517,10 +525,9 @@
     return dlBtn;
   }
 
-  // "Downloading accepts the <license>." from catalog metadata; null without a URL.
+  // "Downloading accepts the <license>." from catalog metadata, for the download confirm.
   function _licenseLine(name, url) {
-    if (!url) return null;
-    var lic = el("span", "settings-llm-model-desc settings-model-license");
+    var lic = el("p", "settings-confirm-license");
     lic.appendChild(document.createTextNode("Downloading accepts the "));
     var link = el("a", "", name || "model license");
     link.href = url;
@@ -558,8 +565,6 @@
       name.appendChild(el("span", "settings-llm-model-title", "Redact " + (rd.tag || "")));
       name.appendChild(el("span", "settings-llm-model-desc",
         "Finds names, contacts, addresses and ids in 27 languages. Powered by Desert Ant Labs."));
-      var lic = _licenseLine(rd.license, rd.license_url);
-      if (lic) name.appendChild(lic);
       row.appendChild(name);
       var size = el("span", "settings-llm-model-size", formatModelSize(rd.size_mb || 0));
       row.appendChild(size);
@@ -599,6 +604,9 @@
         body: {},
         statusUrl: API_ROOT + "/models/redact/download-status",
         label: "settings.redactDownload",
+        what: "the Redact model",
+        license: rd.license,
+        license_url: rd.license_url,
       });
       return row;
     }
@@ -833,6 +841,9 @@
         rowClass: "settings-model-row-vision-add",
         title: "Add vision, " + formatModelSize(vision.size_mb),
         idleText: "",
+        what: "vision for " + (entry.label || entry.stem),
+        license: entry.license,
+        license_url: entry.license_url,
       });
       addBtn.setAttribute("data-ai", "ai");
       return;
@@ -893,8 +904,6 @@
     name.appendChild(title);
     var meta = _modelMeta(entry, "settings-model-row-meta");
     name.appendChild(meta);
-    var lic = _licenseLine(entry.license, entry.license_url);
-    if (lic) name.appendChild(lic);
     if (entry.unusable) {
       // Show the router's own reason, not a generic "incompatible".
       name.appendChild(el("div", "settings-llm-model-reason", entry.unusable));
@@ -916,6 +925,9 @@
         statusUrl: API_ROOT + "/models/llm/download-status?model=" + encodeURIComponent(entry.value),
         label: "settings.llmDownload",
         iconOnly: true,
+        what: entry.label || entry.stem,
+        license: entry.license,
+        license_url: entry.license_url,
       });
       // Assigning an undownloaded model clicks this by value.
       dlBtn.setAttribute("data-model-download", entry.value);
@@ -1077,8 +1089,7 @@
     wrap.addEventListener("dragend", endDrag);
   }
 
-  // Fills a model dropdown; *labelDiv* gets the picked model's license line.
-  function _loadModelsForSelect(sel, provider, currentValue, labelDiv) {
+  function _loadModelsForSelect(sel, provider, currentValue) {
     _fetchModels().then(function (data) {
       if (!data || !data.ok) { sel.disabled = _rowLocked(sel); return; }
       var models = (data[provider] && data[provider].models) || [];
@@ -1107,18 +1118,6 @@
         sel.insertBefore(custom, sel.firstChild);
       }
       sel.disabled = _rowLocked(sel);
-      function paintLicense() {
-        var old = labelDiv.querySelector(".settings-model-license");
-        if (old) old.remove();
-        var picked = null;
-        for (var j = 0; j < models.length; j++) if (models[j].name === sel.value) picked = models[j];
-        var lic = picked && _licenseLine(picked.license, picked.license_url);
-        if (lic) labelDiv.appendChild(lic);
-      }
-      if (labelDiv) {
-        paintLicense();
-        sel.addEventListener("change", paintLicense);
-      }
     });
   }
 
@@ -1711,7 +1710,7 @@
       msel.disabled = true;
       msel.addEventListener("change", function () { commit(this.value); });
       controlDiv.appendChild(msel);
-      _loadModelsForSelect(msel, s.provider, s.value, labelDiv);
+      _loadModelsForSelect(msel, s.provider, s.value);
     } else if (s.type === "str") {
       var txtInput = document.createElement("input");
       txtInput.type = "text";

@@ -77,6 +77,7 @@ REQUIRED_IDS = [
     "frictionStaleDot",
     "modelInstallLicense",
     "modelInstallLicenseLink",
+    "modelInstallLicenseName",
     "clipMarksModal",
     "clipMarksScope",
     "clipMarksGap",
