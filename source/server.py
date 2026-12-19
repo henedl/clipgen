@@ -2500,16 +2500,23 @@ def api_artifact_stashes_post() -> FlaskResponse:
 def _settings_records() -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for name, meta in config.STUDIO_SETTINGS.items():
+        kind = meta.get("type", "str")
+        # A desktop window has no terminal to style.
+        if meta.get("terminal") and utils.GUI_LAUNCH:
+            kind = "hidden"
         records.append(
             {
                 "name": name,
                 "value": getattr(config, name),
                 "default": _settings_defaults.get(name),
+                "label": meta["label"],
                 "description": meta["description"],
                 "tab": meta.get("tab", "General"),
                 "group": meta.get("group", ""),
-                "type": meta.get("type", "str"),
+                "advanced": bool(meta.get("advanced")),
+                "type": kind,
                 "options": meta.get("options"),
+                "optionLabels": meta.get("option_labels"),
                 "min": meta.get("min"),
                 "max": meta.get("max"),
                 "step": meta.get("step"),

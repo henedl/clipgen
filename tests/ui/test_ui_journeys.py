@@ -276,6 +276,10 @@ def test_transcripts_pill_menu_stays_anchored_across_a_re_render(
     )
 
 
+# WEBP_QUALITY lives on this settings page.
+_VIDEO_TAB = '.settings-tab[data-tab="Video & Clips"]'
+
+
 def test_settings_change_persists_across_reload(
     live_server: LiveServer, browser_context: Any
 ) -> None:
@@ -294,6 +298,7 @@ def test_settings_change_persists_across_reload(
         ):
             result = _ui_states.enter_overlay(page, _overlay("settings"))
             assert result.reached, result.detail
+            page.locator(_VIDEO_TAB).click()
             field = page.locator(SELECTORS["settings-input"])
             field.fill("55")
             field.dispatch_event("change")
@@ -309,6 +314,7 @@ def test_settings_change_persists_across_reload(
             page.wait_for_selector("#sheetGrid tbody tr", timeout=_WAIT_MS)
             result = _ui_states.enter_overlay(page, _overlay("settings"))
             assert result.reached, result.detail
+            page.locator(_VIDEO_TAB).click()
             assert page.locator(SELECTORS["settings-input"]).input_value() == "55"
         assert not log.fatal, _fatal_message(
             "settings-persist", log, "journey-settings"

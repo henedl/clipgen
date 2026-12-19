@@ -12,11 +12,11 @@
   // Sidebar pages in order: the settings `tab`, its nav section, its icon.
   var PAGES = [
     { name: "General", section: "App", icon: "octicon/sliders-16" },
+    { name: "Display", section: "App", icon: "octicon/eye-16" },
     { name: "Hotkeys", section: "App", icon: "octicon/command-palette-16" },
     { name: "Collaboration", section: "App", icon: "octicon/people-16" },
     { name: "Video & Clips", section: "Tools", icon: "octicon/video-16" },
     { name: "Screenspace", section: "Tools", icon: "octicon/device-desktop-16" },
-    { name: "Composer", section: "Tools", icon: "octicon/columns-16" },
     { name: "Transcription", section: "AI", icon: "octicon/quote-16" },
     { name: "Summaries", section: "AI", icon: "octicon/note-16" },
     { name: "Models", section: "AI", icon: "octicon/ai-model-16" },
@@ -70,7 +70,7 @@
   var _confirmEl = null;
   var _confirmReturn = null;
   var HOST_ONLY_NOTE = "Only the host computer can change this.";
-  var HOST_MODELS_NOTE = "Only the host computer can download or delete models.";
+  var HOST_MODELS_NOTE = "Only the host computer can download or remove models.";
   // Survives the reload a switch toggle triggers; names the tab to reopen.
   var REOPEN_KEY = "clipgen-settings-reopen";
   var AI_SWITCHES = {
@@ -94,16 +94,18 @@
   function _focusSetting(name) {
     var row = _panelsEl.querySelector('.settings-row[data-setting="' + name + '"]');
     if (!row) return;
+    var adv = row.closest(".settings-advanced");
+    if (adv) _setAdvancedOpen(adv, true);
     if (row.scrollIntoView) row.scrollIntoView({ block: "center" });
     row.classList.add("settings-row--flash");
     setTimeout(function () { row.classList.remove("settings-row--flash"); }, 1600);
   }
 
-  // "Greyed settings need X." plus a link to the switch.
+  // "Grayed settings need X." plus a link to the switch.
   function _aiNote(kind) {
     var note = el("div", "settings-ai-note");
     note.appendChild(document.createTextNode(
-      "Greyed settings need " + AI_SWITCHES[kind].title + ". "));
+      "Grayed settings need " + AI_SWITCHES[kind].title + ". "));
     var link = el("button", "settings-ai-link", "Turn on in General");
     link.type = "button";
     link.addEventListener("click", function () { _showAiSwitch(kind); });
@@ -212,7 +214,7 @@
 
     removeBtn.addEventListener("click", function () {
       var what = kind === "transcription" ? "Whisper models" : "AI and Redact models";
-      _confirm("Delete the downloaded " + what + " from this computer?", "Delete", function () {
+      _confirm("Remove the downloaded " + what + " from this computer?", "Remove", function () {
         removeBtn.disabled = true;
         apiDelete(API_ROOT + "/models/downloaded/" + kind).then(function () {
           _setStatus("Models removed");
@@ -235,12 +237,12 @@
     if (_isChanged(s)) row.classList.add("settings-changed");
     row.setAttribute("data-setting", s.name);
     var head = el("div", "settings-ai-switch-head");
-    head.appendChild(el("div", "settings-ai-switch-title", AI_SWITCHES[kind].title));
+    head.appendChild(el("div", "settings-ai-switch-title", s.label));
     var toggle = document.createElement("input");
     toggle.type = "checkbox";
     toggle.className = "settings-toggle";
     toggle.checked = !!s.value;
-    toggle.setAttribute("aria-label", AI_SWITCHES[kind].title);
+    toggle.setAttribute("aria-label", s.label);
     toggle.addEventListener("change", function () {
       s.value = toggle.checked;
       _aiDirty = true;
@@ -275,12 +277,12 @@
     if (_isChanged(s)) row.classList.add("settings-changed");
     row.setAttribute("data-setting", s.name);
     var head = el("div", "settings-ai-switch-head");
-    head.appendChild(el("div", "settings-ai-switch-title", "Agent access"));
+    head.appendChild(el("div", "settings-ai-switch-title", s.label));
     var toggle = document.createElement("input");
     toggle.type = "checkbox";
     toggle.className = "settings-toggle";
     toggle.checked = !!s.value;
-    toggle.setAttribute("aria-label", "Agent access");
+    toggle.setAttribute("aria-label", s.label);
     toggle.addEventListener("change", function () {
       s.value = toggle.checked;
       toggle.disabled = true;
@@ -754,9 +756,7 @@
     tile.title = s.description;
     if (!own) tile.classList.add("settings-model-slot--inherit");
 
-    // LLM_SUMMARY_MODEL reads "Summary".
-    var word = s.name.replace(/^LLM_/, "").replace(/_MODEL$/, "").toLowerCase();
-    var head = el("div", "settings-model-slot-role", word.charAt(0).toUpperCase() + word.slice(1));
+    var head = el("div", "settings-model-slot-role", s.label);
     if (own && s.emptyLabel && !_aiBlocked("ai")) {
       var clear = el("button", "settings-model-slot-clear");
       clear.type = "button";
@@ -846,7 +846,7 @@
           .then(function () { _refreshLlmViews(); })
           .catch(function (e) {
             btn.disabled = false;
-            _setStatus((e && e.message) || "Delete failed");
+            _setStatus((e && e.message) || "Remove failed");
           });
       });
     });
@@ -940,18 +940,18 @@
 
     var delBtn = el("button", "settings-llm-model-reveal");
     delBtn.type = "button";
-    delBtn.title = "Delete";
-    delBtn.setAttribute("aria-label", "Delete");
+    delBtn.title = "Remove";
+    delBtn.setAttribute("aria-label", "Remove");
     delBtn.appendChild(el("span", "settings-llm-model-icon settings-llm-model-icon--delete"));
     delBtn.addEventListener("click", function () {
       var again = entry.size_mb ? " Downloading it again takes " + formatModelSize(entry.size_mb) + "." : "";
-      _confirm("Delete " + (entry.label || entry.stem) + "?" + again, "Delete", function () {
+      _confirm("Remove " + (entry.label || entry.stem) + "?" + again, "Remove", function () {
         delBtn.disabled = true;
         apiDelete(API_ROOT + "/models/llm/" + encodeURIComponent(entry.stem))
           .then(function () { _refreshLlmViews(); })
           .catch(function (e) {
             delBtn.disabled = false;
-            _setStatus((e && e.message) || "Delete failed");
+            _setStatus((e && e.message) || "Remove failed");
           });
       });
     });
@@ -1280,12 +1280,12 @@
     if (_isChanged(s)) row.classList.add("settings-changed");
     row.setAttribute("data-setting", s.name);
     var head = el("div", "settings-ai-switch-head");
-    head.appendChild(el("div", "settings-ai-switch-title", "Share on your network"));
+    head.appendChild(el("div", "settings-ai-switch-title", s.label));
     var toggle = document.createElement("input");
     toggle.type = "checkbox";
     toggle.className = "settings-toggle";
     toggle.checked = !!s.value;
-    toggle.setAttribute("aria-label", "Share on your network");
+    toggle.setAttribute("aria-label", s.label);
     toggle.addEventListener("change", function () {
       s.value = toggle.checked;
       _collabDirty = true;
@@ -1336,14 +1336,14 @@
     return row;
   }
 
-  // This browser's name and colour; kept in the browser, not in server settings.
+  // This browser's name and color; kept in the browser, not in server settings.
   function _buildCollabIdentityBlock() {
     var wrap = el("div", "settings-collab-identity");
     wrap.appendChild(el("div", "settings-group-label", "You"));
     var row = el("div", "settings-row settings-row-stacked");
     var labelDiv = el("div", "settings-label");
-    labelDiv.appendChild(el("div", "settings-label-name", "Name and colour"));
-    labelDiv.appendChild(el("div", "settings-label-desc", "What others in this study see for you. Saved in this browser."));
+    labelDiv.appendChild(el("div", "settings-label-name", "Name and color"));
+    labelDiv.appendChild(el("div", "settings-label-desc", "What others in this study see. Saved in this browser."));
     row.appendChild(labelDiv);
     var control = el("div", "settings-control");
     control.appendChild(window.ClipgenCollab.buildIdentityForm(function (name, hue) {
@@ -1363,7 +1363,7 @@
     if (_isChanged(s)) row.classList.add("settings-changed");
     row.setAttribute("data-setting", s.name);
     var labelDiv = el("div", "settings-label");
-    labelDiv.appendChild(el("div", "settings-label-name", "Shared folders"));
+    labelDiv.appendChild(el("div", "settings-label-name", s.label));
     labelDiv.appendChild(el("div", "settings-label-desc", s.description));
     row.appendChild(labelDiv);
 
@@ -1461,6 +1461,8 @@
     if (!row) return;
     if (_isChanged(s)) row.classList.add("settings-changed");
     else row.classList.remove("settings-changed");
+    var adv = row.closest(".settings-advanced");
+    if (adv) _paintAdvancedCount(adv);
   }
 
   function _scheduleSave() {
@@ -1643,16 +1645,7 @@
     row.setAttribute("data-setting", s.name);
 
     var labelDiv = el("div", "settings-label");
-    var friendlyName = s.name
-      .replace(/_/g, " ").toLowerCase()
-      .replace(/\b\w/g, function (c) { return c.toUpperCase(); })
-      .replace(/Mb$/i, "(MB)").replace(/Seconds$/i, "(s)")
-      // Title-casing lowercases acronyms ("Ffmpeg", "Llm"); restore them.
-      .replace(/^Ffmpeg\b/, "FFmpeg")
-      .replace(/\bLlm\b/g, "LLM")
-      .replace(/\bGif\b/g, "GIF")
-      .replace(/\bUrl\b/g, "URL");
-    labelDiv.appendChild(el("div", "settings-label-name", friendlyName));
+    labelDiv.appendChild(el("div", "settings-label-name", s.label || s.name));
     labelDiv.appendChild(el("div", "settings-label-desc", s.description));
 
     var controlDiv = el("div", "settings-control");
@@ -1675,10 +1668,11 @@
       controlDiv.appendChild(toggle);
     } else if (s.type === "select" && s.options) {
       var sel = document.createElement("select");
+      var optLabels = s.optionLabels || {};
       for (var oi = 0; oi < s.options.length; oi++) {
         var opt = document.createElement("option");
         opt.value = s.options[oi];
-        opt.textContent = s.options[oi];
+        opt.textContent = optLabels[s.options[oi]] || s.options[oi];
         if (s.options[oi] === s.value) opt.selected = true;
         sel.appendChild(opt);
       }
@@ -2184,8 +2178,8 @@
     if (item.deletable) {
       var del = el("button", "card-tile-delete", "×");
       del.type = "button";
-      del.title = "Delete";
-      del.setAttribute("aria-label", "Delete " + item.label);
+      del.title = "Remove";
+      del.setAttribute("aria-label", "Remove " + item.label);
       del.addEventListener("click", function (ev) {
         ev.stopPropagation();
         _deleteCard(item.id);
@@ -2294,14 +2288,14 @@
   }
 
   function _deleteCard(name) {
-    _setStatus("Deleting…", true);
+    _setStatus("Removing…", true);
     apiDelete(API_ROOT + "/titlecards/image/" + encodeURIComponent(name))
       .then(function (data) {
         if (!data || !data.ok) {
-          _setStatus((data && data.error) || "Delete failed");
+          _setStatus((data && data.error) || "Remove failed");
           return;
         }
-        _setStatus("Deleted");
+        _setStatus("Removed");
         // Mirror the server's reset of selections pointing at the deleted file.
         if (data.reset) {
           for (var key in data.reset) {
@@ -2315,7 +2309,7 @@
         _refreshAllCardPickers();
       })
       .catch(function (err) {
-        _setStatus(err.serverMessage || "Delete failed");
+        _setStatus(err.serverMessage || "Remove failed");
       });
   }
 
@@ -2381,9 +2375,8 @@
       if (name !== _activeTab) panel.classList.add("hidden");
 
       var items = byTab[name];
-      // Group by sub-heading, preserving order.
-      var groups = {};
-      var groupOrder = [];
+      var plain = [];
+      var advanced = [];
       var slots = [];
       for (var gi = 0; gi < items.length; gi++) {
         var it = items[gi];
@@ -2391,40 +2384,15 @@
         if (it.type === "hidden") continue;
         // Model slots render as tiles in the models block below.
         if (it.type === "model_slot") { slots.push(it); continue; }
-        var g = it.group || "";
-        if (!groups[g]) {
-          groups[g] = [];
-          groupOrder.push(g);
-        }
-        groups[g].push(it);
+        (it.advanced ? advanced : plain).push(it);
       }
       // The model tiles lead their tab; its plain settings follow.
       if (slots.length) panel.appendChild(_buildModelsBlock(slots));
-      for (var go = 0; go < groupOrder.length; go++) {
-        var gname = groupOrder[go];
-        if (gname) panel.appendChild(el("div", "settings-group-label", gname));
-        var gitems = groups[gname];
-        // One note per switch that greys a row in this group.
-        var noted = {};
-        for (var gn = 0; gn < gitems.length; gn++) {
-          var gate = gitems[gn].ai;
-          if (gate && !noted[gate] && _aiBlocked(gate)) {
-            noted[gate] = true;
-            panel.appendChild(_aiNote(gate));
-          }
-        }
-        for (var gii = 0; gii < gitems.length; gii++) {
-          var gitem = gitems[gii];
-          if (gitem.type === "ai_switch") panel.appendChild(_buildAiSwitchRow(gitem));
-          else if (gitem.type === "agent_switch") panel.appendChild(_buildAgentSwitchRow(gitem));
-          else if (gitem.type === "collab_switch") panel.appendChild(_buildCollabSwitchRow(gitem));
-          else if (gitem.type === "folder_list") panel.appendChild(_buildFolderListRow(gitem));
-          else panel.appendChild(_buildRow(gitem));
-        }
-      }
+      _appendGroups(panel, plain);
 
       if (name === "Transcription") panel.appendChild(_buildRedactModelBlock());
       if (name === "Collaboration" && window.ClipgenCollab) panel.appendChild(_buildCollabIdentityBlock());
+      if (advanced.length) panel.appendChild(_buildAdvancedBlock(name, advanced));
 
       var resetTabBtn = el("button", "btn btn-small settings-tab-reset", "Reset this page");
       resetTabBtn.type = "button";
@@ -2435,6 +2403,76 @@
       _panelsEl.appendChild(panel);
     }
     _resetNavCursor(true);
+  }
+
+  // Rows under group sub-headings, in order, with one note per graying switch.
+  function _appendGroups(parent, items) {
+    var groups = {};
+    var groupOrder = [];
+    for (var i = 0; i < items.length; i++) {
+      var g = items[i].group || "";
+      if (!groups[g]) {
+        groups[g] = [];
+        groupOrder.push(g);
+      }
+      groups[g].push(items[i]);
+    }
+    for (var go = 0; go < groupOrder.length; go++) {
+      var gname = groupOrder[go];
+      if (gname) parent.appendChild(el("div", "settings-group-label", gname));
+      var gitems = groups[gname];
+      var noted = {};
+      for (var gn = 0; gn < gitems.length; gn++) {
+        var gate = gitems[gn].ai;
+        if (gate && !noted[gate] && _aiBlocked(gate)) {
+          noted[gate] = true;
+          parent.appendChild(_aiNote(gate));
+        }
+      }
+      for (var gii = 0; gii < gitems.length; gii++) {
+        var gitem = gitems[gii];
+        if (gitem.type === "ai_switch") parent.appendChild(_buildAiSwitchRow(gitem));
+        else if (gitem.type === "agent_switch") parent.appendChild(_buildAgentSwitchRow(gitem));
+        else if (gitem.type === "collab_switch") parent.appendChild(_buildCollabSwitchRow(gitem));
+        else if (gitem.type === "folder_list") parent.appendChild(_buildFolderListRow(gitem));
+        else parent.appendChild(_buildRow(gitem));
+      }
+    }
+  }
+
+  // Page name -> whether its Advanced block is open; kept until the page reloads.
+  var _advancedOpen = {};
+
+  // Rarely changed rows fold under one toggle, itself a nav row.
+  function _buildAdvancedBlock(tab, items) {
+    var wrap = el("div", "settings-advanced");
+    var toggle = el("div", "settings-row settings-advanced-toggle");
+    toggle.setAttribute("role", "button");
+    toggle.setAttribute("data-advanced", tab);
+    toggle.appendChild(iconMaskSpan("octicon/chevron-right-16", { className: "settings-advanced-chevron" }));
+    toggle.appendChild(el("span", "settings-advanced-title", "Advanced"));
+    toggle.appendChild(el("span", "settings-advanced-count"));
+    var body = el("div", "settings-advanced-body");
+    _appendGroups(body, items);
+    toggle.addEventListener("click", function () { _setAdvancedOpen(wrap, !_advancedOpen[tab]); });
+    wrap.appendChild(toggle);
+    wrap.appendChild(body);
+    _setAdvancedOpen(wrap, !!_advancedOpen[tab]);
+    _paintAdvancedCount(wrap);
+    return wrap;
+  }
+
+  function _setAdvancedOpen(wrap, open) {
+    var toggle = wrap.querySelector(".settings-advanced-toggle");
+    _advancedOpen[toggle.getAttribute("data-advanced")] = open;
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    wrap.querySelector(".settings-advanced-body").classList.toggle("hidden", !open);
+  }
+
+  // "N changed" beside the toggle, so a closed block still shows edits.
+  function _paintAdvancedCount(wrap) {
+    var n = wrap.querySelectorAll(".settings-advanced-body .settings-changed").length;
+    wrap.querySelector(".settings-advanced-count").textContent = n ? n + " changed" : "";
   }
 
   function _makeTabClickHandler(name) {
@@ -2546,6 +2584,7 @@
   // Left/Right: toggle, cycle, or step. Fires change so per-control handlers persist.
   function _actuateNav(row, dir) {
     if (!row) return;
+    if (row.hasAttribute("data-advanced")) { _setAdvancedOpen(row.parentNode, dir > 0); return; }
     var control = row.querySelector(".settings-control");
     if (!control) return;
     var cb = control.querySelector("input.settings-toggle");
@@ -2572,6 +2611,7 @@
   // Enter: toggle a bool, else focus the first editable field.
   function _editNav(row) {
     if (!row) return;
+    if (row.hasAttribute("data-advanced")) { row.click(); return; }
     var control = row.querySelector(".settings-control");
     if (!control) return;
     var cb = control.querySelector("input.settings-toggle");

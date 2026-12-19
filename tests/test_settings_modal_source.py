@@ -28,7 +28,7 @@ def test_model_rows_carry_reveal_and_delete():
     row = _fn("_buildModelRow", "_assignModel")
     # Both are chromeless icon buttons; hover or focus reveals them.
     assert row.count('"settings-llm-model-reveal"') == 2
-    assert 'setAttribute("aria-label", "Delete")' in row
+    assert 'setAttribute("aria-label", "Remove")' in row
     # Reveal comes first: delete is destructive, so it sits furthest out.
     assert row.index("model-icon--reveal") < row.index("model-icon--delete")
     # An Ollama model gets a label instead of a Delete that cannot work.
@@ -156,13 +156,6 @@ def test_model_entries_merge_downloads_and_catalog():
     assert "e.value === value || e.stem === value" in find
 
 
-def test_setting_labels_restore_acronyms():
-    """Title-casing LLM_* keys yields "Llm"; the label fix-up restores LLM."""
-    row = _JS[_JS.index("function _buildRow") : _JS.index("function _buildRow") + 1500]
-    for acronym in ("LLM", "GIF", "URL"):
-        assert f'"{acronym}")' in row, acronym
-
-
 def test_recommendation_line_reads_server_fit():
     """The Models tab renders the server's verdicts, never its own thresholds."""
     block = _fn("_paintModelReco", "_paintModelSlots")
@@ -254,6 +247,88 @@ def test_sidebar_lists_every_settings_tab():
     assert 'setAttribute("aria-orientation", "vertical")' in dom
     # Icon-only at narrow widths, so each page button names itself.
     assert "tabBtn.title = name;" in _fn("_render", "_makeTabClickHandler")
+
+
+# ---- Labels and copy ----
+
+# Title-cased acronyms and UK spellings that slip in when a label is guessed.
+_MISCASED = re.compile(
+    r"\b(Llm|Vad|Webp|Url|Ai|Mcp|Pii|Gif|Ffmpeg|Cpu|Gpu|Ocr|Mb|Mp4|Hevc|Jpeg|Png)\b"
+    r"|\b(?:colour|organisation|greyed)",
+    re.IGNORECASE,
+)
+
+
+def _miscased(text: str) -> list[str]:
+    """Words matching the pattern that are neither all caps nor all lowercase."""
+    found = []
+    for m in _MISCASED.finditer(text):
+        word = m.group(0)
+        uk = m.group(1) is None
+        if uk or not (
+            word.isupper() or word.islower() or word in ("WebP", "VideoToolbox")
+        ):
+            found.append(word)
+    return found
+
+
+def test_every_setting_has_a_label():
+    """Labels come from config, never from the key name."""
+    for name, meta in config.STUDIO_SETTINGS.items():
+        label = meta.get("label")
+        assert isinstance(label, str) and label.strip(), name
+        assert label[0].isupper(), name
+        assert "_" not in label, name
+    assert "friendlyName" not in _JS
+    assert "s.label || s.name" in _fn("_buildRow", "_renderHotkeysEditor")
+
+
+def test_settings_copy_has_no_miscased_acronyms():
+    for name, meta in config.STUDIO_SETTINGS.items():
+        texts = [meta["label"], meta.get("group", ""), meta["description"]]
+        texts += list((meta.get("option_labels") or {}).values())
+        for text in texts:
+            assert not _miscased(text), (name, text)
+
+
+def test_group_names_use_sentence_case():
+    groups = {m.get("group", "") for m in config.STUDIO_SETTINGS.values()} - {""}
+    for g in groups:
+        words = g.split()
+        # Proper names (tools) keep their capital; other words stay lowercase.
+        for w in words[1:]:
+            assert w.islower() or w in ("Screenspace",), g
+
+
+def test_every_select_option_has_a_label():
+    for name, meta in config.STUDIO_SETTINGS.items():
+        if meta.get("type") != "select":
+            continue
+        labels = meta.get("option_labels") or {}
+        assert set(labels) == set(meta["options"]), name
+    assert "optLabels[s.options[oi]] || s.options[oi]" in _fn(
+        "_buildRow", "_renderHotkeysEditor"
+    )
+
+
+def test_advanced_rows_fold_under_one_toggle():
+    """Quality knobs and prompts sit behind each page's Advanced toggle."""
+    for name, meta in config.STUDIO_SETTINGS.items():
+        folded = (
+            meta.get("group") == "Transcription quality" or meta.get("type") == "prompt"
+        )
+        if folded:
+            assert meta.get("advanced") is True, name
+    render = _fn("_render", "_appendGroups")
+    assert "(it.advanced ? advanced : plain).push(it)" in render
+    assert "_buildAdvancedBlock(name, advanced)" in render
+    block = _fn("_buildAdvancedBlock", "_setAdvancedOpen")
+    assert 'setAttribute("role", "button")' in block
+    # A closed block still counts its changed rows; focusing a row opens it.
+    assert "_paintAdvancedCount(adv)" in _fn("_updateChanged", "_scheduleSave")
+    assert "_setAdvancedOpen(adv, true)" in _fn("_focusSetting", "_aiNote")
+    # The toggle is a nav row: Enter flips it, Left/Right close and open.
+    assert 'row.hasAttribute("data-advanced")' in _fn("_actuateNav", "_editNav")
 
 
 # ---- Saves, guests, resets and confirms ----
