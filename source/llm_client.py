@@ -74,10 +74,12 @@ _PRESETS_FILE = "llama-presets.ini"
 # Token cap per image, whatever its size or shape.
 _IMAGE_MAX_TOKENS = 400
 
-# Models download catalog: "rank" orders quality, "projector" is the repo's vision file.
+# Download catalog: "rank" orders quality, "projector" is the vision file, license is upstream's.
 SUGGESTED_MODELS: list[dict[str, Any]] = [
     {
         "name": "unsloth/Qwen3.5-2B-GGUF:Q4_K_M",
+        "license": "Apache License 2.0",
+        "license_url": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE",
         "projector": "mmproj-F16.gguf",
         "projector_mb": 637,
         "label": "Qwen 3.5 Small (2B)",
@@ -87,6 +89,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+        "license": "Apache License 2.0",
+        "license_url": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
         "projector": "mmproj-F16.gguf",
         "projector_mb": 641,
         "label": "Qwen 3.5 Medium (4B)",
@@ -96,6 +100,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+        "license": "Apache License 2.0",
+        "license_url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE",
         "projector": "mmproj-F16.gguf",
         "projector_mb": 876,
         "label": "Qwen 3.5 Large (9B)",
@@ -105,6 +111,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/gemma-4-E2B-it-GGUF:Q4_K_M",
+        "license": "Apache License 2.0",
+        "license_url": "https://ai.google.dev/gemma/docs/gemma_4_license",
         "label": "Gemma 4 Compact (2B)",
         "rank": 1,
         "size_mb": 2963,
@@ -229,6 +237,15 @@ def model_card_url(value: str) -> str:
         return ""
     repo, _ = _split_hf_ref(entry["name"])
     return f"https://huggingface.co/{repo}"
+
+
+def model_license(value: str) -> dict[str, str]:
+    """Upstream license name and page for a catalog ref or stem; blank when unknown."""
+    entry = _catalog_entry(value) or {}
+    return {
+        "license": entry.get("license", ""),
+        "license_url": entry.get("license_url", ""),
+    }
 
 
 def model_file(value: str) -> Path:

@@ -1820,7 +1820,16 @@ def test_models_payload_lists_suggested_models_with_install_state(client, monkey
         assert entry["unusable"] == ""
         assert entry["rank"] == catalog["rank"]
         assert entry["fit"]["level"] == "fits"
+        assert entry["license"] == catalog["license"]
+        assert entry["license_url"] == catalog["license_url"]
     assert [m["installed"] for m in suggested] == [False, True, False, False]
+    # An installed catalog model keeps its license; Whisper sizes carry theirs.
+    by_stem = {m["name"]: m for m in body["llm"]["models"]}
+    for catalog in llm_client.SUGGESTED_MODELS:
+        stem = llm_client.model_name(catalog["name"])
+        if stem in by_stem:
+            assert by_stem[stem]["license_url"] == catalog["license_url"]
+    assert all(m["license_url"] for m in body["whisper"]["models"])
 
     # The recommendation widget reads the machine and the pick off the same payload.
     llm = body["llm"]

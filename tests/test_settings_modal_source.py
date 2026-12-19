@@ -331,6 +331,22 @@ def test_advanced_rows_fold_under_one_toggle():
     assert 'row.hasAttribute("data-advanced")' in _fn("_actuateNav", "_editNav")
 
 
+def test_every_downloadable_model_declares_a_license():
+    """Each catalog model names its upstream license and links its official page."""
+    import llm_client
+    import redact
+    import transcripts
+
+    catalog = list(llm_client.SUGGESTED_MODELS) + list(transcripts.WHISPER_MODELS)
+    catalog.append({"license": redact.LICENSE_NAME, "license_url": redact.LICENSE_URL})
+    for m in catalog:
+        assert m.get("license"), m
+        assert str(m.get("license_url", "")).startswith("https://"), m
+    # The modal draws them through one helper; no license text lives in JS.
+    assert _JS.count("_licenseLine(") == 4
+    assert "Apache" not in _JS and "MIT License" not in _JS
+
+
 # ---- Saves, guests, resets and confirms ----
 
 

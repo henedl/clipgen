@@ -125,16 +125,43 @@ class ManifestSegment(TypedDict):
     pii_crc: NotRequired[int]
 
 
+# OpenAI's Whisper weights, converted by Systran; both under MIT.
+_WHISPER_LICENSE: dict[str, str] = {
+    "license": "MIT License",
+    "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
+}
+
 # Known faster-whisper model variants with approximate download sizes.
 WHISPER_MODELS: list[dict[str, Any]] = [
-    {"name": "tiny", "size_mb": 40, "description": "Fastest, least accurate"},
-    {"name": "base", "size_mb": 140, "description": "Fast, good for short segments"},
-    {"name": "small", "size_mb": 500, "description": "Balanced speed and accuracy"},
-    {"name": "medium", "size_mb": 1500, "description": "Slower, more accurate"},
+    {
+        "name": "tiny",
+        "size_mb": 40,
+        "description": "Fastest, least accurate",
+        **_WHISPER_LICENSE,
+    },
+    {
+        "name": "base",
+        "size_mb": 140,
+        "description": "Fast, good for short segments",
+        **_WHISPER_LICENSE,
+    },
+    {
+        "name": "small",
+        "size_mb": 500,
+        "description": "Balanced speed and accuracy",
+        **_WHISPER_LICENSE,
+    },
+    {
+        "name": "medium",
+        "size_mb": 1500,
+        "description": "Slower, more accurate",
+        **_WHISPER_LICENSE,
+    },
     {
         "name": "large-v3",
         "size_mb": 2900,
         "description": "Best accuracy, requires significant RAM",
+        **_WHISPER_LICENSE,
     },
 ]
 

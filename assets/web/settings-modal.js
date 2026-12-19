@@ -517,6 +517,20 @@
     return dlBtn;
   }
 
+  // "Downloading accepts the <license>." from catalog metadata; null without a URL.
+  function _licenseLine(name, url) {
+    if (!url) return null;
+    var lic = el("span", "settings-llm-model-desc settings-model-license");
+    lic.appendChild(document.createTextNode("Downloading accepts the "));
+    var link = el("a", "", name || "model license");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    lic.appendChild(link);
+    lic.appendChild(document.createTextNode("."));
+    return lic;
+  }
+
   // The Redact model: one optional download under Transcription → Redaction.
   function _buildRedactModelBlock() {
     var wrap = el("div", "settings-llm-models settings-redact-model");
@@ -544,15 +558,8 @@
       name.appendChild(el("span", "settings-llm-model-title", "Redact " + (rd.tag || "")));
       name.appendChild(el("span", "settings-llm-model-desc",
         "Finds names, contacts, addresses and ids in 27 languages. Powered by Desert Ant Labs."));
-      var lic = el("span", "settings-llm-model-desc");
-      lic.appendChild(document.createTextNode("Downloading accepts the "));
-      var licLink = el("a", "", rd.license || "model license");
-      licLink.href = rd.license_url || "#";
-      licLink.target = "_blank";
-      licLink.rel = "noopener";
-      lic.appendChild(licLink);
-      lic.appendChild(document.createTextNode("."));
-      name.appendChild(lic);
+      var lic = _licenseLine(rd.license, rd.license_url);
+      if (lic) name.appendChild(lic);
       row.appendChild(name);
       var size = el("span", "settings-llm-model-size", formatModelSize(rd.size_mb || 0));
       row.appendChild(size);
@@ -617,7 +624,7 @@
         value: byStem[m.name] ? byStem[m.name].name : m.name,
         stem: m.name, label: m.label, model_url: m.model_url, size_mb: m.size_mb,
         fit: m.fit, unusable: m.unusable, source: m.source, installed: true,
-        vision: m.vision || {},
+        vision: m.vision || {}, license: m.license, license_url: m.license_url,
       });
     }
     for (var k = 0; k < suggested.length; k++) {
@@ -626,7 +633,7 @@
       out.push({
         value: s.name, stem: s.stem, label: s.label, model_url: s.model_url,
         size_mb: s.size_mb, fit: s.fit, unusable: s.unusable, installed: !!s.installed,
-        vision: s.vision || {},
+        vision: s.vision || {}, license: s.license, license_url: s.license_url,
       });
     }
     return out;
@@ -886,6 +893,8 @@
     name.appendChild(title);
     var meta = _modelMeta(entry, "settings-model-row-meta");
     name.appendChild(meta);
+    var lic = _licenseLine(entry.license, entry.license_url);
+    if (lic) name.appendChild(lic);
     if (entry.unusable) {
       // Show the router's own reason, not a generic "incompatible".
       name.appendChild(el("div", "settings-llm-model-reason", entry.unusable));
@@ -1068,7 +1077,8 @@
     wrap.addEventListener("dragend", endDrag);
   }
 
-  function _loadModelsForSelect(sel, provider, currentValue) {
+  // Fills a model dropdown; *labelDiv* gets the picked model's license line.
+  function _loadModelsForSelect(sel, provider, currentValue, labelDiv) {
     _fetchModels().then(function (data) {
       if (!data || !data.ok) { sel.disabled = _rowLocked(sel); return; }
       var models = (data[provider] && data[provider].models) || [];
@@ -1097,6 +1107,18 @@
         sel.insertBefore(custom, sel.firstChild);
       }
       sel.disabled = _rowLocked(sel);
+      function paintLicense() {
+        var old = labelDiv.querySelector(".settings-model-license");
+        if (old) old.remove();
+        var picked = null;
+        for (var j = 0; j < models.length; j++) if (models[j].name === sel.value) picked = models[j];
+        var lic = picked && _licenseLine(picked.license, picked.license_url);
+        if (lic) labelDiv.appendChild(lic);
+      }
+      if (labelDiv) {
+        paintLicense();
+        sel.addEventListener("change", paintLicense);
+      }
     });
   }
 
@@ -1689,7 +1711,7 @@
       msel.disabled = true;
       msel.addEventListener("change", function () { commit(this.value); });
       controlDiv.appendChild(msel);
-      _loadModelsForSelect(msel, s.provider, s.value);
+      _loadModelsForSelect(msel, s.provider, s.value, labelDiv);
     } else if (s.type === "str") {
       var txtInput = document.createElement("input");
       txtInput.type = "text";

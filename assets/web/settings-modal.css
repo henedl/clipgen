@@ -964,6 +964,11 @@ html[data-theme="light"] .settings-sidebar {
   color: var(--color-text-dim);
 }
 
+/* A narrow model row wraps the sentence, never the license name. */
+.settings-model-license a {
+  white-space: nowrap;
+}
+
 .settings-llm-model-state {
   display: inline-flex;
   align-items: center;
