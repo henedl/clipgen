@@ -632,7 +632,7 @@ def test_run_transcript_clips_with_mark_filter_uses_mark_category(monkeypatch):
             {
                 "transcript_mark": "checkout",
                 "transcript_mark_category": "insight",
-                "transcript_mark_participant": None,
+                "participants": None,
                 "transcript_mark_label": None,
             },
         ),
@@ -642,7 +642,7 @@ def test_run_transcript_clips_with_mark_filter_uses_mark_category(monkeypatch):
                 "checkout flow",
                 "--transcript-mark-category",
                 "pain_point",
-                "--transcript-mark-participant",
+                "--participants",
                 "P01,P02",
                 "--transcript-mark-label",
                 "follow up",
@@ -650,7 +650,7 @@ def test_run_transcript_clips_with_mark_filter_uses_mark_category(monkeypatch):
             {
                 "transcript_mark": "checkout flow",
                 "transcript_mark_category": "pain_point",
-                "transcript_mark_participant": "P01,P02",
+                "participants": "P01,P02",
                 "transcript_mark_label": "follow up",
             },
         ),
@@ -739,7 +739,7 @@ def _mark_manifest():
             {
                 "transcript_mark": "checkout",
                 "transcript_mark_category": "insight",
-                "transcript_mark_participant": "P01",
+                "participants": "P01",
             },
             ["P01:0"],
         ),
@@ -956,3 +956,17 @@ def test_run_transcript_mark_rejected_by_server_skips_disk(monkeypatch, capsys):
 
     assert saved["called"] is False
     assert "rejected" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, None),
+        ("", None),
+        ("P01, P02", {"P01", "P02"}),
+        ("P03+P04", {"P03", "P04"}),
+    ],
+)
+def test_participant_filter_reads_participants(value, expected):
+    """--ss-clips, --transcript-clips and --transcript-mark share --participants."""
+    assert cli_event_clips._participant_filter(_ss_args(participants=value)) == expected

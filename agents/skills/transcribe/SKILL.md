@@ -79,7 +79,7 @@ uv run clipgen.py --transcript-clips [filters] [--cluster-gap N] [--clip-pre N -
 ```
 
 Filters (all optional, comma-separated where listed):
-- `--transcript-clips-participant P01,P02` — restrict to specific participants
+- `--participants P01,P02` — restrict to specific participants
 - `--transcript-clips-mark insight,action` — only segments tagged with these mark categories (set via the Transcripts UI)
 - `--transcript-clips-text "checkout"` — case-insensitive substring on segment text
 
@@ -96,7 +96,7 @@ uv run clipgen.py --transcript-clips --transcript-clips-mark insight -i INPUT -o
 uv run clipgen.py --transcript-clips --transcript-clips-text "checkout flow" -i INPUT -o OUTPUT
 
 # One clip per segment, no clustering
-uv run clipgen.py --transcript-clips --transcript-clips-participant P01 --cluster-gap 0 -i INPUT -o OUTPUT
+uv run clipgen.py --transcript-clips --participants P01 --cluster-gap 0 -i INPUT -o OUTPUT
 ```
 
 When a mark filter is set, the clip's category is `mark-{category}`; otherwise `transcript`. Clips are appended to the `clips` section of `clipgen.json`.
@@ -114,7 +114,7 @@ Required:
 - `--transcript-mark-category insight` — a category key from Settings → Transcription → Markers, custom ones included. The built-in keys are `pain_point`, `delight`, `quote`, `insight`, `task`, `bookmark` and `friction`; an unknown key prints the valid list.
 
 Optional:
-- `--transcript-mark-participant P01,P02` — restrict to specific participants. Omit to mark across all transcripts.
+- `--participants P01,P02` — restrict to specific participants. Omit to mark across all transcripts.
 - `--transcript-mark-label "follow up"` — label written onto every created/updated mark.
 
 Existing marks on matching segments are updated in place (category and, if given, label). Non-matching segments' marks are untouched. The created marks live in the `transcripts` section of `clipgen.json` and are immediately consumable by `--transcript-clips --transcript-clips-mark CAT`.

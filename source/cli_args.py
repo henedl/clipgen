@@ -200,7 +200,8 @@ def _add_path_args(parser: argparse.ArgumentParser) -> None:
     paths.add_argument(
         "--participants",
         metavar="IDS",
-        help="Limit --transcribe-sources and --analyze to these participants (e.g. P01,P03)",
+        help="Limit --transcribe-sources, --analyze, --ss-clips, --transcript-clips and "
+        "--transcript-mark to these participants (e.g. P01,P03)",
     )
     paths.add_argument(
         "-i",
@@ -538,7 +539,7 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Cut clips from existing Screenspace events (reads the manifest). "
-            "Filter with --ss-clips-detector / --ss-clips-region / --ss-clips-participant / "
+            "Filter with --ss-clips-detector / --ss-clips-region / --participants / "
             "--ss-clips-min-confidence / --ss-clips-event-type. Cluster nearby events with "
             "--cluster-gap and pad with --clip-pre / --clip-post."
         ),
@@ -548,7 +549,7 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Cut clips from transcript segments or marks (reads the manifest). "
-            "Filter with --transcript-clips-participant / --transcript-clips-mark / "
+            "Filter with --participants / --transcript-clips-mark / "
             "--transcript-clips-text. Cluster nearby segments with --cluster-gap."
         ),
     )
@@ -565,12 +566,6 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         help="Comma-separated region names to include.",
     )
     event_clips.add_argument(
-        "--ss-clips-participant",
-        type=str,
-        metavar="ID",
-        help="Comma-separated participant IDs to include (--ss-clips).",
-    )
-    event_clips.add_argument(
         "--ss-clips-min-confidence",
         type=float,
         metavar="FLOAT",
@@ -581,12 +576,6 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         type=str,
         metavar="STR",
         help="Substring match against event_type (case-insensitive).",
-    )
-    event_clips.add_argument(
-        "--transcript-clips-participant",
-        type=str,
-        metavar="ID",
-        help="Comma-separated participant IDs to include (--transcript-clips).",
     )
     event_clips.add_argument(
         "--transcript-clips-mark",
@@ -611,7 +600,7 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
             "Batch-mark transcript segments whose text contains TERM "
             "(case-insensitive substring, like the Transcripts UI search box). "
             "Quote multi-word terms. Requires --transcript-mark-category. "
-            "Filter with --transcript-mark-participant. Optionally tag created "
+            "Filter with --participants. Optionally tag created "
             "marks with --transcript-mark-label."
         ),
     )
@@ -623,12 +612,6 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
             "Mark category key to apply (e.g. 'pain_point', 'insight'), "
             "including custom categories saved in Settings."
         ),
-    )
-    event_clips.add_argument(
-        "--transcript-mark-participant",
-        type=str,
-        metavar="ID",
-        help="Comma-separated participant IDs to include (--transcript-mark). Omit to mark all.",
     )
     event_clips.add_argument(
         "--transcript-mark-label",

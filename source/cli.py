@@ -1089,7 +1089,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         hint=(
             "Use --transcript-mark with -i/-o (directories), -v (verbose), "
             "--transcript-mark-category, and optional "
-            "--transcript-mark-participant / --transcript-mark-label."
+            "--participants / --transcript-mark-label."
         ),
         is_value=True,
         dispatch=cli_event_clips._run_transcript_mark,

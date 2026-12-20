@@ -93,7 +93,7 @@ uv run clipgen.py --ss-clips [filters] [--cluster-gap N] [--clip-pre N --clip-po
 Filters (all optional, comma-separated where listed):
 - `--ss-clips-detector change,color` — restrict to specific tool types
 - `--ss-clips-region dialog,header` — restrict to specific regions
-- `--ss-clips-participant P01,P02` — restrict to specific participants
+- `--participants P01,P02` — restrict to specific participants
 - `--ss-clips-min-confidence 0.8` — drop low-confidence events
 - `--ss-clips-event-type "login"` — case-insensitive substring on `event_type`
 
@@ -112,7 +112,7 @@ uv run clipgen.py --ss-clips --ss-clips-detector change -i INPUT -o OUTPUT
 uv run clipgen.py --ss-clips --ss-clips-detector change --cluster-gap 0 -i INPUT -o OUTPUT
 
 # High-confidence dialog events for one participant
-uv run clipgen.py --ss-clips --ss-clips-region dialog --ss-clips-participant P01 \
+uv run clipgen.py --ss-clips --ss-clips-region dialog --participants P01 \
     --ss-clips-min-confidence 0.8 -i INPUT -o OUTPUT
 ```
 
