@@ -3349,32 +3349,54 @@
   // The checkbox turns the titlecard setting off ("none") or back to its last pick.
   var TITLECARD_LAST_KEY = "clipgen-titlecard-last";
 
+  // Settings load only when the modal opens; the card pick needs them.
+  function loadStudioSettings() {
+    if (state.settingsData) return Promise.resolve();
+    return apiGet("api/settings").then(function (data) {
+      if (data.ok) state.settingsData = data.settings;
+    });
+  }
+
   function persistTitlecardSettings() {
     if (!qs("#titlecardEnabled") || !qs("#titlecardDuration")) return;
     var tc = readTitlecardControls();
     var none = CLIPGEN_CONFIG.cardImageNone;
-    var tcI = _findSetting("TITLECARD_IMAGE");
-    var current = tcI ? tcI.value : none;
-    var image = none;
-    if (tc.titlecards_enabled) {
-      image = current !== none ? current : (window.localStorage.getItem(TITLECARD_LAST_KEY) || "");
-    } else if (current !== none) {
-      window.localStorage.setItem(TITLECARD_LAST_KEY, current);
-    }
-    var send = function (img) {
-      return apiPut("api/settings", {
-        settings: { TITLECARD_IMAGE: img, TITLECARD_DURATION_SECONDS: tc.titlecard_duration },
-      }).then(function (data) {
-        // A remembered upload may be gone; fall back to the default card.
-        if (!data.ok && img && img !== none) return send("");
-        if (data.ok && state.settingsData) {
-          var tcD = _findSetting("TITLECARD_DURATION_SECONDS");
-          if (tcI) tcI.value = img;
-          if (tcD) tcD.value = tc.titlecard_duration;
+    loadStudioSettings()
+      .then(function () {
+        var tcI = _findSetting("TITLECARD_IMAGE");
+        if (!tcI) return;
+        var current = tcI.value;
+        var payload = { TITLECARD_DURATION_SECONDS: tc.titlecard_duration };
+        // A duration change leaves the card pick alone.
+        if (tc.titlecards_enabled !== (current !== none)) {
+          if (tc.titlecards_enabled) {
+            payload.TITLECARD_IMAGE = window.localStorage.getItem(TITLECARD_LAST_KEY) || "";
+          } else {
+            window.localStorage.setItem(TITLECARD_LAST_KEY, current);
+            payload.TITLECARD_IMAGE = none;
+          }
         }
+        var send = function (body) {
+          return apiPut("api/settings", { settings: body }).then(function (data) {
+            if (!data.ok) return;
+            var tcD = _findSetting("TITLECARD_DURATION_SECONDS");
+            if ("TITLECARD_IMAGE" in body) tcI.value = body.TITLECARD_IMAGE;
+            if (tcD) tcD.value = body.TITLECARD_DURATION_SECONDS;
+          });
+        };
+        return send(payload).catch(function (err) {
+          // A remembered upload may be gone; fall back to the default card.
+          var img = payload.TITLECARD_IMAGE;
+          if (!img || img === none) throw err;
+          window.localStorage.removeItem(TITLECARD_LAST_KEY);
+          payload.TITLECARD_IMAGE = "";
+          return send(payload);
+        });
+      })
+      .catch(function () {
+        // Saving failed: show the setting as it stands.
+        syncInlineControls();
       });
-    };
-    send(image).catch(function () {});
   }
 
   // ---- Init ----
