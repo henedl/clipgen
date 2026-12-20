@@ -639,11 +639,17 @@ def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
 def _list_findings(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import agent_loop
+    import redact
+    import transcripts_server
 
     del actor
     items = list(reversed(agent_loop.list_investigations()))
     offset, limit = args.get("offset", 0), args.get("limit", 20)
-    page = items[offset : offset + limit]
+    # A finding may quote anyone, so every participant's known names are hidden.
+    hidden: dict[str, str] = {}
+    for pid in transcripts_server.transcript_states():
+        hidden.update(transcripts_server._agent_placeholders(pid, strict=True))
+    page = redact.scrub_value(items[offset : offset + limit], hidden)
     result: dict[str, Any] = {
         "total": len(items),
         "running": agent_loop.running_id(),

@@ -919,6 +919,14 @@ def test_list_findings_reads_the_investigate_tab(project, monkeypatch):
     json.dumps(page)
 
 
+def test_list_findings_hides_known_names(project, monkeypatch):
+    monkeypatch.setattr(agent_loop, "_live", {})
+    transcripts_server._manifest["redact_terms"] = ["acme"]
+    agent_loop.save_finding("Who hired Bo?", "acme hired Bo.", None, "agent:scout")
+    turn = _call("list_findings")["items"][0]["turns"][0]
+    assert turn["answer"] == "[REDACTED_1] hired Bo."
+
+
 def test_save_region_stores_frame_fractions(scan, monkeypatch):
     monkeypatch.setattr(
         screenspace_server, "_participant_video_paths", lambda _pid: ["/x/P01.mp4"]
