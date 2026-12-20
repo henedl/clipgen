@@ -160,6 +160,7 @@ def test_set_flag_pins_config(monkeypatch):
         ("ENDCARD_IMAGE=none", "ENDCARD_IMAGE", "__none__"),
         ("TRANSCRIBE_SPEAKERS=4", "TRANSCRIBE_SPEAKERS", 4),
         ("TITLECARD_IMAGE=default", "TITLECARD_IMAGE", ""),
+        ("TITLECARD_IMAGE=off", "TITLECARD_IMAGE", "__none__"),
         (
             "SCREENSPACE_HEATMAP_TOOLS=change, flow",
             "SCREENSPACE_HEATMAP_TOOLS",
@@ -185,6 +186,7 @@ def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
         ("TRANSCRIBE_SPEAKERS=1", "expected one of 0, 2, 3"),
         ("HOTKEY_OVERRIDES=x", "in Settings"),
         ("SCREENSPACE_HEATMAP_TOOLS=boundary", "expected some of template"),
+        ("TITLECARD_IMAGE=missing.png", "none, default, color or an upload"),
         ("TRANSCRIBE_MODEL", "KEY=VALUE"),
     ],
 )
@@ -1580,3 +1582,37 @@ def test_a_plain_serve_waits_on_the_server_thread(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         cli.main()
     assert captured["until"] is None
+
+
+@pytest.mark.parametrize(
+    "name,typed,expected",
+    [
+        ("TRANSCRIBE_FORMAT", "srt", "srt"),
+        ("TITLECARD_IMAGE", "off", "__none__"),
+        ("SCREENSPACE_HEATMAP_TOOLS", "flow,change", ["flow", "change"]),
+    ],
+)
+def test_settings_grid_coerces_like_set(monkeypatch, name, typed, expected):
+    """The --settings grid shares --set's parser, so lists and pickers keep their shape."""
+    import config
+    import interactive
+
+    monkeypatch.setattr(config, name, getattr(config, name))
+    answers = iter([name, typed])
+    monkeypatch.setattr(interactive.utils, "read_user_input", lambda _p: next(answers))
+    assert interactive.set_program_settings() is True
+    assert getattr(config, name) == expected
+
+
+@pytest.mark.parametrize(
+    "name,typed", [("TRANSCRIBE_FORMAT", "false"), ("TITLECARD_IMAGE", "nope.png")]
+)
+def test_settings_grid_refuses_bad_text(monkeypatch, name, typed):
+    import config
+    import interactive
+
+    before = getattr(config, name)
+    answers = iter([name, typed])
+    monkeypatch.setattr(interactive.utils, "read_user_input", lambda _p: next(answers))
+    assert interactive.set_program_settings() is False
+    assert getattr(config, name) == before

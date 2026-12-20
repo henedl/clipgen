@@ -1300,3 +1300,9 @@ def test_ss_span_sets_task_window():
     params = cli_screenspace._ss_build_params(args, "change", region, lambda _ts: None)
     assert params["start_seconds"] == 80.0
     assert "end_seconds" not in params
+
+
+def test_ss_span_open_start_parses_with_equals(monkeypatch):
+    argv = ["clipgen.py", "--ss-task", "timelapse", "P01", "--ss-span=-1:30"]
+    monkeypatch.setattr("sys.argv", argv)
+    assert cli.parse_arguments().ss_span == (None, 90.0)

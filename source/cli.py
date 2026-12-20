@@ -1176,22 +1176,12 @@ def _pin_setting(name: str, value: Any) -> None:
     setattr(config, name, value)
 
 
-# Shapes a single command-line value cannot express; Settings edits them.
-_SET_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
-# Words for the card pickers' sentinel ids.
-_CARD_WORDS = {
-    "default": "",
-    "color": config.CARD_IMAGE_COLOR,
-    "none": config.CARD_IMAGE_NONE,
-}
-
-
 def _settable_names() -> list[str]:
     """Settings ``--set`` accepts, in the order Settings lists them."""
     studio = [
         name
         for name, meta in config.STUDIO_SETTINGS.items()
-        if meta.get("type") not in (*_SET_REFUSED_TYPES, "hidden")
+        if meta.get("type") not in (*utils.TEXT_REFUSED_TYPES, "hidden")
     ]
     return studio + list(config.CLI_SETTING_DESCRIPTIONS)
 
@@ -1214,21 +1204,10 @@ def _apply_set_pair(pair: str) -> None:
     if not sep or not name:
         utils.error_print(f"--set needs KEY=VALUE, got {pair!r}.")
         sys.exit(2)
-    meta = config.STUDIO_SETTINGS.get(name)
-    if meta is None and name not in config.CLI_SETTING_DESCRIPTIONS:
-        utils.error_print(f"Unknown setting {name}.", ["Try --set help."])
-        sys.exit(2)
-    meta = meta or {}
-    if meta.get("type") in _SET_REFUSED_TYPES:
-        utils.error_print(f"Change {name} in Settings.")
-        sys.exit(2)
-    if meta.get("type") == "card_picker":
-        value = _CARD_WORDS.get(raw.strip().lower(), raw.strip())
-        _pin_setting(name, value)
-        return
-    ok, value, error = utils.coerce_setting(name, raw, getattr(config, name), meta)
+    ok, value, error = utils.parse_setting_text(name, raw)
     if not ok:
-        utils.error_print(error or f"Invalid {name}: {raw!r}.")
+        hint = ["Try --set help."] if str(error).startswith("Unknown") else []
+        utils.error_print(str(error), hint)
         sys.exit(2)
     _pin_setting(name, value)
 

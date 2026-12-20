@@ -50,7 +50,7 @@ absolute paths; relative ones resolve against the repo root.
 - **template**, **shape**: `--ss-min-matches N --ss-max-matches N` keep only frames whose match count is in range (max `0` = no limit)
 - **timelapse**: `--ss-speedup FACTOR` (required), optional `--ss-output-format mp4|gif`
 - **attention**: optional `--ss-threshold FLOAT` (shift distance)
-- **any tool**: `--ss-interval SECONDS`, `--ss-span START-END` (seconds or M:SS; either side may be blank), `--ss-event-label STR`
+- **any tool**: `--ss-interval SECONDS`, `--ss-span START-END` (seconds or M:SS; either side may be blank, and an open start needs `=`: `--ss-span=-1:30`), `--ss-event-label STR`
 - **scene**: `--ss-scene-ref NAME:TIMESTAMP[:THRESHOLD]` (repeatable; TIMESTAMP in seconds, NAME has no `:`). Each reference frame is cropped from the region at TIMESTAMP. Optional per-scene THRESHOLD overrides `--ss-threshold`.
 
 ```

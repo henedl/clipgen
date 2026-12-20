@@ -537,7 +537,8 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
         "--ss-span",
         type=_span_pair,
         metavar="START-END",
-        help="Scan only this span, in seconds or M:SS (e.g. 1:20-4:05, 90-, -45).",
+        help="Scan only this span, in seconds or M:SS: 1:20-4:05, or 90- to the end. "
+        "An open start needs '=': --ss-span=-1:30.",
     )
     screenspace_cli.add_argument(
         "--ss-interval",

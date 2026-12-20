@@ -2264,6 +2264,38 @@ def coerce_setting(
     return True, coerced, None
 
 
+# Typed-text shapes a single value cannot express; Settings edits them.
+TEXT_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
+
+
+def parse_setting_text(name: str, raw: str) -> tuple[bool, Any, str | None]:
+    """Coerce typed text (``--set``, the settings grid) to setting *name*'s value."""
+    meta = config.STUDIO_SETTINGS.get(name)
+    if meta is None and name not in config.CLI_SETTING_DESCRIPTIONS:
+        return False, None, f"Unknown setting {name}."
+    meta = meta or {}
+    if meta.get("type") in TEXT_REFUSED_TYPES:
+        return False, None, f"Change {name} in Settings."
+    if meta.get("type") == "card_picker":
+        words = {
+            "default": "",
+            "color": config.CARD_IMAGE_COLOR,
+            "none": config.CARD_IMAGE_NONE,
+            "off": config.CARD_IMAGE_NONE,
+        }
+        text = raw.strip()
+        if text.lower() in words:
+            return True, words[text.lower()], None
+        pool = get_effective_output_dir() / config.TITLECARD_IMAGES_DIRNAME
+        if Path(text).name != text or not (pool / text).is_file():
+            return False, None, f"Invalid {name}: none, default, color or an upload"
+        return True, text, None
+    ok, value, error = coerce_setting(name, raw, getattr(config, name), meta)
+    if not ok:
+        return False, None, error or f"Invalid {name}: {raw!r}."
+    return True, value, None
+
+
 @functools.lru_cache(maxsize=8)
 def _compile_source_regex(
     pattern: str, fileformat: str, prefixes: tuple[str, ...]
