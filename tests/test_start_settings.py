@@ -361,6 +361,25 @@ def test_config_json_corrupt_file_returns_default(config_dir):
     assert start_settings.load_config_json("thing.json", default={"x": 2}) == {"x": 2}
 
 
+@pytest.mark.parametrize("raw", [b"\xff\xfe junk", b"[1, 2]", b'"text"'])
+def test_config_json_odd_file_returns_default(config_dir, raw):
+    (config_dir / "thing.json").write_bytes(raw)
+    assert start_settings.load_config_json("thing.json", default={"x": 2}) == {"x": 2}
+
+
+def test_a_bad_settings_file_does_not_stop_a_launch(config_dir):
+    import argparse
+
+    import cli
+    import config
+
+    (config_dir / config.STUDIO_SETTINGS_FILENAME).write_bytes(b"[true]")
+    cli._apply_ai_switches(argparse.Namespace())
+    cli._apply_share_settings(argparse.Namespace(host=None))
+    (config_dir / config.STUDIO_SETTINGS_FILENAME).write_bytes(b"\xff")
+    cli._apply_ai_switches(argparse.Namespace())
+
+
 def test_server_record_round_trip(config_dir):
     start_settings.save_server_record(9001)
     start_settings.save_server_record(9002, "secret")
