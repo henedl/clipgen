@@ -2027,6 +2027,28 @@
     return key;
   }
 
+  // In-app picker: WKWebView anchors the native color popover away from the input.
+  function _markColorSwatch(color, onChange) {
+    var swatch = el("button", "mark-cat-color");
+    swatch.type = "button";
+    swatch.title = "Pick color";
+    swatch.style.background = color;
+    swatch.addEventListener("click", function () {
+      window.ClipgenColorPicker.open({
+        anchor: swatch,
+        value: color,
+        onInput: function (hex) { swatch.style.background = hex; },
+        onChange: function (hex) {
+          if (hex === color) return;
+          color = hex;
+          swatch.style.background = hex;
+          onChange(hex);
+        },
+      });
+    });
+    return swatch;
+  }
+
   function _renderMarkCategoriesEditor(container, settingName) {
     container.innerHTML = "";
     var setting = _findSetting(settingName);
@@ -2061,18 +2083,15 @@
         });
         rowEl.appendChild(labelInput);
 
-        var colorInput = document.createElement("input");
-        colorInput.type = "color";
-        colorInput.className = "mark-cat-color";
-        colorInput.value = entry.color || "#888888";
-        colorInput.addEventListener("change", function () {
+        var swatch = _markColorSwatch(entry.color || "#888888", function (hex) {
           var s = _findSetting(settingName);
           if (!s || !s.value || !s.value[key]) return;
-          s.value[key].color = this.value;
+          s.value[key].color = hex;
           _updateChanged(settingName);
           _scheduleSave();
         });
-        rowEl.appendChild(colorInput);
+        swatch.setAttribute("aria-label", "Pick color for " + (entry.label || key));
+        rowEl.appendChild(swatch);
 
         var delBtn = el("button", "btn btn-small mark-cat-delete", "Remove");
         delBtn.type = "button";
@@ -2098,10 +2117,11 @@
     addLabel.placeholder = "New category label";
     addRow.appendChild(addLabel);
 
-    var addColor = document.createElement("input");
-    addColor.type = "color";
-    addColor.className = "mark-cat-color";
-    addColor.value = "#888888";
+    var addColorValue = "#888888";
+    var addColor = _markColorSwatch(addColorValue, function (hex) {
+      addColorValue = hex;
+    });
+    addColor.setAttribute("aria-label", "Pick color for new category");
     addRow.appendChild(addColor);
 
     var addBtn = el("button", "btn btn-small", "Add");
@@ -2116,7 +2136,7 @@
       }
       if (!s.value || typeof s.value !== "object") s.value = {};
       var newKey = _slugifyKey(label, Object.keys(s.value));
-      s.value[newKey] = { label: label, color: addColor.value };
+      s.value[newKey] = { label: label, color: addColorValue };
       _updateChanged(settingName);
       _renderMarkCategoriesEditor(container, settingName);
       _scheduleSave();

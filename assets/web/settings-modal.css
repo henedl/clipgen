@@ -428,14 +428,19 @@
   font-size: var(--text-sm);
 }
 
-.mark-cat-row input[type="color"].mark-cat-color {
+.mark-cat-color {
+  flex-shrink: 0;
   width: 36px;
   height: 28px;
   padding: 0;
   border: 1px solid var(--color-border);
   border-radius: calc(var(--radius) - 2px);
-  background: var(--color-surface);
   cursor: pointer;
+}
+
+.mark-cat-color:hover,
+.mark-cat-color:focus-visible {
+  border-color: var(--color-accent);
 }
 
 .mark-cat-key {
