@@ -752,10 +752,13 @@
     }
   }
 
+  // An advanced slot that inherits the summary model waits for the Advanced toggle.
   function _paintModelSlots() {
     _mv.tiles.textContent = "";
     for (var i = 0; i < _mv.slots.length; i++) {
-      _mv.tiles.appendChild(_buildModelSlot(_mv.slots[i]));
+      var s = _mv.slots[i];
+      if (s.advanced && !s.value && !_advancedOpen[s.tab]) continue;
+      _mv.tiles.appendChild(_buildModelSlot(s));
     }
   }
 
@@ -2514,9 +2517,11 @@
 
   function _setAdvancedOpen(wrap, open) {
     var toggle = wrap.querySelector(".settings-advanced-toggle");
-    _advancedOpen[toggle.getAttribute("data-advanced")] = open;
+    var tab = toggle.getAttribute("data-advanced");
+    _advancedOpen[tab] = open;
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
     wrap.querySelector(".settings-advanced-body").classList.toggle("hidden", !open);
+    if (_mv && _mv.slots.length && _mv.slots[0].tab === tab) _paintModelSlots();
   }
 
   // "N changed" beside the toggle, so a closed block still shows edits.

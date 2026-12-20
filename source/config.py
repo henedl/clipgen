@@ -1431,6 +1431,8 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "label": "Friction",
         "type": "model_slot",
         "provider": "llm",
+        # Shown under Advanced unless set; most studies run one model.
+        "advanced": True,
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
         "emptyLabel": "Same as Summary",
         "description": "Model for friction moments.",
@@ -1442,6 +1444,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "label": "Report",
         "type": "model_slot",
         "provider": "llm",
+        "advanced": True,
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
         "emptyLabel": "Same as Summary",
         "description": "Model for mini-reports.",

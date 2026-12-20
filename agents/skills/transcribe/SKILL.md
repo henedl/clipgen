@@ -48,7 +48,7 @@ uv run clipgen.py --analyze summary,citations [--participants P01,P03] -i INPUT_
 
 To use a specific AI model: `--set LLM_SUMMARY_MODEL=MODEL` (a Hugging Face `user/repo:QUANT` ref or a
 GGUF stem). Settings → Models lists downloaded models beside `llm_client.SUGGESTED_MODELS`;
-drag one onto the Summary, Friction or Report tile (or click a tile, then a model). An
+drag one onto the Summary, Friction or Report tile (or click a tile, then a model). The Friction and Report tiles follow Summary and sit under **Advanced** until one gets its own model. An
 undownloaded pick starts its download, and the Transcripts gate fetches one on first use.
 
 Friction detection (depends on `summary`; surfaces moments of likely interest):
