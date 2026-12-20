@@ -22,6 +22,7 @@ Deliberately small — higher-level reasoning lives in
 import atexit
 import hashlib
 import http.client
+import itertools
 import json
 import os
 import re
@@ -141,8 +142,8 @@ _thread_state = threading.local()
 # Router we spawned, terminated at exit. SIGTERM only: SIGKILL orphans its
 # per-model children.
 _server_proc: subprocess.Popen[bytes] | None = None
-# Preset text our router started with; a changed one needs a restart.
-_started_presets = ""
+# Preset sections our router started with, by model stem; a changed one restarts it.
+_started_sections: dict[str, str] = {}
 
 
 # Runtime buffers over the GGUF's file size (compute graph, mmap slack).
@@ -213,12 +214,23 @@ def model_fit(value: str, size_mb: int, hw: dict[str, Any]) -> dict[str, Any]:
     return fit
 
 
-def context_tokens(value: str) -> int:
-    """Window the router gives *value*'s model on this machine."""
+def planned_context(value: str) -> int:
+    """Window clipgen's router gives *value*'s model on this machine."""
     entry = _catalog_entry(value)
     if not entry:
         return MIN_CONTEXT
     return int(model_fit(value, entry["size_mb"], hardware.profile())["context"])
+
+
+def context_tokens(value: str) -> int:
+    """Window *value*'s model really gets: the plan, capped by the live server.
+
+    Someone else's server, a leftover router or the no-preset fallback may
+    give less than the plan; prompts are sized from this.
+    """
+    planned = planned_context(value)
+    live = _router_window(model_name(value))
+    return min(planned, live) if live else planned
 
 
 def recommend_model(hw: dict[str, Any]) -> str | None:
@@ -359,26 +371,42 @@ def can_see(value: str) -> bool:
     return bool(value) and config.LLM_VISION_ENABLED and projector_file(value).is_file()
 
 
-def _preset_text() -> str:
-    """Router preset INI: a default window, then each models-dir model's own.
+def _preset_sections() -> dict[str, str]:
+    """Router preset sections by model stem; ``*`` holds the default window.
 
     A section named like a models-dir model merges into it, and ``[*]``
     covers every other model (both checked on the pinned llama.cpp). The
     router's own flags override every preset, so the window lives here only.
+    Models at the default with no projector need no section. A bracket would
+    break the INI header, so such a name keeps the default.
     """
-    sections = [f"[*]\nctx-size = {MIN_CONTEXT}\n"]
+    sections = {"*": f"[*]\nctx-size = {MIN_CONTEXT}\n"}
     directory = models_dir()
     paths = sorted(directory.glob("*.gguf")) if directory.is_dir() else []
     for path in paths:
-        lines = [f"[{path.stem}]", f"ctx-size = {context_tokens(path.stem)}"]
+        stem = path.stem
+        if "[" in stem or "]" in stem:
+            continue
+        context = planned_context(stem)
         projector = projectors_dir() / path.name
-        if config.LLM_VISION_ENABLED and projector.is_file():
+        sees = config.LLM_VISION_ENABLED and projector.is_file()
+        if context == MIN_CONTEXT and not sees:
+            continue
+        lines = [f"[{stem}]", f"ctx-size = {context}"]
+        if sees:
             lines += [
                 f"mmproj = {projector}",
                 f"image-max-tokens = {_IMAGE_MAX_TOKENS}",
             ]
-        sections.append("\n".join(lines) + "\n")
-    return "version = 1\n\n" + "\n".join(sections)
+        sections[stem] = "\n".join(lines) + "\n"
+    return sections
+
+
+def _preset_text(sections: dict[str, str] | None = None) -> str:
+    """The ``--models-preset`` INI built from *sections*."""
+    if sections is None:
+        sections = _preset_sections()
+    return "version = 1\n\n" + "\n".join(sections.values())
 
 
 def _llama_cache_dir() -> Path:
@@ -715,8 +743,8 @@ def stop_server() -> None:
         _terminate_server()
 
 
-def _router_model_ids() -> list[str] | None:
-    """Model ids the running router can serve, or None when unreachable."""
+def _router_models() -> list[dict[str, Any]] | None:
+    """The running server's ``/models`` entries, or None when unreachable."""
     try:
         req = urllib.request.Request(f"{config.LLM_BASE_URL}/models")
         with urllib.request.urlopen(req, timeout=_HEALTH_TIMEOUT) as resp:
@@ -726,7 +754,35 @@ def _router_model_ids() -> list[str] | None:
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, list):
         return None
-    return [str(m.get("id", "")) for m in data if isinstance(m, dict)]
+    return [m for m in data if isinstance(m, dict)]
+
+
+def _router_model_ids() -> list[str] | None:
+    """Model ids the running router can serve, or None when unreachable."""
+    models = _router_models()
+    return None if models is None else [str(m.get("id", "")) for m in models]
+
+
+def _router_window(stem: str) -> int | None:
+    """The live server's ``--ctx-size`` for *stem*; None when it sets none.
+
+    A router lists each model's child args, loaded or not. A server that
+    lists none is not one we can read, so it counts as the smallest window.
+    """
+    for model in _router_models() or []:
+        status = model.get("status")
+        args = status.get("args") if isinstance(status, dict) else None
+        if not isinstance(args, list):
+            return MIN_CONTEXT
+        if model.get("id") != stem:
+            continue
+        for flag, value in itertools.pairwise(args):
+            text = str(value)
+            if flag in ("-c", "--ctx-size") and text.isdigit():
+                # 0 means the model's own maximum, which is above any plan.
+                return int(text) or None
+        return None
+    return None
 
 
 def _ensure_registered(value: str) -> None:
@@ -747,9 +803,11 @@ def _ensure_registered(value: str) -> None:
     ids = _router_model_ids()
     if ids is None:
         return
-    # A projector or window change since the start changes the preset file.
-    stale = _server_proc is not None and _preset_text() != _started_presets
-    if model_name(value) in ids and not stale:
+    # Only this model's own section counts: a restart aborts other threads' runs.
+    stem = model_name(value)
+    section = _preset_sections().get(stem)
+    stale = _server_proc is not None and section != _started_sections.get(stem)
+    if stem in ids and not stale:
         return
     if _server_proc is None:
         utils.warning_print("Restart llama-server to pick up new models.")
@@ -852,7 +910,7 @@ def start_server() -> bool:
 
     Returns True if the server is responding after startup, False otherwise.
     """
-    global _server_proc, _started_presets
+    global _server_proc, _started_sections
     if utils.ai_blocked():
         _fail(utils.ai_off_message())
         return False
@@ -891,7 +949,8 @@ def start_server() -> bool:
             # Tool calls are parsed by the model's own Jinja chat template.
             "--jinja",
         ]
-        presets = _preset_text()
+        sections = _preset_sections()
+        presets = _preset_text(sections)
         preset_path = start_settings.config_json_path(_PRESETS_FILE)
         try:
             preset_path.write_text(presets, encoding="utf-8")
@@ -901,8 +960,8 @@ def start_server() -> bool:
             command += ["--ctx-size", str(MIN_CONTEXT)]
         else:
             command += ["--models-preset", str(preset_path)]
-        # Kept even after a failed write, so the check below cannot loop restarts.
-        _started_presets = presets
+        # Kept even after a failed write, so the staleness check cannot loop restarts.
+        _started_sections = sections
         log_path = start_settings.config_json_path(_SERVER_LOG)
         utils.info_print("Starting AI server...")
         utils.verbose_print(f"AI server command: {' '.join(command)}")
@@ -1030,7 +1089,7 @@ def _deadline_seconds(model: str) -> int:
     per_token = _DEADLINE_PER_TOKEN_GPU
     if hardware.profile().get("gpu") == "none":
         per_token = _DEADLINE_PER_TOKEN_CPU
-    return round(_GENERATE_DEADLINE + context_tokens(model) * per_token)
+    return round(_GENERATE_DEADLINE + planned_context(model) * per_token)
 
 
 @profiling.timed("llm.generate")

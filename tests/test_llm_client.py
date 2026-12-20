@@ -36,6 +36,8 @@ def _isolated_models_dir(tmp_path, monkeypatch):
         llm_client.start_settings, "config_dir", lambda: tmp_path / "cfg"
     )
     monkeypatch.setattr(llm_client.hardware, "profile", lambda: dict(_ROOMY))
+    # No live window unless a test sets one.
+    monkeypatch.setattr(llm_client, "_router_window", lambda stem: None)
     monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "no-llama-cache"))
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "no-hub"))
     monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "no-ollama"))
@@ -98,6 +100,8 @@ class TestSuggestedModels:
 
 class TestModelFit:
     """The memory-fit heuristic behind the Summaries recommendation widget."""
+
+    _real_window = staticmethod(llm_client._router_window)
 
     @pytest.mark.parametrize(
         ("memory_mb", "levels"),
@@ -183,6 +187,32 @@ class TestModelFit:
             llm_client.hardware, "profile", lambda: {"memory_mb": 0, "gpu": "apple"}
         )
         assert llm_client.context_tokens(_LARGE) == 8192
+
+    @pytest.mark.parametrize(
+        ("models", "window"),
+        [
+            # The live router gives less than the plan: prompts follow it.
+            ([{"id": "STEM", "status": {"args": ["--ctx-size", "8192"]}}], 8192),
+            ([{"id": "STEM", "status": {"args": ["-c", "16384"]}}], 16384),
+            # More than the plan, no flag, or 0 (the model's own maximum): the plan.
+            ([{"id": "STEM", "status": {"args": ["--ctx-size", "65536"]}}], 32768),
+            ([{"id": "STEM", "status": {"args": ["--jinja"]}}], 32768),
+            ([{"id": "STEM", "status": {"args": ["--ctx-size", "0"]}}], 32768),
+            # Not listed yet: our router restarts with the preset.
+            ([{"id": "other", "status": {"args": []}}], 32768),
+            # A plain llama-server lists no args: assume the smallest window.
+            ([{"id": "STEM"}], 8192),
+        ],
+    )
+    def test_context_tokens_respect_the_live_server(self, monkeypatch, models, window):
+        stem = llm_client.model_name(_LARGE)
+        for model in models:
+            model["id"] = stem if model["id"] == "STEM" else model["id"]
+        monkeypatch.setattr(llm_client, "_router_models", lambda: models)
+        monkeypatch.setattr(llm_client, "_router_window", self._real_window)
+        assert llm_client.context_tokens(_LARGE) == window
+        # The preset and the deadline keep the plan.
+        assert llm_client.planned_context(_LARGE) == 32768
 
     def test_deadline_grows_with_window_and_without_gpu(self, monkeypatch):
         assert llm_client._deadline_seconds("handmade") == round(600 + 8192 * 0.02)
@@ -1430,18 +1460,24 @@ class TestVision:
 
     def test_the_preset_gives_every_model_its_window(self, monkeypatch):
         _install(_LARGE, projector=False)
+        # At the default with no projector, [*] covers it.
         _install("handmade", projector=False)
         large = llm_client.model_name(_LARGE)
         assert llm_client._preset_text() == (
-            "version = 1\n\n"
-            "[*]\nctx-size = 8192\n\n"
-            "[handmade]\nctx-size = 8192\n\n"
-            f"[{large}]\nctx-size = 32768\n"
+            f"version = 1\n\n[*]\nctx-size = 8192\n\n[{large}]\nctx-size = 32768\n"
         )
         monkeypatch.setattr(
             llm_client.hardware, "profile", lambda: {"memory_mb": 32768, "gpu": "none"}
         )
         assert f"[{large}]\nctx-size = 16384\n" in llm_client._preset_text()
+
+    def test_a_bracket_in_a_name_keeps_the_default(self):
+        # "[v2]" would end the INI header early, and llama-server would not start.
+        _install("My model [v2]")
+        _install("handmade")
+        text = llm_client._preset_text()
+        assert "[v2]" not in text
+        assert "[handmade]\nctx-size = 8192\nmmproj = " in text
 
     @patch("llm_client.subprocess.Popen")
     @patch("llm_client.is_available")
@@ -1454,14 +1490,14 @@ class TestVision:
         monkeypatch.setattr(llm_client, "_START_POLL_INTERVAL", 0.01)
         # start_server rebinds both; restore them for the tests that follow.
         monkeypatch.setattr(llm_client, "_server_proc", None)
-        monkeypatch.setattr(llm_client, "_started_presets", "")
+        monkeypatch.setattr(llm_client, "_started_sections", {})
         _install(_SEEING, projector=False)
         mock_available.side_effect = [False, True]
         assert llm_client.start_server() is True
         args = mock_popen.call_args[0][0]
         preset = Path(args[args.index("--models-preset") + 1])
         assert "mmproj" not in preset.read_text(encoding="utf-8")
-        assert llm_client._started_presets == llm_client._preset_text()
+        assert llm_client._started_sections == llm_client._preset_sections()
 
         _install(_SEEING)
         mock_available.side_effect = [False, True]
@@ -1469,7 +1505,7 @@ class TestVision:
         args = mock_popen.call_args[0][0]
         preset = Path(args[args.index("--models-preset") + 1])
         assert preset.read_text(encoding="utf-8") == llm_client._preset_text()
-        assert llm_client._started_presets == llm_client._preset_text()
+        assert llm_client._started_sections == llm_client._preset_sections()
 
     @patch("llm_client.subprocess.Popen")
     @patch("llm_client.is_available")
@@ -1481,7 +1517,7 @@ class TestVision:
         mock_popen.return_value.poll.return_value = None
         monkeypatch.setattr(llm_client, "_START_POLL_INTERVAL", 0.01)
         monkeypatch.setattr(llm_client, "_server_proc", None)
-        monkeypatch.setattr(llm_client, "_started_presets", "")
+        monkeypatch.setattr(llm_client, "_started_sections", {})
         _install(_SEEING)
 
         def refuse(*_args, **_kwargs):
@@ -1494,7 +1530,7 @@ class TestVision:
         assert "--models-preset" not in args
         assert args[args.index("--ctx-size") + 1] == "8192"
         # Remembered anyway, so the staleness check cannot restart in a loop.
-        assert llm_client._started_presets == llm_client._preset_text()
+        assert llm_client._started_sections == llm_client._preset_sections()
 
     @patch("llm_client.start_server")
     @patch("llm_client._terminate_server")
@@ -1505,10 +1541,26 @@ class TestVision:
         _install(_SEEING)
         mock_ids.return_value = [llm_client.model_name(_SEEING)]
         monkeypatch.setattr(llm_client, "_server_proc", MagicMock())
-        monkeypatch.setattr(llm_client, "_started_presets", "")
+        monkeypatch.setattr(llm_client, "_started_sections", {})
         llm_client._ensure_registered(_SEEING)
         mock_term.assert_called_once()
         mock_start.assert_called_once()
+
+    @patch("llm_client.start_server")
+    @patch("llm_client._router_model_ids")
+    def test_another_models_change_restarts_nothing(
+        self, mock_ids, mock_start, monkeypatch
+    ):
+        _install(_SEEING)
+        monkeypatch.setattr(llm_client, "_server_proc", MagicMock())
+        monkeypatch.setattr(
+            llm_client, "_started_sections", llm_client._preset_sections()
+        )
+        # A download adds a section; a restart would abort runs on other threads.
+        _install(_LARGE)
+        mock_ids.return_value = [llm_client.model_name(_SEEING)]
+        llm_client._ensure_registered(_SEEING)
+        mock_start.assert_not_called()
 
     @patch("llm_client.start_server")
     @patch("llm_client._router_model_ids")
@@ -1518,12 +1570,14 @@ class TestVision:
         _install(_SEEING)
         mock_ids.return_value = [llm_client.model_name(_SEEING)]
         monkeypatch.setattr(llm_client, "_server_proc", MagicMock())
-        monkeypatch.setattr(llm_client, "_started_presets", llm_client._preset_text())
+        monkeypatch.setattr(
+            llm_client, "_started_sections", llm_client._preset_sections()
+        )
         llm_client._ensure_registered(_SEEING)
         mock_start.assert_not_called()
         # Someone else's router is left alone, whatever it loaded.
         monkeypatch.setattr(llm_client, "_server_proc", None)
-        monkeypatch.setattr(llm_client, "_started_presets", "")
+        monkeypatch.setattr(llm_client, "_started_sections", {})
         llm_client._ensure_registered(_SEEING)
         mock_start.assert_not_called()
 

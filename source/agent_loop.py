@@ -37,10 +37,12 @@ ACTOR = "agent:local"
 # Model turns per investigation, and tool calls honoured per turn.
 MAX_TURNS = 12
 MAX_CALLS_PER_TURN = 4
-# One result's share of the smallest window, in characters; grows with it.
+# One result's share of the smallest window, in characters.
 RESULT_CHARS = 3000
 # Conversation budget at the smallest window; the tool schemas take 1800 tokens more.
 HISTORY_CHARS = 11000
+# Characters per token for history beyond the smallest window: event JSON measured 1.9.
+HISTORY_CHARS_PER_TOKEN = 1.4
 # Tokens left for the model's reply.
 REPLY_TOKENS = 1024
 # Most frames kept, however large the window.
@@ -66,13 +68,15 @@ _OVERFLOW = "exceeds the available context size"
 def budgets(context: int) -> dict[str, int]:
     """Result, history and kept-frame limits for a *context*-token window.
 
-    Extra tokens beyond the smallest window all go to history.
+    Extra tokens go to history, counted like numeric JSON. A step's unread
+    results must fit in history together, so one result gets a quarter.
     """
     scale = context / llm_client.MIN_CONTEXT
     extra = max(0, context - llm_client.MIN_CONTEXT)
+    history = HISTORY_CHARS + int(HISTORY_CHARS_PER_TOKEN * extra)
     return {
-        "result": int(RESULT_CHARS * scale),
-        "history": HISTORY_CHARS + llm_client.CHARS_PER_TOKEN * extra,
+        "result": max(RESULT_CHARS, history // MAX_CALLS_PER_TURN),
+        "history": history,
         "frames": min(MAX_FRAMES_KEPT, int(MAX_IMAGES * scale)),
     }
 
@@ -367,13 +371,14 @@ def _ask(
     tools: list[dict[str, Any]],
     model: str | None,
     cancel_event: threading.Event | None,
+    history: int = HISTORY_CHARS,
 ) -> dict[str, Any] | str:
     """One model turn, or the reason there was none.
 
-    A request the window cannot hold is retried once with every older tool
-    result dropped: the size estimate is rough, and token counts vary by model.
+    A request the window cannot hold is retried at half the *history* budget,
+    then with every older result dropped: token counts vary by model and text.
     """
-    for budget in (None, 0):
+    for budget in (None, history // 2, 0):
         if budget is not None:
             _compact(messages, budget)
         sent = [{k: v for k, v in m.items() if k != "dropped"} for m in messages]
@@ -480,7 +485,7 @@ def run_investigation(
             messages.append({"role": "user", "content": nudge})
         offered_names = {tool["function"]["name"] for tool in offered}
         _compact(messages, limits["history"], limits["frames"])
-        turn = _ask(messages, offered, model, cancel_event)
+        turn = _ask(messages, offered, model, cancel_event, limits["history"])
         if cancel_event is not None and cancel_event.is_set():
             return cancelled()
         if isinstance(turn, str):

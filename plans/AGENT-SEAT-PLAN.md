@@ -1,6 +1,6 @@
 # Agent seat: let agents drive clipgen like a researcher does
 
-> **2026-12-20:** the single 8192-token window is gone. Each model now gets its own `ctx-size` through the router's preset INI (`llm_client.context_tokens`: 2B 16k; 4B, 9B and Gemma 32k, stepped down to fit the machine; 8192 for hand-added models), and the loop's budgets scale with it (`agent_loop.budgets`). The 8192 figures below record what was built and measured at the time; the schema tests still require the core tool set to fit 8192.
+> **2026-12-20:** the single 8192-token window is gone. Each model now gets its own `ctx-size` through the router's preset INI (`llm_client.planned_context`: 2B 16k; 4B, 9B and Gemma 32k, stepped down to fit the machine; 8192 for hand-added models), and the loop's budgets scale with it (`agent_loop.budgets`). The 8192 figures below record what was built and measured at the time; the schema tests still require the core tool set to fit 8192.
 
 ## Context
 
