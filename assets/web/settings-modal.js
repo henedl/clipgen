@@ -1697,7 +1697,11 @@
         if (s.options[oi] === s.value) opt.selected = true;
         sel.appendChild(opt);
       }
-      sel.addEventListener("change", function () { commit(this.value); });
+      // Number options (speaker cap) keep their type.
+      var numeric = typeof s.default === "number";
+      sel.addEventListener("change", function () {
+        commit(numeric ? Number(this.value) : this.value);
+      });
       controlDiv.appendChild(sel);
     } else if (s.type === "multi_select" && s.options) {
       _renderMultiSelect(controlDiv, s, commit);

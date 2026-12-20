@@ -1169,7 +1169,7 @@ def get_frontend_config() -> dict[str, Any]:
         "composerDoubleClickCuts": config.COMPOSER_DOUBLE_CLICK_CUTS,
         "mediaContainerWarning": config.MEDIA_CONTAINER_WARNING,
         "cardImageNone": config.CARD_IMAGE_NONE,
-        "transcribeSpeakers": config.TRANSCRIBE_SPEAKERS,
+        "transcribeSpeakers": bool(config.TRANSCRIBE_SPEAKERS),
         "speakerLabelMaxLen": config.SPEAKER_LABEL_MAX_LEN,
         "transcribeRedact": config.TRANSCRIBE_REDACT,
         "aiEnabled": config.AI_ENABLED,
@@ -2244,7 +2244,8 @@ def coerce_setting(
         return False, None, None
     options = meta.get("options")
     if stype == "select" and options and coerced not in options:
-        return False, None, f"Invalid {name}: expected one of {', '.join(options)}"
+        shown = ", ".join(str(o) for o in options)
+        return False, None, f"Invalid {name}: expected one of {shown}"
     if expected_type in (int, float) and isinstance(coerced, (int, float)):
         if not math.isfinite(coerced):
             return False, None, f"Invalid {name}: expected a number"

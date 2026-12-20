@@ -529,9 +529,9 @@ TRANSCRIBE_CONDITION_ON_PREVIOUS_TEXT: bool = (
 TRANSCRIBE_PREWARM: str = "queue_open"
 # Longer spans transcribe in windows; features cost ~1 MB per audio-second.
 TRANSCRIBE_WINDOW_SECONDS: int = 900
-# Speaker attribution: label segments by detected speaker after transcription.
-TRANSCRIBE_SPEAKERS: bool = False
-TRANSCRIBE_SPEAKER_MAX: int = 4  # cluster cap, 2..8
+# Speaker labels: 0 is off, 2..8 caps the speakers told apart.
+TRANSCRIBE_SPEAKERS: int = 0
+TRANSCRIBE_SPEAKER_FALLBACK_MAX: int = 4  # cap when a pill turns labels on
 SPEAKER_LABEL_MAX_LEN: int = 40  # speaker rename length; mirrored to JS
 # PII redaction: tag names, contacts and ids after transcription (opt-in download).
 TRANSCRIBE_REDACT: bool = False
@@ -1167,19 +1167,10 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "ai": "ai",
         "group": "Speakers",
         "label": "Label speakers",
-        "type": "bool",
-        "description": "Label each line with who speaks. Each participant pill can override this.",
-    },
-    "TRANSCRIBE_SPEAKER_MAX": {
-        "tab": "Transcription",
-        "ai": "ai",
-        "group": "Speakers",
-        "label": "Max speakers",
-        "type": "int",
-        "min": 2,
-        "max": 8,
-        "step": 1,
-        "description": "Most speakers to tell apart per session, 2 to 8.",
+        "type": "select",
+        "options": [0, 2, 3, 4, 5, 6, 7, 8],
+        "option_labels": {0: "Off", **{n: f"Up to {n}" for n in range(2, 9)}},
+        "description": "Label each line with who speaks, telling apart up to this many. Each participant pill can override on or off.",
     },
     "MARK_CATEGORIES": {
         "tab": "Transcription",

@@ -273,7 +273,7 @@ def test_get_frontend_config_shape():
     assert cfg["screenshotFormat"] == config.SCREENSHOT_FORMAT
     assert cfg["gifFormat"] == config.GIF_FORMAT
     assert cfg["cardImageNone"] == config.CARD_IMAGE_NONE
-    assert cfg["transcribeSpeakers"] is config.TRANSCRIBE_SPEAKERS
+    assert cfg["transcribeSpeakers"] is bool(config.TRANSCRIBE_SPEAKERS)
     assert cfg["speakerLabelMaxLen"] == config.SPEAKER_LABEL_MAX_LEN
     assert cfg["transcribeRedact"] is config.TRANSCRIBE_REDACT
     assert cfg["aiEnabled"] is config.AI_ENABLED

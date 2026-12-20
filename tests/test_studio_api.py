@@ -3165,13 +3165,11 @@ def test_api_settings_includes_transcription_settings(client):
     assert quality["type"] == "bool"
     speakers = by_name["TRANSCRIBE_SPEAKERS"]
     assert speakers["group"] == "Speakers"
-    assert speakers["type"] == "bool"
-    assert speakers["value"] is False
-    cap = by_name["TRANSCRIBE_SPEAKER_MAX"]
-    assert cap["group"] == "Speakers"
-    assert (cap["min"], cap["max"], cap["step"]) == (2, 8, 1)
-    for name in ("TRANSCRIBE_SPEAKERS", "TRANSCRIBE_SPEAKER_MAX"):
-        assert config.STUDIO_SETTINGS[name]["description"]
+    assert speakers["type"] == "select"
+    assert speakers["value"] == 0
+    assert speakers["options"] == [0, 2, 3, 4, 5, 6, 7, 8]
+    assert speakers["optionLabels"]["0"] == "Off"
+    assert config.STUDIO_SETTINGS["TRANSCRIBE_SPEAKERS"]["description"]
 
 
 def test_api_settings_has_one_terminal_toggle(client):

@@ -161,6 +161,7 @@ def test_set_flag_pins_config(monkeypatch):
         ("FILMSTRIP_ENABLED=yes", "FILMSTRIP_ENABLED", True),
         ("GALLERY_BUNDLE_ENABLED=1", "GALLERY_BUNDLE_ENABLED", True),
         ("ENDCARD_IMAGE=none", "ENDCARD_IMAGE", "__none__"),
+        ("TRANSCRIBE_SPEAKERS=4", "TRANSCRIBE_SPEAKERS", 4),
         ("TITLECARD_IMAGE=default", "TITLECARD_IMAGE", ""),
         (
             "SCREENSPACE_HEATMAP_TOOLS=change, flow",
@@ -184,6 +185,7 @@ def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
         ("NOPE=1", "Unknown setting NOPE"),
         ("TRANSCRIBE_FORMAT=docx", "expected one of off, md, srt, vtt"),
         ("WEBP_QUALITY=500", "must be at most 100"),
+        ("TRANSCRIBE_SPEAKERS=1", "expected one of 0, 2, 3"),
         ("HOTKEY_OVERRIDES=x", "in Settings"),
         ("SCREENSPACE_HEATMAP_TOOLS=boundary", "expected some of template"),
         ("TRANSCRIBE_MODEL", "KEY=VALUE"),

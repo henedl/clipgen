@@ -1259,7 +1259,8 @@ def label_speakers(
         segments,
         resolved,
         timeline,
-        max_speakers=config.TRANSCRIBE_SPEAKER_MAX,
+        max_speakers=config.TRANSCRIBE_SPEAKERS
+        or config.TRANSCRIBE_SPEAKER_FALLBACK_MAX,
         cancel_flag=cancel_flag,
         on_progress=on_progress,
     )

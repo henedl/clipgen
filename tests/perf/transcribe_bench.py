@@ -44,7 +44,7 @@ import bench_fixtures as bf
 STUDY = "tsbench"
 SCENARIOS: dict[str, list[str]] = {
     "whisper": [],
-    "speakers": ["--set", "TRANSCRIBE_SPEAKERS=true"],
+    "speakers": ["--set", "TRANSCRIBE_SPEAKERS=4"],
 }
 METRICS = ("elapsed_s", "whisper_s", "cpu_s")
 

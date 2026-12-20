@@ -67,7 +67,7 @@ Verified against the tree on 2026-09-24.
   - `_build_transcribe_kwargs()` maps Whisper-only knobs (beam, VAD, thresholds, prompt, hotwords).
   - `transcribe_video()` decodes audio with `video.decode_audio_pcm(path, idx, start_seconds, duration_seconds)` (16 kHz mono float32), calls `model.transcribe`, derives segment bounds from word bounds, shifts by the window start, then calls `on_segment(end, seg)` and checks `cancel_flag` between segments.
   - `_flush_transcribe_profile()` tags `kind="whisper"`.
-  - `label_speakers()` delegates to `speakers.diarize_entry()` with `config.TRANSCRIBE_SPEAKER_MAX`.
+  - `label_speakers()` delegates to `speakers.diarize_entry()` with `config.TRANSCRIBE_SPEAKERS` as the cap (`TRANSCRIBE_SPEAKER_FALLBACK_MAX` when a pill turns labels on).
   - The `TranscriptWorker` `loading_model` phase calls `_load_model(task["model"])`.
 - `source/transcripts_server.py`
   - `POST /api/transcribe/warmup` refuses with `reason: "model_not_cached"` via `is_whisper_model_cached`.
@@ -198,7 +198,7 @@ Frontend (ES5, `.then()` chains):
 
 - For `"nemotron"`, per video part: decode the whole part with `video.decode_audio_pcm`, write a temp WAV, call `nemo_speech.diarize`, offset spans by the part's start on the timeline (the same part offsets `speakers.diarize_entry` uses).
 - Assign each segment the speaker with the largest total overlap. A segment with no overlapping span takes the nearest span's speaker.
-- Cap distinct speakers at `min(TRANSCRIBE_SPEAKER_MAX, 8)`; merge extra labels into the nearest by overlap count.
+- Cap distinct speakers at `min(TRANSCRIBE_SPEAKERS or TRANSCRIBE_SPEAKER_FALLBACK_MAX, 8)`; merge extra labels into the nearest by overlap count.
 - Build the result with `speakers.remap_speaker_ids()` and `speakers.speakers_block()`, so labels, renames, and the manifest shape stay the same.
 - Report progress per part through `on_progress`.
 

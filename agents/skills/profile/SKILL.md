@@ -383,7 +383,7 @@ so every clip takes the two-pass encode). Neither setting has a CLI flag, so
 `run_clipgen(overrides=)` sets `config` before `cli.main` runs.
 
 **Transcription has one too** — `tests/perf/transcribe_bench.py` runs
-`--transcribe-sources` (`whisper`, then `speakers` with `--set TRANSCRIBE_SPEAKERS=true`) on a speech
+`--transcribe-sources` (`whisper`, then `speakers` with `--set TRANSCRIBE_SPEAKERS=4`) on a speech
 fixture and reports the profiler's own `whisper_xrt`, the PCM decode, the speaker
 pass split (`speakers.decode` / `embed` / `cluster`) and `peak_rss_mb`, which
 grows with the recording: the whole track is held as 16 kHz float32. The
