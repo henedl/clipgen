@@ -799,6 +799,8 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
             skipped += 1
             continue
         entry[field] = result
+        # The local model's now, not an outside agent's.
+        (entry.get("agent_analyses") or {}).pop(field, None)
         transcripts.save_transcripts_manifest(source_transcripts, corrections, marks)
         report = _AGENT_REPORTS.get(kind)
         if report is not None:

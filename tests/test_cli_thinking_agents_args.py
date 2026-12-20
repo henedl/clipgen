@@ -243,7 +243,11 @@ def test_summarize_overwrites_with_overwrite(monkeypatch):
         saved.append({k: dict(v) for k, v in source_transcripts.items()})
 
     manifest = _make_manifest(
-        P01={"segments": [{"start": 0, "end": 1, "text": "hello"}], "summary": "old"},
+        P01={
+            "segments": [{"start": 0, "end": 1, "text": "hello"}],
+            "summary": "old",
+            "agent_analyses": {"summary": {"created_by": "agent:claude"}},
+        },
     )
     monkeypatch.setattr(cli.transcripts, "load_transcripts_manifest", lambda: manifest)
     monkeypatch.setattr(cli.transcripts, "save_transcripts_manifest", fake_save)
@@ -258,6 +262,8 @@ def test_summarize_overwrites_with_overwrite(monkeypatch):
     cli._run_analyze(args)
 
     assert saved[-1]["P01"]["summary"] == "NEW"
+    # The outside agent no longer made it.
+    assert saved[-1]["P01"]["agent_analyses"] == {}
 
 
 def test_summarize_handles_none_result(monkeypatch, capsys):
