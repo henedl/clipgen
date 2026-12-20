@@ -344,7 +344,7 @@ def test_studio_with_spreadsheet_does_not_short_circuit(monkeypatch):
     )
     monkeypatch.setattr(cli, "_maybe_apply_persisted_dirs", lambda _args: None)
 
-    args = _base_args(studio=True, spreadsheet="mystudy")
+    args = _base_args(open="studio", spreadsheet="mystudy")
     result = cli._dispatch_standalone_mode(args, cli_mode=False, gallery_arg=None)
     assert result is False
 
