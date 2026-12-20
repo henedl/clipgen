@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 import config
+import hardware
 import profiling
 import start_settings
 import utils
@@ -49,7 +50,10 @@ _GENERATE_TIMEOUT = (
     300  # seconds — generous to allow cold model loading + long transcripts
 )
 # Bounds total elapsed time; urlopen's timeout covers only connect + first byte.
-_GENERATE_DEADLINE = 600  # seconds
+_GENERATE_DEADLINE = 600  # seconds, plus prompt reading below
+# Prompt reading per window token: GPU, then CPU only.
+_DEADLINE_PER_TOKEN_GPU = 0.02  # seconds
+_DEADLINE_PER_TOKEN_CPU = 0.06  # seconds
 # The router answers 503 while a model instance is still loading.
 _LOAD_RETRY_WINDOW = 120  # seconds
 _LOAD_RETRY_INTERVAL = 2.0  # seconds
@@ -67,17 +71,19 @@ _SERVER_LOG_TAIL = 12  # lines shown in the terminal when a start fails
 # Resident models before LRU eviction: friction on its own model while summary
 # stays warm.
 _MODELS_MAX = "2"
-# Context tokens per slot; unset, a child takes the model's maximum (262144).
-_CTX_SIZE = "8192"
-# Router preset file: one section per model that has a projector.
+# Smallest window any model gets; hand-added models stay here.
+MIN_CONTEXT = 8192
+# Router preset file: per-model context, plus a projector where usable.
 _PRESETS_FILE = "llama-presets.ini"
 # Token cap per image, whatever its size or shape.
 _IMAGE_MAX_TOKENS = 400
 
-# Download catalog: "rank" orders quality, "projector" is the vision file, license is upstream's.
+# Download catalog. rank: quality order; projector: vision file; context: largest window; kv_kb: KV per token.
 SUGGESTED_MODELS: list[dict[str, Any]] = [
     {
         "name": "unsloth/Qwen3.5-2B-GGUF:Q4_K_M",
+        "context": 16384,
+        "kv_kb": 12,
         "license": "Apache License 2.0",
         "license_url": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE",
         "projector": "mmproj-F16.gguf",
@@ -89,6 +95,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
+        "context": 32768,
+        "kv_kb": 32,
         "license": "Apache License 2.0",
         "license_url": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
         "projector": "mmproj-F16.gguf",
@@ -100,6 +108,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+        "context": 32768,
+        "kv_kb": 32,
         "license": "Apache License 2.0",
         "license_url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/LICENSE",
         "projector": "mmproj-F16.gguf",
@@ -111,6 +121,8 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
     },
     {
         "name": "unsloth/gemma-4-E2B-it-GGUF:Q4_K_M",
+        "context": 32768,
+        "kv_kb": 6,
         "license": "Apache License 2.0",
         "license_url": "https://ai.google.dev/gemma/docs/gemma_4_license",
         "label": "Gemma 4 Compact (2B)",
@@ -135,8 +147,20 @@ _started_presets = ""
 
 # Runtime buffers over the GGUF's file size (compute graph, mmap slack).
 _FIT_WEIGHT_FACTOR = 1.25
-# KV cache and scratch for the default context.
-_FIT_CONTEXT_MB = 1024
+# Compute scratch beside the KV cache, whatever the window.
+_FIT_SCRATCH_MB = 512
+# KV cost guessed for a hand-added model: the old 1024 MB reserve at 8192.
+_FIT_KV_KB_DEFAULT = 64
+# Windows tried, largest first, until one fits comfortably.
+_CONTEXT_STEPS = (32768, 16384, MIN_CONTEXT)
+# Largest window without a GPU: prompt reading is slow on CPU.
+_CPU_CONTEXT_CAP = 16384
+# Tokens per minute of speech, rounded up for languages that tokenize worse.
+_TOKENS_PER_MINUTE = 250
+# Tokens kept for the prompt's instructions and the reply.
+CONTEXT_RESERVE = 2048
+# Characters per token when sizing text: low, so estimates run long.
+CHARS_PER_TOKEN = 3
 # Kept for the OS and clipgen itself: 3 GB or a quarter, whichever is larger.
 _FIT_OS_RESERVE_MIN_MB = 3072
 _FIT_OS_RESERVE_FRACTION = 0.25
@@ -144,21 +168,60 @@ _FIT_OS_RESERVE_FRACTION = 0.25
 _FIT_COMFORT = 0.8
 
 
-def model_fit(size_mb: int, hw: dict[str, Any]) -> dict[str, Any]:
-    """Classify a model's memory fit: fits / tight / too_big / unknown."""
+def _loads_projector(value: str, entry: dict[str, Any]) -> bool:
+    """True when the router would load *value*'s projector beside it."""
+    if not config.LLM_VISION_ENABLED:
+        return False
+    return bool(entry.get("projector")) or projector_file(value).is_file()
+
+
+def model_fit(value: str, size_mb: int, hw: dict[str, Any]) -> dict[str, Any]:
+    """Memory fit and window for a model: fits / tight / too_big / unknown.
+
+    Tries each window from the catalog's largest down and keeps the first
+    that fits comfortably, else the smallest. No GPU caps the window.
+    """
+    entry = _catalog_entry(value) or {}
+    top = int(entry.get("context") or MIN_CONTEXT)
+    if hw.get("gpu") == "none":
+        top = min(top, _CPU_CONTEXT_CAP)
+    kv_kb = int(entry.get("kv_kb") or _FIT_KV_KB_DEFAULT)
+    fixed = size_mb * _FIT_WEIGHT_FACTOR + _FIT_SCRATCH_MB
+    if _loads_projector(value, entry):
+        fixed += int(entry.get("projector_mb") or 0)
     memory = int(hw.get("memory_mb") or 0)
-    need = int(size_mb * _FIT_WEIGHT_FACTOR + _FIT_CONTEXT_MB)
-    if memory <= 0:
-        return {"level": "unknown", "need_mb": need, "usable_mb": 0}
     reserve = max(_FIT_OS_RESERVE_MIN_MB, int(memory * _FIT_OS_RESERVE_FRACTION))
     usable = max(0, memory - reserve)
-    if need <= usable * _FIT_COMFORT:
-        level = "fits"
-    elif need <= usable:
-        level = "tight"
-    else:
-        level = "too_big"
-    return {"level": level, "need_mb": need, "usable_mb": usable}
+    windows = [c for c in _CONTEXT_STEPS if c < top]
+    fit: dict[str, Any] = {}
+    for context in [top, *windows]:
+        need = int(fixed + kv_kb * context / 1024)
+        if memory <= 0:
+            level = "unknown"
+        elif need <= usable * _FIT_COMFORT:
+            level = "fits"
+        elif need <= usable:
+            level = "tight"
+        else:
+            level = "too_big"
+        fit = {
+            "level": level,
+            "need_mb": need,
+            "usable_mb": usable,
+            "context": context,
+            "minutes": (context - CONTEXT_RESERVE) // _TOKENS_PER_MINUTE,
+        }
+        if level == "fits":
+            break
+    return fit
+
+
+def context_tokens(value: str) -> int:
+    """Window the router gives *value*'s model on this machine."""
+    entry = _catalog_entry(value)
+    if not entry:
+        return MIN_CONTEXT
+    return int(model_fit(value, entry["size_mb"], hardware.profile())["context"])
 
 
 def recommend_model(hw: dict[str, Any]) -> str | None:
@@ -166,7 +229,9 @@ def recommend_model(hw: dict[str, Any]) -> str | None:
     if int(hw.get("memory_mb") or 0) <= 0:
         return None
     fitting = [
-        m for m in SUGGESTED_MODELS if model_fit(m["size_mb"], hw)["level"] == "fits"
+        m
+        for m in SUGGESTED_MODELS
+        if model_fit(m["name"], m["size_mb"], hw)["level"] == "fits"
     ]
     if not fitting:
         return None
@@ -298,22 +363,25 @@ def can_see(value: str) -> bool:
 
 
 def _preset_text() -> str:
-    """Router preset INI naming each usable projector; empty when there is none.
+    """Router preset INI: a default window, then each models-dir model's own.
 
-    A section named like a models-dir model merges into it (checked against
-    the pinned llama.cpp source and a live router).
+    A section named like a models-dir model merges into it, and ``[*]``
+    covers every other model (both checked on the pinned llama.cpp). The
+    router's own flags override every preset, so the window lives here only.
     """
-    if not config.LLM_VISION_ENABLED:
-        return ""
-    directory = projectors_dir()
-    sections = []
-    for path in sorted(directory.glob("*.gguf")) if directory.is_dir() else []:
-        if not (models_dir() / path.name).exists():
-            continue
-        sections.append(
-            f"[{path.stem}]\nmmproj = {path}\nimage-max-tokens = {_IMAGE_MAX_TOKENS}\n"
-        )
-    return "version = 1\n\n" + "\n".join(sections) if sections else ""
+    sections = [f"[*]\nctx-size = {MIN_CONTEXT}\n"]
+    directory = models_dir()
+    paths = sorted(directory.glob("*.gguf")) if directory.is_dir() else []
+    for path in paths:
+        lines = [f"[{path.stem}]", f"ctx-size = {context_tokens(path.stem)}"]
+        projector = projectors_dir() / path.name
+        if config.LLM_VISION_ENABLED and projector.is_file():
+            lines += [
+                f"mmproj = {projector}",
+                f"image-max-tokens = {_IMAGE_MAX_TOKENS}",
+            ]
+        sections.append("\n".join(lines) + "\n")
+    return "version = 1\n\n" + "\n".join(sections)
 
 
 def _llama_cache_dir() -> Path:
@@ -682,7 +750,7 @@ def _ensure_registered(value: str) -> None:
     ids = _router_model_ids()
     if ids is None:
         return
-    # A projector added or removed since the start changes the preset file.
+    # A projector or window change since the start changes the preset file.
     stale = _server_proc is not None and _preset_text() != _started_presets
     if model_name(value) in ids and not stale:
         return
@@ -825,21 +893,18 @@ def start_server() -> bool:
             _MODELS_MAX,
             # Tool calls are parsed by the model's own Jinja chat template.
             "--jinja",
-            # Router children inherit this (checked against a live router).
-            "--ctx-size",
-            _CTX_SIZE,
         ]
         presets = _preset_text()
-        if presets:
-            preset_path = start_settings.config_json_path(_PRESETS_FILE)
-            try:
-                preset_path.write_text(presets, encoding="utf-8")
-            except OSError as exc:
-                # Text-only is better than no AI server at all.
-                utils.warning_print(f"Vision is off for this run: {exc}")
-                presets = ""
-            else:
-                command += ["--models-preset", str(preset_path)]
+        preset_path = start_settings.config_json_path(_PRESETS_FILE)
+        try:
+            preset_path.write_text(presets, encoding="utf-8")
+        except OSError as exc:
+            # Text-only at the smallest window beats no AI server at all.
+            utils.warning_print(f"Vision and long context are off: {exc}")
+            command += ["--ctx-size", str(MIN_CONTEXT)]
+        else:
+            command += ["--models-preset", str(preset_path)]
+        # Kept even after a failed write, so the check below cannot loop restarts.
         _started_presets = presets
         log_path = start_settings.config_json_path(_SERVER_LOG)
         utils.info_print("Starting AI server...")
@@ -960,6 +1025,17 @@ def _delta_piece(
     return delta.get("content") or "", choice.get("finish_reason") is not None
 
 
+def _deadline_seconds(model: str) -> int:
+    """Total time a request may take: a base, plus reading a full window.
+
+    A 16k prompt on CPU alone can take 15 minutes before the first token.
+    """
+    per_token = _DEADLINE_PER_TOKEN_GPU
+    if hardware.profile().get("gpu") == "none":
+        per_token = _DEADLINE_PER_TOKEN_CPU
+    return round(_GENERATE_DEADLINE + context_tokens(model) * per_token)
+
+
 @profiling.timed("llm.generate")
 def _do_generate(
     body: dict[str, Any],
@@ -998,7 +1074,8 @@ def _do_generate(
         del tool_calls[:]
     done_event = threading.Event()
     watcher: threading.Thread | None = None
-    deadline = time.monotonic() + _GENERATE_DEADLINE
+    limit = _deadline_seconds(str(body.get("model") or ""))
+    deadline = time.monotonic() + limit
     deadline_exceeded = False
     saw_finish = False
     recorded_failure = False
@@ -1077,7 +1154,7 @@ def _do_generate(
             watcher.join(timeout=0.5)
         if deadline_exceeded:
             _fail(
-                f"AI generate exceeded {_GENERATE_DEADLINE}s deadline "
+                f"AI generate exceeded {limit}s deadline "
                 f"(model: {body.get('model')}); aborting."
             )
             recorded_failure = True
@@ -1257,6 +1334,8 @@ def _request(
         # Honored by think-toggle templates (Qwen); _strip_think() upstream is the
         # backstop.
         "chat_template_kwargs": {"enable_thinking": False},
+        # Progress chunks during a long prompt read keep the socket timeout away.
+        "return_progress": True,
     }
     if tools:
         body["tools"] = tools

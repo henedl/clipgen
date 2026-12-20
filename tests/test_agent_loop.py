@@ -9,6 +9,7 @@ from flask import Flask
 import agent_loop
 import agent_tools
 import config
+import llm_client
 import overview
 import server_utils
 import transcripts_server
@@ -37,6 +38,29 @@ def _turn(*calls, content=""):
 
 def _finish(answer="Done.", **extra):
     return _turn(_call("finish", "f", answer=answer, **extra))
+
+
+@pytest.fixture(autouse=True)
+def window(monkeypatch):
+    """Every model gets the smallest window unless a test sets another."""
+    seen: list = []
+    size = {"tokens": llm_client.MIN_CONTEXT}
+
+    def fake_context(model):
+        seen.append(model)
+        return size["tokens"]
+
+    monkeypatch.setattr(agent_loop.llm_client, "context_tokens", fake_context)
+    return size, seen
+
+
+def _fits_smallest_window(tools) -> bool:
+    """Schemas plus the smallest window's history leave room for a reply."""
+    chars = (
+        len(json.dumps(tools)) + agent_loop.budgets(llm_client.MIN_CONTEXT)["history"]
+    )
+    tokens = chars / llm_client.CHARS_PER_TOKEN + agent_loop.REPLY_TOKENS
+    return tokens < llm_client.MIN_CONTEXT
 
 
 @pytest.fixture
@@ -415,6 +439,41 @@ def test_results_are_rounded_and_cut_to_fit_the_window():
     long = agent_loop._clip({"rows": ["line"] * 2000})
     assert len(long) < agent_loop.RESULT_CHARS + 80
     assert "more characters cut; narrow the request" in long
+
+
+def test_budgets_grow_with_the_window():
+    assert agent_loop.budgets(8192) == {"result": 3000, "history": 11000, "frames": 2}
+    assert agent_loop.budgets(16384) == {
+        "result": 6000,
+        "history": 11000 + 3 * 8192,
+        "frames": 4,
+    }
+    # Frames stop at the cap; history takes every extra token.
+    assert agent_loop.budgets(32768) == {
+        "result": 12000,
+        "history": 11000 + 3 * 24576,
+        "frames": 6,
+    }
+
+
+def test_a_larger_window_keeps_more_of_each_result(model, window):
+    script, sent = model
+    size, seen = window
+    size["tokens"] = 32768
+    script += [_turn(_call("get_project")), _finish()]
+    _run(model, lambda name, arguments, actor: {"rows": ["line"] * 3000})
+    result = sent[1]["messages"][-1]["content"]
+    assert 12000 <= len(result) < 12000 + 80
+    # The investigate model sets the window when the run names none.
+    assert seen == [agent_loop.investigate_model()]
+
+
+def test_the_named_model_sets_the_window(model, window):
+    script, _sent = model
+    _size, seen = window
+    script += [_finish()]
+    agent_loop.run_investigation("Q?", TOOLS, lambda *_a: {}, model="acme/tiny:Q8_0")
+    assert seen == ["acme/tiny:Q8_0"]
 
 
 def test_history_compaction_drops_oldest_results_first():
@@ -877,8 +936,8 @@ def test_start_route_hands_the_local_model_the_core_tools(client):
     assert {"exclude_events", "cancel_scan"} <= set(names)
     assert "allow_unredacted" not in json.dumps(tools)
     assert call_tool is agent_tools.call_tool
-    # Schemas share the local model's 8192-token window; grow it on purpose.
-    assert len(json.dumps(tools)) < 9000
+    # The tool set must still fit the smallest window.
+    assert _fits_smallest_window(tools)
 
 
 def test_start_route_adds_frames_for_a_model_that_can_see(client, monkeypatch):
@@ -890,8 +949,8 @@ def test_start_route_adds_frames_for_a_model_that_can_see(client, monkeypatch):
     assert names[-2:] == ["get_frame", "finish"]
     frame = tools[-2]["function"]["parameters"]["properties"]
     assert "rect" in frame and "width" not in frame
-    # Schemas plus get_frame must leave room for the conversation and two frames.
-    assert len(json.dumps(tools)) < 9800
+    # Schemas plus get_frame must still fit the smallest window.
+    assert _fits_smallest_window(tools)
 
 
 def test_start_route_refusals(client, monkeypatch):

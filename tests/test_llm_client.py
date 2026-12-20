@@ -21,6 +21,9 @@ import pytest
 
 import llm_client
 
+# A 32 GB Apple machine: every catalog model gets its largest window.
+_ROOMY = {"memory_mb": 32768, "gpu": "apple"}
+
 
 @pytest.fixture(autouse=True)
 def _isolated_models_dir(tmp_path, monkeypatch):
@@ -32,6 +35,7 @@ def _isolated_models_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(
         llm_client.start_settings, "config_dir", lambda: tmp_path / "cfg"
     )
+    monkeypatch.setattr(llm_client.hardware, "profile", lambda: dict(_ROOMY))
     monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "no-llama-cache"))
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "no-hub"))
     monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "no-ollama"))
@@ -106,14 +110,15 @@ class TestModelFit:
     def test_fit_levels_by_machine(self, memory_mb, levels):
         hw = {"memory_mb": memory_mb, "gpu": "apple"}
         got = [
-            llm_client.model_fit(m["size_mb"], hw)["level"]
+            llm_client.model_fit(m["name"], m["size_mb"], hw)["level"]
             for m in llm_client.SUGGESTED_MODELS
         ]
         assert got == levels
 
     def test_unknown_memory_is_unknown(self):
-        fit = llm_client.model_fit(5417, {"memory_mb": 0})
+        fit = llm_client.model_fit(_LARGE, 5417, {"memory_mb": 0})
         assert fit["level"] == "unknown"
+        assert fit["context"] == llm_client.MIN_CONTEXT
         assert llm_client.recommend_model({"memory_mb": 0}) is None
         assert llm_client.fit_note({}) == "Could not read this machine's memory."
 
@@ -130,6 +135,62 @@ class TestModelFit:
             llm_client.recommend_model({"memory_mb": 16384, "gpu": "apple"})
             == by_rank[3]
         )
+
+    @pytest.mark.parametrize(
+        ("memory_mb", "context", "level"),
+        [
+            (24576, 32768, "fits"),
+            (15000, 16384, "fits"),
+            (14200, 8192, "fits"),
+            (12000, 8192, "tight"),
+        ],
+    )
+    def test_window_steps_down_when_memory_is_short(self, memory_mb, context, level):
+        fit = llm_client.model_fit(
+            _LARGE, 5417, {"memory_mb": memory_mb, "gpu": "apple"}
+        )
+        assert (fit["context"], fit["level"]) == (context, level)
+
+    def test_need_counts_weights_kv_scratch_and_projector(self, monkeypatch):
+        fit = llm_client.model_fit(_LARGE, 5417, _ROOMY)
+        # Weights × 1.25, 512 scratch, 876 projector, 32 KB per token.
+        assert fit["need_mb"] == int(5417 * 1.25 + 512 + 876 + 32 * 32768 / 1024)
+        assert fit["minutes"] == (32768 - 2048) // 250
+        monkeypatch.setattr(llm_client.config, "LLM_VISION_ENABLED", False)
+        assert llm_client.model_fit(_LARGE, 5417, _ROOMY)["need_mb"] == (
+            fit["need_mb"] - 876
+        )
+
+    def test_no_gpu_caps_the_window(self):
+        fit = llm_client.model_fit(_LARGE, 5417, {"memory_mb": 65536, "gpu": "none"})
+        assert fit["context"] == 16384
+        small = llm_client.model_fit(_SEEING, 1222, {"memory_mb": 65536, "gpu": "none"})
+        assert small["context"] == 16384
+
+    def test_hand_added_models_keep_the_smallest_window(self):
+        fit = llm_client.model_fit("handmade", 4000, _ROOMY)
+        # The guessed KV cost keeps the old 1024 MB reserve at 8192 tokens.
+        assert fit["context"] == 8192
+        assert fit["need_mb"] == int(4000 * 1.25 + 1024)
+
+    def test_context_tokens_follow_this_machine(self, monkeypatch):
+        assert llm_client.context_tokens(_LARGE) == 32768
+        assert llm_client.context_tokens(llm_client.model_name(_LARGE)) == 32768
+        assert llm_client.context_tokens(_SEEING) == 16384
+        assert llm_client.context_tokens("handmade") == 8192
+        assert llm_client.context_tokens("") == 8192
+        monkeypatch.setattr(
+            llm_client.hardware, "profile", lambda: {"memory_mb": 0, "gpu": "apple"}
+        )
+        assert llm_client.context_tokens(_LARGE) == 8192
+
+    def test_deadline_grows_with_window_and_without_gpu(self, monkeypatch):
+        assert llm_client._deadline_seconds("handmade") == round(600 + 8192 * 0.02)
+        assert llm_client._deadline_seconds(_LARGE) == round(600 + 32768 * 0.02)
+        monkeypatch.setattr(
+            llm_client.hardware, "profile", lambda: {"memory_mb": 32768, "gpu": "none"}
+        )
+        assert llm_client._deadline_seconds(_LARGE) == round(600 + 16384 * 0.06)
 
     def test_no_gpu_drops_one_rank(self):
         by_rank = {m["rank"]: m["name"] for m in llm_client.SUGGESTED_MODELS}
@@ -481,6 +542,8 @@ class TestGenerate:
         assert body["model"] == "acme--tiny--Q8_0"
         assert body["stream"] is True
         assert body["chat_template_kwargs"] == {"enable_thinking": False}
+        # Progress chunks keep a long prompt read under the socket timeout.
+        assert body["return_progress"] is True
         assert body["messages"] == [
             {"role": "system", "content": "be brief"},
             {"role": "user", "content": "prompt text"},
@@ -907,9 +970,10 @@ class TestAutoStartServer:
         assert "--models-dir" in args
         assert "--no-webui" in args
         assert "--models-max" in args
-        # Tool calling needs the Jinja template; children inherit the window.
+        # Jinja enables tool calls. A router --ctx-size would override every preset.
         assert "--jinja" in args
-        assert args[args.index("--ctx-size") + 1] == "8192"
+        assert "--ctx-size" not in args
+        assert "--models-preset" in args
 
     def test_http_error_detail_prefers_the_routers_own_message(self):
         """A 500 reason is "Internal Server Error"; the body names the model."""
@@ -1308,6 +1372,7 @@ class TestInstallGuidance:
 
 
 _SEEING = "unsloth/Qwen3.5-2B-GGUF:Q4_K_M"
+_LARGE = "unsloth/Qwen3.5-9B-GGUF:Q4_K_M"
 
 
 def _install(value: str, projector: bool = True) -> None:
@@ -1334,7 +1399,7 @@ class TestVision:
         _install(_SEEING)
         monkeypatch.setattr(llm_client.config, "LLM_VISION_ENABLED", False)
         assert llm_client.can_see(_SEEING) is False
-        assert llm_client._preset_text() == ""
+        assert "mmproj" not in llm_client._preset_text()
 
     def test_the_catalog_says_which_models_have_a_projector(self):
         info = llm_client.projector_info(_SEEING)
@@ -1356,15 +1421,32 @@ class TestVision:
         stem = llm_client.model_name(_SEEING)
         assert llm_client._preset_text() == (
             "version = 1\n\n"
+            "[*]\nctx-size = 8192\n\n"
             f"[{stem}]\n"
+            "ctx-size = 16384\n"
             f"mmproj = {llm_client.projector_file(_SEEING)}\n"
             "image-max-tokens = 400\n"
         )
 
+    def test_the_preset_gives_every_model_its_window(self, monkeypatch):
+        _install(_LARGE, projector=False)
+        _install("handmade", projector=False)
+        large = llm_client.model_name(_LARGE)
+        assert llm_client._preset_text() == (
+            "version = 1\n\n"
+            "[*]\nctx-size = 8192\n\n"
+            "[handmade]\nctx-size = 8192\n\n"
+            f"[{large}]\nctx-size = 32768\n"
+        )
+        monkeypatch.setattr(
+            llm_client.hardware, "profile", lambda: {"memory_mb": 32768, "gpu": "none"}
+        )
+        assert f"[{large}]\nctx-size = 16384\n" in llm_client._preset_text()
+
     @patch("llm_client.subprocess.Popen")
     @patch("llm_client.is_available")
     @patch("llm_client.shutil.which")
-    def test_the_router_gets_the_preset_only_when_there_is_one(
+    def test_the_router_always_gets_the_preset(
         self, mock_which, mock_available, mock_popen, monkeypatch
     ):
         mock_which.return_value = "/usr/local/bin/llama-server"
@@ -1376,8 +1458,10 @@ class TestVision:
         _install(_SEEING, projector=False)
         mock_available.side_effect = [False, True]
         assert llm_client.start_server() is True
-        assert "--models-preset" not in mock_popen.call_args[0][0]
-        assert llm_client._started_presets == ""
+        args = mock_popen.call_args[0][0]
+        preset = Path(args[args.index("--models-preset") + 1])
+        assert "mmproj" not in preset.read_text(encoding="utf-8")
+        assert llm_client._started_presets == llm_client._preset_text()
 
         _install(_SEEING)
         mock_available.side_effect = [False, True]
@@ -1385,6 +1469,31 @@ class TestVision:
         args = mock_popen.call_args[0][0]
         preset = Path(args[args.index("--models-preset") + 1])
         assert preset.read_text(encoding="utf-8") == llm_client._preset_text()
+        assert llm_client._started_presets == llm_client._preset_text()
+
+    @patch("llm_client.subprocess.Popen")
+    @patch("llm_client.is_available")
+    @patch("llm_client.shutil.which")
+    def test_an_unwritable_preset_falls_back_to_the_smallest_window(
+        self, mock_which, mock_available, mock_popen, monkeypatch
+    ):
+        mock_which.return_value = "/usr/local/bin/llama-server"
+        mock_popen.return_value.poll.return_value = None
+        monkeypatch.setattr(llm_client, "_START_POLL_INTERVAL", 0.01)
+        monkeypatch.setattr(llm_client, "_server_proc", None)
+        monkeypatch.setattr(llm_client, "_started_presets", "")
+        _install(_SEEING)
+
+        def refuse(*_args, **_kwargs):
+            raise OSError("read-only")
+
+        monkeypatch.setattr(Path, "write_text", refuse)
+        mock_available.side_effect = [False, True]
+        assert llm_client.start_server() is True
+        args = mock_popen.call_args[0][0]
+        assert "--models-preset" not in args
+        assert args[args.index("--ctx-size") + 1] == "8192"
+        # Remembered anyway, so the staleness check cannot restart in a loop.
         assert llm_client._started_presets == llm_client._preset_text()
 
     @patch("llm_client.start_server")

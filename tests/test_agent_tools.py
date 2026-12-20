@@ -13,6 +13,7 @@ import agent_server
 import agent_loop
 import agent_tools
 import config
+import llm_client
 import manifest
 import screenspace_server
 import server
@@ -204,9 +205,12 @@ def test_the_local_model_sees_the_core_loop_only():
         "cancel_scan",
         "exclude_events",
     ]
-    # Schemas share the local model's 8192-token window; grow it on purpose.
+    # Schemas plus history must still fit the smallest window, with a reply.
     offered = [agent_loop.local_tool(t) for t in agent_tools.list_tools("core")]
-    assert len(json.dumps(agent_loop.openai_tools(offered))) < 9000
+    schemas = len(json.dumps(agent_loop.openai_tools(offered)))
+    history = agent_loop.budgets(llm_client.MIN_CONTEXT)["history"]
+    tokens = (schemas + history) / llm_client.CHARS_PER_TOKEN + agent_loop.REPLY_TOKENS
+    assert tokens < llm_client.MIN_CONTEXT
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
         "start_scan",

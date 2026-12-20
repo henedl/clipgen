@@ -339,6 +339,15 @@
 
   var FIT_LABELS = { tight: "Tight", too_big: "Too large" };
 
+  // How much of a session the model reads at once, from the server's minutes.
+  function _fitReach(fit) {
+    var minutes = (fit && fit.minutes) || 0;
+    if (minutes <= 0) return "";
+    if (minutes >= 90) return "about " + Math.round(minutes / 60) + " hours";
+    if (minutes >= 50) return "about 1 hour";
+    return "about " + Math.max(5, Math.round(minutes / 5) * 5) + " minutes";
+  }
+
   // Plain-text fit verdict from the server; a comfortable fit says nothing.
   function _fitNote(model, isReco) {
     var fit = model.fit || {};
@@ -348,8 +357,10 @@
     if (isReco) note.classList.add("settings-model-fit--reco");
     else if (fit.level === "too_big") note.classList.add("settings-model-fit--warn");
     if (fit.need_mb) {
+      var reach = _fitReach(fit);
       note.title = "Needs about " + formatModelSize(fit.need_mb) + ", " +
-        formatModelSize(fit.usable_mb) + " usable";
+        formatModelSize(fit.usable_mb) + " usable" +
+        (reach ? ". Reads " + reach + " of a session at once" : "");
     }
     return note;
   }
@@ -749,6 +760,11 @@
     }
     for (var k = 0; k < notes.length; k++) {
       box.appendChild(el("div", "settings-models-reco-note", notes[k]));
+    }
+    // What the pick reads at once: information, so it skips the warning colour.
+    if (pick && _fitReach(pick.fit)) {
+      box.appendChild(el("div", "settings-models-reco-note settings-models-reco-note--info",
+        "It reads " + _fitReach(pick.fit) + " of a session at once."));
     }
   }
 
