@@ -563,6 +563,46 @@ def test_overridden_stream_stays_in_the_input_folder(
     assert b"SECRET" not in reply.data
 
 
+def _open_google(monkeypatch, name="Study"):
+    source = {"type": "google", "id_or_path": name, "label": name, "worksheet": ""}
+    monkeypatch.setattr(server, "_active_project_source", source)
+
+
+def test_guest_lists_only_the_open_google_sheet(client, collab_on, monkeypatch):
+    _open_google(monkeypatch)
+    monkeypatch.setattr(server._google_auth, "client", object())
+    metas = [{"name": "Study"}, {"name": "Payroll"}]
+    monkeypatch.setattr(server, "_cached_spreadsheet_meta", lambda force=False: metas)
+    guest = client.get("/api/spreadsheets/google", environ_base=REMOTE).get_json()
+    assert [s["name"] for s in guest["sheets"]] == ["Study"]
+    host = client.get("/api/spreadsheets/google").get_json()
+    assert len(host["sheets"]) == 2
+
+
+def test_guest_gets_no_google_setup_paths(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server._google_auth, "client", None)
+    body = client.get("/api/spreadsheets/google", environ_base=REMOTE).get_json()
+    assert "credentials_paths" not in body and body["sheets"] == []
+
+
+def test_guest_cannot_open_another_google_sheet(client, collab_on, monkeypatch):
+    _open_google(monkeypatch)
+    for target, allowed in (("Payroll", False), ("Study", True)):
+        reply = client.get(
+            "/api/spreadsheets/worksheets",
+            query_string={"type": "google", "id_or_path": target},
+            environ_base=REMOTE,
+        )
+        assert (reply.status_code != 403) is allowed, target
+    opened = client.post(
+        "/api/spreadsheets/open",
+        json={"type": "google", "id_or_path": "Payroll"},
+        environ_base=REMOTE,
+    )
+    assert opened.status_code == 403
+    assert opened.get_json()["reason"] == "not_shared"
+
+
 def test_host_bound_to_a_lan_address_is_local(combined_app, monkeypatch):
     monkeypatch.setattr(config, "BIND_HOST", "192.168.1.5")
     for address, local in (("192.168.1.5", True), ("192.168.1.20", False)):

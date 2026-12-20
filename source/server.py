@@ -3757,6 +3757,24 @@ def _remote_paths() -> list[str] | None:
     return paths
 
 
+def _open_google_sheet() -> str:
+    """The open study's Google sheet name, or "" when none is open."""
+    active = _active_project_source or {}
+    return str(active.get("id_or_path") or "") if active.get("type") == "google" else ""
+
+
+def _names_other_google_sheet() -> bool:
+    """True when a request names a Google sheet other than the open one."""
+    body = request.get_json(silent=True) if request.is_json else None
+    for source in (request.args, body if isinstance(body, dict) else {}):
+        if str(source.get("type") or "").strip() != "google":
+            continue
+        target = str(source.get("id_or_path") or "").strip()
+        if target and target != _open_google_sheet():
+            return True
+    return False
+
+
 def _remote_path_allowed(path: str) -> bool:
     """Shared folders and the open study's own folders are open to remote users."""
     # Relative paths resolve against the working folder, as the routes do.
@@ -3794,7 +3812,11 @@ def _gate_remote() -> FlaskResponse | None:
         return server_utils.host_only_refusal()
     if request.path.startswith(("/api/dirs", "/api/spreadsheets/")):
         paths = _remote_paths()
-        if paths is None or not all(_remote_path_allowed(p) for p in paths):
+        if (
+            paths is None
+            or not all(_remote_path_allowed(p) for p in paths)
+            or _names_other_google_sheet()
+        ):
             return err(
                 "That folder is not shared with other computers.",
                 403,
@@ -4322,8 +4344,15 @@ def api_spreadsheets_google() -> Response:
     (the picker's Refresh button) re-lists from Drive so a spreadsheet created
     mid-session shows up without waiting out the TTL.
     """
+    remote = not server_utils.is_local_request()
     if _google_auth.client is None:
         import cli as _cli
+
+        if remote:
+            # A guest sees no setup guidance: it names paths on the host.
+            return ok(
+                authenticated=False, auth_in_flight=False, auth_error="", sheets=[]
+            )
 
         # Searched paths and setup link ride the unauthenticated response; windowed
         # launches have no stdout.
@@ -4346,6 +4375,9 @@ def api_spreadsheets_google() -> Response:
             auth_error=str(exc),
             sheets=[],
         )
+    if remote:
+        # A guest may use only the sheet that is open.
+        metas = [m for m in metas if m["name"] == _open_google_sheet()]
     # id stays the name for open-by-name; modifiedTime (Drive ISO-8601) feeds the
     # "Edited …" sub-line.
     return ok(
