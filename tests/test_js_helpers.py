@@ -43,6 +43,20 @@ _ETA_CLOCK = """(function () {
   try { %s } finally { Date.now = realNow; }
 })()"""
 
+# A range-like stub: min, data-step, live step, value; max is 400.
+_STEP = """(function () {
+  globalThis.Event = globalThis.Event || function () {};
+  function nudge(min, declared, live, value, steps) {
+    var fired = false;
+    var c = { min: String(min), max: "400", step: String(live), value: String(value),
+      dispatchEvent: function () { fired = true; },
+      getAttribute: function () { return declared === null ? null : String(declared); } };
+    stepNumberInput(c, steps);
+    return [c.value, c.step, fired];
+  }
+  return %s;
+})()"""
+
 _TWO_PARTS = "[{cumulativeStart: 0, duration: 10}, {cumulativeStart: 10, duration: 5}]"
 _SHEET_PIDS = '[{id: "P01"}, {id: "P02"}]'
 
@@ -220,6 +234,42 @@ UTILS_CASES: Cases = {
     "ticks_cap_at_largest_step": ("niceTimeInterval(1e6)", 3600),
     "ticks_max_ticks": ("niceTimeInterval(60, {maxTicks: 10})", 10),
     "ticks_max_ticks_cap": ("niceTimeInterval(1e6, {maxTicks: 10})", 3600),
+    # stepNumberInput: [value, live step, fired input]. A typed value can leave a finer live step.
+    "step_up": (_STEP % "nudge(0, null, 2, 10, 1)", ["12", "2", True]),
+    "step_down_ten": (_STEP % "nudge(0, null, 1, 50, -10)", ["40", "1", True]),
+    "step_clamps_max": (_STEP % "nudge(0, null, 5, 398, 10)", ["400", "5", True]),
+    "step_at_min_is_silent": (_STEP % "nudge(0, null, 1, 0, -1)", ["0", "1", False]),
+    "step_typed_snaps_up": (_STEP % "nudge(25, 5, 1, 137, 1)", ["140", "5", True]),
+    "step_typed_snaps_down": (_STEP % "nudge(25, 5, 1, 137, -1)", ["135", "5", True]),
+    "step_typed_snap_counts_once": (
+        _STEP % "nudge(25, 5, 1, 137, 3)",
+        ["150", "5", True],
+    ),
+    "step_on_declared": (_STEP % "nudge(25, 5, 5, 135, 1)", ["140", "5", True]),
+    "step_unset_live_step": (_STEP % "nudge(0, 1, '', 30, 1)", ["31", "1", True]),
+    "step_fine_up": (
+        _STEP % "nudge(0.5, 0.01, 0.001, 0.755, 1)",
+        ["0.76", "0.01", True],
+    ),
+    "step_fine_down": (
+        _STEP % "nudge(0.5, 0.01, 0.001, 0.755, -1)",
+        ["0.75", "0.01", True],
+    ),
+    "step_float_drift": (_STEP % "nudge(0, null, 0.1, 0.2, 1)", ["0.3", "0.1", True]),
+    "step_any_falls_back_to_one": (
+        _STEP % "nudge(0, null, 'any', 3, 1)",
+        ["4", "any", True],
+    ),
+    "step_unbounded_empty": (
+        (
+            "(function () { globalThis.Event = globalThis.Event || function () {};"
+            ' var c = {value: "", step: "", min: "", max: "", fired: 0,'
+            " getAttribute: function () { return null; },"
+            " dispatchEvent: function () { c.fired++; }};"
+            " stepNumberInput(c, -1); return [c.value, c.fired]; })()"
+        ),
+        ["-1", 1],
+    ),
 }
 
 

@@ -108,7 +108,7 @@ function setRangeValue(slider, value) {
   slider.value = value;
 }
 
-// Click the numeral, or press Enter on the slider, to type a value.
+// Click the numeral or press Enter to type a value; scroll over either to nudge.
 function rangeReadoutEdit(slider, readout) {
   if (!slider.hasAttribute("data-step")) slider.setAttribute("data-step", slider.step || "1");
   readout.classList.add("range-readout");
@@ -166,6 +166,11 @@ function rangeReadoutEdit(slider, readout) {
   slider.addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); open(); }
   });
+  // No wheel nudges while a typed value is open.
+  clipgenWheelNudge(slider, {
+    targets: [readout],
+    canNudge: function () { return readout.style.display !== "none"; },
+  });
 }
 
 function numberInput(id, min, max, value, step) {
@@ -176,6 +181,7 @@ function numberInput(id, min, max, value, step) {
   if (max != null) inp.max = max;
   if (step) inp.step = step;
   inp.value = value;
+  clipgenWheelNudge(inp);
   return inp;
 }
 

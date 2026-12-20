@@ -2775,6 +2775,11 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   text-underline-offset: 0.25em;
 }
 
+/* Scroll-nudge in progress (clipgenWheelNudge in utils.js). */
+.range-readout.is-nudging {
+  color: var(--accent);
+}
+
 .range-readout-input,
 .param-control input[type="text"].range-readout-input {
   flex: 0 0 auto;
