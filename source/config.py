@@ -417,21 +417,14 @@ SCREENSPACE_SHOW_CONFIDENCE_HISTOGRAM: bool = False  # show the per-detection co
 SCREENSPACE_GROUPED_TOOL_NAV: bool = (
     True  # group the analysis tools into category dropdowns instead of a flat tab row
 )
-SCREENSPACE_GENERATE_TEMPLATE_HEATMAP: bool = (
-    True  # generate detection heatmaps for Template tasks
-)
-SCREENSPACE_GENERATE_SHAPE_HEATMAP: bool = (
-    True  # generate detection heatmaps for Shape tasks
-)
-SCREENSPACE_GENERATE_FLOW_HEATMAP: bool = (
-    True  # generate motion heatmaps for Flow tasks
-)
-SCREENSPACE_GENERATE_CHANGE_HEATMAP: bool = (
-    True  # generate change heatmaps for Change tasks
-)
-SCREENSPACE_GENERATE_ATTENTION_HEATMAP: bool = (
-    True  # generate attention heatmaps for Attention tasks
-)
+# Tools whose tasks make heatmap images and animations.
+SCREENSPACE_HEATMAP_TOOLS: list[str] = [
+    "template",
+    "shape",
+    "flow",
+    "change",
+    "attention",
+]
 SCREENSPACE_MAX_PINS: int = 12  # soft cap on calibration pins per participant — keeps synchronous calibration interactive
 SCREENSPACE_MULTITOOL_MAX_OFFSET_SECONDS: float = 30.0  # bound (±) for a multitool step's offset window relative to the previous step's matched frame
 
@@ -1077,40 +1070,20 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "bool",
         "description": "Show where detections cluster above the Results list, for tools that score confidence.",
     },
-    "SCREENSPACE_GENERATE_TEMPLATE_HEATMAP": {
+    "SCREENSPACE_HEATMAP_TOOLS": {
         "tab": "Screenspace",
         "group": "Heatmaps",
-        "label": "Template heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Template tasks. Off saves time on long videos.",
-    },
-    "SCREENSPACE_GENERATE_SHAPE_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Shape heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Shape tasks. Off saves time on long videos.",
-    },
-    "SCREENSPACE_GENERATE_FLOW_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Flow heatmaps",
-        "type": "bool",
-        "description": "Make motion heatmap images and animations for Flow tasks.",
-    },
-    "SCREENSPACE_GENERATE_CHANGE_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Change heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Change tasks. Off saves time on long videos.",
-    },
-    "SCREENSPACE_GENERATE_ATTENTION_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Attention heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Attention tasks. The rolling animation resembles a gaze replay.",
+        "label": "Heatmaps for",
+        "type": "multi_select",
+        "options": ["template", "shape", "flow", "change", "attention"],
+        "option_labels": {
+            "template": "Template",
+            "shape": "Shape",
+            "flow": "Flow",
+            "change": "Change",
+            "attention": "Attention",
+        },
+        "description": "Tasks of these tools make heatmap images and animations. Fewer saves time on long videos.",
     },
     "SCREENSPACE_BOUNDARY_MERGE_THRESHOLD": {
         "tab": "Screenspace",

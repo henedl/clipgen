@@ -3317,6 +3317,25 @@ def test_api_settings_put_applies_values(client, monkeypatch):
     assert config.REENCODING is True
 
 
+def test_api_settings_put_multi_select(client, monkeypatch):
+    """A multi_select value keeps option order; an unknown option is refused."""
+    import config
+
+    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
+    monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", ["template"])
+    resp = client.put(
+        "/studio/api/settings",
+        json={"settings": {"SCREENSPACE_HEATMAP_TOOLS": ["change", "flow"]}},
+    )
+    assert resp.get_json()["applied"]["SCREENSPACE_HEATMAP_TOOLS"] == ["flow", "change"]
+    resp = client.put(
+        "/studio/api/settings",
+        json={"settings": {"SCREENSPACE_HEATMAP_TOOLS": ["boundary"]}},
+    )
+    assert resp.get_json()["ok"] is False
+    assert config.SCREENSPACE_HEATMAP_TOOLS == ["flow", "change"]
+
+
 def test_api_settings_put_ignores_unknown(client, monkeypatch):
     """Unknown setting names are silently ignored."""
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)

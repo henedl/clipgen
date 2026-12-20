@@ -667,17 +667,9 @@ class ScreenspaceWorker:
         Pure compute + file I/O — takes primitives instead of the task dict and
         returns the generated filenames keyed by attachment name, so it can run
         *outside* the worker lock (it touches no shared task state). Honors the
-        per-tool ``SCREENSPACE_GENERATE_*_HEATMAP`` settings: when a tool's
-        heatmaps are disabled, returns ``{}``.
+        ``SCREENSPACE_HEATMAP_TOOLS`` setting: a tool missing from it returns ``{}``.
         """
-        heatmap_enabled = {
-            "template": config.SCREENSPACE_GENERATE_TEMPLATE_HEATMAP,
-            "shape": config.SCREENSPACE_GENERATE_SHAPE_HEATMAP,
-            "flow": config.SCREENSPACE_GENERATE_FLOW_HEATMAP,
-            "change": config.SCREENSPACE_GENERATE_CHANGE_HEATMAP,
-            "attention": config.SCREENSPACE_GENERATE_ATTENTION_HEATMAP,
-        }
-        if not heatmap_enabled.get(task_type, False):
+        if task_type not in config.SCREENSPACE_HEATMAP_TOOLS:
             return {}
         attachments: dict[str, Any] = {}
         heatmap_path = str(

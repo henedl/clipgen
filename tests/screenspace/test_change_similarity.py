@@ -223,7 +223,7 @@ class TestScanChangesEmitsGrid:
         )
 
     def test_change_grid_emitted_on_change_frame(self, monkeypatch):
-        monkeypatch.setattr(config, "SCREENSPACE_GENERATE_CHANGE_HEATMAP", True)
+        monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", ["change"])
         results = self._run_scan(monkeypatch)
         assert len(results) == 1
         grid = results[0]["change_grid"]
@@ -236,7 +236,7 @@ class TestScanChangesEmitsGrid:
             assert config.SCREENSPACE_CHANGE_HEATMAP_MIN_FRAC <= cell["mag"] <= 1.0
 
     def test_no_change_grid_when_heatmaps_disabled(self, monkeypatch):
-        monkeypatch.setattr(config, "SCREENSPACE_GENERATE_CHANGE_HEATMAP", False)
+        monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", [])
         results = self._run_scan(monkeypatch)
         assert len(results) == 1
         assert "change_grid" not in results[0]  # not computed when disabled
@@ -372,14 +372,14 @@ class TestHeatmapDisableSetting:
         )
 
     def test_skipped_when_disabled(self, monkeypatch):
-        monkeypatch.setattr(config, "SCREENSPACE_GENERATE_CHANGE_HEATMAP", False)
+        monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", [])
         worker = screenspace.ScreenspaceWorker()
         attachments = self._run_generate(worker, self._change_task())
         assert attachments == {}
 
     def test_generated_when_enabled(self, tmp_path, monkeypatch):
         monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
-        monkeypatch.setattr(config, "SCREENSPACE_GENERATE_CHANGE_HEATMAP", True)
+        monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", ["change"])
         worker = screenspace.ScreenspaceWorker()
         attachments = self._run_generate(worker, self._change_task())
         assert "heatmap" in attachments
@@ -400,7 +400,7 @@ class TestHeatmapDisableSetting:
         """cv2 used to report a failed write as success, so the strip rendered
         a dead link. A PNG that didn't land must simply not be advertised."""
         monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
-        monkeypatch.setattr(config, "SCREENSPACE_GENERATE_CHANGE_HEATMAP", True)
+        monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", ["change"])
         monkeypatch.setattr(
             screenspace_heatmap.cv2, "imencode", lambda *a, **kw: (False, None)
         )
@@ -410,15 +410,13 @@ class TestHeatmapDisableSetting:
         # The GIFs go through PIL, so they are unaffected and still published.
         assert (tmp_path / attachments["heatmap_gif"]).is_file()
 
-    def test_settings_present_and_default_true(self):
-        for name in (
-            "SCREENSPACE_GENERATE_TEMPLATE_HEATMAP",
-            "SCREENSPACE_GENERATE_FLOW_HEATMAP",
-            "SCREENSPACE_GENERATE_CHANGE_HEATMAP",
-        ):
-            assert getattr(config, name) is True
-            meta = config.STUDIO_SETTINGS[name]
-            assert meta["tab"] == "Screenspace"
-            assert meta["group"] == "Heatmaps"
-            assert meta["type"] == "bool"
-            assert meta["description"]
+    def test_heatmap_setting_lists_every_tool_by_default(self):
+        tools = ["template", "shape", "flow", "change", "attention"]
+        assert config.SCREENSPACE_HEATMAP_TOOLS == tools
+        meta = config.STUDIO_SETTINGS["SCREENSPACE_HEATMAP_TOOLS"]
+        assert (meta["tab"], meta["group"], meta["type"]) == (
+            "Screenspace",
+            "Heatmaps",
+            "multi_select",
+        )
+        assert meta["options"] == tools

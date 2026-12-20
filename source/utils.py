@@ -2207,6 +2207,16 @@ def coerce_setting(
         if err is not None:
             return False, None, f"Invalid {name}: {err}"
         return True, text, None
+    if stype == "multi_select":
+        options = meta.get("options") or []
+        picked = value.split(",") if isinstance(value, str) else value
+        if not isinstance(picked, list):
+            return False, None, f"Invalid {name}: expected a list"
+        picked = [str(v).strip() for v in picked if str(v).strip()]
+        bad = [v for v in picked if v not in options]
+        if bad:
+            return False, None, f"Invalid {name}: expected some of {', '.join(options)}"
+        return True, [o for o in options if o in picked], None
     if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
         color = str(value)
         if not _SETTING_COLOR_RE.match(color):

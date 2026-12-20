@@ -161,6 +161,12 @@ def test_set_flag_pins_config(monkeypatch):
         ("FILMSTRIP_ENABLED=yes", "FILMSTRIP_ENABLED", True),
         ("GALLERY_BUNDLE_ENABLED=1", "GALLERY_BUNDLE_ENABLED", True),
         ("ENDCARD_IMAGE=none", "ENDCARD_IMAGE", "__none__"),
+        (
+            "SCREENSPACE_HEATMAP_TOOLS=change, flow",
+            "SCREENSPACE_HEATMAP_TOOLS",
+            ["flow", "change"],
+        ),
+        ("SCREENSPACE_HEATMAP_TOOLS=", "SCREENSPACE_HEATMAP_TOOLS", []),
     ],
 )
 def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
@@ -178,6 +184,7 @@ def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
         ("TRANSCRIBE_FORMAT=docx", "expected one of off, md, srt, vtt"),
         ("WEBP_QUALITY=500", "must be at most 100"),
         ("HOTKEY_OVERRIDES=x", "in Settings"),
+        ("SCREENSPACE_HEATMAP_TOOLS=boundary", "expected some of template"),
         ("TRANSCRIBE_MODEL", "KEY=VALUE"),
     ],
 )

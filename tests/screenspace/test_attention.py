@@ -823,7 +823,7 @@ class TestAttentionWorker:
         import time
 
         monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
-        monkeypatch.setattr(config, "SCREENSPACE_GENERATE_ATTENTION_HEATMAP", False)
+        monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", [])
 
         samples = _grid_results(6)
         samples[4].update({"shift": True, "shift_distance": 0.6, "_confidence": 0.8})

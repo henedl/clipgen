@@ -1699,6 +1699,8 @@
       }
       sel.addEventListener("change", function () { commit(this.value); });
       controlDiv.appendChild(sel);
+    } else if (s.type === "multi_select" && s.options) {
+      _renderMultiSelect(controlDiv, s, commit);
     } else if (s.type === "model_select") {
       var msel = document.createElement("select");
       msel.className = "settings-model-dropdown";
@@ -1800,6 +1802,28 @@
     if (s.ai && _aiBlocked(s.ai)) _lockRow(row, s.ai);
     if (s.hostOnly && _isGuest()) _guestLock(row, labelDiv);
     return row;
+  }
+
+  // One chip per option; the value lists the pressed ones in option order.
+  function _renderMultiSelect(container, s, commit) {
+    var wrap = el("div", "settings-multi");
+    var labels = s.optionLabels || {};
+    var chosen = (s.value || []).slice();
+    s.options.forEach(function (option) {
+      var chip = el("button", "settings-multi-chip", labels[option] || option);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", chosen.indexOf(option) !== -1 ? "true" : "false");
+      chip.addEventListener("click", function () {
+        var on = chip.getAttribute("aria-pressed") !== "true";
+        chip.setAttribute("aria-pressed", on ? "true" : "false");
+        chosen = s.options.filter(function (o) {
+          return o === option ? on : chosen.indexOf(o) !== -1;
+        });
+        commit(chosen.slice());
+      });
+      wrap.appendChild(chip);
+    });
+    container.appendChild(wrap);
   }
 
   // ---- Hotkeys editor ----
@@ -2638,7 +2662,7 @@
     var cb = control.querySelector("input.settings-toggle");
     if (cb) { cb.checked = !cb.checked; _fireChange(cb); return; }
     var field = control.querySelector(
-      'input[type="text"], input[type="number"], textarea, select'
+      'input[type="text"], input[type="number"], textarea, select, .settings-multi-chip'
     );
     if (field) {
       field.focus();

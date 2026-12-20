@@ -283,7 +283,7 @@ def scan_changes(
     prev_gray: list[np.ndarray | None] = [None]
     buf = _ConsecutiveBuffer(require_consecutive)
     # change_grid only feeds the Change heatmap; skip it when heatmaps are off.
-    build_grid = config.SCREENSPACE_GENERATE_CHANGE_HEATMAP
+    build_grid = "change" in config.SCREENSPACE_HEATMAP_TOOLS
     grid = config.SCREENSPACE_CHANGE_HEATMAP_GRID
     min_frac = config.SCREENSPACE_CHANGE_HEATMAP_MIN_FRAC
 
