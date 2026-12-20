@@ -346,7 +346,19 @@ def _live_scan(monkeypatch):
     )
 
 
-_LIVE_WORK = [_live_batch, _live_agent, _live_transcription, _live_scan]
+def _live_investigation(monkeypatch):
+    import agent_loop
+
+    monkeypatch.setattr(agent_loop, "_live", {"record": {"id": "inv_1"}})
+
+
+_LIVE_WORK = [
+    _live_batch,
+    _live_agent,
+    _live_transcription,
+    _live_scan,
+    _live_investigation,
+]
 
 
 @pytest.mark.parametrize("make_live", _LIVE_WORK)
@@ -357,7 +369,7 @@ def test_dirs_post_rejected_during_tool_work(client, monkeypatch, tmp_path, make
     assert resp.status_code == 409
     assert (
         resp.get_json()["error"]
-        == "Wait for scans, transcripts and workflows to finish."
+        == "Wait for scans, transcripts, workflows and investigations to finish."
     )
     assert config.OUTPUT_DIR == str(tmp_path / "out")
 

@@ -2339,13 +2339,17 @@ def api_redact_permanent() -> FlaskResponse:
     if not preview:
         if data.get("confirm") != redact.PERMANENT_CONFIRM:
             raise ApiError(f"Type {redact.PERMANENT_CONFIRM} to confirm")
+        import agent_loop
+
         # Checked before the lock (the worker lock never nests inside ours).
         tasks = _worker.get_all_tasks(include_partials=False) if _worker else []
         live = (transcripts.TASK_STATUS_QUEUED, transcripts.TASK_STATUS_RUNNING)
+        # A running investigation would save its pre-scrub copy over the result.
         if (
             any(t["status"] in live for t in tasks)
             or _orchestrator.any_generating()
             or _scrub_busy()
+            or agent_loop.running_id()
         ):
             return err("Wait for running tasks to finish", 409, reason="busy")
 

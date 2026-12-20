@@ -5054,6 +5054,20 @@ def test_permanent_refuses_while_a_task_runs(tr_client, monkeypatch, tmp_path):
     assert entry["segments"][0]["text"] == "Hi Anna, mail anna@ex.se"
 
 
+def test_permanent_refuses_while_an_investigation_runs(
+    tr_client, monkeypatch, tmp_path
+):
+    import agent_loop
+
+    entry, _worker = _seed_permanent(monkeypatch, tmp_path)
+    monkeypatch.setattr(agent_loop, "_live", {"record": {"id": "inv_1"}})
+    resp = tr_client.post(
+        "/transcripts/api/redact/permanent", json={"scope": "all", "confirm": "redact"}
+    )
+    assert resp.status_code == 409 and resp.get_json()["reason"] == "busy"
+    assert entry["segments"][0]["text"] == "Hi Anna, mail anna@ex.se"
+
+
 def test_redact_enable_without_model_is_409(tr_client, monkeypatch, tmp_path):
     import redact
 

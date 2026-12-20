@@ -448,11 +448,14 @@ def _generation_busy() -> bool:
         return any(_busy_slots.values()) or _intake_active > 0
 
 
-_TOOL_BUSY_MESSAGE = "Wait for scans, transcripts and workflows to finish."
+_TOOL_BUSY_MESSAGE = (
+    "Wait for scans, transcripts, workflows and investigations to finish."
+)
 
 
 def _tool_work_busy() -> bool:
-    """True while scans, transcript work or workflow runs are live."""
+    """True while scans, transcript work, workflow runs or an investigation are live."""
+    import agent_loop
     import screenspace_server
     import transcripts_server
     import workflows_server
@@ -461,6 +464,7 @@ def _tool_work_busy() -> bool:
         screenspace_server.scan_active()
         or transcripts_server.work_active()
         or workflows_server.run_active()
+        or bool(agent_loop.running_id())
     )
 
 
