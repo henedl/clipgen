@@ -1760,6 +1760,31 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   margin-left: auto;
 }
 
+/* Same chip as the fast-scan label: a scan that matched most of its range. */
+.noisy-scan-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-warning);
+  padding: var(--space-1) var(--space-2);
+  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--space-2);
+}
+
+.noisy-scan-note-icon {
+  display: inline-block;
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.noisy-scan-note-btn {
+  margin-left: auto;
+}
+
 #workflowParams {
   display: flex;
   flex-direction: column;

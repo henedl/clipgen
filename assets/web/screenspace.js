@@ -1066,27 +1066,32 @@
     negBtn.title = "Pin this frame as a negative (condition must not fire here)" + capNote;
   }
 
-  function pinCurrentFrame(polarity) {
+  // Pins a selected-participant frame (default: the playhead); resolves to the pin.
+  function pinFrame(polarity, ts) {
     var pid = state.selectedParticipant;
-    if (!pid || !state.videoInfo) return;
+    if (!pid || !state.videoInfo) return Promise.resolve(null);
     if (state.maxPins != null && state.pins.length >= state.maxPins) {
       showToast("Pin limit reached (" + state.maxPins + ")");
-      return;
+      return Promise.resolve(null);
     }
-    var ts = state.currentTimestamp;
-    apiPost("api/pins/" + encodeURIComponent(pid), { timestamp: ts, polarity: polarity })
+    if (ts == null) ts = state.currentTimestamp;
+    return apiPost("api/pins/" + encodeURIComponent(pid), { timestamp: ts, polarity: polarity })
       .then(function (data) {
         if (!data.ok) {
           showToast(data.error || "Failed to pin frame");
-          return;
+          return null;
         }
-        if (pid !== state.selectedParticipant) return;
+        if (pid !== state.selectedParticipant) return null;
         state.pins.push(data.pin);
         // Re-reveal the tray so a new pin is always visible, even if hidden.
         state.pinTrayHidden = false;
         refreshPinViews();
+        return data.pin;
       })
-      .catch(function () { showToast("Failed to pin frame"); });
+      .catch(function () {
+        showToast("Failed to pin frame");
+        return null;
+      });
   }
 
   function removePin(pinId) {
@@ -3224,7 +3229,7 @@
   // Helpers the overlay-interaction satellite reads; it publishes renderRegionChips,
   // computeLabelRect, updateRegionButtons, invalidateOverlayRect back.
   SS.pauseVideo = pauseVideo;
-  SS.pinCurrentFrame = pinCurrentFrame;
+  SS.pinFrame = pinFrame;
   SS.togglePinTrayVisibility = togglePinTrayVisibility;
   SS.clearAllPins = clearAllPins;
   SS.updatePinButtons = updatePinButtons;
