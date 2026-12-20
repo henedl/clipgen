@@ -197,6 +197,17 @@ def test_marks_post_to_the_recorded_port(servers, tmp_path, monkeypatch):
     assert requests[-1].full_url == "http://127.0.0.1:9002/transcripts/api/marks"
 
 
+def test_marks_post_to_the_recorded_host(servers, tmp_path, monkeypatch):
+    status, requests = servers
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+    status[9001] = status[9002] = urllib.error.URLError(ConnectionRefusedError())
+    start_settings.save_server_record(9003, host="192.168.1.5")
+    status[9003] = {"ok": True, "output_dir": str(tmp_path)}
+
+    assert cli_event_clips._post_marks_to_running_server(["P01:0"], "", "") == "posted"
+    assert requests[-1].full_url == "http://192.168.1.5:9003/transcripts/api/marks"
+
+
 def test_marks_never_post_to_another_project(servers, tmp_path, monkeypatch):
     status, requests = servers
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path / "mine"))
