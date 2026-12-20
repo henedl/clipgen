@@ -27,8 +27,6 @@ var CLIPGEN_CONFIG = {
     { id: "key", token: "!key" },
   ],
   ignoredTimestampTokens: ["x"],
-  screenspaceOcrMinConfidence: 0.6,
-  screenspaceOcrFuzzyThreshold: 0.75,
   screenspaceMultitoolMaxOffset: 30,
   screenspaceMaskFallbackTools: ["similarity", "inactivity", "boundary", "timelapse", "attention"],
   frictionCategories: [

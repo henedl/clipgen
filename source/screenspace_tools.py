@@ -561,6 +561,37 @@ _OCR_PARAMS: dict[str, dict[str, Any]] = {
 }
 
 
+# Panel facts served by /api/tools, in control units (scale: 1.0 → 100).
+_SHARED_PARAM_UI: dict[str, dict[str, Any]] = {
+    "interval": {"label": "Interval", "min": 0.5, "max": 60, "step": 0.5},
+    "event_label": {"label": "Event label"},
+    "detect_first": {"label": "Detect first", "advanced": True},
+}
+_MATCH_RANGE_UI: dict[str, dict[str, Any]] = {
+    "min_matches": {
+        "label": "Min matches",
+        "control": "number",
+        "max": 99,
+        "advanced": True,
+    },
+    "max_matches": {
+        "label": "Max matches",
+        "control": "number",
+        "max": 99,
+        "hint": "per frame (0 = no limit)",
+        "advanced": True,
+    },
+}
+_SHAPE_SCALE_UI: dict[str, Any] = {
+    "min": 25,
+    "max": 400,
+    "step": 5,
+    "scale": 100,
+    "unit": "%",
+}
+_WEIGHT_UI: dict[str, Any] = {"min": 0, "max": 2, "step": 0.05, "advanced": True}
+
+
 def _hsv_param(description: str) -> dict[str, Any]:
     """Schema for an OpenCV HSV triple."""
     return {
@@ -620,6 +651,8 @@ class AnalysisTool:
     uses_ai: ClassVar[bool] = False
     # JSON-Schema properties for the task parameters; empty means undescribed.
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {}
+    # Panel facts per param: label, help, bounds, display, advanced. See _SHARED_PARAM_UI.
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {}
     required_params: ClassVar[tuple[str, ...]] = ()
     # scan_defaults keys the server fills in; clients never send them.
     internal_params: ClassVar[tuple[str, ...]] = ()
@@ -757,6 +790,18 @@ class ColorTool(AnalysisTool):
             "description": "Presence mode: smallest matching share of the region.",
         },
     }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "target_color": {
+            "label": "Hex color",
+            "help": "Target color; pick it from the frame",
+        },
+        "tolerance": {
+            "label": "Tolerance",
+            "help": "How far from the target color still counts",
+        },
+        "color_mode": {"label": "Mode"},
+        "min_coverage": {"label": "Min area %"},
+    }
     required_params = ("target_color",)
 
     def check_frame(
@@ -841,6 +886,23 @@ class ChangeTool(AnalysisTool):
         },
         "require_consecutive": _CONSECUTIVE_PARAM,
     }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "threshold": {
+            "label": "Min change",
+            "min": 0.01,
+            "max": 0.5,
+            "step": 0.01,
+            "display": "percent",
+        },
+        "noise_threshold": {
+            "label": "Noise floor",
+            "min": 0,
+            "max": 100,
+            "step": 1,
+            "advanced": True,
+        },
+        "require_consecutive": {"label": "Consecutive", "control": "number"},
+    }
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -887,6 +949,20 @@ class SimilarityTool(AnalysisTool):
             "maximum": 1,
             "default_setting": "SCREENSPACE_SSIM_THRESHOLD",
             "description": "Lowest similarity score that counts.",
+        },
+    }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "reference_timestamp": {
+            "label": "Reference",
+            "help": "Capture the frame later frames must match",
+        },
+        "threshold": {
+            "label": "Strictness",
+            "help": "How close a frame must look; lower allows looser matches",
+            "min": 0.5,
+            "max": 1,
+            "step": 0.01,
+            "display": "percent",
         },
     }
     required_params = ("reference_timestamp",)
@@ -948,6 +1024,32 @@ class TextTool(AnalysisTool):
             "description": "Fold look-alike glyphs toward digits or letters.",
         },
         **_OCR_PARAMS,
+    }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "search_string": {
+            "label": "Search text",
+            "help": "Text to find; small misreads are allowed",
+        },
+        "fuzzy_threshold": {
+            "label": "Text match",
+            "help": "How closely the text must match; 100% is exact",
+            "min": 0.5,
+            "max": 1,
+            "step": 0.01,
+            "display": "percent",
+        },
+        "ocr_confidence_threshold": {
+            "label": "Min confidence",
+            "min": 0,
+            "max": 1,
+            "step": 0.01,
+            "display": "percent",
+            "advanced": True,
+        },
+        "languages": {"label": "Language", "advanced": True},
+        "ocr_preprocess": {"label": "Enhance text", "advanced": True},
+        "ocr_normalize": {"label": "Fix look-alikes", "advanced": True},
+        "require_consecutive": {"label": "Consecutive", "control": "number"},
     }
     required_params = ("search_string",)
 
@@ -1021,6 +1123,21 @@ class NumbersTool(AnalysisTool):
         },
         **_OCR_PARAMS,
     }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "operator": {"label": "Operator"},
+        "target_value": {"label": "Target value"},
+        "range_min": {"label": "Range", "help": "Lowest and highest accepted values"},
+        "integers_only": {"label": "Whole numbers"},
+        "ocr_confidence_threshold": {
+            "label": "Min confidence",
+            "min": 0,
+            "max": 1,
+            "step": 0.01,
+            "display": "percent",
+        },
+        "ocr_preprocess": {"label": "Enhance text", "advanced": True},
+        "require_consecutive": {"label": "Consecutive", "control": "number"},
+    }
     required_params = ("operator",)
 
     def check_frame(
@@ -1076,6 +1193,31 @@ class TemplateTool(AnalysisTool):
             "description": "Resize factor applied to the template.",
         },
         **_MATCH_RANGE_PARAMS,
+    }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "reference_timestamp": {
+            "label": "Template",
+            "help": "Capture or upload the picture to find",
+        },
+        "threshold": {
+            "label": "Strictness",
+            "help": "How closely the picture must match",
+            "min": 0.5,
+            "max": 1,
+            "step": 0.01,
+            "display": "percent",
+        },
+        "template_scale": {
+            "label": "Template size",
+            "help": "Resize the reference before matching",
+            "min": 25,
+            "max": 200,
+            "step": 5,
+            "scale": 100,
+            "unit": "%",
+            "advanced": True,
+        },
+        **_MATCH_RANGE_UI,
     }
     required_params = ("reference_timestamp",)
 
@@ -1265,6 +1407,46 @@ class ShapeTool(AnalysisTool):
         },
         **_MATCH_RANGE_PARAMS,
     }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "reference_timestamp": {
+            "label": "Shape",
+            "help": "Capture, upload or draw the shape; only its outline counts",
+        },
+        "threshold": {
+            "label": "Strictness",
+            "help": "How closely the outline must match",
+            "min": 0.3,
+            "max": 1,
+            "step": 0.01,
+            "display": "percent",
+        },
+        "scale_min": {"label": "Smallest size", **_SHAPE_SCALE_UI},
+        "scale_max": {"label": "Largest size", **_SHAPE_SCALE_UI},
+        "scale_steps": {
+            "label": "Size steps",
+            "control": "number",
+            "advanced": True,
+        },
+        "scale_y_min": {
+            "label": "Smallest height",
+            "default": 0.9,
+            **_SHAPE_SCALE_UI,
+            "advanced": True,
+        },
+        "scale_y_max": {
+            "label": "Largest height",
+            "default": 1.1,
+            **_SHAPE_SCALE_UI,
+            "advanced": True,
+        },
+        "scale_y_steps": {
+            "label": "Height steps",
+            "default": 3,
+            "control": "number",
+            "advanced": True,
+        },
+        **_MATCH_RANGE_UI,
+    }
     required_params = ("reference_timestamp",)
 
     def check_frame(
@@ -1387,6 +1569,15 @@ class FlowTool(AnalysisTool):
         },
         "require_consecutive": _CONSECUTIVE_PARAM,
     }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "magnitude_threshold": {
+            "label": "Min movement",
+            "min": 0.5,
+            "max": 20,
+            "step": 0.5,
+        },
+        "require_consecutive": {"label": "Consecutive", "control": "number"},
+    }
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -1443,6 +1634,12 @@ class SceneTool(AnalysisTool):
             "maximum": 1,
             "default_setting": "SCREENSPACE_SCENE_SIMILARITY_THRESHOLD",
             "description": "Lowest similarity score that counts.",
+        },
+    }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "scene_references": {
+            "label": "Add Scene",
+            "help": "Name and capture each screen to recognize",
         },
     }
     required_params = ("scene_references",)
@@ -1545,6 +1742,22 @@ class InactivityTool(AnalysisTool):
             "description": "Shortest still span reported, in seconds.",
         },
     }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "threshold": {
+            "label": "Sensitivity",
+            "help": "How much change still counts as still; raise for more hits",
+            "min": 0,
+            "max": 30,
+            "step": 1,
+        },
+        "min_duration": {
+            "label": "Min duration (s)",
+            "control": "number",
+            "min": 0.5,
+            "max": 60,
+            "step": 0.5,
+        },
+    }
 
     def check_frame(
         self, frame, prev_frame, region, params, cache=None, prev_cache=None
@@ -1596,6 +1809,28 @@ class BoundaryTool(AnalysisTool):
             "enum": ["phash", "scene", "hybrid"],
             "default_setting": "SCREENSPACE_BOUNDARY_METRIC",
             "description": "What marks a boundary: frame hash, scene fingerprint, or both.",
+        },
+    }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "metric": {
+            "label": "Metric",
+            "help": "Auto is recommended; pHash marks any big jump",
+            "advanced": True,
+        },
+        "threshold": {
+            "label": "Min jump",
+            "help": "Smallest frame-to-frame change that marks a screen change",
+            "min": 0,
+            "max": 64,
+            "step": 1,
+        },
+        "min_gap": {
+            "label": "Min gap (s)",
+            "control": "number",
+            "min": 0.5,
+            "max": 60,
+            "step": 0.5,
+            "advanced": True,
         },
     }
     interval_setting = "SCREENSPACE_BOUNDARY_INTERVAL"
@@ -1664,6 +1899,7 @@ class AttentionTool(AnalysisTool):
         "weight_face": {
             "type": "number",
             "minimum": 0,
+            "default": 0,
             "description": "Face channel weight; 0 turns the channel off.",
         },
         "center_bias": {
@@ -1672,6 +1908,46 @@ class AttentionTool(AnalysisTool):
             "maximum": 1,
             "default_setting": "SCREENSPACE_ATTENTION_CENTER_BIAS",
             "description": "Strength of the pull toward the frame center.",
+        },
+    }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "shift_threshold": {
+            "label": "Min shift",
+            "help": "How far focus must jump, as a share of the screen",
+            "min": 0.05,
+            "max": 0.5,
+            "step": 0.01,
+            "display": "percent",
+        },
+        "ema_alpha": {
+            "label": "Smoothing",
+            "min": 0.1,
+            "max": 1,
+            "step": 0.05,
+            "advanced": True,
+        },
+        "weight_spectral": {
+            "label": "Unusual detail",
+            "help": "Weight of odd shapes and busy areas",
+            **_WEIGHT_UI,
+        },
+        "weight_contrast": {
+            "label": "Contrast",
+            "help": "Weight of elements that stand out from their surroundings",
+            **_WEIGHT_UI,
+        },
+        "weight_motion": {
+            "label": "Motion",
+            "help": "Weight of areas that changed since the last sample",
+            **_WEIGHT_UI,
+        },
+        "weight_face": {"label": "Faces", **_WEIGHT_UI},
+        "center_bias": {
+            "label": "Center bias",
+            "min": 0,
+            "max": 1,
+            "step": 0.05,
+            "advanced": True,
         },
     }
     interval_setting = "SCREENSPACE_ATTENTION_INTERVAL"
@@ -1706,6 +1982,24 @@ class TimelapseTool(AnalysisTool):
             "default": "mp4",
             "description": "Output file type.",
         },
+    }
+    param_ui: ClassVar[dict[str, dict[str, Any]]] = {
+        "speedup_factor": {
+            "label": "Speed",
+            "control": "number",
+            "min": 2,
+            "max": 100,
+            "step": 1,
+        },
+        "sample_interval": {
+            "label": "Sample every",
+            "control": "number",
+            "max": 60,
+            "step": 0.5,
+            "hint": "seconds (0 = every frame)",
+            "advanced": True,
+        },
+        "output_format": {"label": "Format"},
     }
     shared_params = ("start_seconds", "end_seconds")
 
@@ -1848,6 +2142,21 @@ def tool_param_schema(tool: AnalysisTool) -> dict[str, Any] | None:
     }
 
 
+def tool_param_ui(tool: AnalysisTool) -> dict[str, dict[str, Any]]:
+    """Panel facts per param, shared params included; help falls back to the schema."""
+    ui = copy.deepcopy(tool.param_ui)
+    for name in tool.shared_params:
+        if name in _SHARED_PARAM_UI:
+            entry = {**_SHARED_PARAM_UI[name], **ui.get(name, {})}
+            entry.setdefault("help", _SHARED_PARAM_SCHEMA[name]["description"])
+            ui[name] = entry
+    if "interval" in ui:
+        ui["interval"]["default"] = tool.scan_interval_default or getattr(
+            config, tool.interval_setting
+        )
+    return ui
+
+
 def tool_label(tool_type: str) -> str:
     """Display name for a tool type; unknown types are capitalized."""
     label = getattr(TOOLS.get(tool_type), "label", "")
@@ -1865,6 +2174,7 @@ def tool_catalog() -> dict[str, dict[str, Any]]:
             "score_key": tool.score_key,
             "ai": tool.uses_ai,
             "params": tool_param_schema(tool),
+            "ui": tool_param_ui(tool),
         }
         for name, tool in TOOLS.items()
     }

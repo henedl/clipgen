@@ -35,6 +35,128 @@
 
   var _paletteDocListeners = null;
 
+  // ---- Catalog-driven rows ----
+  // Labels, help, bounds and defaults come from /api/tools (param_schema + param_ui).
+
+  function paramSpec(tool, name) {
+    var t = state.tools[tool] || {};
+    var props = (t.params && t.params.properties) || {};
+    return { schema: props[name] || {}, ui: (t.ui || {})[name] || {} };
+  }
+
+  // Stored value → control units: a 1.0 template scale reads 100.
+  function _toControl(ui, v) {
+    return ui.scale ? Math.round(v * ui.scale * 1000) / 1000 : v;
+  }
+
+  // Default in control units; the schema's, else the panel's own for optional params.
+  function paramDefault(tool, name) {
+    var spec = paramSpec(tool, name);
+    var d = spec.schema["default"] !== undefined ? spec.schema["default"] : spec.ui["default"];
+    return typeof d === "number" ? _toControl(spec.ui, d) : d;
+  }
+
+  function paramLabel(tool, name) {
+    return paramSpec(tool, name).ui.label || name;
+  }
+
+  function paramHelp(tool, name) {
+    var spec = paramSpec(tool, name);
+    return spec.ui.help || spec.schema.description || "";
+  }
+
+  // Names a hand-built row's param so tooltips, Advanced and task restore find it.
+  function tagRow(row, tool, name) {
+    row.setAttribute("data-param", name);
+    if (paramSpec(tool, name).ui.advanced) row.setAttribute("data-advanced", "");
+    return row;
+  }
+
+  // A labelled row around a hand-built control, tagged with its param.
+  function labeledRow(container, tool, name, control) {
+    return tagRow(addParamRow(container, paramLabel(tool, name), control), tool, name);
+  }
+
+  // One row from the catalog. opts.value is a stored value; opts.compact forces a spinner.
+  function schemaRow(container, tool, name, id, opts) {
+    opts = opts || {};
+    var spec = paramSpec(tool, name);
+    var ui = spec.ui, schema = spec.schema;
+    var value = paramDefault(tool, name);
+    if (opts.value != null) value = typeof opts.value === "number" ? _toControl(ui, opts.value) : opts.value;
+    var control, valueId = null;
+    if (schema.type === "boolean") {
+      control = checkboxInput(id, !!value);
+    } else {
+      var min = ui.min != null ? ui.min : schema.minimum;
+      var max = ui.max != null ? ui.max : schema.maximum;
+      var step = ui.step || (schema.type === "integer" ? 1 : 0.01);
+      if (opts.compact || ui.control === "number" || min == null || max == null) {
+        control = numberInput(id, min, max, value, step);
+      } else {
+        control = rangeInput(id, min, max, value, step);
+        if (ui.display === "percent") asPercent(control);
+        if (ui.unit) withUnit(control, ui.unit);
+        valueId = id + "Val";
+      }
+    }
+    var row = tagRow(addParamRow(container, paramLabel(tool, name), control, valueId), tool, name);
+    if (ui.hint) row.querySelector(".param-control").appendChild(el("span", "param-hint", ui.hint));
+    return row;
+  }
+
+  function intervalSlot(tool, id) {
+    var ui = paramSpec(tool, "interval").ui;
+    renderIntervalSlot(id, ui.min, ui.max, paramDefault(tool, "interval"), ui.step);
+  }
+
+  // ---- Advanced section ----
+  // One switch for every panel and multitool step, remembered across sessions.
+
+  function setAdvancedOpen(open) {
+    state.advancedOpen = !!open;
+    setStoredUIStateField("screenspace", "advancedOpen", state.advancedOpen);
+    _applyAdvancedOpen();
+  }
+
+  function _applyAdvancedOpen() {
+    var root = qs("#workflowParams");
+    if (root) root.classList.toggle("ss-adv-open", !!state.advancedOpen);
+    qsa("#workflowParams .ss-adv-toggle").forEach(function (btn) {
+      btn.setAttribute("aria-expanded", state.advancedOpen ? "true" : "false");
+    });
+  }
+
+  // Moves a panel's advanced rows behind one "Advanced" toggle at its end.
+  function groupAdvanced(container) {
+    var rows = Array.prototype.filter.call(container.children, function (c) {
+      return c.classList.contains("param-row") && c.hasAttribute("data-advanced");
+    });
+    if (!rows.length) return;
+    var toggle = el("button", "ss-adv-toggle");
+    toggle.type = "button";
+    toggle.appendChild(iconMaskSpan("chevron-right", { className: "ss-adv-chevron" }));
+    toggle.appendChild(el("span", null, "Advanced"));
+    toggle.appendChild(el("span", "ss-adv-changed"));
+    toggle.addEventListener("click", function () { setAdvancedOpen(!state.advancedOpen); });
+    var group = el("div", "ss-adv-group");
+    rows.forEach(function (r) { group.appendChild(r); });
+    container.appendChild(toggle);
+    container.appendChild(group);
+    _applyAdvancedOpen();
+  }
+
+  // "· 2 changed" on each toggle, so hidden tweaks stay visible.
+  function _syncAdvancedChanged() {
+    qsa("#workflowParams .ss-adv-group").forEach(function (group) {
+      var toggle = group.previousElementSibling;
+      var note = toggle && toggle.querySelector(".ss-adv-changed");
+      if (!note) return;
+      var n = group.querySelectorAll(".param-reset:not(.hidden)").length;
+      note.textContent = n ? "\u00b7 " + n + " changed" : "";
+    });
+  }
+
 
   function renderColorParams(container) {
     var pickerGroup = el("div", "color-picker-group");
@@ -152,15 +274,15 @@
     });
 
     var tolSlider = rangeInput("paramColorTol", 0, 100, 30);
-    addParamRow(container, "Tolerance", tolSlider, "paramColorTolVal");
+    tagRow(addParamRow(container, paramLabel("color", "tolerance"), tolSlider, "paramColorTolVal"), "color", "tolerance");
     tolSlider.addEventListener("input", function () {
       SS.renderColorPalette();
     });
 
     // Match mode (average vs presence) + the presence-only "Min area" row.
     var minAreaRow;
-    var modeRow = el("div", "param-row");
-    modeRow.appendChild(el("span", "param-label", "Mode"));
+    var modeRow = tagRow(el("div", "param-row"), "color", "color_mode");
+    modeRow.appendChild(el("span", "param-label", paramLabel("color", "color_mode")));
     var modeControl = el("div", "param-control");
     modeControl.appendChild(
       buildColorModeControl("paramColorMode", "average", false, function (mode) {
@@ -169,9 +291,9 @@
     );
     modeRow.appendChild(modeControl);
     container.appendChild(modeRow);
-    minAreaRow = addParamRow(
-      container, "Min area %", rangeInput("paramColorMinArea", 0, 100, 1, 1), "paramColorMinAreaVal"
-    );
+    minAreaRow = tagRow(addParamRow(
+      container, paramLabel("color", "min_coverage"), rangeInput("paramColorMinArea", 0, 100, 1, 1), "paramColorMinAreaVal"
+    ), "color", "min_coverage");
     minAreaRow.id = "paramColorMinAreaRow";
     minAreaRow.classList.add("hidden");
     // Region-aware readout; runs after addParamRow's generic listener and overwrites the
@@ -186,7 +308,7 @@
     }
     _updateMinAreaReadout("");
 
-    renderIntervalSlot("paramColorInterval", 0.5, 60, 1.0, 0.5);
+    intervalSlot("color", "paramColorInterval");
 
     SS.renderColorPalette();
     SS.renderBrightnessStrip();
@@ -196,8 +318,8 @@
   }
 
   function renderSimilarityParams(container) {
-    var refRow = el("div", "param-row");
-    var refLabel = el("span", "param-label", "Reference");
+    var refRow = tagRow(el("div", "param-row"), "similarity", "reference_timestamp");
+    var refLabel = el("span", "param-label", paramLabel("similarity", "reference_timestamp"));
     var refControl = el("div", "param-control");
     var refBtn = el("button", "btn btn-small", "Capture Current Frame");
     refBtn.addEventListener("click", function () {
@@ -215,18 +337,15 @@
     refRow.appendChild(refLabel);
     refRow.appendChild(refControl);
     container.appendChild(refRow);
-    addParamRow(container, "Strictness", asPercent(rangeInput("paramSimThresh", 0.50, 1.00, 0.90, 0.01)), "paramSimThreshVal");
-    renderIntervalSlot("paramSimInterval", 0.5, 60, 1.0, 0.5);
+    schemaRow(container, "similarity", "threshold", "paramSimThresh");
+    intervalSlot("similarity", "paramSimInterval");
   }
 
   function renderTextParams(container) {
-    addParamRow(container, "Search text", textInput("paramTextSearch", "Enter text to find..."));
-    addParamRow(container, "Text match", asPercent(rangeInput("paramTextFuzzy", 0.50, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold, 0.75), 0.01)), "paramTextFuzzyVal");
-    addParamRow(container, "Min confidence", asPercent(rangeInput("paramTextOcrConf", 0.00, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrMinConfidence, 0.6), 0.01)), "paramTextOcrConfVal");
-    renderIntervalSlot("paramTextInterval", 0.5, 60, 2.0, 0.5);
-    var langRow = el("div", "param-row");
-    langRow.appendChild(el("span", "param-label", "Language"));
-    var langControl = el("div", "param-control");
+    labeledRow(container, "text", "search_string", textInput("paramTextSearch", "Enter text to find..."));
+    schemaRow(container, "text", "fuzzy_threshold", "paramTextFuzzy");
+    schemaRow(container, "text", "ocr_confidence_threshold", "paramTextOcrConf");
+    intervalSlot("text", "paramTextInterval");
     var langSel = document.createElement("select");
     langSel.id = "paramTextLang";
     [["en", "English"], ["es", "Spanish"], ["fr", "French"], ["de", "German"],
@@ -235,17 +354,15 @@
       opt.value = pair[0];
       langSel.appendChild(opt);
     });
-    langControl.appendChild(langSel);
-    langRow.appendChild(langControl);
-    container.appendChild(langRow);
-    addParamRow(container, "Enhance text", checkboxInput("paramTextOcrPreprocess"));
-    addParamRow(container, "Fix look-alikes", buildNormalizeControl("paramTextOcrNormalize", "off"));
-    addParamRow(container, "Consecutive", numberInput("paramTextConsecutive", 1, 10, 1, 1));
+    labeledRow(container, "text", "languages", langSel);
+    schemaRow(container, "text", "ocr_preprocess", "paramTextOcrPreprocess");
+    labeledRow(container, "text", "ocr_normalize", buildNormalizeControl("paramTextOcrNormalize", "off"));
+    schemaRow(container, "text", "require_consecutive", "paramTextConsecutive");
   }
 
   function renderNumbersParams(container) {
-    var opRow = el("div", "param-row");
-    opRow.appendChild(el("span", "param-label", "Operator"));
+    var opRow = tagRow(el("div", "param-row"), "numbers", "operator");
+    opRow.appendChild(el("span", "param-label", paramLabel("numbers", "operator")));
     var opControl = el("div", "param-control");
     var opSel = document.createElement("select");
     opSel.id = "paramNumOperator";
@@ -269,19 +386,19 @@
     opControl.appendChild(opSel);
     opRow.appendChild(opControl);
     container.appendChild(opRow);
-    var targetRow = el("div", "param-row");
+    var targetRow = tagRow(el("div", "param-row"), "numbers", "target_value");
     targetRow.id = "paramNumTargetRow";
-    targetRow.appendChild(el("span", "param-label", "Target value"));
+    targetRow.appendChild(el("span", "param-label", paramLabel("numbers", "target_value")));
     var targetCtrl = el("div", "param-control");
-    var targetInp = numberInput("paramNumTarget", -999999, 999999, 100, 1);
+    var targetInp = numberInput("paramNumTarget", -999999, 999999, paramDefault("numbers", "target_value"), 1);
     targetInp.className = "param-input-wide";
     targetCtrl.appendChild(targetInp);
     targetRow.appendChild(targetCtrl);
     container.appendChild(targetRow);
-    var numRangeRow = el("div", "param-row");
+    var numRangeRow = tagRow(el("div", "param-row"), "numbers", "range_min");
     numRangeRow.id = "paramNumRangeRow";
     numRangeRow.style.display = "none";
-    numRangeRow.appendChild(el("span", "param-label", "Range"));
+    numRangeRow.appendChild(el("span", "param-label", paramLabel("numbers", "range_min")));
     var rangeCtrl = el("div", "param-control");
     var minInp = numberInput("paramNumMin", -999999, 999999, 0, 1);
     var maxInp = numberInput("paramNumMax", -999999, 999999, 100, 1);
@@ -291,21 +408,16 @@
     rangeCtrl.appendChild(maxInp);
     numRangeRow.appendChild(rangeCtrl);
     container.appendChild(numRangeRow);
-    addParamRow(container, "Min confidence", asPercent(rangeInput("paramNumOcrConf", 0.00, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrMinConfidence, 0.6), 0.01)), "paramNumOcrConfVal");
-    addParamRow(container, "Enhance text", checkboxInput("paramNumOcrPreprocess"));
-    addParamRow(container, "Whole numbers", checkboxInput("paramNumIntegersOnly"));
-    renderIntervalSlot("paramNumInterval", 0.5, 60, 2.0, 0.5);
-    addParamRow(container, "Consecutive", numberInput("paramNumConsecutive", 1, 10, 1, 1));
+    schemaRow(container, "numbers", "integers_only", "paramNumIntegersOnly");
+    schemaRow(container, "numbers", "ocr_confidence_threshold", "paramNumOcrConf");
+    schemaRow(container, "numbers", "ocr_preprocess", "paramNumOcrPreprocess");
+    intervalSlot("numbers", "paramNumInterval");
+    schemaRow(container, "numbers", "require_consecutive", "paramNumConsecutive");
   }
 
   function renderTimelapseParams(container) {
-    addParamRow(container, "Speed", numberInput("paramTlSpeed", 2, 100, 10, 1));
-    addParamRow(container, "Sample every", numberInput("paramTlSampleInterval", 0, 60, 0, 0.5), "paramTlSampleIntervalVal");
-    var siHint = el("span", "param-hint", "seconds (0 = every frame)");
-    container.lastChild.querySelector(".param-control").appendChild(siHint);
-    var fmtRow = el("div", "param-row");
-    fmtRow.appendChild(el("span", "param-label", "Format"));
-    var fmtControl = el("div", "param-control");
+    schemaRow(container, "timelapse", "speedup_factor", "paramTlSpeed");
+    schemaRow(container, "timelapse", "sample_interval", "paramTlSampleInterval");
     var fmtSel = document.createElement("select");
     fmtSel.id = "paramTlFormat";
     [["mp4", "Video (.mp4)"], ["gif", "GIF (.gif)"]].forEach(function (pair) {
@@ -313,9 +425,7 @@
       opt.value = pair[0];
       fmtSel.appendChild(opt);
     });
-    fmtControl.appendChild(fmtSel);
-    fmtRow.appendChild(fmtControl);
-    container.appendChild(fmtRow);
+    labeledRow(container, "timelapse", "output_format", fmtSel);
   }
 
   // Client-side same-frame crop of the region for the reference row; the run re-extracts
@@ -394,8 +504,9 @@
 
   // Template + Shape reference row; the drag overlay stays template-only. opts.draw adds
   // paint-on-frame.
-  function renderRefCaptureRow(container, labelText, opts) {
-    var tmplRefRow = el("div", "param-row");
+  function renderRefCaptureRow(container, tool, opts) {
+    var labelText = paramLabel(tool, "reference_timestamp");
+    var tmplRefRow = tagRow(el("div", "param-row"), tool, "reference_timestamp");
     tmplRefRow.appendChild(el("span", "param-label", labelText));
     var tmplRefCtrl = el("div", "param-control");
     var tmplCapBtn = el("button", "btn btn-small ss-template-icon-btn ss-template-icon-btn--capture");
@@ -503,17 +614,15 @@
   }
 
   // Template + Shape: a frame counts only inside this matches-per-frame range.
-  function renderMatchRangeRows(container, prefix) {
-    addParamRow(container, "Min matches", numberInput(prefix + "MinMatches", 1, 99, 1, 1));
-    addParamRow(container, "Max matches", numberInput(prefix + "MaxMatches", 0, 99, 0, 1));
-    var capHint = el("span", "param-hint", "per frame (0 = no limit)");
-    container.lastChild.querySelector(".param-control").appendChild(capHint);
+  function renderMatchRangeRows(container, tool, prefix) {
+    schemaRow(container, tool, "min_matches", prefix + "MinMatches");
+    schemaRow(container, tool, "max_matches", prefix + "MaxMatches");
   }
 
   function renderTemplateParams(container) {
-    renderRefCaptureRow(container, "Template");
-    addParamRow(container, "Strictness", asPercent(rangeInput("paramTemplateThresh", 0.50, 1.00, 0.70, 0.01)), "paramTemplateThreshVal");
-    addParamRow(container, "Template size", withUnit(rangeInput("paramTemplateScale", 25, 200, 100, 5), "%"), "paramTemplateScaleVal");
+    renderRefCaptureRow(container, "template");
+    schemaRow(container, "template", "threshold", "paramTemplateThresh");
+    schemaRow(container, "template", "template_scale", "paramTemplateScale");
     var scaleSlider = qs("#paramTemplateScale");
     if (scaleSlider) {
       state.templateScalePreview = numberOrDefault(scaleSlider.value, 100) / 100;
@@ -522,29 +631,24 @@
         SS.renderOverlay();
       });
     }
-    renderMatchRangeRows(container, "paramTemplate");
-
-    renderIntervalSlot("paramTemplateInterval", 0.5, 60, 1.0, 0.5);
+    renderMatchRangeRows(container, "template", "paramTemplate");
+    intervalSlot("template", "paramTemplateInterval");
   }
 
   function renderShapeParams(container) {
-    renderRefCaptureRow(container, "Shape", { draw: true });
-    addParamRow(container, "Strictness", asPercent(rangeInput("paramShapeThresh", 0.30, 1.00, 0.55, 0.01)), "paramShapeThreshVal");
-    addParamRow(container, "Smallest size", withUnit(rangeInput("paramShapeScaleMin", 25, 400, 50, 5), "%"), "paramShapeScaleMinVal");
-    var rowXMin = container.lastChild;
-    addParamRow(container, "Largest size", withUnit(rangeInput("paramShapeScaleMax", 25, 400, 200, 5), "%"), "paramShapeScaleMaxVal");
-    var rowXMax = container.lastChild;
-    addParamRow(container, "Size steps", numberInput("paramShapeSteps", 1, 12, 7, 1));
-    var rowXSteps = container.lastChild;
+    renderRefCaptureRow(container, "shape", { draw: true });
+    schemaRow(container, "shape", "threshold", "paramShapeThresh");
+    var rowXMin = schemaRow(container, "shape", "scale_min", "paramShapeScaleMin");
+    var rowXMax = schemaRow(container, "shape", "scale_max", "paramShapeScaleMax");
+    var rowXSteps = schemaRow(container, "shape", "scale_steps", "paramShapeSteps");
     // Unlinked axes: width-only sliders plus a height ladder; the sweep multiplies cost.
     var linkCb = checkboxInput("paramShapeLinkAxes", true);
-    addParamRow(container, "Link axes", linkCb);
-    addParamRow(container, "Smallest height", withUnit(rangeInput("paramShapeScaleYMin", 25, 400, 90, 5), "%"), "paramShapeScaleYMinVal");
-    var rowYMin = container.lastChild;
-    addParamRow(container, "Largest height", withUnit(rangeInput("paramShapeScaleYMax", 25, 400, 110, 5), "%"), "paramShapeScaleYMaxVal");
-    var rowYMax = container.lastChild;
-    addParamRow(container, "Height steps", numberInput("paramShapeStepsY", 1, 12, 3, 1));
-    var rowYSteps = container.lastChild;
+    var linkRow = addParamRow(container, "Link axes", linkCb);
+    linkRow.setAttribute("data-advanced", "");
+    linkRow.firstChild.setAttribute("data-desc", "Uncheck to size width and height apart. Slower");
+    var rowYMin = schemaRow(container, "shape", "scale_y_min", "paramShapeScaleYMin");
+    var rowYMax = schemaRow(container, "shape", "scale_y_max", "paramShapeScaleYMax");
+    var rowYSteps = schemaRow(container, "shape", "scale_y_steps", "paramShapeStepsY");
     function syncAxisRows() {
       var show = !linkCb.checked;
       rowYMin.style.display = show ? "" : "none";
@@ -557,8 +661,8 @@
     }
     linkCb.addEventListener("change", syncAxisRows);
     syncAxisRows();
-    renderMatchRangeRows(container, "paramShape");
-    renderIntervalSlot("paramShapeInterval", 0.5, 60, 1.0, 0.5);
+    renderMatchRangeRows(container, "shape", "paramShape");
+    intervalSlot("shape", "paramShapeInterval");
   }
 
   function renderSceneParams(container) {
@@ -610,8 +714,8 @@
       sceneList.appendChild(item);
     });
     container.appendChild(sceneList);
-    var addScRow = el("div", "param-row");
-    addScRow.appendChild(el("span", "param-label", "Add Scene"));
+    var addScRow = tagRow(el("div", "param-row"), "scene", "scene_references");
+    addScRow.appendChild(el("span", "param-label", paramLabel("scene", "scene_references")));
     var addScCtrl = el("div", "param-control");
     var scNameInp = textInput("paramSceneName", "e.g. menu, gameplay");
     addScCtrl.appendChild(scNameInp);
@@ -636,7 +740,7 @@
     addScCtrl.appendChild(scCapBtn);
     addScRow.appendChild(addScCtrl);
     container.appendChild(addScRow);
-    renderIntervalSlot("paramSceneInterval", 0.5, 60, 1.0, 0.5);
+    intervalSlot("scene", "paramSceneInterval");
   }
 
   // DOM-only param inputs snapshot by tool-prefixed id across rebuilds; multitool steps
@@ -718,6 +822,8 @@
 
   // `opts.defaults` skips the restore; task restore writes its own saved params next.
   function renderWorkflowParams(opts) {
+    // Rows read labels and defaults from the catalog; the boot fetch renders once it lands.
+    if (!state.toolsLoaded) return;
     if (state.shapeDraw && state.activeWorkflow !== "shape") SS.cancelShapeDraw();
     _mergeParamMap(state.paramValues, _snapshotParamValues());
     _renderWorkflowParamsBuild();
@@ -784,6 +890,7 @@
     // The interval control has no .param-row wrapper, so it is its own row.
     var slot = qs("#workflowIntervalSlot");
     if (slot) _syncParamResetButton(slot);
+    _syncAdvancedChanged();
   }
 
   function _paramRows(container) {
@@ -806,8 +913,8 @@
     container.innerHTML = "";
     SS.setColorHiddenInputs(null);
     hideToolInfoTooltip(true); // also unpins
-    var intervalSlot = qs("#workflowIntervalSlot");
-    if (intervalSlot) intervalSlot.innerHTML = "";
+    var slotEl = qs("#workflowIntervalSlot");
+    if (slotEl) slotEl.innerHTML = "";
     var type = state.activeWorkflow;
 
     var regionPickerWrap = qs("#runRegionPicker");
@@ -821,14 +928,14 @@
 
     if (type === "multitool") {
       SS.renderMultitoolParams(container);
-      renderIntervalSlot("paramMultitoolInterval", 0.5, 60, 1.0, 0.5);
+      intervalSlot("multitool", "paramMultitoolInterval");
     }
     else if (type === "color") renderColorParams(container);
     else if (type === "change") {
-      addParamRow(container, "Min change", asPercent(rangeInput("paramChangeThresh", 0.01, 0.50, 0.03, 0.01)), "paramChangeThreshVal");
-      addParamRow(container, "Noise floor", rangeInput("paramChangeNoise", 0, 100, 30, 1), "paramChangeNoiseVal");
-      renderIntervalSlot("paramChangeInterval", 0.5, 60, 1.0, 0.5);
-      addParamRow(container, "Consecutive", numberInput("paramChangeConsecutive", 1, 10, 1, 1));
+      schemaRow(container, "change", "threshold", "paramChangeThresh");
+      schemaRow(container, "change", "noise_threshold", "paramChangeNoise");
+      intervalSlot("change", "paramChangeInterval");
+      schemaRow(container, "change", "require_consecutive", "paramChangeConsecutive");
     }
     else if (type === "similarity") renderSimilarityParams(container);
     else if (type === "text") renderTextParams(container);
@@ -837,15 +944,15 @@
     else if (type === "template") renderTemplateParams(container);
     else if (type === "shape") renderShapeParams(container);
     else if (type === "flow") {
-      addParamRow(container, "Min movement", rangeInput("paramFlowMag", 0.5, 20.0, 2.0, 0.5), "paramFlowMagVal");
-      renderIntervalSlot("paramFlowInterval", 0.5, 60, 1.0, 0.5);
-      addParamRow(container, "Consecutive", numberInput("paramFlowConsecutive", 1, 10, 1, 1));
+      schemaRow(container, "flow", "magnitude_threshold", "paramFlowMag");
+      intervalSlot("flow", "paramFlowInterval");
+      schemaRow(container, "flow", "require_consecutive", "paramFlowConsecutive");
     }
     else if (type === "scene") renderSceneParams(container);
     else if (type === "inactivity") {
-      addParamRow(container, "Sensitivity", rangeInput("paramInactThresh", 0, 30, 10, 1), "paramInactThreshVal");
-      addParamRow(container, "Min duration (s)", numberInput("paramInactMinDur", 0.5, 60, 2.0, 0.5));
-      renderIntervalSlot("paramInactInterval", 0.5, 60, 1.0, 0.5);
+      schemaRow(container, "inactivity", "threshold", "paramInactThresh");
+      schemaRow(container, "inactivity", "min_duration", "paramInactMinDur");
+      intervalSlot("inactivity", "paramInactInterval");
     }
     else if (type === "boundary") {
       // Metric: Auto sends nothing (server default, currently Hybrid); pHash is the v1
@@ -857,37 +964,37 @@
         opt.value = pair[0];
         metricSel.appendChild(opt);
       });
-      addParamRow(container, "Metric", metricSel);
+      labeledRow(container, "boundary", "metric", metricSel);
       // Full phash Hamming span (0..64); drives the pHash metric and Hybrid's spike check.
-      addParamRow(container, "Min jump", rangeInput("paramBoundaryThresh", 0, 64, 14, 1), "paramBoundaryThreshVal");
-      addParamRow(container, "Min gap (s)", numberInput("paramBoundaryMinGap", 0.5, 60, 3.0, 0.5));
-      renderIntervalSlot("paramBoundaryInterval", 0.5, 60, 1.0, 0.5);
+      schemaRow(container, "boundary", "threshold", "paramBoundaryThresh");
+      schemaRow(container, "boundary", "min_gap", "paramBoundaryMinGap");
+      intervalSlot("boundary", "paramBoundaryInterval");
     }
     else if (type === "attention") {
       // Peak-jump distance as a fraction of the screen diagonal, and the EMA smoothing
       // alpha.
-      addParamRow(container, "Min shift", asPercent(rangeInput("paramAttnShift", 0.05, 0.50, 0.15, 0.01)), "paramAttnShiftVal");
-      addParamRow(container, "Smoothing", rangeInput("paramAttnSmooth", 0.1, 1.0, 0.6, 0.05), "paramAttnSmoothVal");
-      // Channel weights (defaults mirror SCREENSPACE_ATTENTION_WEIGHT_*); Faces at 0
-      // disables the Haar channel.
-      addParamRow(container, "Unusual detail", rangeInput("paramAttnWSpectral", 0, 2.0, 1.0, 0.05), "paramAttnWSpectralVal");
-      addParamRow(container, "Contrast", rangeInput("paramAttnWContrast", 0, 2.0, 0.7, 0.05), "paramAttnWContrastVal");
-      addParamRow(container, "Motion", rangeInput("paramAttnWMotion", 0, 2.0, 1.2, 0.05), "paramAttnWMotionVal");
-      addParamRow(container, "Faces", rangeInput("paramAttnWFace", 0, 2.0, 0, 0.05), "paramAttnWFaceVal");
-      addParamRow(container, "Center bias", rangeInput("paramAttnCenterBias", 0, 1.0, 0.25, 0.05), "paramAttnCenterBiasVal");
-      renderIntervalSlot("paramAttnInterval", 0.5, 60, 0.5, 0.5);
+      schemaRow(container, "attention", "shift_threshold", "paramAttnShift");
+      schemaRow(container, "attention", "ema_alpha", "paramAttnSmooth");
+      // Faces at 0 disables the Haar channel.
+      schemaRow(container, "attention", "weight_spectral", "paramAttnWSpectral");
+      schemaRow(container, "attention", "weight_contrast", "paramAttnWContrast");
+      schemaRow(container, "attention", "weight_motion", "paramAttnWMotion");
+      schemaRow(container, "attention", "weight_face", "paramAttnWFace");
+      schemaRow(container, "attention", "center_bias", "paramAttnCenterBias");
+      intervalSlot("attention", "paramAttnInterval");
     }
 
     if (type !== "timelapse") {
       var eventLabel = textInput("paramEventLabel", "e.g. low_health");
       eventLabel.className = "param-input-half";
-      addParamRow(container, "Event label", eventLabel);
+      labeledRow(container, type, "event_label", eventLabel);
       // Boundary and attention emit transitions, not detections, so "Detect first" doesn't
       // apply.
       if (type !== "boundary" && type !== "attention") {
-        addParamRow(container, "Detect first", checkboxInput("paramDetectFirst"));
+        labeledRow(container, type, "detect_first", checkboxInput("paramDetectFirst"));
       }
     }
+    groupAdvanced(container);
 
     // Timelapse has no scan modes; boundary runs its own coarse pass. Multitool skips this.
     var scanPicker = type === "multitool" ? null : qs("#runScanModePicker");
@@ -959,6 +1066,13 @@
   }
 
   SS.initParamResets = initParamResets;
+  SS.paramSpec = paramSpec;
+  SS.paramDefault = paramDefault;
+  SS.paramLabel = paramLabel;
+  SS.paramHelp = paramHelp;
+  SS.schemaRow = schemaRow;
+  SS.tagRow = tagRow;
+  SS.groupAdvanced = groupAdvanced;
   SS.refTimeChip = refTimeChip;
   SS.renderWorkflowParams = renderWorkflowParams;
   SS.installUploadedRef = installUploadedRef;

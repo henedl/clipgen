@@ -2654,6 +2654,51 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   max-width: 100%;
 }
 
+/* Advanced rows: one disclosure per panel and multitool step, opened together. */
+.ss-adv-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  align-self: flex-start;
+  margin: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+  cursor: pointer;
+}
+
+.ss-adv-toggle:hover {
+  color: var(--color-text);
+}
+
+.ss-adv-chevron {
+  display: block;
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+  background: currentColor;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.ss-adv-open .ss-adv-chevron {
+  transform: rotate(90deg);
+}
+
+.ss-adv-changed {
+  color: var(--color-accent);
+}
+
+.ss-adv-group {
+  display: none;
+}
+
+.ss-adv-open .ss-adv-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
 .param-hint {
   font-size: var(--text-xs);
   color: var(--color-text-dim);

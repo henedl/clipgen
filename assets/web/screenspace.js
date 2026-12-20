@@ -255,6 +255,9 @@
     // reset buttons. See _snapshotParamValues.
     paramValues: {},
     paramDefaults: {},
+    // Panels wait for /api/tools; the Advanced switch is shared by every panel.
+    toolsLoaded: false,
+    advancedOpen: !!getStoredUIState("screenspace").advancedOpen,
   };
 
   var _playheadRaf = 0;
@@ -799,97 +802,6 @@
     return !!(tool && tool.supports_fast_scan);
   }
 
-  var PARAM_DESCRIPTIONS = {
-    _shared: {
-      "Event label":      "Tag added to each event this scan creates",
-      "Detect first":     "Stop at the first match",
-      "Region":           "Which screen region this step analyzes",
-      "Consecutive":      "Matching samples in a row before an event fires; hides one-frame flicker",
-    },
-    color: {
-      "Tolerance":        "How far from the target color still counts",
-      "Hex color":        "Target color in hex",
-      "Mode":             "Average: the region's mean color. Presence: the color anywhere in it",
-      "Min area %":       "Presence only: smallest share of the region that must match",
-    },
-    change: {
-      "Min change":       "Share of the region that must change. Raise it to ignore flicker",
-      "Noise floor":      "Pixel differences below this count as noise",
-    },
-    similarity: {
-      "Reference":        "The frame later frames must match",
-      "Strictness":       "How close a frame must look. Lower it for looser matches",
-    },
-    text: {
-      "Search text":      "Text to find; small misreads are allowed",
-      "Text match":       "How closely the text must match. 100% means exact",
-      "Min confidence":   "Ignore OCR readings below this confidence",
-      "Enhance text":     "Upscale and sharpen small text before reading. Slower",
-      "Fix look-alikes":  "Treat look-alike glyphs (0/O, 1/l) as digits or letters",
-      "Language":         "Language of the text",
-    },
-    numbers: {
-      "Operator":         "How the number read compares to the target",
-      "Target value":     "Number to compare against",
-      "Range":            "Lowest and highest accepted values",
-      "Min confidence":   "Ignore OCR readings below this confidence",
-      "Enhance text":     "Upscale and sharpen small text before reading. Slower",
-      "Whole numbers":    "Ignore numbers with a decimal point or sign",
-    },
-    timelapse: {
-      "Speed":            "How many times faster than real time",
-      "Sample every":     "Seconds between kept frames; 0 keeps every frame",
-      "Format":           "Video or animated GIF",
-    },
-    template: {
-      "Template":         "Capture or upload the picture to find. The region scopes where",
-      "Strictness":       "How closely the picture must match. Lower it for looser matches",
-      "Template size":    "Resize the reference before matching",
-      "Min matches":      "Fewest matches a frame needs",
-      "Max matches":      "Most matches a frame may hold; 0 means no limit",
-    },
-    shape: {
-      "Shape":            "Capture, upload or draw the shape. Only its outline is matched",
-      "Strictness":       "How closely the outline must match. Lower it for looser matches",
-      "Smallest size":    "Smallest size tried, as a percent of the reference",
-      "Largest size":     "Largest size tried, as a percent of the reference",
-      "Size steps":       "Sizes tried between smallest and largest. More is slower",
-      "Link axes":        "Uncheck to size width and height apart, for stretching buttons. Slower",
-      "Smallest width":   "Smallest width tried, as a percent of the reference",
-      "Largest width":    "Largest width tried, as a percent of the reference",
-      "Width steps":      "Widths tried between smallest and largest",
-      "Smallest height":  "Smallest height tried, as a percent of the reference",
-      "Largest height":   "Largest height tried, as a percent of the reference",
-      "Height steps":     "Heights tried between smallest and largest",
-      "Min matches":      "Fewest matches a frame needs",
-      "Max matches":      "Most matches a frame may hold; 0 means no limit",
-    },
-    flow: {
-      "Min movement":     "Smallest average movement, in pixels, that counts",
-    },
-    scene: {
-      "Add Scene":        "Name and capture each screen to recognize",
-    },
-    inactivity: {
-      "Sensitivity":      "How much change still counts as still. Raise it for more hits",
-      "Min duration (s)": "Seconds of stillness before a stall is reported",
-    },
-    boundary: {
-      "Metric":           "Auto is recommended. pHash marks any big frame-to-frame jump",
-      "Min jump":         "Smallest frame-to-frame change that marks a screen change",
-      "Min gap (s)":      "Seconds to wait before another screen change may fire",
-    },
-    attention: {
-      "Min shift":        "How far focus must jump, as a share of the screen",
-      "Smoothing":        "How fast the map follows new frames. 1 means instantly",
-      "Unusual detail":   "Weight of odd shapes and busy areas",
-      "Contrast":         "Weight of elements that differ from their surroundings",
-      "Motion":           "Weight of areas that changed since the last sample",
-      "Faces":            "Weight of faces, such as a webcam inset. 0 turns it off",
-      "Center bias":      "How much the map favors the screen center",
-    },
-  };
-
   function renderScanModePicker() {
     var wrap = qs("#runScanModePicker");
     if (!wrap) return;
@@ -942,13 +854,14 @@
       return state.activeWorkflow;
     }
 
-    function getDescription(labelText, toolType) {
-      if (!toolType) return null;
-      var toolMap = PARAM_DESCRIPTIONS[toolType];
-      if (toolMap && toolMap[labelText]) return toolMap[labelText];
-      var shared = PARAM_DESCRIPTIONS._shared;
-      if (shared && shared[labelText]) return shared[labelText];
-      return null;
+    // A label's own data-desc, else the catalog help for its row's param.
+    function getDescription(labelEl, toolType) {
+      var own = labelEl.getAttribute("data-desc");
+      if (own) return own;
+      var row = labelEl.closest(".param-row");
+      var name = row && row.getAttribute("data-param");
+      if (!toolType || !name || !SS.paramHelp) return null;
+      return SS.paramHelp(toolType, name) || null;
     }
 
     container.addEventListener("mouseenter", function (e) {
@@ -961,8 +874,7 @@
       }
       var label = e.target.closest(".param-label");
       if (!label) return;
-      var text = label.textContent.trim();
-      var desc = getDescription(text, getToolType(label));
+      var desc = getDescription(label, getToolType(label));
       if (!desc) return;
       tooltip.show(label, desc);
     }, true);
@@ -3123,9 +3035,11 @@
     // Load initial data; the tool catalog first so the pickers can consult it.
     apiGet("api/tools")
       .then(function (data) {
-        if (!data.ok) return;
+        if (!data.ok) throw new Error("no tool catalog");
         state.tools = data.tools || {};
         setToolLabels(state.tools);
+        state.toolsLoaded = true;
+        renderWorkflowParams();
         // The grouped nav may have been built before the labels arrived.
         qsa("#workflowCategories .ss-cat-item").forEach(function (item) {
           var label = item.querySelector(".ss-cat-item-label");
@@ -3135,7 +3049,13 @@
         markAiTools();
         updateRunButton();
       })
-      .catch(function () {})
+      .catch(function () {
+        // No catalog: render bare rows rather than an empty panel.
+        if (!state.toolsLoaded) {
+          state.toolsLoaded = true;
+          renderWorkflowParams();
+        }
+      })
       .then(function () { return apiGet("api/participants"); })
       .then(function (data) {
         if (!data.ok) return;

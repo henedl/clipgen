@@ -172,8 +172,8 @@ function numberInput(id, min, max, value, step) {
   var inp = document.createElement("input");
   inp.type = "number";
   inp.id = id;
-  inp.min = min;
-  inp.max = max;
+  if (min != null) inp.min = min;
+  if (max != null) inp.max = max;
   if (step) inp.step = step;
   inp.value = value;
   return inp;

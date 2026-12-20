@@ -128,3 +128,25 @@ def test_workflow_scan_params_are_declared():
     for name in workflows_catalog._SS_DETECTOR_SPECS:
         built = workflows._build_ss_scan_params(name, {})
         assert set(built) <= set(_schema(name)["properties"]), name
+
+
+@pytest.mark.parametrize("name", sorted(screenspace.TOOLS))
+def test_param_ui_names_real_params(name):
+    """Panel facts key on task params; a stray key would label nothing."""
+    tool = screenspace.TOOLS[name]
+    ui = screenspace_tools.tool_param_ui(tool)
+    known = set(tool.param_schema) | set(tool.shared_params)
+    assert not set(ui) - known, f"{name}: param_ui names {sorted(set(ui) - known)}"
+    for param, entry in ui.items():
+        assert entry.get("label"), f"{name}.{param} has no label"
+
+
+@pytest.mark.parametrize("name", DESCRIBED)
+def test_catalog_serves_param_ui(name):
+    entry = screenspace_tools.tool_catalog()[name]
+    assert entry["ui"] == screenspace_tools.tool_param_ui(screenspace.TOOLS[name])
+    if "interval" in entry["ui"]:
+        assert (
+            entry["ui"]["interval"]["default"]
+            == entry["params"]["properties"]["interval"]["default"]
+        )

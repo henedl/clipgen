@@ -31,7 +31,12 @@
     updateRunButton = SS.updateRunButton,
     findTask = SS.findTask,
     refTimeChip = SS.refTimeChip,
-    refreshCalibration = SS.refreshCalibration;
+    refreshCalibration = SS.refreshCalibration,
+    schemaRow = SS.schemaRow,
+    tagRow = SS.tagRow,
+    paramLabel = SS.paramLabel,
+    paramDefault = SS.paramDefault,
+    groupAdvanced = SS.groupAdvanced;
 
   // Model-view satellite loads first; late-bound so its focus state stays there.
   function refreshModelView(opts) { return SS.refreshModelView && SS.refreshModelView(opts); }
@@ -51,7 +56,9 @@
 
     // Per-step region selector
     var regionRow = el("div", "param-row");
-    regionRow.appendChild(el("span", "param-label", "Region"));
+    var regionLabel = el("span", "param-label", "Region");
+    regionLabel.setAttribute("data-desc", "Which screen region this step analyzes");
+    regionRow.appendChild(regionLabel);
     var regionCtrl = el("div", "param-control");
     var regionSel = document.createElement("select");
     regionSel.className = "multitool-step-region-select";
@@ -90,6 +97,7 @@
 
     var renderer = MULTITOOL_PARAM_RENDERERS[stepType];
     if (renderer) renderer(body, idx, sfx);
+    groupAdvanced(body);
   }
 
   function _mtRenderColor(body, idx, sfx) {
@@ -99,8 +107,8 @@
     var initS = numberOrDefault(initColor.s, 0);
     var initV = numberOrDefault(initColor.v, 0);
     var initTol = colorTolPct(init.tolerance);
-    var row1 = el("div", "param-row");
-    row1.appendChild(el("span", "param-label", "Hex color"));
+    var row1 = tagRow(el("div", "param-row"), "color", "target_color");
+    row1.appendChild(el("span", "param-label", paramLabel("color", "target_color")));
     var ctrl1 = el("div", "param-control");
     var hexIn = document.createElement("input");
     hexIn.type = "text"; hexIn.id = "paramColorHex" + sfx; hexIn.autocomplete = "off";
@@ -133,7 +141,7 @@
         hV.value = hsv.v;
       }
     });
-    _mtAddNumberRow(body, "Tolerance", "paramColorTol" + sfx, 0, 100, initTol, 1);
+    tagRow(_mtAddNumberRow(body, paramLabel("color", "tolerance"), "paramColorTol" + sfx, 0, 100, initTol, 1), "color", "tolerance");
 
     // Match mode (average vs presence) + presence-only min-area row, mirroring
     // the single-tool color panel.
@@ -142,10 +150,10 @@
     var initMinArea = initMode === "presence"
       ? (init.min_coverage != null ? init.min_coverage * 100 : 0)
       : 1;
-    var modeRow = el("div", "param-row");
-    modeRow.appendChild(el("span", "param-label", "Mode"));
+    var modeRow = tagRow(el("div", "param-row"), "color", "color_mode");
+    modeRow.appendChild(el("span", "param-label", paramLabel("color", "color_mode")));
     var modeCtrl = el("div", "param-control");
-    var minAreaRow = el("div", "param-row" + (initMode === "presence" ? "" : " hidden"));
+    var minAreaRow = tagRow(el("div", "param-row" + (initMode === "presence" ? "" : " hidden")), "color", "min_coverage");
     modeCtrl.appendChild(
       buildColorModeControl("paramColorMode" + sfx, initMode, true, function (mode) {
         minAreaRow.classList.toggle("hidden", mode !== "presence");
@@ -153,7 +161,7 @@
     );
     modeRow.appendChild(modeCtrl);
     body.appendChild(modeRow);
-    minAreaRow.appendChild(el("span", "param-label", "Min area %"));
+    minAreaRow.appendChild(el("span", "param-label", paramLabel("color", "min_coverage")));
     var minAreaCtrl = el("div", "param-control");
     var minAreaInput = numberInput("paramColorMinArea" + sfx, 0, 100, initMinArea, 1);
     minAreaCtrl.appendChild(minAreaInput);
@@ -170,20 +178,20 @@
 
   function _mtRenderChange(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
-    _mtAddNumberRow(body, "Min change", "paramChangeThresh" + sfx, 0.01, 0.50, numberOrDefault(init.threshold, 0.03), 0.01);
-    _mtAddNumberRow(body, "Noise floor", "paramChangeNoise" + sfx, 0, 100, intOrDefault(init.noise_threshold, 30), 1);
+    schemaRow(body, "change", "threshold", "paramChangeThresh" + sfx, { compact: true, value: init.threshold });
+    schemaRow(body, "change", "noise_threshold", "paramChangeNoise" + sfx, { compact: true, value: init.noise_threshold });
   }
 
   function _mtRenderSimilarity(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
-    _mtAddCaptureRefRow(body, idx, "Reference", "paramSimRef" + sfx);
-    _mtAddNumberRow(body, "Strictness", "paramSimThresh" + sfx, 0.50, 1.00, numberOrDefault(init.threshold, 0.90), 0.01);
+    tagRow(_mtAddCaptureRefRow(body, idx, paramLabel("similarity", "reference_timestamp"), "paramSimRef" + sfx), "similarity", "reference_timestamp");
+    schemaRow(body, "similarity", "threshold", "paramSimThresh" + sfx, { compact: true, value: init.threshold });
   }
 
   function _mtRenderText(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
-    var r1 = el("div", "param-row");
-    r1.appendChild(el("span", "param-label", "Search text"));
+    var r1 = tagRow(el("div", "param-row"), "text", "search_string");
+    r1.appendChild(el("span", "param-label", paramLabel("text", "search_string")));
     var c1 = el("div", "param-control");
     var searchIn = document.createElement("input");
     searchIn.type = "text"; searchIn.id = "paramTextSearch" + sfx; searchIn.autocomplete = "off";
@@ -198,11 +206,11 @@
     c1.appendChild(searchIn);
     r1.appendChild(c1);
     body.appendChild(r1);
-    _mtAddNumberRow(body, "Text match", "paramTextFuzzy" + sfx, 0.50, 1.00, numberOrDefault(init.fuzzy_threshold, CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold), 0.01);
-    _mtAddNumberRow(body, "Min confidence", "paramTextOcrConf" + sfx, 0.00, 1.00, numberOrDefault(init.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence), 0.01);
-    _mtAddCheckboxRow(body, "Enhance text", "paramTextOcrPreprocess" + sfx, init.ocr_preprocess);
-    var nr = el("div", "param-row");
-    nr.appendChild(el("span", "param-label", "Fix look-alikes"));
+    schemaRow(body, "text", "fuzzy_threshold", "paramTextFuzzy" + sfx, { compact: true, value: init.fuzzy_threshold });
+    schemaRow(body, "text", "ocr_confidence_threshold", "paramTextOcrConf" + sfx, { compact: true, value: init.ocr_confidence_threshold });
+    schemaRow(body, "text", "ocr_preprocess", "paramTextOcrPreprocess" + sfx, { compact: true, value: init.ocr_preprocess });
+    var nr = tagRow(el("div", "param-row"), "text", "ocr_normalize");
+    nr.appendChild(el("span", "param-label", paramLabel("text", "ocr_normalize")));
     var nc = el("div", "param-control");
     nc.appendChild(buildNormalizeControl("paramTextOcrNormalize" + sfx, init.ocr_normalize, true));
     nr.appendChild(nc);
@@ -211,8 +219,8 @@
 
   function _mtRenderNumbers(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
-    var r1 = el("div", "param-row");
-    r1.appendChild(el("span", "param-label", "Operator"));
+    var r1 = tagRow(el("div", "param-row"), "numbers", "operator");
+    r1.appendChild(el("span", "param-label", paramLabel("numbers", "operator")));
     var c1 = el("div", "param-control");
     var sel = document.createElement("select");
     sel.id = "paramNumOperator" + sfx;
@@ -226,19 +234,19 @@
     c1.appendChild(sel);
     r1.appendChild(c1);
     body.appendChild(r1);
-    var r2 = el("div", "param-row");
-    r2.appendChild(el("span", "param-label", "Target value"));
+    var r2 = tagRow(el("div", "param-row"), "numbers", "target_value");
+    r2.appendChild(el("span", "param-label", paramLabel("numbers", "target_value")));
     var c2 = el("div", "param-control");
     var targetIn = document.createElement("input");
     targetIn.type = "number"; targetIn.id = "paramNumTarget" + sfx; targetIn.className = "param-input-wide";
     targetIn.style.fontSize = "var(--text-xs)";
-    targetIn.value = numberOrDefault(init.target_value, 0);
+    targetIn.value = numberOrDefault(init.target_value, paramDefault("numbers", "target_value"));
     c2.appendChild(targetIn);
     r2.appendChild(c2);
     body.appendChild(r2);
-    _mtAddNumberRow(body, "Min confidence", "paramNumOcrConf" + sfx, 0.00, 1.00, numberOrDefault(init.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence), 0.01);
-    _mtAddCheckboxRow(body, "Enhance text", "paramNumOcrPreprocess" + sfx, init.ocr_preprocess);
-    _mtAddCheckboxRow(body, "Whole numbers", "paramNumIntegersOnly" + sfx, init.integers_only);
+    schemaRow(body, "numbers", "integers_only", "paramNumIntegersOnly" + sfx, { compact: true, value: init.integers_only });
+    schemaRow(body, "numbers", "ocr_confidence_threshold", "paramNumOcrConf" + sfx, { compact: true, value: init.ocr_confidence_threshold });
+    schemaRow(body, "numbers", "ocr_preprocess", "paramNumOcrPreprocess" + sfx, { compact: true, value: init.ocr_preprocess });
   }
 
   function _mtRenderTemplate(body, idx, sfx) {
@@ -246,8 +254,8 @@
     var step = state.multitoolSteps[idx];
 
     // Capture-or-upload row like the single-tool template, but state lives on the step.
-    var row = el("div", "param-row");
-    row.appendChild(el("span", "param-label", "Template"));
+    var row = tagRow(el("div", "param-row"), "template", "reference_timestamp");
+    row.appendChild(el("span", "param-label", paramLabel("template", "reference_timestamp")));
     var ctrl = el("div", "param-control");
 
     var info = el("span", "param-value template-upload-info");
@@ -321,16 +329,15 @@
     row.appendChild(ctrl);
     body.appendChild(row);
 
-    _mtAddNumberRow(body, "Strictness", "paramTemplateThresh" + sfx, 0.50, 1.00, numberOrDefault(init.threshold, 0.70), 0.01);
-    _mtAddNumberRow(body, "Template size", "paramTemplateScale" + sfx, 25, 200, init.template_scale != null ? Math.round(init.template_scale * 100) : 100, 5);
-    _mtAddNumberRow(body, "Min matches", "paramTemplateMinMatches" + sfx, 1, 99, intOrDefault(init.min_matches, 1), 1);
-    _mtAddNumberRow(body, "Max matches", "paramTemplateMaxMatches" + sfx, 0, 99, intOrDefault(init.max_matches, 0), 1);
-    body.lastChild.querySelector(".param-control").appendChild(el("span", "param-hint", "0 = no limit"));
+    schemaRow(body, "template", "threshold", "paramTemplateThresh" + sfx, { compact: true, value: init.threshold });
+    schemaRow(body, "template", "template_scale", "paramTemplateScale" + sfx, { compact: true, value: init.template_scale });
+    schemaRow(body, "template", "min_matches", "paramTemplateMinMatches" + sfx, { compact: true, value: init.min_matches });
+    schemaRow(body, "template", "max_matches", "paramTemplateMaxMatches" + sfx, { compact: true, value: init.max_matches });
   }
 
   function _mtRenderFlow(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
-    _mtAddNumberRow(body, "Min movement", "paramFlowMag" + sfx, 0.5, 20, numberOrDefault(init.magnitude_threshold, 2.0), 0.5);
+    schemaRow(body, "flow", "magnitude_threshold", "paramFlowMag" + sfx, { compact: true, value: init.magnitude_threshold });
   }
 
   function _mtRenderScene(body, idx, sfx) {
@@ -374,8 +381,8 @@
     }
     renderMtScenes();
     body.appendChild(sceneList);
-    var addScRow = el("div", "param-row");
-    addScRow.appendChild(el("span", "param-label", "Add Scene"));
+    var addScRow = tagRow(el("div", "param-row"), "scene", "scene_references");
+    addScRow.appendChild(el("span", "param-label", paramLabel("scene", "scene_references")));
     var addScCtrl = el("div", "param-control");
     var scNameInp = textInput("paramSceneName" + sfx, "e.g. menu, gameplay");
     addScCtrl.appendChild(scNameInp);
@@ -404,14 +411,7 @@
     c.appendChild(numberInput(id, min, max, def, step));
     r.appendChild(c);
     body.appendChild(r);
-  }
-  function _mtAddCheckboxRow(body, label, id, checked) {
-    var r = el("div", "param-row");
-    r.appendChild(el("span", "param-label", label));
-    var c = el("div", "param-control");
-    c.appendChild(checkboxInput(id, checked));
-    r.appendChild(c);
-    body.appendChild(r);
+    return r;
   }
   function _mtAddCaptureRefRow(body, idx, label, tsLabelId) {
     var r = el("div", "param-row");
@@ -442,6 +442,7 @@
     c.appendChild(cell);
     r.appendChild(c);
     body.appendChild(r);
+    return r;
   }
 
   var MULTITOOL_PARAM_RENDERERS = {
@@ -523,10 +524,10 @@
       init.integers_only = !!((qs("#paramNumIntegersOnly" + sfx) || {}).checked);
     } else if (step.type === "template") {
       init.threshold = numberOrDefault((qs("#paramTemplateThresh" + sfx) || {}).value, init.threshold);
-      var tScalePct = numberOrDefault((qs("#paramTemplateScale" + sfx) || {}).value, 100);
+      var tScalePct = numberOrDefault((qs("#paramTemplateScale" + sfx) || {}).value, paramDefault("template", "template_scale"));
       init.template_scale = tScalePct / 100;
-      init.min_matches = intOrDefault((qs("#paramTemplateMinMatches" + sfx) || {}).value, 1);
-      init.max_matches = intOrDefault((qs("#paramTemplateMaxMatches" + sfx) || {}).value, 0);
+      init.min_matches = intOrDefault((qs("#paramTemplateMinMatches" + sfx) || {}).value, paramDefault("template", "min_matches"));
+      init.max_matches = intOrDefault((qs("#paramTemplateMaxMatches" + sfx) || {}).value, paramDefault("template", "max_matches"));
     } else if (step.type === "flow") {
       init.magnitude_threshold = numberOrDefault((qs("#paramFlowMag" + sfx) || {}).value, init.magnitude_threshold);
     }

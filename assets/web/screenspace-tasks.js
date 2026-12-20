@@ -491,10 +491,22 @@
     }
   }
 
-  // Template + Shape: write a saved task's match range into the panel.
-  function restoreMatchRange(prefix, params) {
-    setInputValue("#" + prefix + "MinMatches", intOrDefault(params.min_matches, 1));
-    setInputValue("#" + prefix + "MaxMatches", intOrDefault(params.max_matches, 0));
+  // Writes a saved task's scalar values into the rows its panel just built.
+  function restoreCatalogRows(tool, params) {
+    qsa("#workflowParams .param-row[data-param]").forEach(function (row) {
+      var name = row.getAttribute("data-param");
+      var value = params[name];
+      if (value == null || typeof value === "object") return;
+      var control = row.querySelector("input[id], select[id]");
+      if (!control) return;
+      if (control.type === "checkbox") {
+        control.checked = !!value;
+        return;
+      }
+      var scale = SS.paramSpec(tool, name).ui.scale;
+      if (scale && typeof value === "number") value = Math.round(value * scale * 1000) / 1000;
+      setInputValue("#" + control.id, value);
+    });
   }
 
   function restoreTaskToWorkflow(task) {
@@ -600,16 +612,14 @@
     state.suppressCalibrationRefresh = false;
 
     params = task.parameters || {};
-    if (task.type === "multitool") {
-      setInputValue("#paramMultitoolInterval", numberOrDefault(params.interval, 1.0));
-    } else if (task.type === "color") {
+    var intervalEl = qs("#workflowIntervalSlot input");
+    if (intervalEl && params.interval != null) setInputValue("#" + intervalEl.id, params.interval);
+    if (task.type === "color") {
       var tc = params.target_color || {};
       var ch = numberOrDefault(tc.h, 90);
       var cs = numberOrDefault(tc.s, 200);
       var cv = numberOrDefault(tc.v, 200);
-      var savedTol = colorTolPct(params.tolerance);
-      setInputValue("#paramColorTol", savedTol);
-      setInputValue("#paramColorInterval", numberOrDefault(params.interval, 1.0));
+      setInputValue("#paramColorTol", colorTolPct(params.tolerance));
       var savedColorMode = _colorMode(params.color_mode);
       applyColorMode("paramColorMode", savedColorMode);
       // Server drops min_coverage at 0 ("any presence"); restore 0, not the default.
@@ -619,108 +629,24 @@
       _updateMinAreaReadout("");
       // setTargetColor writes hidden h/s/v + hex input + preview + palette + brightness strip.
       SS.setTargetColor(ch, cs, cv);
-    } else if (task.type === "change") {
-      setInputValue("#paramChangeThresh", numberOrDefault(params.threshold, 0.03));
-      setInputValue("#paramChangeNoise", intOrDefault(params.noise_threshold, 30));
-      setInputValue("#paramChangeInterval", numberOrDefault(params.interval, 1.0));
-      setInputValue("#paramChangeConsecutive", intOrDefault(params.require_consecutive, 1));
-    } else if (task.type === "similarity") {
-      setInputValue("#paramSimThresh", numberOrDefault(params.threshold, 0.90));
-      setInputValue("#paramSimInterval", numberOrDefault(params.interval, 1.0));
-    } else if (task.type === "text") {
-      setInputValue("#paramTextSearch", params.search_string || "");
-      setInputValue("#paramTextFuzzy", numberOrDefault(params.fuzzy_threshold, CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold));
-      setInputValue("#paramTextOcrConf", numberOrDefault(params.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence));
-      var textPpEl = qs("#paramTextOcrPreprocess");
-      if (textPpEl) textPpEl.checked = !!params.ocr_preprocess;
+    } else if (task.type !== "multitool") {
+      restoreCatalogRows(task.type, params);
+    }
+    if (task.type === "text") {
       applyNormalizeMode("paramTextOcrNormalize", params.ocr_normalize || "off");
-      setInputValue("#paramTextInterval", numberOrDefault(params.interval, 2.0));
-      if (params.languages && params.languages[0]) {
-        setInputValue("#paramTextLang", params.languages[0]);
-      }
-      setInputValue("#paramTextConsecutive", intOrDefault(params.require_consecutive, 1));
+      if (params.languages && params.languages[0]) setInputValue("#paramTextLang", params.languages[0]);
     } else if (task.type === "numbers") {
-      setInputValue("#paramNumOperator", params.operator || "gt");
-      // Fire change so range/target row visibility tracks the restored operator
-      // (listener attached in renderNumbersParams).
+      // Range/target row visibility follows the operator's change listener.
       var opSel = qs("#paramNumOperator");
       if (opSel) opSel.dispatchEvent(new Event("change"));
-      if (params.operator === "range") {
-        setInputValue("#paramNumMin", numberOrDefault(params.range_min, 0));
-        setInputValue("#paramNumMax", numberOrDefault(params.range_max, 100));
-      } else {
-        setInputValue("#paramNumTarget", numberOrDefault(params.target_value, 100));
+      if (params.range_max != null) setInputValue("#paramNumMax", params.range_max);
+    } else if (task.type === "shape" && (params.scale_y_min || params.scale_y_max)) {
+      var linkEl = qs("#paramShapeLinkAxes");
+      if (linkEl) {
+        linkEl.checked = false;
+        // The change handler owns the height-row visibility sync.
+        linkEl.dispatchEvent(new Event("change", { bubbles: true }));
       }
-      setInputValue("#paramNumOcrConf", numberOrDefault(params.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence));
-      var numPpEl = qs("#paramNumOcrPreprocess");
-      if (numPpEl) numPpEl.checked = !!params.ocr_preprocess;
-      var numIoEl = qs("#paramNumIntegersOnly");
-      if (numIoEl) numIoEl.checked = !!params.integers_only;
-      setInputValue("#paramNumInterval", numberOrDefault(params.interval, 2.0));
-      setInputValue("#paramNumConsecutive", intOrDefault(params.require_consecutive, 1));
-    } else if (task.type === "timelapse") {
-      setInputValue("#paramTlSpeed", numberOrDefault(params.speedup_factor, 10));
-      setInputValue("#paramTlFormat", params.output_format || "mp4");
-      if (params.sample_interval !== undefined) {
-        setInputValue("#paramTlSampleInterval", params.sample_interval);
-      }
-    } else if (task.type === "template") {
-      setInputValue("#paramTemplateThresh", numberOrDefault(params.threshold, 0.70));
-      setInputValue("#paramTemplateInterval", numberOrDefault(params.interval, 1.0));
-      if (params.template_scale) {
-        setInputValue("#paramTemplateScale", Math.round(params.template_scale * 100));
-      }
-      restoreMatchRange("paramTemplate", params);
-    } else if (task.type === "shape") {
-      setInputValue("#paramShapeThresh", numberOrDefault(params.threshold, 0.55));
-      if (params.scale_min) {
-        setInputValue("#paramShapeScaleMin", Math.round(params.scale_min * 100));
-      }
-      if (params.scale_max) {
-        setInputValue("#paramShapeScaleMax", Math.round(params.scale_max * 100));
-      }
-      setInputValue("#paramShapeSteps", intOrDefault(params.scale_steps, 7));
-      if (params.scale_y_min || params.scale_y_max) {
-        var linkEl = qs("#paramShapeLinkAxes");
-        if (linkEl) {
-          linkEl.checked = false;
-          // The change handler owns the V-row visibility sync.
-          linkEl.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-        if (params.scale_y_min) {
-          setInputValue("#paramShapeScaleYMin", Math.round(params.scale_y_min * 100));
-        }
-        if (params.scale_y_max) {
-          setInputValue("#paramShapeScaleYMax", Math.round(params.scale_y_max * 100));
-        }
-        setInputValue("#paramShapeStepsY", intOrDefault(params.scale_y_steps, 3));
-      }
-      restoreMatchRange("paramShape", params);
-      setInputValue("#paramShapeInterval", numberOrDefault(params.interval, 1.0));
-    } else if (task.type === "flow") {
-      setInputValue("#paramFlowMag", numberOrDefault(params.magnitude_threshold, 2.0));
-      setInputValue("#paramFlowInterval", numberOrDefault(params.interval, 1.0));
-      setInputValue("#paramFlowConsecutive", intOrDefault(params.require_consecutive, 1));
-    } else if (task.type === "scene") {
-      setInputValue("#paramSceneInterval", numberOrDefault(params.interval, 1.0));
-    } else if (task.type === "inactivity") {
-      setInputValue("#paramInactThresh", intOrDefault(params.threshold, 10));
-      setInputValue("#paramInactMinDur", numberOrDefault(params.min_duration, 2.0));
-      setInputValue("#paramInactInterval", numberOrDefault(params.interval, 1.0));
-    } else if (task.type === "attention") {
-      setInputValue("#paramAttnShift", numberOrDefault(params.shift_threshold, 0.15));
-      setInputValue("#paramAttnSmooth", numberOrDefault(params.ema_alpha, 0.6));
-      setInputValue("#paramAttnWSpectral", numberOrDefault(params.weight_spectral, 1.0));
-      setInputValue("#paramAttnWContrast", numberOrDefault(params.weight_contrast, 0.7));
-      setInputValue("#paramAttnWMotion", numberOrDefault(params.weight_motion, 1.2));
-      setInputValue("#paramAttnWFace", numberOrDefault(params.weight_face, 0));
-      setInputValue("#paramAttnCenterBias", numberOrDefault(params.center_bias, 0.25));
-      setInputValue("#paramAttnInterval", numberOrDefault(params.interval, 0.5));
-    } else if (task.type === "boundary") {
-      setInputValue("#paramBoundaryMetric", params.metric || "");
-      setInputValue("#paramBoundaryThresh", intOrDefault(params.threshold, 14));
-      setInputValue("#paramBoundaryMinGap", numberOrDefault(params.min_gap, 3.0));
-      setInputValue("#paramBoundaryInterval", numberOrDefault(params.interval, 1.0));
     }
 
     // Shared by every non-timelapse type; gatherWorkflowParams is the save path.
