@@ -1994,7 +1994,8 @@ class TimelapseTool(AnalysisTool):
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
         "speedup_factor": {
             "type": "number",
-            "exclusiveMinimum": 0,
+            # Below 1 slows the video down, and 0.001 writes a file 1000× longer.
+            "minimum": 1,
             "default": 10.0,
             "description": "How many times faster than real time.",
         },

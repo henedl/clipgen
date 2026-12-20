@@ -796,6 +796,13 @@ def test_start_scan_needs_what_the_detector_requires(project, monkeypatch):
     assert _refusal("start_scan", participant="P01", detector="multitool").fields == {
         "reason": "bad_args"
     }
+    slow = _refusal(
+        "start_scan",
+        participant="P01",
+        detector="timelapse",
+        parameters={"speedup_factor": 0.001},
+    )
+    assert "speedup_factor must be at least 1" in slow.message
     assert "writes" not in _last_activity()
 
 
