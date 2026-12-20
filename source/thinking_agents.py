@@ -44,8 +44,6 @@ class Agent(TypedDict):
 
     Keys:
       key:                Stable identifier (e.g. "summary", "citations").
-      enabled_config_key: Name of the ``config`` bool that toggles this
-                          agent; each agent has its own.
       model_config_key:   Name of the ``config`` attribute (str) holding the
                           Model value (HF ref or stem) this agent runs against. Read by
                           the orchestrator for cancel-after-stop unload
@@ -77,7 +75,6 @@ class Agent(TypedDict):
     """
 
     key: str
-    enabled_config_key: str
     model_config_key: str
     manifest_field: str
     depends_on: list[str]
@@ -1045,7 +1042,6 @@ def submitted_result(
 AGENTS: list[Agent] = [
     Agent(
         key="summary",
-        enabled_config_key="LLM_SUMMARY_ENABLED",
         model_config_key="LLM_SUMMARY_MODEL",
         manifest_field="summary",
         depends_on=[],
@@ -1054,7 +1050,6 @@ AGENTS: list[Agent] = [
     ),
     Agent(
         key="citations",
-        enabled_config_key="LLM_CITATIONS_ENABLED",
         model_config_key="LLM_SUMMARY_MODEL",
         manifest_field="citations",
         depends_on=["summary"],
@@ -1063,7 +1058,6 @@ AGENTS: list[Agent] = [
     ),
     Agent(
         key="friction",
-        enabled_config_key="LLM_FRICTION_ENABLED",
         model_config_key="LLM_FRICTION_MODEL",
         manifest_field="friction",
         depends_on=["summary"],
@@ -1072,7 +1066,6 @@ AGENTS: list[Agent] = [
     ),
     Agent(
         key="report",
-        enabled_config_key="LLM_REPORT_ENABLED",
         model_config_key="LLM_REPORT_MODEL",
         manifest_field="report",
         depends_on=["summary"],

@@ -55,8 +55,8 @@ Friction detection (depends on `summary`; surfaces moments of likely interest):
 - A deterministic scorer (`friction.py`) flags hesitation / confusion / frustration /
   surprise / self-correction / help-seeking per segment; a local LLM then refines the
   top candidates into ~5 "moments".
-- Off by default. Enable auto-run after summaries with `LLM_FRICTION_ENABLED` (also
-  in the Studio settings **Summaries → AI Summary** tab). Friction uses the same
+- Off by default. Add `friction` to `LLM_AUTO_RUN` to run it after each summary
+  (Settings → **Summaries → Automatic runs**). Friction uses the same
   model as summaries/citations (`LLM_SUMMARY_MODEL`); set `LLM_FRICTION_MODEL` (the
   Friction tile in Settings → Models) only to pin friction to a different model
   (blank = follow the summary model).

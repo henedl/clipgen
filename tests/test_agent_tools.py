@@ -21,6 +21,12 @@ import transcripts_server
 from server_utils import ApiError
 
 
+def _auto_run(monkeypatch, kind, on):
+    """Add *kind* to, or drop it from, ``LLM_AUTO_RUN`` for one test."""
+    current = [k for k in config.LLM_AUTO_RUN if k != kind]
+    monkeypatch.setattr(config, "LLM_AUTO_RUN", current + ([kind] if on else []))
+
+
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     """One participant with an event, a transcript, a mark and a sheet row."""
@@ -1516,8 +1522,8 @@ def test_replacing_its_own_summary_drops_what_was_built_on_it(analyses):
 def test_the_local_chain_leaves_agent_supplied_participants_alone(
     analyses, monkeypatch
 ):
-    monkeypatch.setattr(config, "LLM_SUMMARY_ENABLED", True)
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", True)
+    _auto_run(monkeypatch, "summary", True)
+    _auto_run(monkeypatch, "citations", True)
 
     def next_key(force=False):
         agent = transcripts_server._orchestrator.next_eligible("P01", force=force)

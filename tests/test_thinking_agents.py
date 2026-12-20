@@ -17,7 +17,6 @@ class TestRegistry:
     def test_every_agent_has_required_fields(self):
         required = {
             "key",
-            "enabled_config_key",
             "manifest_field",
             "depends_on",
             "run",
@@ -62,9 +61,9 @@ class TestRegistry:
 
     def test_config_keys_exist_with_right_types(self):
         """new-thinking-agent/SKILL.md: enabled/model settings live in config.py."""
+        options = config.STUDIO_SETTINGS["LLM_AUTO_RUN"]["options"]
+        assert options == [agent["key"] for agent in thinking_agents.AGENTS]
         for agent in thinking_agents.AGENTS:
-            enabled = getattr(config, agent["enabled_config_key"])
-            assert isinstance(enabled, bool), agent["key"]
             model = getattr(config, agent["model_config_key"])
             assert isinstance(model, str), agent["key"]
 

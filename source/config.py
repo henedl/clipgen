@@ -555,15 +555,10 @@ MARK_CATEGORIES: dict[str, dict[str, str]] = {
 HOTKEY_OVERRIDES: dict[str, str] = {}
 
 # ── Local AI (llama.cpp) ────────────────────────────────────────────
-LLM_SUMMARY_ENABLED: bool = (
-    True  # auto-generate transcript summaries after transcription completes
-)
-LLM_CITATIONS_ENABLED: bool = (
-    True  # auto-generate citation links after the summary completes
-)
-LLM_FRICTION_ENABLED: bool = (
-    False  # auto-detect friction moments after the summary completes
-)
+LLM_AUTO_RUN: list[str] = [
+    "summary",
+    "citations",
+]  # agents that run on a new transcript
 LLM_SUMMARY_MODEL: str = (
     # HF ref (user/repo:QUANT) or a local GGUF stem; see llm_client.model_name().
     "unsloth/Qwen3.5-9B-GGUF:Q4_K_M"  # model for summaries, citations, and friction
@@ -571,7 +566,6 @@ LLM_SUMMARY_MODEL: str = (
 LLM_FRICTION_MODEL: str = (
     ""  # friction agent model; blank → use LLM_SUMMARY_MODEL, set to override
 )
-LLM_REPORT_ENABLED: bool = False  # mini-report is manual-only (Overview → Summary); True adds it to the auto-chain
 LLM_REPORT_MODEL: str = (
     ""  # report agent model; blank → use LLM_SUMMARY_MODEL, set to override
 )
@@ -1369,37 +1363,20 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "description": "Click a shortcut to rebind it. An empty shortcut is turned off.",
     },
     # ── Summaries ──
-    "LLM_SUMMARY_ENABLED": {
+    "LLM_AUTO_RUN": {
         "tab": "Summaries",
         "ai": "ai",
         "group": "Automatic runs",
-        "label": "Summaries",
-        "type": "bool",
-        "description": "Summarize each transcript when transcription finishes. Off leaves it to the Regenerate button.",
-    },
-    "LLM_CITATIONS_ENABLED": {
-        "tab": "Summaries",
-        "ai": "ai",
-        "group": "Automatic runs",
-        "label": "Citations",
-        "type": "bool",
-        "description": "Link summary claims to transcript lines after each summary. Off leaves it to Regenerate.",
-    },
-    "LLM_FRICTION_ENABLED": {
-        "tab": "Summaries",
-        "ai": "ai",
-        "group": "Automatic runs",
-        "label": "Friction moments",
-        "type": "bool",
-        "description": "Find friction moments after each summary. Off leaves it to the Run button.",
-    },
-    "LLM_REPORT_ENABLED": {
-        "tab": "Summaries",
-        "ai": "ai",
-        "group": "Automatic runs",
-        "label": "Reports",
-        "type": "bool",
-        "description": "Write a mini-report after each summary. Off by default; use Overview → Reports instead.",
+        "label": "Run automatically",
+        "type": "multi_select",
+        "options": ["summary", "citations", "friction", "report"],
+        "option_labels": {
+            "summary": "Summaries",
+            "citations": "Citations",
+            "friction": "Friction moments",
+            "report": "Reports",
+        },
+        "description": "Run these when a transcript is ready; the rest wait for Regenerate. Citations, friction and reports need a summary.",
     },
     "LLM_SUMMARY_PROMPT": {
         "tab": "Summaries",
