@@ -1,4 +1,4 @@
-"""Tests for the thinking-agent CLI flags (--summarize, --citations, --friction)."""
+"""Tests for the thinking-agent CLI flag (--analyze)."""
 
 from argparse import Namespace
 
@@ -39,9 +39,8 @@ def _agent_args(**overrides):
         "output": None,
         "transcribe": False,
         "transcribe_sources": None,
-        "summarize": None,
-        "citations": None,
-        "friction": None,
+        "analyze": None,
+        "participants": None,
         "ss_task": None,
         "ss_list_regions": False,
         "ss_list_stashes": False,
@@ -79,34 +78,52 @@ def _make_manifest(**entries):
 # ---- Argparse parsing ----
 
 
-@pytest.mark.parametrize(
-    "argv_extra,expected",
-    [
-        ([], []),
-        (["P01", "P03"], ["P01", "P03"]),
-    ],
-)
-def test_parse_summarize(monkeypatch, argv_extra, expected):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--summarize", *argv_extra])
-    args = cli.parse_arguments()
-    assert args.summarize == expected
-
-
-def test_parse_citations_with_model_setting(monkeypatch):
+def test_parse_analyze_with_participants(monkeypatch):
     monkeypatch.setattr(
         "sys.argv",
-        ["clipgen.py", "--citations", "P01", "--set", "LLM_SUMMARY_MODEL=gemma3:4b"],
+        ["clipgen.py", "--analyze", "summary,report", "--participants", "P01,P03"],
     )
     args = cli.parse_arguments()
-    assert args.citations == ["P01"]
+    assert args.analyze == "summary,report"
+    assert args.participants == "P01,P03"
+
+
+def test_parse_analyze_with_model_setting(monkeypatch):
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "clipgen.py",
+            "--analyze",
+            "citations",
+            "--set",
+            "LLM_SUMMARY_MODEL=gemma3:4b",
+        ],
+    )
+    args = cli.parse_arguments()
     assert args.set_pairs == ["LLM_SUMMARY_MODEL=gemma3:4b"]
 
 
 def test_parse_overwrite(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--summarize", "--overwrite"])
+    monkeypatch.setattr(
+        "sys.argv", ["clipgen.py", "--analyze", "summary", "--overwrite"]
+    )
     args = cli.parse_arguments()
     assert args.overwrite is True
-    assert args.summarize == []
+
+
+def test_analysis_kinds_follow_registry_order():
+    assert cli._analysis_kinds(_agent_args(analyze="friction,Summary")) == [
+        "summary",
+        "friction",
+    ]
+
+
+@pytest.mark.parametrize("value", ["", "summary,poem"])
+def test_analysis_kinds_reject_unknown(capsys, value):
+    with pytest.raises(SystemExit) as exc:
+        cli._analysis_kinds(_agent_args(analyze=value))
+    assert exc.value.code == 2
+    assert "summary, citations, friction, report" in capsys.readouterr().out
 
 
 # ---- Conflict validation ----
@@ -119,23 +136,26 @@ def test_overwrite_needs_agent_flag(capsys):
 
 
 def test_overwrite_with_agent_flag_passes():
-    modes = cli._validate_mode_conflicts(_agent_args(friction=[], overwrite=True))
-    assert modes["friction"]
+    modes = cli._validate_mode_conflicts(
+        _agent_args(analyze="friction", overwrite=True)
+    )
+    assert modes["analyze"]
 
 
 def test_summarize_conflicts_with_screenspace_ui():
-    args = _agent_args(summarize=[], open="screenspace")
+    args = _agent_args(analyze="summary", open="screenspace")
     with pytest.raises(SystemExit):
         cli._validate_mode_conflicts(args)
 
 
-def test_summarize_and_citations_conflict():
-    args = _agent_args(summarize=[], citations=[])
-    with pytest.raises(SystemExit):
-        cli._validate_mode_conflicts(args)
+def test_analyze_runs_dependencies_first(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "_run_thinking_agent", lambda _a, kind: seen.append(kind))
+    cli._run_analyze(_agent_args(analyze="citations,summary"))
+    assert seen == ["summary", "citations"]
 
 
-# ---- _run_summarize ----
+# ---- summary ----
 
 
 def test_summarize_default_runs_all(monkeypatch):
@@ -157,8 +177,8 @@ def test_summarize_default_runs_all(monkeypatch):
 
     monkeypatch.setattr(thinking_agents, "summarize_transcript", lambda segs, **kw: "S")
 
-    args = _agent_args(summarize=[])
-    cli._run_summarize(args)
+    args = _agent_args(analyze="summary")
+    cli._run_analyze(args)
 
     assert saved["source_transcripts"]["P01"]["summary"] == "S"
     assert saved["source_transcripts"]["P02"]["summary"] == "S"
@@ -181,8 +201,8 @@ def test_summarize_specific_ids_only(monkeypatch):
 
     monkeypatch.setattr(thinking_agents, "summarize_transcript", lambda segs, **kw: "S")
 
-    args = _agent_args(summarize=["P02"])
-    cli._run_summarize(args)
+    args = _agent_args(analyze="summary", participants="P02")
+    cli._run_analyze(args)
 
     # Only P02 should have summary; P01 untouched.
     final = saved[-1]
@@ -209,8 +229,8 @@ def test_summarize_skips_existing_without_overwrite(monkeypatch, capsys, no_inpu
         thinking_agents, "summarize_transcript", lambda segs, **kw: "NEW"
     )
 
-    args = _agent_args(summarize=["P01"], no_input=no_input)
-    cli._run_summarize(args)
+    args = _agent_args(analyze="summary", participants="P01", no_input=no_input)
+    cli._run_analyze(args)
 
     out = capsys.readouterr().out
     assert "already present" in out
@@ -237,8 +257,8 @@ def test_summarize_overwrites_with_overwrite(monkeypatch):
         thinking_agents, "summarize_transcript", lambda segs, **kw: "NEW"
     )
 
-    args = _agent_args(summarize=["P01"], overwrite=True)
-    cli._run_summarize(args)
+    args = _agent_args(analyze="summary", participants="P01", overwrite=True)
+    cli._run_analyze(args)
 
     assert saved[-1]["P01"]["summary"] == "NEW"
 
@@ -258,15 +278,15 @@ def test_summarize_handles_none_result(monkeypatch, capsys):
         thinking_agents, "summarize_transcript", lambda segs, **kw: None
     )
 
-    args = _agent_args(summarize=["P01"])
-    cli._run_summarize(args)
+    args = _agent_args(analyze="summary", participants="P01")
+    cli._run_analyze(args)
 
     err = capsys.readouterr().out
     assert "P01" in err
     assert "summary" not in manifest["source_transcripts"]["P01"]
 
 
-# ---- _run_citations ----
+# ---- citations ----
 
 
 def test_citations_requires_summary(monkeypatch, capsys):
@@ -286,8 +306,8 @@ def test_citations_requires_summary(monkeypatch, capsys):
         lambda s, segs, **kw: [{"sentence": "x", "refs": []}],
     )
 
-    args = _agent_args(citations=["P01"])
-    cli._run_citations(args)
+    args = _agent_args(analyze="citations", participants="P01")
+    cli._run_analyze(args)
 
     err = capsys.readouterr().out
     assert "P01" in err and "summary" in err
@@ -316,13 +336,13 @@ def test_citations_writes_refs(monkeypatch):
         thinking_agents, "find_citations", lambda s, segs, **kw: fake_citations
     )
 
-    args = _agent_args(citations=["P01"])
-    cli._run_citations(args)
+    args = _agent_args(analyze="citations", participants="P01")
+    cli._run_analyze(args)
 
     assert saved[-1]["P01"]["citations"] == fake_citations
 
 
-# ---- _run_friction_agent ----
+# ---- friction ----
 
 
 def _fake_friction_agent(monkeypatch, result):
@@ -343,25 +363,6 @@ def _fake_friction_agent(monkeypatch, result):
     return calls
 
 
-@pytest.mark.parametrize(
-    "argv_extra,expected",
-    [
-        ([], []),
-        (["P01", "P03"], ["P01", "P03"]),
-    ],
-)
-def test_parse_friction(monkeypatch, argv_extra, expected):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--friction", *argv_extra])
-    args = cli.parse_arguments()
-    assert args.friction == expected
-
-
-def test_friction_and_summarize_conflict():
-    args = _agent_args(friction=[], summarize=[])
-    with pytest.raises(SystemExit):
-        cli._validate_mode_conflicts(args)
-
-
 def test_friction_requires_summary(monkeypatch, capsys):
     manifest = _make_manifest(
         P01={"segments": [{"start": 0, "end": 1, "text": "hi"}]},
@@ -372,8 +373,8 @@ def test_friction_requires_summary(monkeypatch, capsys):
     )
     calls = _fake_friction_agent(monkeypatch, {"moments": [], "llm_ok": True})
 
-    args = _agent_args(friction=["P01"])
-    cli._run_friction_agent(args)
+    args = _agent_args(analyze="friction", participants="P01")
+    cli._run_analyze(args)
 
     out = capsys.readouterr().out
     assert "P01" in out and "summary" in out
@@ -396,8 +397,8 @@ def test_friction_skips_existing_without_overwrite(monkeypatch, capsys, no_input
     )
     calls = _fake_friction_agent(monkeypatch, {"moments": [], "llm_ok": True})
 
-    args = _agent_args(friction=["P01"], no_input=no_input)
-    cli._run_friction_agent(args)
+    args = _agent_args(analyze="friction", participants="P01", no_input=no_input)
+    cli._run_analyze(args)
 
     assert "already present" in capsys.readouterr().out
     assert calls == []
@@ -421,8 +422,8 @@ def test_friction_writes_result_with_overwrite(monkeypatch):
     fake_result = {"moments": [{"reason": "r"}], "llm_ok": True}
     _fake_friction_agent(monkeypatch, fake_result)
 
-    args = _agent_args(friction=["P01"], overwrite=True)
-    cli._run_friction_agent(args)
+    args = _agent_args(analyze="friction", participants="P01", overwrite=True)
+    cli._run_analyze(args)
 
     assert saved[-1]["P01"]["friction"] == fake_result
 
@@ -437,8 +438,8 @@ def test_friction_warns_when_llm_failed(monkeypatch, capsys):
     )
     _fake_friction_agent(monkeypatch, {"moments": [], "llm_ok": False})
 
-    args = _agent_args(friction=["P01"])
-    cli._run_friction_agent(args)
+    args = _agent_args(analyze="friction", participants="P01")
+    cli._run_analyze(args)
 
     out = capsys.readouterr().out
     assert "programmatic scores stored" in out

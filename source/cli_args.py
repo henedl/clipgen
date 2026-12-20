@@ -167,39 +167,20 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
     )
     transcription.add_argument(
         "--transcribe-sources",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Transcribe source videos. No IDs = all participants. Specify IDs to transcribe specific participants (e.g., P01 P03).",
+        action="store_true",
+        help="Transcribe the source videos of every participant, or of --participants",
     )
     transcription.add_argument(
-        "--summarize",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Run the summary thinking agent over already-transcribed participants. "
-        "No IDs = all transcribed. Existing summaries are kept unless --overwrite is passed.",
-    )
-    transcription.add_argument(
-        "--citations",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Run the citation thinking agent over participants that already have a summary. "
-        "No IDs = all eligible. Existing citations are kept unless --overwrite is passed.",
-    )
-    transcription.add_argument(
-        "--friction",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Run the friction thinking agent over participants that already have a summary. "
-        "No IDs = all eligible. Existing friction results are kept unless --overwrite is passed.",
+        "--analyze",
+        metavar="KINDS",
+        help="Run thinking agents over transcribed participants: comma-separated "
+        "summary, citations, friction, report. Existing results are kept unless "
+        "--overwrite is passed.",
     )
     transcription.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace existing --summarize, --citations or --friction results",
+        help="Replace existing --analyze results",
     )
 
 
@@ -215,6 +196,11 @@ def _add_path_args(parser: argparse.ArgumentParser) -> None:
             f"path to a local .xlsx file, or keyword {config.COMMAND_EXCEL!r} to use the "
             "only .xlsx in the current directory (errors if there are zero or multiple files)"
         ),
+    )
+    paths.add_argument(
+        "--participants",
+        metavar="IDS",
+        help="Limit --transcribe-sources and --analyze to these participants (e.g. P01,P03)",
     )
     paths.add_argument(
         "-i",

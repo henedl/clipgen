@@ -40,9 +40,8 @@ def _ss_args(**overrides):
         "input": None,
         "output": None,
         "transcribe": False,
-        "transcribe_sources": None,
-        "summarize": None,
-        "citations": None,
+        "transcribe_sources": False,
+        "analyze": None,
         "ss_task": None,
         "ss_run_task": None,
         "ss_list_regions": False,
@@ -285,8 +284,8 @@ def test_ss_build_params_color_average_omits_mode():
             id="ss-task-vs-studio",
         ),
         pytest.param(
-            {"summarize": [], "transcribe_sources": ["P01"]},
-            id="summarize-vs-transcribe-sources",
+            {"analyze": "summary", "transcribe_sources": True},
+            id="analyze-vs-transcribe-sources",
         ),
         pytest.param(
             {"ss_run_task": "ss_abc", "open": "studio"}, id="ss-run-task-vs-studio"

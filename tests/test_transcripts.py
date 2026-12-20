@@ -1374,7 +1374,7 @@ class TestTranscriptsManifest:
         transcripts.save_transcripts_manifest(source, [])
 
         first = transcripts.load_transcripts_manifest()
-        # Deep-mutate a nested entry exactly like --summarize / --citations do.
+        # Deep-mutate a nested entry exactly like --analyze does.
         first["source_transcripts"]["P01"]["summary"] = "leaked"
 
         second = transcripts.load_transcripts_manifest()

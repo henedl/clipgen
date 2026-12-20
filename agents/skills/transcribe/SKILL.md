@@ -3,10 +3,10 @@
 ## Step 1: Transcribe source videos
 
 ```
-uv run clipgen.py --transcribe-sources [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --transcribe-sources [--participants P01,P03] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
-Omit participant IDs to transcribe all participants. Needs a spreadsheet (`-s`), which supplies the participant list. Transcripts are stored in the `transcripts` section of `clipgen.json`; no transcript files are written.
+Omit `--participants` to transcribe all participants. Needs a spreadsheet (`-s`), which supplies the participant list. Transcripts are stored in the `transcripts` section of `clipgen.json`; no transcript files are written.
 
 Options go through `--set KEY=VALUE` (repeatable; `--set help` lists every key):
 - `--set TRANSCRIBE_MODEL=tiny|base|small|medium|large-v3` (default: `base`)
@@ -38,14 +38,12 @@ UI at `http://127.0.0.1:8089/transcripts/`
 
 ## Step 4: Run thinking agents (requires the local AI server)
 
-Summaries (Pass 1: paragraph + bullets):
+`--analyze KINDS` runs the agents named, in dependency order, over every transcribed
+participant or the `--participants` list. Kinds: `summary` (paragraph + bullets),
+`citations` and `friction` (both need a summary) and `report` (summary only on the CLI,
+since sheet observations reach it through the server):
 ```
-uv run clipgen.py --summarize [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
-```
-
-Citations (Pass 2: requires summaries to exist first):
-```
-uv run clipgen.py --citations [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --analyze summary,citations [--participants P01,P03] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 To use a specific AI model: `--set LLM_SUMMARY_MODEL=MODEL` (a Hugging Face `user/repo:QUANT` ref or a
@@ -62,7 +60,7 @@ Friction detection (depends on `summary`; surfaces moments of likely interest):
   model as summaries/citations (`LLM_SUMMARY_MODEL`); set `LLM_FRICTION_MODEL` (the
   Friction tile in Settings → Models) only to pin friction to a different model
   (blank = follow the summary model).
-- Run it headlessly with `uv run clipgen.py --friction [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR`
+- Run it headlessly with `uv run clipgen.py --analyze friction -i INPUT_DIR -o OUTPUT_DIR`
   (existing results are kept unless `--overwrite` is passed; `--no-input` never replaces them), or from the **Transcripts UI**: the **Friction tab** is a control surface over the
   transcript below it — an `Off / Highlight / Isolate` mode switch, a score histogram whose
   marker is the threshold, category chips, "Mark all matching", and a jump strip of the LLM

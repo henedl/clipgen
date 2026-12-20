@@ -31,7 +31,7 @@ def _base_args(**overrides):
         "spreadsheet": None,
         "viewer": False,
         "open": None,
-        "transcribe_sources": None,
+        "transcribe_sources": False,
         "ss_task": None,
         "ss_list_regions": False,
         "ss_list_stashes": False,
@@ -52,8 +52,7 @@ def _base_args(**overrides):
         "ss_end": None,
         "ss_interval": None,
         "ss_event_label": None,
-        "summarize": None,
-        "citations": None,
+        "analyze": None,
         "export": False,
     }
     args.update(overrides)
@@ -749,15 +748,15 @@ def test_select_worksheet_cli_ambiguous_xlsx_still_exits(monkeypatch, capsys):
 @pytest.mark.parametrize(
     "argv_extra,expected",
     [
-        ([], None),
-        (["--transcribe-sources"], []),
-        (["--transcribe-sources", "P01", "P03"], ["P01", "P03"]),
+        ([], (False, None)),
+        (["--transcribe-sources"], (True, None)),
+        (["--transcribe-sources", "--participants", "P01,P03"], (True, "P01,P03")),
     ],
 )
 def test_transcribe_sources_flag(monkeypatch, argv_extra, expected):
     monkeypatch.setattr("sys.argv", ["clipgen.py", *argv_extra])
     args = cli.parse_arguments()
-    assert args.transcribe_sources == expected
+    assert (args.transcribe_sources, args.participants) == expected
 
 
 # ---- --settings flag ----

@@ -387,12 +387,10 @@ def test_cli_reads_the_switches_from_studio_settings(monkeypatch):
 @pytest.mark.parametrize(
     "attr,value,saved,flag",
     [
-        ("summarize", [], {"AI_ENABLED": False}, "--summarize"),
-        ("citations", ["P01"], {"AI_ENABLED": False}, "--citations"),
-        ("friction", [], {"AI_ENABLED": False}, "--friction"),
+        ("analyze", "summary", {"AI_ENABLED": False}, "--analyze"),
         (
             "transcribe_sources",
-            [],
+            True,
             {"AI_TRANSCRIPTION_ENABLED": False},
             "--transcribe-sources",
         ),
@@ -413,7 +411,7 @@ def test_cli_lets_unblocked_modes_through(monkeypatch):
     monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", True)
     _save_switches(AI_ENABLED=False)
     # Transcription is its own switch; an absent flag parses to None.
-    cli._apply_ai_switches(argparse.Namespace(transcribe_sources=[], summarize=None))
+    cli._apply_ai_switches(argparse.Namespace(transcribe_sources=True, analyze=None))
 
 
 # ---- Screenspace ----

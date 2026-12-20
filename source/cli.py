@@ -575,7 +575,7 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
     )
 
     target_ids = _select_transcript_targets(
-        getattr(args, "transcribe_sources", []), available, "not found in spreadsheet."
+        _participant_ids(args), available, "not found in spreadsheet."
     )
 
     if not target_ids:
@@ -682,6 +682,11 @@ def _redact_fresh_entry(entry: dict[str, Any], corrections: list[Any]) -> None:
 # ---- Thinking-agent CLI ----
 
 
+def _participant_ids(args: Any) -> list[str]:
+    """The ``--participants`` IDs; empty means every participant."""
+    return utils.split_selector_tokens(getattr(args, "participants", None) or "")
+
+
 def _select_transcript_targets(
     requested: list[str] | None,
     available: Collection[str],
@@ -703,30 +708,6 @@ def _select_transcript_targets(
     return targets
 
 
-class _AgentPass(NamedTuple):
-    """CLI wording for one thinking-agent pass; the registry supplies the rest."""
-
-    key: str  # thinking_agents.AGENTS key
-    args_attr: str  # argparse attribute holding the participant list
-    no_targets: str
-    start: str  # "{pid}" template
-    not_produced: str  # "{pid}" template
-    tally: str  # "{done}" / "{skipped}" template
-    report: Callable[[str, Any], None]  # per-participant success line
-
-
-# Flag that produces each agent's manifest field, for the prerequisite hint.
-_AGENT_FLAGS = {
-    "summary": "--summarize",
-    "citations": "--citations",
-    "friction": "--friction",
-}
-
-
-def _report_summary(pid: str, result: Any) -> None:
-    utils.info_print(f"  {pid}: summary stored ({len(result)} chars).")
-
-
 def _report_citations(pid: str, result: Any) -> None:
     total_refs = sum(len(c.get("refs") or []) for c in result)
     utils.info_print(f"  {pid}: {len(result)} claim(s), {total_refs} ref(s) stored.")
@@ -743,41 +724,40 @@ def _report_friction(pid: str, result: Any) -> None:
         )
 
 
-_SUMMARY_PASS = _AgentPass(
-    key="summary",
-    args_attr="summarize",
-    no_targets="No transcribed participants to summarize.",
-    start="Summarizing {pid}...",
-    not_produced="{pid}: summary not produced (transcript too short or AI server unavailable).",
-    tally="Summary complete: {done} summarized, {skipped} skipped.",
-    report=_report_summary,
-)
-_CITATIONS_PASS = _AgentPass(
-    key="citations",
-    args_attr="citations",
-    no_targets="No transcribed participants for citation generation.",
-    start="Finding citations for {pid}...",
-    not_produced="{pid}: no citations produced (AI server unavailable or empty summary).",
-    tally="Citations complete: {done} processed, {skipped} skipped.",
-    report=_report_citations,
-)
-_FRICTION_PASS = _AgentPass(
-    key="friction",
-    args_attr="friction",
-    no_targets="No transcribed participants for friction analysis.",
-    start="Scoring friction for {pid}...",
-    not_produced="{pid}: friction not produced (missing transcript or summary).",
-    tally="Friction complete: {done} processed, {skipped} skipped.",
-    report=_report_friction,
-)
+# Agents whose success line says more than "stored".
+_AGENT_REPORTS: dict[str, Callable[[str, Any], None]] = {
+    "citations": _report_citations,
+    "friction": _report_friction,
+}
 
 
-def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
+def _analysis_kinds(args: Any) -> list[str]:
+    """The ``--analyze`` kinds in registry order; exit on an unknown one."""
+    import thinking_agents
+
+    known = [agent["key"] for agent in thinking_agents.AGENTS]
+    asked = [k.lower() for k in utils.split_selector_tokens(args.analyze or "")]
+    unknown = [k for k in asked if k not in known]
+    if unknown or not asked:
+        utils.error_print(
+            f"--analyze takes {', '.join(known)}; got {args.analyze!r}.",
+        )
+        sys.exit(2)
+    return [k for k in known if k in asked]
+
+
+def _run_analyze(args: argparse.Namespace) -> None:
+    """Run each ``--analyze`` agent over the selected transcripts, deps first."""
+    for kind in _analysis_kinds(args):
+        _run_thinking_agent(args, kind)
+
+
+def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
     """Run one registry agent over the selected transcripts, storing its field."""
     import thinking_agents
 
-    agent = thinking_agents.get_agent(spec.key)
-    assert agent is not None  # registered in thinking_agents.AGENTS
+    agent = thinking_agents.get_agent(kind)
+    assert agent is not None  # _analysis_kinds checked the key
     field = agent["manifest_field"]
 
     manifest = transcripts.load_transcripts_manifest()
@@ -785,11 +765,9 @@ def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
     corrections = manifest["corrections"]
     marks = manifest.get("marks")
 
-    targets = _select_transcript_targets(
-        getattr(args, spec.args_attr), source_transcripts
-    )
+    targets = _select_transcript_targets(_participant_ids(args), source_transcripts)
     if not targets:
-        utils.error_print(spec.no_targets)
+        utils.error_print(f"No transcribed participants for {kind}.")
         return
 
     done = 0
@@ -802,9 +780,7 @@ def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
             continue
         missing = next((dep for dep in agent["depends_on"] if not entry.get(dep)), None)
         if missing:
-            utils.warning_print(
-                f"{pid}: no {missing} yet; run {_AGENT_FLAGS[missing]} first."
-            )
+            utils.warning_print(f"{pid}: no {missing} yet; run --analyze {missing}.")
             skipped += 1
             continue
         if entry.get(field) and not getattr(args, "overwrite", False):
@@ -813,30 +789,25 @@ def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
             )
             skipped += 1
             continue
-        utils.info_print(spec.start.format(pid=pid))
-        result = agent["run"](entry, None)
+        utils.info_print(f"Running {kind} for {pid}...")
+        # The report agent reads the id; manifest entries do not carry it.
+        result = agent["run"]({**entry, "participant": pid}, None)
         if not result:
-            utils.warning_print(spec.not_produced.format(pid=pid))
+            utils.warning_print(
+                f"{pid}: no {kind} produced (AI server down or input too short)."
+            )
             skipped += 1
             continue
         entry[field] = result
         transcripts.save_transcripts_manifest(source_transcripts, corrections, marks)
-        spec.report(pid, result)
+        report = _AGENT_REPORTS.get(kind)
+        if report is not None:
+            report(pid, result)
+        else:
+            utils.info_print(f"  {pid}: {field} stored.")
         done += 1
 
-    utils.info_print(spec.tally.format(done=done, skipped=skipped))
-
-
-def _run_summarize(args: argparse.Namespace) -> None:
-    _run_thinking_agent(args, _SUMMARY_PASS)
-
-
-def _run_citations(args: argparse.Namespace) -> None:
-    _run_thinking_agent(args, _CITATIONS_PASS)
-
-
-def _run_friction_agent(args: argparse.Namespace) -> None:
-    _run_thinking_agent(args, _FRICTION_PASS)
+    utils.info_print(f"{kind.capitalize()}: {done} done, {skipped} skipped.")
 
 
 def _run_timeline_viewer_mode(worksheet: Any, args: Any) -> None:
@@ -1045,9 +1016,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
     _ModeSpec(
         key="transcribe_sources",
         error="--transcribe-sources cannot be combined with mode, format, or --open.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --transcribe-sources.",
-        # transcribe-sources additionally conflicts with --highlights.
-        is_value=True,
+        hint="Only -s, -i/-o, -v and --participants may be used alongside --transcribe-sources.",
     ),
     _ModeSpec(
         key="export",
@@ -1088,25 +1057,11 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         dispatch=cli_screenspace._run_ss_list_tasks,
     ),
     _ModeSpec(
-        key="summarize",
-        error="--summarize cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --summarize with -i/-o (directories), -v (verbose), and --set.",
+        key="analyze",
+        error="--analyze cannot be combined with mode, format, or other standalone flags.",
+        hint="Use --analyze with -i/-o, -v, --participants, --overwrite and --set.",
         is_value=True,
-        dispatch=_run_summarize,
-    ),
-    _ModeSpec(
-        key="citations",
-        error="--citations cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --citations with -i/-o (directories), -v (verbose), and --set.",
-        is_value=True,
-        dispatch=_run_citations,
-    ),
-    _ModeSpec(
-        key="friction",
-        error="--friction cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --friction with -i/-o (directories), -v (verbose), and --set.",
-        is_value=True,
-        dispatch=_run_friction_agent,
+        dispatch=_run_analyze,
     ),
     _ModeSpec(
         key="ss_clips",
@@ -1167,9 +1122,8 @@ def _validate_mode_conflicts(args: Any) -> dict[str, Any]:
         if any(conflicts):
             utils.error_print(spec.error, [spec.hint])
             sys.exit(1)
-    agent_modes = (active[key] for key in ("summarize", "citations", "friction"))
-    if getattr(args, "overwrite", False) and not any(agent_modes):
-        utils.error_print("--overwrite needs --summarize, --citations or --friction.")
+    if getattr(args, "overwrite", False) and not active["analyze"]:
+        utils.error_print("--overwrite needs --analyze.")
         sys.exit(1)
 
     result: dict[str, Any] = dict(active)
@@ -1180,9 +1134,7 @@ def _validate_mode_conflicts(args: Any) -> dict[str, Any]:
 # (argparse attribute, switch kind, flag) for modes a switch blocks outright.
 _AI_GATED_FLAGS = (
     ("transcribe_sources", "transcription", "--transcribe-sources"),
-    ("summarize", "ai", "--summarize"),
-    ("citations", "ai", "--citations"),
-    ("friction", "ai", "--friction"),
+    ("analyze", "ai", "--analyze"),
 )
 
 
@@ -1198,9 +1150,7 @@ def _apply_ai_switches(args: Any) -> None:
         if name in saved and name not in config.CLI_PINNED:
             setattr(config, name, utils.coerce_bool(saved[name]))
     for attr, kind, flag in _AI_GATED_FLAGS:
-        # A bare flag parses to [], so test presence, not truth.
-        given = getattr(args, attr, None) not in (None, False)
-        if given and utils.ai_blocked(kind):
+        if getattr(args, attr, None) and utils.ai_blocked(kind):
             utils.error_print(f"{flag}: {utils.ai_off_message(kind)}")
             sys.exit(1)
 

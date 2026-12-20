@@ -149,6 +149,7 @@ def run_scenario(
         "-s",
         str(input_dir / f"{STUDY}.xlsx"),
         "--transcribe-sources",
+        "--participants",
         "P01",
         "--set",
         f"TRANSCRIBE_MODEL={model}",
