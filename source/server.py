@@ -2469,7 +2469,7 @@ def _settings_records() -> list[dict[str, Any]]:
                 "emptyLabel": meta.get("emptyLabel"),
                 "placeholders": meta.get("placeholders"),
                 # A guest browser sees these read-only.
-                "hostOnly": name in config.HOST_ONLY_SETTINGS,
+                "hostOnly": name not in config.GUEST_SETTINGS,
             }
         )
     return records
@@ -2485,6 +2485,9 @@ def _apply_settings_payload(
     """
     reset = data.get("reset")
     if reset is not None:
+        if not server_utils.is_local_request():
+            message = "Only the host computer can reset settings."
+            return {}, message, {"reason": "host_only"}
         if reset == "all":
             target_names = list(config.STUDIO_SETTINGS.keys())
         elif isinstance(reset, str) and reset.startswith("tab:"):
@@ -2581,7 +2584,7 @@ def _apply_settings_payload(
             if error is not None:
                 return {}, error, {"setting": name}
             continue
-        if remote and name in config.HOST_ONLY_SETTINGS:
+        if remote and name not in config.GUEST_SETTINGS:
             # The modal sends every key; only a real change is refused.
             if coerced != getattr(config, name):
                 return (

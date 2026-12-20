@@ -1057,6 +1057,12 @@
     apiPost("api/transcribe", body).then(function (data) {
       if (!data.ok) {
         if (data.reason === "model_not_cached" && data.uncached && data.uncached.length) {
+          // Only the host may download; a guest gets told instead of asked.
+          if (document.documentElement.hasAttribute("data-collab-guest")) {
+            _clearTranscribeInFlight(pids);
+            showToast("Only the host computer can download models.");
+            return;
+          }
           _confirmUncachedWhisperModels(data.uncached).then(function (ok) {
             if (ok) {
               _postTranscribe(pids, force, overrides, true);

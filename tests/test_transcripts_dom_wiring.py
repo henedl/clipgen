@@ -1112,8 +1112,8 @@ def test_transcribe_enqueue_releases_its_claim_on_every_exit():
     allow_download retry deliberately keeps it (it re-posts the same pids)."""
     start = _JS.index("function _postTranscribe(")
     body = _JS[start : _JS.index("\n  function ", start + 1)]
-    assert body.count("_clearTranscribeInFlight(pids)") == 4, (
-        "release on success, on !ok, on a declined download, and in .catch()"
+    assert body.count("_clearTranscribeInFlight(pids)") == 5, (
+        "release on success, on !ok, on a declined or guest download, and in .catch()"
     )
     assert ".catch(function (e) {" in body, (
         "apiPost rejects on a non-2xx or a dropped connection; that path used to "

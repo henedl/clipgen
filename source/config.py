@@ -119,15 +119,16 @@ BIND_HOST: str = "127.0.0.1"
 COLLAB_NAME_MAX_LEN: int = 32
 # A closed socket keeps its avatar this long; page navigations reconnect sooner.
 COLLAB_LEAVE_GRACE_SECONDS: float = 8.0
-# Settings only a browser on the host machine may change.
-HOST_ONLY_SETTINGS: frozenset[str] = frozenset(
+# The only settings a guest may change: marks and inline titlecard and cross-reference toggles.
+GUEST_SETTINGS: frozenset[str] = frozenset(
     {
-        "AI_ENABLED",
-        "AI_TRANSCRIPTION_ENABLED",
-        "COLLAB_ENABLED",
-        "COLLAB_SHARED_FOLDERS",
-        "AGENT_ACCESS_ENABLED",
-        "REQUIRE_REDACTION_FOR_AGENTS",
+        "MARK_CATEGORIES",
+        "TITLECARD_IMAGE",
+        "ENDCARD_IMAGE",
+        "TITLECARD_COLOR",
+        "ENDCARD_COLOR",
+        "TITLECARD_DURATION_SECONDS",
+        "CROSS_REFERENCES_ENABLED",
     }
 )
 # Shown wherever a switch refuses work; keyed by switch kind.

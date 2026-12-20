@@ -192,7 +192,7 @@ def test_collaboration_tab_holds_the_switch_and_folders():
     ]
     assert names == ["COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"]
     assert config.STUDIO_SETTINGS["COLLAB_ENABLED"]["type"] == "collab_switch"
-    assert set(names) <= config.HOST_ONLY_SETTINGS
+    assert not set(names) & config.GUEST_SETTINGS
 
 
 # ---- CLI ----
@@ -330,7 +330,7 @@ def test_host_keeps_its_own_dialogs(client, collab_on, monkeypatch):
 
 def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkeypatch):
     monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
-    monkeypatch.setattr(config, "REENCODING", config.REENCODING)
+    monkeypatch.setattr(config, "CROSS_REFERENCES_ENABLED", False)
     changed = client.put(
         "/studio/api/settings",
         json={"settings": {"COLLAB_SHARED_FOLDERS": ["/"]}},
@@ -344,11 +344,13 @@ def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkey
     # The modal re-sends every key; an unchanged one must not block the save.
     same = client.put(
         "/studio/api/settings",
-        json={"settings": {"COLLAB_SHARED_FOLDERS": [], "REENCODING": True}},
+        json={
+            "settings": {"COLLAB_SHARED_FOLDERS": [], "CROSS_REFERENCES_ENABLED": True}
+        },
         environ_base=REMOTE,
     )
     assert same.status_code == 200
-    assert "COLLAB_SHARED_FOLDERS" not in same.get_json()["applied"]
+    assert same.get_json()["applied"] == {"CROSS_REFERENCES_ENABLED": True}
     # A guest cannot let agents read unchecked transcripts either.
     looser = client.put(
         "/studio/api/settings",
@@ -367,6 +369,83 @@ def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkey
     assert ai_off.status_code == 403
     assert ai_off.get_json()["reason"] == "host_only"
     assert config.AI_ENABLED is True
+
+
+def test_guest_settings_are_a_short_allowlist():
+    assert config.GUEST_SETTINGS <= set(config.STUDIO_SETTINGS)
+    for name in (
+        "LLM_BASE_URL",
+        "TRANSCRIBE_MODEL",
+        "AI_CHOICE_MADE",
+        "HOTKEY_OVERRIDES",
+    ):
+        assert name not in config.GUEST_SETTINGS
+
+
+def test_guest_cannot_repoint_the_llm_server(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "LLM_BASE_URL", "http://127.0.0.1:8790")
+    reply = client.put(
+        "/api/settings",
+        json={"settings": {"LLM_BASE_URL": "http://0.0.0.0:9999"}},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
+    assert config.LLM_BASE_URL == "http://127.0.0.1:8790"
+
+
+def test_guest_may_change_an_allowed_setting(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "TITLECARD_DURATION_SECONDS", 2)
+    reply = client.put(
+        "/api/settings",
+        json={"settings": {"TITLECARD_DURATION_SECONDS": 4}},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 200
+    assert config.TITLECARD_DURATION_SECONDS == 4
+
+
+@pytest.mark.parametrize("scope", ["all", "tab:Models"])
+def test_guest_cannot_reset_settings(client, collab_on, monkeypatch, scope):
+    saved = []
+    monkeypatch.setattr(server, "_save_studio_settings", saved.append)
+    monkeypatch.setattr(config, "LLM_BASE_URL", "http://127.0.0.1:1")
+    reply = client.put("/api/settings", json={"reset": scope}, environ_base=REMOTE)
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
+    assert config.LLM_BASE_URL == "http://127.0.0.1:1"
+    assert saved == []
+
+
+def test_guest_cannot_download_a_whisper_model(client, collab_on, monkeypatch):
+    import transcripts_server
+
+    monkeypatch.setattr(
+        transcripts_server, "queue_transcription", lambda *a, **k: pytest.fail("ran")
+    )
+    reply = client.post(
+        "/transcripts/api/transcribe",
+        json={"participants": ["P01"], "allow_download": True},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
+
+
+def test_guest_cannot_force_a_warmup_download(client, collab_on, monkeypatch):
+    import transcripts
+    import transcripts_server
+
+    monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", True)
+    monkeypatch.setattr(transcripts_server, "_transcribe_prewarm_setting", lambda: "on")
+    monkeypatch.setattr(transcripts, "is_transcription_model_loaded", lambda: False)
+    reply = client.post(
+        "/transcripts/api/transcribe/warmup", json={"force": True}, environ_base=REMOTE
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
 
 
 def test_remote_browser_opens_only_shared_folders(

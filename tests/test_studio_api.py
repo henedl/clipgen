@@ -3679,7 +3679,8 @@ def test_settings_records_mark_host_only(client):
     }
     assert records["AI_ENABLED"]["hostOnly"] is True
     assert records["AGENT_ACCESS_ENABLED"]["hostOnly"] is True
-    assert records["REENCODING"]["hostOnly"] is False
+    assert records["REENCODING"]["hostOnly"] is True
+    assert records["MARK_CATEGORIES"]["hostOnly"] is False
 
 
 def test_settings_put_names_the_refused_ffmpeg_setting(client, monkeypatch):

@@ -624,7 +624,9 @@
   // Confirm before downloading; confirm re-posts with force=true, decline stops re-asking.
   function _confirmPrewarmDownload(data) {
     if (_prewarmDownloadPrompting) return;
-    if (_prewarmDeclinedModel === data.model) {
+    // A guest cannot download onto the host; treat it as declined.
+    var guest = document.documentElement.hasAttribute("data-collab-guest");
+    if (guest || _prewarmDeclinedModel === data.model) {
       _transcriptionWarmupPosted = true;
       refreshTranscriptionModelHintOnce();
       return;

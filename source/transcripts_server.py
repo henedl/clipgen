@@ -2964,6 +2964,9 @@ def api_transcribe_warmup() -> FlaskResponse:
 
     data = request.get_json(silent=True) or {}
     force = bool(data.get("force"))
+    # A force downloads onto the host, so only the host may send it.
+    if force and not server_utils.is_local_request():
+        return server_utils.host_only_refusal()
     model = config.TRANSCRIBE_MODEL
     if not force and not transcripts.is_whisper_model_cached(model):
         return ok(
@@ -3321,6 +3324,8 @@ def api_transcribe() -> FlaskResponse:
     participant_ids = data.get("participants", [])
     if not participant_ids:
         return err("No participants specified")
+    if data.get("allow_download") and not server_utils.is_local_request():
+        return server_utils.host_only_refusal()
     try:
         tasks = queue_transcription(
             participant_ids,
