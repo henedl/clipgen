@@ -4812,6 +4812,7 @@ _JOIN_REFUSALS = {
     "unreachable": "Could not reach that host. Check the address and network.",
     "collab_off": "Sharing is off on that host. Ask them to turn it on.",
     "not_clipgen": "That address is not a clipgen host.",
+    "self": "That is this computer.",
 }
 
 
@@ -4826,7 +4827,7 @@ def api_remote_hosts_connect() -> FlaskResponse:
         return err(_JOIN_REFUSALS[reason], 400, reason=reason)
     # The host saw this request as its own: joining it would not make a guest.
     if info.get("is_host"):
-        return err("That is this computer.", 400, reason="self")
+        return err(_JOIN_REFUSALS["self"], 400, reason="self")
     name = str(info.get("name") or "")[:80]
     hosts = start_settings.record_remote_host(url, name)
     return ok(url=url + "/", hosts=hosts)
@@ -5212,6 +5213,8 @@ def api_collab_info() -> Response:
         is_host=server_utils.is_local_request(),
         # Labels this host in a guest's saved-host list.
         name=socket.gethostname(),
+        # Lets a probe tell this server from any other, including itself.
+        boot=collab.BOOT,
     )
 
 

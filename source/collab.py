@@ -12,6 +12,7 @@ switch on in Settings takes effect for other computers after a restart.
 from __future__ import annotations
 
 import collections
+import http.client
 import ipaddress
 import json
 import re
@@ -128,8 +129,19 @@ def share_urls(port: int) -> list[str]:
 # ---- Joining another host ----
 
 _PROBE_TIMEOUT = 3.0
-# LAN hosts never go through a proxy from the environment.
-_PROBE_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_PROBE_MAX_BYTES = 65536
+
+
+# No proxy from the environment and no redirect handler, so a 3xx raises HTTPError.
+_PROBE_OPENER = urllib.request.OpenerDirector()
+for _handler in (
+    urllib.request.ProxyHandler({}),
+    urllib.request.HTTPHandler(),
+    urllib.request.HTTPSHandler(),
+    urllib.request.HTTPDefaultErrorHandler(),
+    urllib.request.HTTPErrorProcessor(),
+):
+    _PROBE_OPENER.add_handler(_handler)
 
 
 def host_url(text: str) -> str | None:
@@ -155,23 +167,38 @@ def host_url(text: str) -> str | None:
 def probe_host(url: str) -> tuple[dict[str, Any] | None, str]:
     """Ask a host for its sharing state: ``(info, "")`` or ``(None, reason)``.
 
-    Reasons: ``unreachable``, ``collab_off``, ``not_clipgen``.
+    Reasons: ``unreachable``, ``collab_off``, ``not_clipgen``, ``self``. The
+    whole exchange shares one deadline, so a slow server cannot hold the request.
     """
+    result: list[tuple[dict[str, Any] | None, str]] = []
+    worker = threading.Thread(
+        target=lambda: result.append(_probe_once(url)), daemon=True
+    )
+    worker.start()
+    worker.join(_PROBE_TIMEOUT)
+    return result[0] if result else (None, "unreachable")
+
+
+def _probe_once(url: str) -> tuple[dict[str, Any] | None, str]:
     try:
         with _PROBE_OPENER.open(
             url + "/api/collab/info", timeout=_PROBE_TIMEOUT
         ) as response:
-            body = response.read(65536)
+            body = response.read(_PROBE_MAX_BYTES)
     except urllib.error.HTTPError as exc:
-        refused = _json_object(exc.read(65536))
+        refused = _json_object(exc.read(_PROBE_MAX_BYTES))
         if refused.get("reason") == "collab_off":
             return None, "collab_off"
         return None, "not_clipgen"
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return None, "unreachable"
     info = _json_object(body)
-    if info.get("ok") is not True or "active" not in info:
+    boot = info.get("boot")
+    if info.get("ok") is not True or "active" not in info or not isinstance(boot, str):
         return None, "not_clipgen"
+    # Our own boot id: the address reached this server, perhaps by a LAN address.
+    if boot == BOOT:
+        return None, "self"
     if not info["active"]:
         return None, "collab_off"
     return info, ""
