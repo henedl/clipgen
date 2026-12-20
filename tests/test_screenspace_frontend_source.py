@@ -179,12 +179,12 @@ def test_shape_axis_labels_relabel_when_unlinked():
     every label variant needs a tooltip key or the hover lookup goes silent."""
     start = PARAMS_JS.index("function syncAxisRows()")
     body = PARAMS_JS[start : PARAMS_JS.index("\n    }", start)]
-    assert '"Width scale min"' in body and '"Scale min"' in body
+    assert '"Smallest width"' in body and '"Smallest size"' in body
     tips = SCREENSPACE_JS[SCREENSPACE_JS.index("    shape: {") :]
     tips = tips[: tips.index("\n    },")]
-    for label in ("Width scale", "Height scale"):
-        for suffix in ("min", "max", "steps"):
-            assert f'"{label} {suffix}"' in tips, f"missing tooltip {label} {suffix}"
+    for axis in ("width", "height"):
+        for label in (f"Smallest {axis}", f"Largest {axis}", f"{axis.title()} steps"):
+            assert f'"{label}"' in tips, f"missing tooltip {label}"
 
 
 def test_shape_draw_mode_wiring():

@@ -486,7 +486,7 @@
       var valSpan = inputs[i].parentNode.querySelector(".param-value");
       // _updateMinAreaReadout owns the worded "Min area %" readout.
       if (valSpan && !valSpan.classList.contains("param-value--minarea")) {
-        valSpan.textContent = inputs[i].value;
+        valSpan.textContent = formatSliderValue(inputs[i]);
       }
     }
   }

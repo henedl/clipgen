@@ -215,14 +215,14 @@
     refRow.appendChild(refLabel);
     refRow.appendChild(refControl);
     container.appendChild(refRow);
-    addParamRow(container, "Threshold", rangeInput("paramSimThresh", 0.50, 1.00, 0.90, 0.01), "paramSimThreshVal");
+    addParamRow(container, "Strictness", asPercent(rangeInput("paramSimThresh", 0.50, 1.00, 0.90, 0.01)), "paramSimThreshVal");
     renderIntervalSlot("paramSimInterval", 0.5, 60, 1.0, 0.5);
   }
 
   function renderTextParams(container) {
     addParamRow(container, "Search text", textInput("paramTextSearch", "Enter text to find..."));
-    addParamRow(container, "Fuzzy Thr.", rangeInput("paramTextFuzzy", 0.50, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold, 0.75), 0.01), "paramTextFuzzyVal");
-    addParamRow(container, "Min OCR conf.", rangeInput("paramTextOcrConf", 0.00, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrMinConfidence, 0.6), 0.01), "paramTextOcrConfVal");
+    addParamRow(container, "Text match", asPercent(rangeInput("paramTextFuzzy", 0.50, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold, 0.75), 0.01)), "paramTextFuzzyVal");
+    addParamRow(container, "Min confidence", asPercent(rangeInput("paramTextOcrConf", 0.00, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrMinConfidence, 0.6), 0.01)), "paramTextOcrConfVal");
     renderIntervalSlot("paramTextInterval", 0.5, 60, 2.0, 0.5);
     var langRow = el("div", "param-row");
     langRow.appendChild(el("span", "param-label", "Language"));
@@ -238,8 +238,8 @@
     langControl.appendChild(langSel);
     langRow.appendChild(langControl);
     container.appendChild(langRow);
-    addParamRow(container, "Enhance ROI", checkboxInput("paramTextOcrPreprocess"));
-    addParamRow(container, "Normalize", buildNormalizeControl("paramTextOcrNormalize", "off"));
+    addParamRow(container, "Enhance text", checkboxInput("paramTextOcrPreprocess"));
+    addParamRow(container, "Fix look-alikes", buildNormalizeControl("paramTextOcrNormalize", "off"));
     addParamRow(container, "Consecutive", numberInput("paramTextConsecutive", 1, 10, 1, 1));
   }
 
@@ -291,9 +291,9 @@
     rangeCtrl.appendChild(maxInp);
     numRangeRow.appendChild(rangeCtrl);
     container.appendChild(numRangeRow);
-    addParamRow(container, "Min OCR conf.", rangeInput("paramNumOcrConf", 0.00, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrMinConfidence, 0.6), 0.01), "paramNumOcrConfVal");
-    addParamRow(container, "Enhance ROI", checkboxInput("paramNumOcrPreprocess"));
-    addParamRow(container, "Integers only", checkboxInput("paramNumIntegersOnly"));
+    addParamRow(container, "Min confidence", asPercent(rangeInput("paramNumOcrConf", 0.00, 1.00, numberOrDefault(CLIPGEN_CONFIG.screenspaceOcrMinConfidence, 0.6), 0.01)), "paramNumOcrConfVal");
+    addParamRow(container, "Enhance text", checkboxInput("paramNumOcrPreprocess"));
+    addParamRow(container, "Whole numbers", checkboxInput("paramNumIntegersOnly"));
     renderIntervalSlot("paramNumInterval", 0.5, 60, 2.0, 0.5);
     addParamRow(container, "Consecutive", numberInput("paramNumConsecutive", 1, 10, 1, 1));
   }
@@ -512,10 +512,8 @@
 
   function renderTemplateParams(container) {
     renderRefCaptureRow(container, "Template");
-    addParamRow(container, "Threshold", rangeInput("paramTemplateThresh", 0.50, 1.00, 0.70, 0.01), "paramTemplateThreshVal");
-    addParamRow(container, "Template scale", rangeInput("paramTemplateScale", 25, 200, 100, 5), "paramTemplateScaleVal");
-    var scaleHint = el("span", "param-hint", "% \u2014 resize the uploaded PNG before matching");
-    container.lastChild.querySelector(".param-control").appendChild(scaleHint);
+    addParamRow(container, "Strictness", asPercent(rangeInput("paramTemplateThresh", 0.50, 1.00, 0.70, 0.01)), "paramTemplateThreshVal");
+    addParamRow(container, "Template size", withUnit(rangeInput("paramTemplateScale", 25, 200, 100, 5), "%"), "paramTemplateScaleVal");
     var scaleSlider = qs("#paramTemplateScale");
     if (scaleSlider) {
       state.templateScalePreview = numberOrDefault(scaleSlider.value, 100) / 100;
@@ -531,21 +529,21 @@
 
   function renderShapeParams(container) {
     renderRefCaptureRow(container, "Shape", { draw: true });
-    addParamRow(container, "Threshold", rangeInput("paramShapeThresh", 0.30, 1.00, 0.55, 0.01), "paramShapeThreshVal");
-    addParamRow(container, "Scale min", rangeInput("paramShapeScaleMin", 25, 400, 50, 5), "paramShapeScaleMinVal");
+    addParamRow(container, "Strictness", asPercent(rangeInput("paramShapeThresh", 0.30, 1.00, 0.55, 0.01)), "paramShapeThreshVal");
+    addParamRow(container, "Smallest size", withUnit(rangeInput("paramShapeScaleMin", 25, 400, 50, 5), "%"), "paramShapeScaleMinVal");
     var rowXMin = container.lastChild;
-    addParamRow(container, "Scale max", rangeInput("paramShapeScaleMax", 25, 400, 200, 5), "paramShapeScaleMaxVal");
+    addParamRow(container, "Largest size", withUnit(rangeInput("paramShapeScaleMax", 25, 400, 200, 5), "%"), "paramShapeScaleMaxVal");
     var rowXMax = container.lastChild;
-    addParamRow(container, "Scale steps", numberInput("paramShapeSteps", 1, 12, 7, 1));
+    addParamRow(container, "Size steps", numberInput("paramShapeSteps", 1, 12, 7, 1));
     var rowXSteps = container.lastChild;
     // Unlinked axes: width-only sliders plus a height ladder; the sweep multiplies cost.
     var linkCb = checkboxInput("paramShapeLinkAxes", true);
     addParamRow(container, "Link axes", linkCb);
-    addParamRow(container, "Height scale min", rangeInput("paramShapeScaleYMin", 25, 400, 90, 5), "paramShapeScaleYMinVal");
+    addParamRow(container, "Smallest height", withUnit(rangeInput("paramShapeScaleYMin", 25, 400, 90, 5), "%"), "paramShapeScaleYMinVal");
     var rowYMin = container.lastChild;
-    addParamRow(container, "Height scale max", rangeInput("paramShapeScaleYMax", 25, 400, 110, 5), "paramShapeScaleYMaxVal");
+    addParamRow(container, "Largest height", withUnit(rangeInput("paramShapeScaleYMax", 25, 400, 110, 5), "%"), "paramShapeScaleYMaxVal");
     var rowYMax = container.lastChild;
-    addParamRow(container, "Height scale steps", numberInput("paramShapeStepsY", 1, 12, 3, 1));
+    addParamRow(container, "Height steps", numberInput("paramShapeStepsY", 1, 12, 3, 1));
     var rowYSteps = container.lastChild;
     function syncAxisRows() {
       var show = !linkCb.checked;
@@ -553,9 +551,9 @@
       rowYMax.style.display = show ? "" : "none";
       rowYSteps.style.display = show ? "" : "none";
       // Unlinked, the base ladder is width-only; say so in its labels.
-      rowXMin.firstChild.textContent = show ? "Width scale min" : "Scale min";
-      rowXMax.firstChild.textContent = show ? "Width scale max" : "Scale max";
-      rowXSteps.firstChild.textContent = show ? "Width scale steps" : "Scale steps";
+      rowXMin.firstChild.textContent = show ? "Smallest width" : "Smallest size";
+      rowXMax.firstChild.textContent = show ? "Largest width" : "Largest size";
+      rowXSteps.firstChild.textContent = show ? "Width steps" : "Size steps";
     }
     linkCb.addEventListener("change", syncAxisRows);
     syncAxisRows();
@@ -591,13 +589,14 @@
       threshSlider.max = "1.00";
       threshSlider.step = "0.01";
       threshSlider.className = "scene-ref-thresh";
-      var threshVal = el("span", "param-value", String(ref.threshold));
+      asPercent(threshSlider);
+      var threshVal = el("span", "param-value", formatSliderValue(threshSlider, ref.threshold));
       rangeReadoutEdit(threshSlider, threshVal);
       setRangeValue(threshSlider, ref.threshold);
       threshSlider.addEventListener("input", (function (idx) {
         return function () {
           state.sceneReferences[idx].threshold = parseFloat(threshSlider.value);
-          threshVal.textContent = threshSlider.value;
+          threshVal.textContent = formatSliderValue(threshSlider);
         };
       })(i));
       item.appendChild(threshSlider);
@@ -770,7 +769,7 @@
     }
     var tip = "Reset to default";
     if (eligible.length === 1 && eligible[0].type !== "checkbox") {
-      tip += " (" + state.paramDefaults[eligible[0].id] + ")";
+      tip += " (" + formatSliderValue(eligible[0], state.paramDefaults[eligible[0].id]) + ")";
     }
     btn.setAttribute("data-tooltip", tip);
     btn.setAttribute("aria-label", tip);
@@ -826,8 +825,8 @@
     }
     else if (type === "color") renderColorParams(container);
     else if (type === "change") {
-      addParamRow(container, "Threshold", rangeInput("paramChangeThresh", 0.01, 0.50, 0.03, 0.01), "paramChangeThreshVal");
-      addParamRow(container, "Noise Thr.", rangeInput("paramChangeNoise", 0, 100, 30, 1), "paramChangeNoiseVal");
+      addParamRow(container, "Min change", asPercent(rangeInput("paramChangeThresh", 0.01, 0.50, 0.03, 0.01)), "paramChangeThreshVal");
+      addParamRow(container, "Noise floor", rangeInput("paramChangeNoise", 0, 100, 30, 1), "paramChangeNoiseVal");
       renderIntervalSlot("paramChangeInterval", 0.5, 60, 1.0, 0.5);
       addParamRow(container, "Consecutive", numberInput("paramChangeConsecutive", 1, 10, 1, 1));
     }
@@ -838,7 +837,7 @@
     else if (type === "template") renderTemplateParams(container);
     else if (type === "shape") renderShapeParams(container);
     else if (type === "flow") {
-      addParamRow(container, "Magnitude", rangeInput("paramFlowMag", 0.5, 20.0, 2.0, 0.5), "paramFlowMagVal");
+      addParamRow(container, "Min movement", rangeInput("paramFlowMag", 0.5, 20.0, 2.0, 0.5), "paramFlowMagVal");
       renderIntervalSlot("paramFlowInterval", 0.5, 60, 1.0, 0.5);
       addParamRow(container, "Consecutive", numberInput("paramFlowConsecutive", 1, 10, 1, 1));
     }
@@ -860,21 +859,21 @@
       });
       addParamRow(container, "Metric", metricSel);
       // Full phash Hamming span (0..64); drives the pHash metric and Hybrid's spike check.
-      addParamRow(container, "Sensitivity", rangeInput("paramBoundaryThresh", 0, 64, 14, 1), "paramBoundaryThreshVal");
+      addParamRow(container, "Min jump", rangeInput("paramBoundaryThresh", 0, 64, 14, 1), "paramBoundaryThreshVal");
       addParamRow(container, "Min gap (s)", numberInput("paramBoundaryMinGap", 0.5, 60, 3.0, 0.5));
       renderIntervalSlot("paramBoundaryInterval", 0.5, 60, 1.0, 0.5);
     }
     else if (type === "attention") {
       // Peak-jump distance as a fraction of the screen diagonal, and the EMA smoothing
       // alpha.
-      addParamRow(container, "Sensitivity", rangeInput("paramAttnShift", 0.05, 0.50, 0.15, 0.01), "paramAttnShiftVal");
+      addParamRow(container, "Min shift", asPercent(rangeInput("paramAttnShift", 0.05, 0.50, 0.15, 0.01)), "paramAttnShiftVal");
       addParamRow(container, "Smoothing", rangeInput("paramAttnSmooth", 0.1, 1.0, 0.6, 0.05), "paramAttnSmoothVal");
       // Channel weights (defaults mirror SCREENSPACE_ATTENTION_WEIGHT_*); Faces at 0
       // disables the Haar channel.
-      addParamRow(container, "Spectral wt.", rangeInput("paramAttnWSpectral", 0, 2.0, 1.0, 0.05), "paramAttnWSpectralVal");
-      addParamRow(container, "Contrast wt.", rangeInput("paramAttnWContrast", 0, 2.0, 0.7, 0.05), "paramAttnWContrastVal");
-      addParamRow(container, "Motion wt.", rangeInput("paramAttnWMotion", 0, 2.0, 1.2, 0.05), "paramAttnWMotionVal");
-      addParamRow(container, "Faces wt.", rangeInput("paramAttnWFace", 0, 2.0, 0, 0.05), "paramAttnWFaceVal");
+      addParamRow(container, "Unusual detail", rangeInput("paramAttnWSpectral", 0, 2.0, 1.0, 0.05), "paramAttnWSpectralVal");
+      addParamRow(container, "Contrast", rangeInput("paramAttnWContrast", 0, 2.0, 0.7, 0.05), "paramAttnWContrastVal");
+      addParamRow(container, "Motion", rangeInput("paramAttnWMotion", 0, 2.0, 1.2, 0.05), "paramAttnWMotionVal");
+      addParamRow(container, "Faces", rangeInput("paramAttnWFace", 0, 2.0, 0, 0.05), "paramAttnWFaceVal");
       addParamRow(container, "Center bias", rangeInput("paramAttnCenterBias", 0, 1.0, 0.25, 0.05), "paramAttnCenterBiasVal");
       renderIntervalSlot("paramAttnInterval", 0.5, 60, 0.5, 0.5);
     }
@@ -939,11 +938,11 @@
     if (valueDisplayId) {
       var valSpan = el("span", "param-value");
       valSpan.id = valueDisplayId;
-      valSpan.textContent = control.value;
+      valSpan.textContent = formatSliderValue(control);
       ctrl.appendChild(valSpan);
       if (control.type === "range") rangeReadoutEdit(control, valSpan);
       control.addEventListener("input", function () {
-        valSpan.textContent = control.value;
+        valSpan.textContent = formatSliderValue(control);
         if (state.activeWorkflow === "color" && control.id && control.id.startsWith("paramColor")) {
           SS.updateColorPreview();
         }

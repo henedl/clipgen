@@ -141,6 +141,7 @@ from screenspace_tools import (
     TOOLS,
     task_uses_ai,
     tool_catalog,
+    tool_label,
     tool_param_schema,
     AnalysisTool,
     AttentionTool,

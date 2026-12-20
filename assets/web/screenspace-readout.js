@@ -37,6 +37,11 @@
     return value == null ? "–" : Number(value).toFixed(digits);
   }
 
+  // A 0–1 score as a whole percent: 0.834 → "83%".
+  function _pct(value) {
+    return value == null ? "–" : Math.round(Number(value) * 100) + "%";
+  }
+
   // One grid cell; `tone` dims or stresses a whole row.
   function _cell(grid, text, cls, tone) {
     grid.appendChild(el("span", "mv-cell" + (cls ? " " + cls : "") + (tone ? " " + tone : ""), text));
@@ -67,23 +72,23 @@
 
   function _textStatus(row, params) {
     if (row.state === "match") return ["✓ match", "is-ok"];
-    if (row.state === "fuzzy") return ["under " + _fixed(params.fuzzy_threshold, 2), ""];
-    if (row.state === "confidence") return ["low OCR conf", ""];
+    if (row.state === "fuzzy") return ["under " + _pct(params.fuzzy_threshold), ""];
+    if (row.state === "confidence") return ["low confidence", ""];
     return ["", ""];
   }
 
   function renderText(readout, params) {
     var facts = readout.facts || {};
     var searched = !!(params.search_string || "").trim();
-    var grid = _grid(searched ? "ocr" : "pairs", searched ? ["Read", "OCR conf", "Fuzzy", ""] : ["Read", "OCR conf"]);
+    var grid = _grid(searched ? "ocr" : "pairs", searched ? ["Read", "Confidence", "Match", ""] : ["Read", "Confidence"]);
     var counted = function (row) { return row.state === "match" || row.state === "fuzzy" || row.state === "unsearched"; };
     _byRelevance(facts.readings || [], counted, function (row) { return row.ratio || 0; }).forEach(function (row) {
       var tone = _rowTone(row, counted(row));
       _cell(grid, row.text, "mv-cell-text", tone);
-      _cell(grid, _fixed(row.confidence, 2), "mv-cell-num", tone);
+      _cell(grid, _pct(row.confidence), "mv-cell-num", tone);
       if (!searched) return;
       var status = _textStatus(row, params);
-      _cell(grid, _fixed(row.ratio, 2), "mv-cell-num", tone);
+      _cell(grid, _pct(row.ratio), "mv-cell-num", tone);
       _cell(grid, status[0], "mv-cell-status", status[1] || tone);
     });
     return grid;
@@ -98,20 +103,20 @@
     if (row.state === "counts") return ["✓ counts", "is-ok"];
     if (row.state === "operator") return [_conditionText(params), ""];
     if (row.state === "integer") return ["not whole", ""];
-    if (row.state === "confidence") return ["low OCR conf", ""];
+    if (row.state === "confidence") return ["low confidence", ""];
     return ["no number", ""];
   }
 
   function renderNumbers(readout, params) {
     var facts = readout.facts || {};
-    var grid = _grid("ocr", ["Read", "Value", "OCR conf", ""]);
+    var grid = _grid("ocr", ["Read", "Value", "Confidence", ""]);
     var counted = function (row) { return row.state === "counts"; };
     _byRelevance(facts.readings || [], counted, function (row) { return row.confidence || 0; }).forEach(function (row) {
       var tone = _rowTone(row, counted(row));
       var status = _numberStatus(row, params);
       _cell(grid, row.text, "mv-cell-text", tone);
       _cell(grid, row.value == null ? "–" : String(row.value), "mv-cell-num", tone);
-      _cell(grid, _fixed(row.confidence, 2), "mv-cell-num", tone);
+      _cell(grid, _pct(row.confidence), "mv-cell-num", tone);
       _cell(grid, status[0], "mv-cell-status", status[1] || tone);
     });
     return grid;
@@ -156,25 +161,27 @@
       return scoreScale && scoreScale !== 1 ? [["Coverage", _fixed(s * scoreScale, 1) + "%"]] : [["Score", _fixed(s, 3)]];
     }
     if (tool === "text") {
-      pairs = [["Fuzzy", _fixed(s, 2)]];
+      pairs = [["Text match", _fixed(s * 100, 1) + "%"]];
       if (d.text_found) pairs.push(["Read", "“" + d.text_found + "”"]);
     } else if (tool === "numbers") {
-      pairs = [["OCR conf", _fixed(s, 2)]];
+      pairs = [["Confidence", _fixed(s * 100, 1) + "%"]];
       if (d.number_found != null) pairs.push(["Read", String(d.number_found)]);
     } else if (tool === "scene") {
-      pairs = [["Similarity", _fixed(s, 2)]];
+      pairs = [["Similarity", _fixed(s * 100, 1) + "%"]];
       if (d.scene_name) pairs.push(["Scene", d.scene_name]);
     } else if (tool === "flow") {
-      pairs = [["Magnitude", _fixed(s, 2)]];
+      pairs = [["Movement", _fixed(s, 2)]];
       if (d.angle != null) pairs.push(["Direction", Math.round(d.angle) + "°"]);
     } else if (tool === "template" || tool === "shape") {
-      pairs = [["Best score", _fixed(s, 3)], ["Matches", String(d.match_count || 0)]];
+      pairs = [["Best match", _fixed(s * 100, 1) + "%"], ["Matches", String(d.match_count || 0)]];
     } else if (tool === "inactivity") {
       pairs = [["Distance", String(Math.round(s))]];
     } else if (tool === "change") {
       pairs = [["Changed", _fixed(s * 100, 1) + "%"]];
+    } else if (tool === "similarity") {
+      pairs = [["Similarity", _fixed(s * 100, 1) + "%"]];
     } else {
-      pairs = [[tool === "similarity" ? "SSIM" : "Score", _fixed(s, 3)]];
+      pairs = [["Score", _fixed(s, 3)]];
     }
     return pairs;
   }
@@ -200,7 +207,7 @@
     scenes.forEach(function (scene) {
       var tone = scene.name === best ? "is-best" : "";
       _cell(grid, scene.name, "mv-cell-text", tone);
-      _cell(grid, _fixed(scene.score, 2), "mv-cell-num", tone);
+      _cell(grid, _pct(scene.score), "mv-cell-num", tone);
     });
     return grid;
   }
@@ -241,7 +248,7 @@
 
   function _textBox(row) {
     var searched = row.state !== "unsearched";
-    var tag = row.state === "confidence" ? "low OCR conf" : _fixed(searched ? row.ratio : row.confidence, 2);
+    var tag = row.state === "confidence" ? "low confidence" : _pct(searched ? row.ratio : row.confidence);
     return { box: row.box, hit: row.state === "match", tag: tag, side: true };
   }
 
@@ -253,7 +260,7 @@
       var status = _numberStatus(row, params);
       var hit = row.state === "counts";
       var value = row.value == null ? "" : String(row.value) + " · ";
-      var tag = hit ? value + _fixed(row.confidence, 2) : value + status[0];
+      var tag = hit ? value + _pct(row.confidence) : value + status[0];
       var key = row.box.join(",");
       if (byBox[key]) {
         byBox[key].tag += ", " + tag;
@@ -273,7 +280,7 @@
       return (facts.readings || []).map(function (row) { return _textBox(row); });
     }
     return (facts.boxes || []).map(function (match) {
-      return { box: match.box, hit: match.hit, tag: _fixed(match.score, 2), side: false };
+      return { box: match.box, hit: match.hit, tag: _pct(match.score), side: false };
     });
   }
 

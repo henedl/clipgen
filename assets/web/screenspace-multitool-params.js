@@ -170,20 +170,20 @@
 
   function _mtRenderChange(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
-    _mtAddNumberRow(body, "Threshold", "paramChangeThresh" + sfx, 0.01, 0.50, numberOrDefault(init.threshold, 0.03), 0.01);
-    _mtAddNumberRow(body, "Noise", "paramChangeNoise" + sfx, 0, 100, intOrDefault(init.noise_threshold, 30), 1);
+    _mtAddNumberRow(body, "Min change", "paramChangeThresh" + sfx, 0.01, 0.50, numberOrDefault(init.threshold, 0.03), 0.01);
+    _mtAddNumberRow(body, "Noise floor", "paramChangeNoise" + sfx, 0, 100, intOrDefault(init.noise_threshold, 30), 1);
   }
 
   function _mtRenderSimilarity(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
     _mtAddCaptureRefRow(body, idx, "Reference", "paramSimRef" + sfx);
-    _mtAddNumberRow(body, "Threshold", "paramSimThresh" + sfx, 0.50, 1.00, numberOrDefault(init.threshold, 0.90), 0.01);
+    _mtAddNumberRow(body, "Strictness", "paramSimThresh" + sfx, 0.50, 1.00, numberOrDefault(init.threshold, 0.90), 0.01);
   }
 
   function _mtRenderText(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
     var r1 = el("div", "param-row");
-    r1.appendChild(el("span", "param-label", "Search"));
+    r1.appendChild(el("span", "param-label", "Search text"));
     var c1 = el("div", "param-control");
     var searchIn = document.createElement("input");
     searchIn.type = "text"; searchIn.id = "paramTextSearch" + sfx; searchIn.autocomplete = "off";
@@ -198,11 +198,11 @@
     c1.appendChild(searchIn);
     r1.appendChild(c1);
     body.appendChild(r1);
-    _mtAddNumberRow(body, "Fuzzy", "paramTextFuzzy" + sfx, 0.50, 1.00, numberOrDefault(init.fuzzy_threshold, CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold), 0.01);
-    _mtAddNumberRow(body, "Min OCR", "paramTextOcrConf" + sfx, 0.00, 1.00, numberOrDefault(init.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence), 0.01);
-    _mtAddCheckboxRow(body, "Enhance ROI", "paramTextOcrPreprocess" + sfx, init.ocr_preprocess);
+    _mtAddNumberRow(body, "Text match", "paramTextFuzzy" + sfx, 0.50, 1.00, numberOrDefault(init.fuzzy_threshold, CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold), 0.01);
+    _mtAddNumberRow(body, "Min confidence", "paramTextOcrConf" + sfx, 0.00, 1.00, numberOrDefault(init.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence), 0.01);
+    _mtAddCheckboxRow(body, "Enhance text", "paramTextOcrPreprocess" + sfx, init.ocr_preprocess);
     var nr = el("div", "param-row");
-    nr.appendChild(el("span", "param-label", "Normalize"));
+    nr.appendChild(el("span", "param-label", "Fix look-alikes"));
     var nc = el("div", "param-control");
     nc.appendChild(buildNormalizeControl("paramTextOcrNormalize" + sfx, init.ocr_normalize, true));
     nr.appendChild(nc);
@@ -227,7 +227,7 @@
     r1.appendChild(c1);
     body.appendChild(r1);
     var r2 = el("div", "param-row");
-    r2.appendChild(el("span", "param-label", "Target"));
+    r2.appendChild(el("span", "param-label", "Target value"));
     var c2 = el("div", "param-control");
     var targetIn = document.createElement("input");
     targetIn.type = "number"; targetIn.id = "paramNumTarget" + sfx; targetIn.className = "param-input-wide";
@@ -236,9 +236,9 @@
     c2.appendChild(targetIn);
     r2.appendChild(c2);
     body.appendChild(r2);
-    _mtAddNumberRow(body, "Min OCR", "paramNumOcrConf" + sfx, 0.00, 1.00, numberOrDefault(init.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence), 0.01);
-    _mtAddCheckboxRow(body, "Enhance ROI", "paramNumOcrPreprocess" + sfx, init.ocr_preprocess);
-    _mtAddCheckboxRow(body, "Integers", "paramNumIntegersOnly" + sfx, init.integers_only);
+    _mtAddNumberRow(body, "Min confidence", "paramNumOcrConf" + sfx, 0.00, 1.00, numberOrDefault(init.ocr_confidence_threshold, CLIPGEN_CONFIG.screenspaceOcrMinConfidence), 0.01);
+    _mtAddCheckboxRow(body, "Enhance text", "paramNumOcrPreprocess" + sfx, init.ocr_preprocess);
+    _mtAddCheckboxRow(body, "Whole numbers", "paramNumIntegersOnly" + sfx, init.integers_only);
   }
 
   function _mtRenderTemplate(body, idx, sfx) {
@@ -321,8 +321,8 @@
     row.appendChild(ctrl);
     body.appendChild(row);
 
-    _mtAddNumberRow(body, "Threshold", "paramTemplateThresh" + sfx, 0.50, 1.00, numberOrDefault(init.threshold, 0.70), 0.01);
-    _mtAddNumberRow(body, "Scale %", "paramTemplateScale" + sfx, 25, 200, init.template_scale != null ? Math.round(init.template_scale * 100) : 100, 5);
+    _mtAddNumberRow(body, "Strictness", "paramTemplateThresh" + sfx, 0.50, 1.00, numberOrDefault(init.threshold, 0.70), 0.01);
+    _mtAddNumberRow(body, "Template size", "paramTemplateScale" + sfx, 25, 200, init.template_scale != null ? Math.round(init.template_scale * 100) : 100, 5);
     _mtAddNumberRow(body, "Min matches", "paramTemplateMinMatches" + sfx, 1, 99, intOrDefault(init.min_matches, 1), 1);
     _mtAddNumberRow(body, "Max matches", "paramTemplateMaxMatches" + sfx, 0, 99, intOrDefault(init.max_matches, 0), 1);
     body.lastChild.querySelector(".param-control").appendChild(el("span", "param-hint", "0 = no limit"));
@@ -330,7 +330,7 @@
 
   function _mtRenderFlow(body, idx, sfx) {
     var init = state.multitoolSteps[idx]._values || {};
-    _mtAddNumberRow(body, "Magnitude", "paramFlowMag" + sfx, 0.5, 20, numberOrDefault(init.magnitude_threshold, 2.0), 0.5);
+    _mtAddNumberRow(body, "Min movement", "paramFlowMag" + sfx, 0.5, 20, numberOrDefault(init.magnitude_threshold, 2.0), 0.5);
   }
 
   function _mtRenderScene(body, idx, sfx) {
@@ -348,13 +348,14 @@
         threshSlider.type = "range";
         threshSlider.min = "0.50"; threshSlider.max = "1.00"; threshSlider.step = "0.01";
         threshSlider.className = "scene-ref-thresh";
-        var threshVal = el("span", "param-value", String(ref.threshold));
+        asPercent(threshSlider);
+        var threshVal = el("span", "param-value", formatSliderValue(threshSlider, ref.threshold));
         rangeReadoutEdit(threshSlider, threshVal);
         setRangeValue(threshSlider, ref.threshold);
         threshSlider.addEventListener("input", (function (ri) {
           return function () {
             state.multitoolSteps[idx]._scenes[ri].threshold = parseFloat(threshSlider.value);
-            threshVal.textContent = threshSlider.value;
+            threshVal.textContent = formatSliderValue(threshSlider);
           };
         })(refIdx));
         item.appendChild(threshSlider);

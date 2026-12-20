@@ -835,7 +835,7 @@ _SS_DETECTOR_LABELS: dict[str, str] = {
     "flow": "Detect Motion",
     "scene": "Detect Scene",
     "inactivity": "Detect Inactivity",
-    "boundary": "Detect Boundary",
+    "boundary": "Detect Screen Changes",
     "attention": "Detect Attention",
 }
 
@@ -848,9 +848,9 @@ _SS_DETECTOR_DESCRIPTIONS: dict[str, str] = {
     "template": "Detect a reference template (sampled from the region) appearing in the frame.",
     "shape": "Detect a reference shape's outline (sampled from the region) via scale-swept edge matching.",
     "flow": "Detect motion in the region via optical flow.",
-    "scene": "Detect scene changes against a reference fingerprint sampled from the region.",
+    "scene": "Tag each frame with the captured reference screen it most resembles.",
     "inactivity": "Detect stretches of inactivity (no change) in the region.",
-    "boundary": "Detect UI boundaries or edges appearing in the region.",
+    "boundary": "Mark where the whole screen moves to a new period. Full-frame.",
     "attention": "Track predicted visual attention (saliency) and detect focus shifts. Full-frame.",
 }
 

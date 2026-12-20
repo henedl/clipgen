@@ -72,6 +72,29 @@ function rangeInput(id, min, max, value, step) {
   return inp;
 }
 
+// Shows a 0–1 slider as a percent; the stored value stays a fraction.
+function asPercent(slider) {
+  slider.setAttribute("data-display", "percent");
+  return slider;
+}
+
+function isPercentSlider(slider) {
+  return !!slider && slider.getAttribute && slider.getAttribute("data-display") === "percent";
+}
+
+// Appends a unit to a slider's readout; the value itself is unchanged.
+function withUnit(slider, unit) {
+  slider.setAttribute("data-unit", unit);
+  return slider;
+}
+
+// Readout text for a slider value: "0.84" → "84%" on percent sliders.
+function formatSliderValue(slider, value) {
+  var v = value == null ? slider.value : value;
+  if (isPercentSlider(slider)) return String(Math.round(parseFloat(v) * 1000) / 10) + "%";
+  return String(v) + (slider.getAttribute("data-unit") || "");
+}
+
 // Typed values may sit between slider steps; "data-step" holds the declared step.
 function setRangeValue(slider, value) {
   var declared = slider.getAttribute("data-step");
@@ -103,13 +126,15 @@ function rangeReadoutEdit(slider, readout) {
     input.autocomplete = "off";
     input.className = "range-readout-input";
     input.setAttribute("aria-label", "Value");
-    input.value = slider.value;
+    var pct = isPercentSlider(slider);
+    input.value = pct ? String(Math.round(parseFloat(slider.value) * 1000) / 10) : slider.value;
     var done = false;
     function close(commit, refocus) {
       if (done) return;
       done = true;
       // Comma decimals: Nordic keyboards and numpads type them.
       var typed = parseFloat(input.value.replace(",", "."));
+      if (pct) typed = typed / 100;
       if (input.parentNode) input.parentNode.removeChild(input);
       readout.style.display = "";
       if (commit && !isNaN(typed)) {
@@ -533,9 +558,20 @@ function traceMaskContour(mask, w, h) {
   return contour;
 }
 
-// Display label for a tool type: "color" → "Color".
+// Catalog display names from /api/tools; a type missing here is capitalized.
+var _toolLabels = {};
+
+function setToolLabels(tools) {
+  _toolLabels = {};
+  Object.keys(tools || {}).forEach(function (type) {
+    if (tools[type] && tools[type].label) _toolLabels[type] = tools[type].label;
+  });
+}
+
+// Display label for a tool type: "color" → "Color", "flow" → "Motion".
 function toolLabel(type) {
-  return type ? type.charAt(0).toUpperCase() + type.slice(1) : "";
+  if (!type) return "";
+  return _toolLabels[type] || type.charAt(0).toUpperCase() + type.slice(1);
 }
 
 // ---- Task-status predicates shared by the queue, results and timeline ----

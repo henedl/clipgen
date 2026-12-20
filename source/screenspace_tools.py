@@ -585,6 +585,8 @@ class AnalysisTool:
     """
 
     name: ClassVar[str] = ""
+    # Display name; empty means the capitalized ``name``.
+    label: ClassVar[str] = ""
     # Fast-scan max region dimension (max_region_dim to the frame extractor); 0 = no downscale.
     fast_scan_region_dim: ClassVar[int] = 0
     # False opts out of fast scan (timelapse has its own sample_interval).
@@ -1364,6 +1366,7 @@ class ShapeTool(AnalysisTool):
 
 class FlowTool(AnalysisTool):
     name = "flow"
+    label = "Motion"
     fast_scan_description = "Lower resolution, skips unchanged frames"
     has_confidence = True
     needs_prev_frame = True
@@ -1565,6 +1568,7 @@ class InactivityTool(AnalysisTool):
 
 class BoundaryTool(AnalysisTool):
     name = "boundary"
+    label = "Screen changes"
     has_confidence = True
     # The scanner runs its own phash per sample; the fast-scan phash-skip would fight it.
     supports_fast_scan = False
@@ -1844,10 +1848,17 @@ def tool_param_schema(tool: AnalysisTool) -> dict[str, Any] | None:
     }
 
 
+def tool_label(tool_type: str) -> str:
+    """Display name for a tool type; unknown types are capitalized."""
+    label = getattr(TOOLS.get(tool_type), "label", "")
+    return label or tool_type.capitalize()
+
+
 def tool_catalog() -> dict[str, dict[str, Any]]:
     """Per-tool client facts for /api/tools; the frontend derives its pickers from it."""
     return {
         name: {
+            "label": tool_label(name),
             "supports_fast_scan": tool.supports_fast_scan,
             "fast_scan_description": tool.fast_scan_description,
             "has_confidence": tool.has_confidence,
