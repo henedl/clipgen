@@ -752,6 +752,34 @@ def _run_analyze(args: argparse.Namespace) -> None:
         _run_thinking_agent(args, kind)
 
 
+def _saved_marks(manifest: dict[str, Any], pid: str) -> list[dict[str, Any]]:
+    """*pid*'s marks resolved against its saved transcript, by start time."""
+    entry = manifest["source_transcripts"].get(pid) or {}
+    corrected = transcripts.apply_corrections(
+        list(entry.get("segments") or []), manifest.get("corrections") or []
+    )
+    texts = redact.entry_texts(
+        entry, [seg["text"] for seg in corrected], manifest.get("redact_terms") or []
+    )
+    by_id = {seg.get("id"): (seg, text) for seg, text in zip(corrected, texts)}
+    resolved = []
+    for mark in manifest.get("marks") or []:
+        hit = by_id.get(mark.get("segment_id")) if isinstance(mark, dict) else None
+        if hit is None:
+            continue
+        seg, text = hit
+        resolved.append(
+            {
+                **mark,
+                "participant": pid,
+                "start": seg["start"],
+                "end": seg["end"],
+                "text": text,
+            }
+        )
+    return sorted(resolved, key=lambda m: m["start"])
+
+
 def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
     """Run one registry agent over the selected transcripts, storing its field."""
     import thinking_agents
@@ -769,6 +797,10 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
     if not targets:
         utils.error_print(f"No transcribed participants for {kind}.")
         return
+    # The server wires its live marks into reports; the CLI reads the saved ones.
+    thinking_agents.configure(
+        participant_marks_getter=lambda pid: _saved_marks(manifest, pid)
+    )
 
     done = 0
     skipped = 0
