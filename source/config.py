@@ -1103,7 +1103,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
             "srt": "SRT",
             "vtt": "WebVTT",
         },
-        "description": "Write a transcript file beside each generated clip, in this format.",
+        "description": "Saves a transcript beside each clip. Transcribes the video first if it has none.",
     },
     "TRANSCRIBE_MODEL": {
         "tab": "Transcription",

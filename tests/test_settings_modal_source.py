@@ -14,7 +14,7 @@ import re
 
 import config
 import utils
-from _frontend_source import assert_es5, read, strip_comments
+from _frontend_source import WEB, assert_es5, read, strip_comments
 
 _JS = strip_comments(read("settings-modal.js"))
 
@@ -443,3 +443,21 @@ def test_confirm_owns_escape_and_pauses_the_list():
     assert "cancel.focus();" in _fn("_confirm", "_closeConfirm")
     # Page hotkeys wait while it is open.
     assert "when: _isModalOpen" not in _JS
+
+
+def test_mark_colors_use_the_in_app_picker():
+    """Both mark swatches anchor ClipgenColorPicker to themselves."""
+    editor = _fn("_markColorSwatch", "_fetchCards")
+    assert editor.count("_markColorSwatch(") == 3
+    assert "ClipgenColorPicker.open" in editor
+    assert "anchor: swatch" in editor
+    assert "color: addColorValue" in editor
+
+
+def test_no_native_color_inputs():
+    """WKWebView anchors the native color popover away from the input."""
+    pattern = re.compile(r"""(?<![-\w])type\s*=\s*["']color["']""")
+    for path in sorted(WEB.glob("*.js")) + sorted(WEB.glob("*.html")):
+        source = path.read_text(encoding="utf-8")
+        hits = [m.group(0) for m in pattern.finditer(source)]
+        assert not hits, f"{path.name}: use window.ClipgenColorPicker"
