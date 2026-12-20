@@ -167,6 +167,8 @@ def test_set_flag_pins_config(monkeypatch):
             ["flow", "change"],
         ),
         ("SCREENSPACE_HEATMAP_TOOLS=", "SCREENSPACE_HEATMAP_TOOLS", []),
+        ("TRANSCRIBE_MODEL=small", "TRANSCRIBE_MODEL", "small"),
+        ("TRANSCRIBE_MODEL=org/whisper-x", "TRANSCRIBE_MODEL", "org/whisper-x"),
     ],
 )
 def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
@@ -188,6 +190,7 @@ def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
         ("SCREENSPACE_HEATMAP_TOOLS=boundary", "expected some of template"),
         ("TITLECARD_IMAGE=missing.png", "none, default, color or an upload"),
         ("TRANSCRIBE_MODEL", "KEY=VALUE"),
+        ("TRANSCRIBE_MODEL=bogus", "expected one of tiny, base"),
     ],
 )
 def test_set_flag_rejects_bad_pairs(monkeypatch, capsys, pair, message):

@@ -2223,6 +2223,15 @@ def coerce_setting(
         if not _SETTING_COLOR_RE.match(color):
             return False, None, f"Invalid {name}: expected a #rrggbb hex color"
         return True, color, None
+    if stype == "model_select" and meta.get("provider") == "whisper":
+        import transcripts
+
+        text = str(value).strip()
+        known = [str(m["name"]) for m in transcripts.WHISPER_MODELS]
+        # A Hugging Face repo id (owner/name) also loads.
+        if text not in known and "/" not in text:
+            return False, None, f"Invalid {name}: expected one of {', '.join(known)}"
+        return True, text, None
     if name == "SOURCE_FILENAME_PATTERN":
         text = str(value).strip()
         err = validate_source_filename_pattern(text)
