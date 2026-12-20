@@ -291,25 +291,35 @@ def test_remote_browser_is_served_while_on(client, collab_on):
     assert client.get("/studio/", environ_base=REMOTE).status_code == 200
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/api/folder-picker",
-        "/studio/api/open-viewer",
-        "/studio/api/reveal-artifact",
-        "/api/settings/reveal",
-        "/api/update/apply",
-        "/api/start-settings",
-        "/api/remote-hosts/connect",
-        "/api/remote-hosts/forget",
-        "/api/spreadsheets/google/auth",
-        "/transcripts/api/models/llm/download",
-    ],
+# Words that mark a route acting on the host machine itself.
+_HOST_ACTION = re.compile(
+    r"reveal|picker|/update/|/models/|remote-hosts|start-settings|open-viewer"
+    r"|/auth$|download"
 )
-def test_host_actions_refuse_a_remote_browser(client, collab_on, path):
-    reply = client.post(path, json={}, environ_base=REMOTE)
-    assert reply.status_code == 403
-    assert reply.get_json()["reason"] == "host_only"
+# Starting the local model server is shared work, not a host action.
+_GUEST_HOST_ACTIONS = {"/transcripts/api/models/llm/start"}
+
+
+def _host_action_rules(app):
+    for rule in app.url_map.iter_rules():
+        methods = rule.methods & server._STATE_CHANGING_METHODS
+        shared = rule.rule in _GUEST_HOST_ACTIONS
+        if methods and _HOST_ACTION.search(rule.rule) and not shared:
+            yield rule, sorted(methods)
+
+
+def test_url_map_has_host_actions(combined_app):
+    # Guards the walk below against a regex that matches nothing.
+    assert len(list(_host_action_rules(combined_app))) > 20
+
+
+def test_every_host_action_refuses_a_remote_browser(combined_app, client, collab_on):
+    for rule, methods in _host_action_rules(combined_app):
+        path = re.sub(r"<[^>]+>", "x", rule.rule)
+        for method in methods:
+            reply = client.open(path, method=method, json={}, environ_base=REMOTE)
+            assert reply.status_code == 403, (method, rule.rule)
+            assert reply.get_json()["reason"] == "host_only", (method, rule.rule)
 
 
 def test_remote_browser_may_still_start_the_model_server(
