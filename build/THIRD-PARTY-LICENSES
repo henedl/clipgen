@@ -490,6 +490,13 @@ Licensed under the MIT License (same text as reproduced for gspread above).
 
 ---
 
+simple-websocket
+Copyright (c) 2021 Miguel Grinberg
+
+Licensed under the MIT License (same text as reproduced for gspread above).
+
+---
+
 typer
 Copyright (c) 2019 Sebastián Ramírez
 
@@ -499,6 +506,13 @@ Licensed under the MIT License (same text as reproduced for gspread above).
 
 urllib3
 Copyright (c) 2008-2020 Andrey Petrov and contributors
+
+Licensed under the MIT License (same text as reproduced for gspread above).
+
+---
+
+wsproto
+Copyright (c) 2017 Benno Rice and contributors
 
 Licensed under the MIT License (same text as reproduced for gspread above).
 

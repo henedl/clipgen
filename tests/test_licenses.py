@@ -129,18 +129,29 @@ def test_real_notice_parses():
 def test_real_notice_lists_every_bundled_asset_class():
     """Anything absent from the SUMMARY table is invisible in the About tab."""
     components = {row["component"] for row in licenses.load_components()}
-    for expected in (
-        f"FFmpeg {_pinned_ffmpeg_version()} (ffmpeg + ffprobe)",
-        "Heroicons",
-        "Octicons",
-        "Silero VAD",
-        "WeSpeaker CAM++ (bundled)",
-        "GEOS (in shapely)",
-        "OpenSSL (in cryptography)",
-        "Inter (web font)",
-        "JetBrains Mono (web font)",
-    ):
-        assert expected in components, f"{expected} missing from the SUMMARY table"
+    for name, ships in _non_package_rows().items():
+        if ships:
+            assert name in components, f"{name} missing from the SUMMARY table"
+
+
+# Licenses whose text requires the copyright notice to travel with the code.
+_NOTICE_LICENSES = ("MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC")
+
+
+def test_notice_packages_carry_their_copyright():
+    """Each MIT, BSD or ISC package needs a section with its copyright line."""
+    text = (_ROOT / "build" / "THIRD-PARTY-LICENSES").read_text()
+    # A section's header is everything before its first Copyright line.
+    headers = [
+        b.split("Copyright")[0] for b in text.split("\n---\n") if "Copyright" in b
+    ]
+    closure = {_normalize(name) for name in _lock_closure()}
+    for row in licenses.load_components():
+        name = row["component"]
+        if _normalize(name) not in closure or row["group"] not in _NOTICE_LICENSES:
+            continue
+        named = re.compile(rf"(^|[\s,]){re.escape(name)}([\s,(]|$)", re.IGNORECASE)
+        assert any(named.search(h) for h in headers), f"{name} has no copyright block"
 
 
 def _real_table_lines() -> list[str]:
