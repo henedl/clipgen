@@ -437,7 +437,7 @@ def _require_screened(pid: str, state: dict[str, Any], args: dict[str, Any]) -> 
     raise ApiError(
         f"Nothing has checked {pid}'s transcript for personal data. Ask the "
         "researcher to run redaction in Transcripts, to turn off Require "
-        "Redaction For Agents in Settings, or to agree to send it as it is; "
+        "redaction for agents in Settings, or to agree to send it as it is; "
         "then pass allow_unredacted.",
         403,
         reason="unredacted",
@@ -956,8 +956,8 @@ _ALLOW_UNREDACTED = {
     "default": False,
     "description": (
         "Send text from a transcript nothing has checked for personal data. "
-        "Only after the researcher agrees; not needed once Require Redaction "
-        "For Agents is off."
+        "Only after the researcher agrees; not needed once Require redaction "
+        "for agents is off."
     ),
 }
 _DETECTOR = {

@@ -1754,4 +1754,4 @@ def test_require_redaction_is_on_by_default_and_named_in_the_refusal(project):
     assert config.REQUIRE_REDACTION_FOR_AGENTS is True
     _unscreen()
     refusal = _refusal("get_transcript", participant="P01")
-    assert "Require Redaction For Agents" in refusal.message
+    assert "Require redaction for agents" in refusal.message
