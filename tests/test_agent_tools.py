@@ -200,6 +200,7 @@ def test_the_local_model_sees_the_core_loop_only():
         "find_evidence",
         "search_transcript",
         "get_analysis",
+        "start_transcription",
         "add_marks",
         "save_region",
         "cancel_scan",
@@ -1753,19 +1754,10 @@ def test_start_transcription_queues_tagged_tasks(project, monkeypatch):
     ]
 
 
-def test_the_local_loop_is_told_to_ask_for_a_transcript(project):
-    wide = agent_loop._run_tool(
-        "search_transcript", {"query": "button"}, agent_tools.call_tool, []
-    )
-    assert "Ask the researcher to transcribe" in wide["hint"]
-    assert "start_transcription" not in wide["hint"]
-    missing = agent_loop._run_tool(
-        "find_evidence",
-        {"participant": "P02", "start": 0, "end": 60},
-        agent_tools.call_tool,
-        [],
-    )
-    assert "start_transcription" not in missing["hint"]
+def test_get_project_names_a_running_transcription(project, monkeypatch):
+    monkeypatch.setattr(transcripts_server, "untranscribed", lambda: {"P02": "running"})
+    (p01, p02) = _call("get_project")["participants"]
+    assert (p02["transcribing"], "transcribing" in p01) == (True, False)
 
 
 @pytest.mark.parametrize(

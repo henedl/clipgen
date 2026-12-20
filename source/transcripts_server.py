@@ -2911,6 +2911,9 @@ def transcript_states() -> dict[str, dict[str, Any]]:
     """
     redacting = {t["participant"] for t in _active_tasks("redact")}
     with _manifest_lock:
+        # Merged agent transcriptions whose pass is not queued yet count too.
+        if config.REQUIRE_REDACTION_FOR_AGENTS:
+            redacting |= _agent_transcribed
         terms = _redact_terms()
         states: dict[str, dict[str, Any]] = {}
         for pid, entry in _manifest.get("source_transcripts", {}).items():

@@ -151,6 +151,7 @@ def _get_project(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
     del args, actor
     transcripts = transcripts_server.transcript_states()
+    pending = transcripts_server.untranscribed()
     screenspace_server._refresh_participants()
     participants: list[dict[str, Any]] = []
     for record in list(screenspace_server._participants):
@@ -165,6 +166,8 @@ def _get_project(args: dict[str, Any], actor: str) -> dict[str, Any]:
                 else None
             ),
         }
+        if pending.get(pid, "none") != "none":
+            entry["transcribing"] = True
         if entry["has_video"]:
             paths = screenspace_server._participant_video_paths(pid)
             entry["duration"] = round(
@@ -277,6 +280,7 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import server
     import transcripts_server
 
+    del actor
     pid, start, end = args["participant"], args["start"], args["end"]
     if end <= start:
         raise ApiError("arguments.end must be greater than start", reason="bad_args")
@@ -352,7 +356,7 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     if offsets:
         result["lane_offsets"] = offsets
     if not state and {"transcript", "marks"} & set(kinds):
-        result.update(_transcript_hint(actor, [pid]))
+        result.update(_transcript_hint([pid]))
     for kind, rows in found.items():
         result[kind] = rows[:limit]
     return utils.sanitize_floats(result)
@@ -361,6 +365,7 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
+    del actor
     # An empty needle would match every line.
     if not args["query"].strip():
         raise ApiError("arguments.query is blank", reason="bad_args")
@@ -385,13 +390,12 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     if unchecked:
         answer["unchecked"] = unchecked
     if only not in states:
-        answer.update(_transcript_hint(actor, [only] if only else None))
+        answer.update(_transcript_hint([only] if only else None))
     return answer
 
 
-def _transcript_hint(actor: str, pids: list[str] | None = None) -> dict[str, Any]:
+def _transcript_hint(pids: list[str] | None = None) -> dict[str, Any]:
     """Which of *pids* (all when None) lack a transcript, and what to do."""
-    import agent_loop
     import transcripts_server
 
     missing = {
@@ -410,21 +414,18 @@ def _transcript_hint(actor: str, pids: list[str] | None = None) -> dict[str, Any
         hints.append(
             f"No transcript for {idle}. Transcription is off; ask the researcher."
         )
-    elif idle and actor == agent_loop.ACTOR:
-        # The loop is not offered start_transcription.
-        hints.append(f"No transcript for {idle}. Ask the researcher to transcribe it.")
     elif idle:
         hints.append(f"No transcript for {idle}. Call start_transcription to make one.")
     return {"untranscribed": missing, "hint": " ".join(hints)}
 
 
-def _transcript_state(pid: str, actor: str) -> dict[str, Any]:
+def _transcript_state(pid: str) -> dict[str, Any]:
     """The participant's transcript state; ApiError when there is none."""
     import transcripts_server
 
     state = transcripts_server.transcript_states().get(pid)
     if state is None:
-        hint = _transcript_hint(actor, [pid]).get("hint") or f"No transcript for {pid}."
+        hint = _transcript_hint([pid]).get("hint") or f"No transcript for {pid}."
         raise ApiError(hint, 404, reason="not_found")
     return state
 
@@ -523,8 +524,9 @@ def _start_transcription(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _get_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
+    del actor
     pid = args["participant"]
-    state = _transcript_state(pid, actor)
+    state = _transcript_state(pid)
     _require_screened(pid, state)
     rows = transcripts_server.segments_between(
         pid, args.get("start", 0.0), args.get("end", float("inf")), strict=True
@@ -548,8 +550,9 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import thinking_agents
     import transcripts_server
 
+    del actor
     pid = args["participant"]
-    state = _transcript_state(pid, actor)
+    state = _transcript_state(pid)
     # The local model wrote it from the real text.
     _require_screened(pid, state)
     made_by = state["analyses"]
@@ -610,7 +613,7 @@ def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
             "AI is off in Settings; ask the researcher.", 403, reason="ai_disabled"
         )
     pid, kind = args["participant"], args["kind"]
-    state = _transcript_state(pid, actor)
+    state = _transcript_state(pid)
     answer: dict[str, Any] = {"participant": pid, "kind": kind}
     busy = transcripts_server._orchestrator.is_generating(pid, kind)
     # A stored result may be a person's edit; replace it only when asked.
@@ -1188,8 +1191,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "start_transcription",
         "description": (
-            "Transcribes participants that have no transcript yet. Runs in the "
-            "background and takes minutes per video."
+            "Transcribes participants that have no transcript yet. Takes "
+            "minutes per video."
         ),
         "params": _params(
             {
@@ -1203,7 +1206,7 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "handler": _start_transcription,
         "writes": True,
-        "tier": "extended",
+        "tier": "core",
     },
     {
         "name": "get_transcript",

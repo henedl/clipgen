@@ -62,6 +62,9 @@ MAX_IMAGES = 2
 # What one frame costs in history; the router caps a frame at 400 tokens.
 IMAGE_CHARS = 1400
 _FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
+# How long a turn waits for transcripts it started, and how often it looks.
+TRANSCRIBE_WAIT_SECONDS = 3600
+TRANSCRIBE_POLL_SECONDS = 5.0
 # llama.cpp's wording when a request does not fit the window.
 _OVERFLOW = "exceeds the available context size"
 
@@ -292,6 +295,62 @@ def _run_tool(
     label = _frame_label(arguments)
     frames += [{"type": "text", "text": f"Frame {label}:"}, part]
     return {"frame": label, "note": "The image follows."}
+
+
+def _await_transcripts(
+    name: str,
+    started: Any,
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    cancel_event: threading.Event | None,
+) -> dict[str, Any]:
+    """After *name* queued transcripts, *started* plus how each one ended.
+
+    Any other result passes through. The step shows on the page meanwhile.
+
+    A transcript stops the wait once it is readable, or once nothing more is
+    coming: no transcription or Redact pass left to run.
+    """
+    queued = isinstance(started, dict) and started.get("queued")
+    if name != "start_transcription" or not queued:
+        return started
+    pids = list(queued)
+    deadline = time.monotonic() + TRANSCRIBE_WAIT_SECONDS
+    waiting = list(pids)
+    ready: list[str] = []
+    stuck: dict[str, str] = {}
+    while waiting:
+        rows = {p["id"]: p for p in call_tool("get_project", {}, ACTOR)["participants"]}
+        for pid in list(waiting):
+            row = rows.get(pid) or {}
+            transcript = row.get("transcript")
+            if transcript and transcript.get("readable"):
+                ready.append(pid)
+            elif row.get("transcribing") or (transcript or {}).get("redacting"):
+                continue
+            elif transcript:
+                stuck[pid] = "Transcribed, but Redact has not checked it."
+            else:
+                stuck[pid] = "Transcription did not finish."
+            waiting.remove(pid)
+        if not waiting:
+            break
+        if time.monotonic() >= deadline:
+            stuck.update(dict.fromkeys(waiting, "Still transcribing."))
+            break
+        if cancel_event is not None and cancel_event.wait(TRANSCRIBE_POLL_SECONDS):
+            break
+        if cancel_event is None:
+            time.sleep(TRANSCRIBE_POLL_SECONDS)
+    answer: dict[str, Any] = {**started, "ready": ready}
+    if stuck:
+        answer["not_ready"] = stuck
+    hints = []
+    if ready:
+        hints.append("Read the ready transcripts now.")
+    if stuck:
+        hints.append("Tell the researcher which ones are not ready.")
+    answer["hint"] = " ".join(hints)
+    return answer
 
 
 def _evidence(raw: Any) -> list[dict[str, Any]]:
@@ -556,6 +615,7 @@ def run_investigation(
             step["ms"] = round((time.monotonic() - started) * 1000)
             if on_step is not None:
                 on_step(step)
+            result = _await_transcripts(call["name"], result, call_tool, cancel_event)
             text = _clip(result, limits["result"])
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": text}
