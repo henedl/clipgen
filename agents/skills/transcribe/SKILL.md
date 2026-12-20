@@ -22,7 +22,7 @@ Redact: `TRANSCRIBE_REDACT` (Studio: **Transcription → Redaction**, off by def
 
 ## Step 2: Generate clips with transcripts
 
-Add `--transcribe` to any generation command. Each clip gets a transcript file beside it; `--set TRANSCRIBE_FORMAT=md|srt|vtt` picks the format (default `md`):
+Add `--transcribe [md|srt|vtt]` to any generation command. Each clip gets a transcript file beside it in that format (default `md`; Settings calls it **Clip transcripts**):
 
 ```
 uv run clipgen.py -b --transcribe -s "Study" -i INPUT_DIR -o OUTPUT_DIR

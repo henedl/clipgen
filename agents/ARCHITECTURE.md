@@ -111,7 +111,7 @@ Always on: every clip run, CLI or web, writes the `clips` section of `clipgen.js
 
 ## Transcription ([transcripts.py](../source/transcripts.py))
 
-Opt-in via `--transcribe` or `config.TRANSCRIBE_ENABLED`. Uses faster-whisper; model is lazy-loaded and cached per session.
+Opt-in via `--transcribe [FMT]` or `config.TRANSCRIBE_FORMAT` (`off` by default). Uses faster-whisper; model is lazy-loaded and cached per session.
 
 Speaker attribution is a separate opt-in pass ([speakers.py](../source/speakers.py)): `TRANSCRIBE_SPEAKERS` (off) sets the default and each participant's pill overrides it (persisted as `speakers.enabled` on the manifest entry; an explicit choice beats the global). The Transcripts worker runs it as phase `diarizing` after a transcription, or as a standalone `kind: "speakers"` task for an already-transcribed participant (`PUT/POST api/speakers/<pid>[/regenerate|/stop|/labels|/segment]`); labels merge back by segment id so marks and agent output survive, and turning it off strips every `speaker` key.
 

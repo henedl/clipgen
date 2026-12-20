@@ -1276,8 +1276,8 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
         args.spreadsheet = os.path.abspath(sheet_arg)
     if getattr(args, "serve", False):
         config.AGENT_ACCESS_FORCED = True
-    if getattr(args, "transcribe", False):
-        _pin_setting("TRANSCRIBE_ENABLED", True)
+    if getattr(args, "transcribe", None):
+        _pin_setting("TRANSCRIBE_FORMAT", args.transcribe)
     for pair in getattr(args, "set_pairs", None) or []:
         _apply_set_pair(pair)
 

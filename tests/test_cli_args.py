@@ -175,7 +175,7 @@ def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
     "pair,message",
     [
         ("NOPE=1", "Unknown setting NOPE"),
-        ("TRANSCRIBE_FORMAT=docx", "expected one of md, srt, vtt"),
+        ("TRANSCRIBE_FORMAT=docx", "expected one of off, md, srt, vtt"),
         ("WEBP_QUALITY=500", "must be at most 100"),
         ("HOTKEY_OVERRIDES=x", "in Settings"),
         ("TRANSCRIBE_MODEL", "KEY=VALUE"),
@@ -186,6 +186,21 @@ def test_set_flag_rejects_bad_pairs(monkeypatch, capsys, pair, message):
         cli._apply_config_overrides(_base_args(set_pairs=[pair]), cli_mode=True)
     assert exc.value.code == 2
     assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv_extra,expected",
+    [([], None), (["--transcribe"], "md"), (["--transcribe", "vtt"], "vtt")],
+)
+def test_transcribe_flag_takes_a_format(monkeypatch, argv_extra, expected):
+    import config
+
+    monkeypatch.setattr(config, "TRANSCRIBE_FORMAT", "off")
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "-b", *argv_extra])
+    args = cli.parse_arguments()
+    assert args.transcribe == expected
+    cli._apply_config_overrides(args, cli_mode=True)
+    assert config.TRANSCRIBE_FORMAT == (expected or "off")
 
 
 def test_set_help_lists_settings(capsys):

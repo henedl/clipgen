@@ -3148,7 +3148,6 @@ def test_api_settings_includes_transcription_settings(client):
     data = resp.get_json()
     by_name = {s["name"]: s for s in data["settings"]}
     for name in (
-        "TRANSCRIBE_ENABLED",
         "TRANSCRIBE_MODEL",
         "TRANSCRIBE_FORMAT",
         "TRANSCRIBE_PREWARM",
@@ -3370,11 +3369,13 @@ def test_api_settings_reset_tab(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
-    original_enabled = config.TRANSCRIBE_ENABLED
+    original_enabled = config.TRANSCRIBE_WORD_TIMESTAMPS
     original_reenc = config.REENCODING
 
     # Move two settings off their defaults: one in the target tab, one outside.
-    config.TRANSCRIBE_ENABLED = not server._settings_defaults["TRANSCRIBE_ENABLED"]
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+        "TRANSCRIBE_WORD_TIMESTAMPS"
+    ]
     config.REENCODING = not server._settings_defaults["REENCODING"]
 
     try:
@@ -3389,18 +3390,19 @@ def test_api_settings_reset_tab(client, monkeypatch):
 
         # Target-tab settings are back to defaults.
         assert (
-            applied["TRANSCRIBE_ENABLED"]
-            == server._settings_defaults["TRANSCRIBE_ENABLED"]
+            applied["TRANSCRIBE_WORD_TIMESTAMPS"]
+            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
         assert (
-            config.TRANSCRIBE_ENABLED == server._settings_defaults["TRANSCRIBE_ENABLED"]
+            config.TRANSCRIBE_WORD_TIMESTAMPS
+            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
 
         # Settings outside that tab are not in applied and not reset.
         assert "REENCODING" not in applied
         assert config.REENCODING != server._settings_defaults["REENCODING"]
     finally:
-        config.TRANSCRIBE_ENABLED = original_enabled
+        config.TRANSCRIBE_WORD_TIMESTAMPS = original_enabled
         config.REENCODING = original_reenc
 
 
@@ -3410,10 +3412,12 @@ def test_api_settings_reset_all(client, monkeypatch):
 
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     original_reenc = config.REENCODING
-    original_enabled = config.TRANSCRIBE_ENABLED
+    original_enabled = config.TRANSCRIBE_WORD_TIMESTAMPS
 
     config.REENCODING = not server._settings_defaults["REENCODING"]
-    config.TRANSCRIBE_ENABLED = not server._settings_defaults["TRANSCRIBE_ENABLED"]
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+        "TRANSCRIBE_WORD_TIMESTAMPS"
+    ]
 
     try:
         resp = client.put("/studio/api/settings", json={"reset": "all"})
@@ -3431,7 +3435,7 @@ def test_api_settings_reset_all(client, monkeypatch):
             assert getattr(config, name) == default
     finally:
         config.REENCODING = original_reenc
-        config.TRANSCRIBE_ENABLED = original_enabled
+        config.TRANSCRIBE_WORD_TIMESTAMPS = original_enabled
 
 
 def test_api_settings_reset_unknown_tab(client, monkeypatch):

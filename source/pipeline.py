@@ -1236,7 +1236,7 @@ def process_clips(
             )
             all_artifacts.extend(clip_artifacts)
 
-    if config.TRANSCRIBE_ENABLED and not (cancel_flag and cancel_flag()):
+    if config.TRANSCRIBE_FORMAT != "off" and not (cancel_flag and cancel_flag()):
         transcribe_items = [
             (clip, base_video, results[idx][1])
             for idx, (clip, base_video) in enumerate(prepared)

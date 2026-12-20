@@ -37,7 +37,7 @@
 - `--overwrite` — with `--analyze`, replace existing results. Without it, existing results (including hand-edited summaries) are kept, with or without `--no-input`
 - Exit status: a selection run (`-b`, `-l`, `-R`, …) exits 1 when it created nothing — missing source videos, an aborted reel, or a selection that matched no timestamps — and 0 once at least one output exists. A partly skipped run still exits 0; read the `Summary:` line for the skipped count.
 - `--viewer` — generate `clips_viewer.html` timeline viewer
-- `--transcribe` — generate transcript files alongside artifacts
+- `--transcribe [md|srt|vtt]` — write a transcript beside each clip (default `md`)
 - `--set TITLECARDS_ENABLED=true|false` — prepend title card to each clip (`--set help` lists every setting)
 
 ## Video file naming convention

@@ -162,8 +162,11 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
     transcription = parser.add_argument_group("transcription")
     transcription.add_argument(
         "--transcribe",
-        action="store_true",
-        help="Generate transcript files alongside artifacts",
+        nargs="?",
+        const="md",
+        choices=("md", "srt", "vtt"),
+        metavar="FMT",
+        help="Write a transcript beside each clip: md (default), srt or vtt",
     )
     transcription.add_argument(
         "--transcribe-sources",
@@ -762,7 +765,7 @@ Examples:
   python clipgen.py -l 5 --gif             Line mode GIF output (.gif)
   python clipgen.py --timeline-viewer      Generate per-participant timeline viewer
   python clipgen.py -b --transcribe        Batch with Markdown transcripts per clip
-  python clipgen.py -b --transcribe --set TRANSCRIBE_FORMAT=vtt
+  python clipgen.py -b --transcribe vtt     Batch with WebVTT transcripts per clip
   python clipgen.py -b --viewer            Timeline viewer after batch run
   python clipgen.py --viewer               Regenerate clips_viewer.html from saved manifest
   python clipgen.py --regenerate            Regenerate all media artifacts from saved manifest

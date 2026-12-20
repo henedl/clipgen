@@ -497,14 +497,15 @@ MIN_VIDEO_BITRATE_KBPS: int = 100
 SOURCE_FILENAME_PATTERN: str = "{study}_{participant}"
 
 # ── Transcription ────────────────────────────────────────────────────
-TRANSCRIBE_ENABLED: bool = False  # use --transcribe CLI flag to enable per run
 TRANSCRIBE_MODEL: str = "base"  # tiny, base, small, medium, large-v3
 TRANSCRIBE_LANGUAGE: str | None = None  # None = auto-detect
 TRANSCRIBE_COMPUTE_TYPE: str = "int8"  # int8 (fastest), float16, float32
 # Device: auto, cpu, cuda. Frozen builds ship no CUDA, so auto means CPU
 # (transcripts._resolve_transcribe_device).
 TRANSCRIBE_DEVICE: str = "auto"
-TRANSCRIBE_FORMAT: str = "md"  # md, srt, vtt
+TRANSCRIBE_FORMAT: str = (
+    "off"  # clip transcripts: off, md, srt, vtt (--transcribe [FMT])
+)
 TRANSCRIBE_INITIAL_PROMPT: str = "This is a recorded user experience research session."  # biases Whisper toward UX research terminology
 TRANSCRIBE_BEAM_SIZE: int = (
     2  # beam search width (1 = greedy; higher = slower, marginally better)
@@ -1139,13 +1140,20 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "description": "Drop boundaries much weaker than the recording's typical scene change. Off keeps every boundary.",
     },
     # ── Transcription ──
-    "TRANSCRIBE_ENABLED": {
+    "TRANSCRIBE_FORMAT": {
         "tab": "Transcription",
         "ai": "transcription",
         "group": "Transcription",
-        "label": "Transcribe clips",
-        "type": "bool",
-        "description": "Write a transcript for each generated clip.",
+        "label": "Clip transcripts",
+        "type": "select",
+        "options": ["off", "md", "srt", "vtt"],
+        "option_labels": {
+            "off": "Off",
+            "md": "Markdown",
+            "srt": "SRT",
+            "vtt": "WebVTT",
+        },
+        "description": "Write a transcript file beside each generated clip, in this format.",
     },
     "TRANSCRIBE_MODEL": {
         "tab": "Transcription",
@@ -1155,15 +1163,6 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "model_select",
         "provider": "whisper",
         "description": "Larger models are more accurate and slower.",
-    },
-    "TRANSCRIBE_FORMAT": {
-        "tab": "Transcription",
-        "group": "Transcription",
-        "label": "Transcript format",
-        "type": "select",
-        "options": ["md", "srt", "vtt"],
-        "option_labels": {"md": "Markdown", "srt": "SRT", "vtt": "WebVTT"},
-        "description": "File format for clip transcripts.",
     },
     "TRANSCRIBE_PREWARM": {
         "tab": "Transcription",
