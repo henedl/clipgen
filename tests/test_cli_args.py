@@ -1600,8 +1600,11 @@ def test_settings_grid_coerces_like_set(monkeypatch, name, typed, expected):
     monkeypatch.setattr(config, name, getattr(config, name))
     answers = iter([name, typed])
     monkeypatch.setattr(interactive.utils, "read_user_input", lambda _p: next(answers))
+    before = getattr(config, name)
     assert interactive.set_program_settings() is True
     assert getattr(config, name) == expected
+    # Pinned like a flag: a saved value cannot replace it this run.
+    assert config.CLI_PINNED[name] == before
 
 
 @pytest.mark.parametrize(

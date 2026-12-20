@@ -1172,12 +1172,6 @@ def _apply_share_settings(args: Any) -> None:
         config.BIND_HOST = "0.0.0.0"
 
 
-def _pin_setting(name: str, value: Any) -> None:
-    """Set a studio setting from a flag; saved settings cannot replace it this run."""
-    config.CLI_PINNED.setdefault(name, getattr(config, name))
-    setattr(config, name, value)
-
-
 def _settable_names() -> list[str]:
     """Settings ``--set`` accepts, in the order Settings lists them."""
     studio = [
@@ -1211,7 +1205,7 @@ def _apply_set_pair(pair: str) -> None:
         hint = ["Try --set help."] if str(error).startswith("Unknown") else []
         utils.error_print(str(error), hint)
         sys.exit(2)
-    _pin_setting(name, value)
+    utils.pin_setting(name, value)
 
 
 def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
@@ -1246,7 +1240,7 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     if getattr(args, "serve", False):
         config.AGENT_ACCESS_FORCED = True
     if getattr(args, "transcribe", None):
-        _pin_setting("TRANSCRIBE_FORMAT", args.transcribe)
+        utils.pin_setting("TRANSCRIBE_FORMAT", args.transcribe)
     for pair in getattr(args, "set_pairs", None) or []:
         _apply_set_pair(pair)
 

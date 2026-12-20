@@ -2266,6 +2266,12 @@ def coerce_setting(
 TEXT_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
 
 
+def pin_setting(name: str, value: Any) -> None:
+    """Set a setting for this run; saved settings cannot replace it."""
+    config.CLI_PINNED.setdefault(name, getattr(config, name))
+    setattr(config, name, value)
+
+
 def parse_setting_text(name: str, raw: str) -> tuple[bool, Any, str | None]:
     """Coerce typed text (``--set``, the settings grid) to setting *name*'s value."""
     meta = config.STUDIO_SETTINGS.get(name)
