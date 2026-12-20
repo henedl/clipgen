@@ -1635,7 +1635,9 @@ def main() -> None:
         )
         sys.exit(1)
 
-    if config.TITLECARDS_ENABLED and not video.check_drawtext_support():
+    if config.TITLECARD_IMAGE != config.CARD_IMAGE_NONE and not (
+        video.check_drawtext_support()
+    ):
         utils.error_print(
             "Titlecards are enabled but ffmpeg lacks the drawtext filter.",
             [
@@ -1644,7 +1646,7 @@ def main() -> None:
                 "Disabling titlecards for this run.",
             ],
         )
-        config.TITLECARDS_ENABLED = False
+        config.TITLECARD_IMAGE = config.CARD_IMAGE_NONE
 
     profiling.mark("startup.ffmpeg_checks")
     if _dispatch_standalone_mode(args, cli_mode, gallery_arg):

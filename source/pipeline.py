@@ -36,7 +36,7 @@ def _resolve_titlecard_options(
 ) -> tuple[bool, int]:
     """Resolve per-request titlecard settings, falling back to config defaults."""
     enabled = (
-        config.TITLECARDS_ENABLED
+        titlecards.cards_enabled()
         if titlecards_enabled is None
         else bool(titlecards_enabled)
     )

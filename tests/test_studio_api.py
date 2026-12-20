@@ -139,7 +139,7 @@ def test_api_titlecards_list_synthetic_items(client, tmp_path, monkeypatch):
     title_kinds = [it["kind"] for it in data["title"]["items"]]
     assert "default" in title_kinds
     assert "color" in title_kinds
-    assert "none" not in title_kinds  # titlecards always render text
+    assert "none" in title_kinds  # none turns cards off
     end_kinds = [it["kind"] for it in data["end"]["items"]]
     assert "default" in end_kinds
     assert "none" in end_kinds
@@ -593,10 +593,8 @@ def test_settings_rejects_non_hex_card_color(client, tmp_path, monkeypatch):
     assert server.config.TITLECARD_COLOR == "#000000"  # unchanged
 
 
-def test_settings_put_endcard_accepts_none_title_rejects_none(
-    client, tmp_path, monkeypatch
-):
-    """`__none__` is valid only for endcards; titlecards always render."""
+def test_settings_put_cards_accept_none(client, tmp_path, monkeypatch):
+    """`__none__` is valid for both cards; a titlecard of none turns cards off."""
     monkeypatch.setattr(server.config, "OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server.config, "ENDCARD_IMAGE", "")
     monkeypatch.setattr(server.config, "TITLECARD_IMAGE", "")
@@ -608,12 +606,12 @@ def test_settings_put_endcard_accepts_none_title_rejects_none(
     assert ok.status_code == 200
     assert server.config.ENDCARD_IMAGE == server.config.CARD_IMAGE_NONE
 
-    bad = client.put(
+    off = client.put(
         "/studio/api/settings",
         json={"settings": {"TITLECARD_IMAGE": server.config.CARD_IMAGE_NONE}},
     )
-    assert bad.status_code == 400
-    assert server.config.TITLECARD_IMAGE == ""
+    assert off.status_code == 200
+    assert server.config.TITLECARD_IMAGE == server.config.CARD_IMAGE_NONE
 
 
 def test_settings_put_card_image_validates_against_pool(client, tmp_path, monkeypatch):
@@ -2491,7 +2489,9 @@ def test_api_sheet_returns_titlecard_defaults(client, monkeypatch):
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["ok"] is True
-    assert data["titlecardsEnabled"] == config.TITLECARDS_ENABLED
+    assert data["titlecardsEnabled"] == (
+        config.TITLECARD_IMAGE != config.CARD_IMAGE_NONE
+    )
     assert data["titlecardDuration"] == config.TITLECARD_DURATION_SECONDS
 
 
@@ -2957,7 +2957,7 @@ def test_api_generate_passes_titlecard_options_to_pipeline(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_worksheet", object())
-    original_enabled = config.TITLECARDS_ENABLED
+    original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
     captured = {}
 
@@ -3001,7 +3001,7 @@ def test_api_generate_passes_titlecard_options_to_pipeline(client, monkeypatch):
     # Per-cell workers must not purge the shared endcard cache; api_generate
     # clears it once after the stream finishes.
     assert captured["clear_titlecard_cache"] is False
-    assert config.TITLECARDS_ENABLED == original_enabled
+    assert config.TITLECARD_IMAGE == original_enabled
     assert config.TITLECARD_DURATION_SECONDS == original_duration
 
 
@@ -3012,7 +3012,7 @@ def test_api_generate_titlecard_options_on_pipeline_error(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_worksheet", object())
-    original_enabled = config.TITLECARDS_ENABLED
+    original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
 
     cell = types.SimpleNamespace(row=5, col=2, value="1:00")
@@ -3039,7 +3039,7 @@ def test_api_generate_titlecard_options_on_pipeline_error(client, monkeypatch):
     )
     _ = resp.data  # consume streaming response to trigger finally
     assert resp.status_code == 200  # streaming response still 200
-    assert config.TITLECARDS_ENABLED == original_enabled
+    assert config.TITLECARD_IMAGE == original_enabled
     assert config.TITLECARD_DURATION_SECONDS == original_duration
 
 
@@ -3050,7 +3050,7 @@ def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_worksheet", object())
-    original_enabled = config.TITLECARDS_ENABLED
+    original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
     captured = {}
 
@@ -3099,7 +3099,7 @@ def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
     resp.data
     assert captured["enabled"] is True
     assert captured["duration"] == 4
-    assert config.TITLECARDS_ENABLED == original_enabled
+    assert config.TITLECARD_IMAGE == original_enabled
     assert config.TITLECARD_DURATION_SECONDS == original_duration
 
 
@@ -3129,7 +3129,7 @@ def test_api_settings_get(client):
 
     names = {s["name"] for s in settings}
     assert "REENCODING" in names
-    assert "TITLECARDS_ENABLED" in names
+    assert "TITLECARD_IMAGE" in names
     assert "HIGHLIGHTS_REEL_DURATION_SECONDS" in names
 
     for s in settings:
@@ -3690,12 +3690,12 @@ def test_settings_put_names_the_refused_ffmpeg_setting(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server.video, "check_drawtext_support", lambda: False)
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", False)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
     resp = client.put(
-        "/studio/api/settings", json={"settings": {"TITLECARDS_ENABLED": True}}
+        "/studio/api/settings", json={"settings": {"TITLECARD_IMAGE": ""}}
     )
     assert resp.status_code == 400
-    assert resp.get_json()["setting"] == "TITLECARDS_ENABLED"
+    assert resp.get_json()["setting"] == "TITLECARD_IMAGE"
 
 
 def test_settings_reset_reports_what_it_kept(client, monkeypatch):

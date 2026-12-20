@@ -177,4 +177,4 @@ Results are written into `source_transcripts[participant][manifest_field]` in th
 
 ## Titlecards ([titlecards.py](../source/titlecards.py))
 
-Opt-in via `config.TITLECARDS_ENABLED`, or `--set TITLECARDS_ENABLED=true|false` for one run. Prepends a title card (first source frame + text overlay) to each clip.
+Opt-in through the titlecard picker (`config.TITLECARD_IMAGE`, `none` by default; `none` drops the endcard too), or `--set TITLECARD_IMAGE=default|none` for one run. Prepends a title card (first source frame + text overlay) to each clip.

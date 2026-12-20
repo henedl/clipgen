@@ -3290,13 +3290,13 @@
   function syncInlineControls() {
     updateArtifactFormatLabels();
     if (!state.settingsData) return;
-    var tcEnabled = _findSetting("TITLECARDS_ENABLED");
+    var tcImage = _findSetting("TITLECARD_IMAGE");
     var tcDuration = _findSetting("TITLECARD_DURATION_SECONDS");
     var hlDuration = _findSetting("HIGHLIGHTS_REEL_DURATION_SECONDS");
 
-    if (tcEnabled) {
+    if (tcImage) {
       var cb = qs("#titlecardEnabled");
-      if (cb) cb.checked = !!tcEnabled.value;
+      if (cb) cb.checked = tcImage.value !== CLIPGEN_CONFIG.cardImageNone;
     }
     if (tcDuration) {
       var dur = qs("#titlecardDuration");
@@ -3346,24 +3346,35 @@
     return out;
   }
 
+  // The checkbox turns the titlecard setting off ("none") or back to its last pick.
+  var TITLECARD_LAST_KEY = "clipgen-titlecard-last";
+
   function persistTitlecardSettings() {
     if (!qs("#titlecardEnabled") || !qs("#titlecardDuration")) return;
     var tc = readTitlecardControls();
-    var payload = {
-      TITLECARDS_ENABLED: tc.titlecards_enabled,
-      TITLECARD_DURATION_SECONDS: tc.titlecard_duration,
-    };
-
-    apiPut("api/settings", { settings: payload })
-      .then(function (data) {
+    var none = CLIPGEN_CONFIG.cardImageNone;
+    var tcI = _findSetting("TITLECARD_IMAGE");
+    var current = tcI ? tcI.value : none;
+    var image = none;
+    if (tc.titlecards_enabled) {
+      image = current !== none ? current : (window.localStorage.getItem(TITLECARD_LAST_KEY) || "");
+    } else if (current !== none) {
+      window.localStorage.setItem(TITLECARD_LAST_KEY, current);
+    }
+    var send = function (img) {
+      return apiPut("api/settings", {
+        settings: { TITLECARD_IMAGE: img, TITLECARD_DURATION_SECONDS: tc.titlecard_duration },
+      }).then(function (data) {
+        // A remembered upload may be gone; fall back to the default card.
+        if (!data.ok && img && img !== none) return send("");
         if (data.ok && state.settingsData) {
-          var tcE = _findSetting("TITLECARDS_ENABLED");
           var tcD = _findSetting("TITLECARD_DURATION_SECONDS");
-          if (tcE) tcE.value = tc.titlecards_enabled;
+          if (tcI) tcI.value = img;
           if (tcD) tcD.value = tc.titlecard_duration;
         }
-      })
-      .catch(function () {});
+      });
+    };
+    send(image).catch(function () {});
   }
 
   // ---- Init ----

@@ -742,7 +742,7 @@ def _sheet_common_fields() -> dict[str, Any]:
         # The subheader's cohort size; `participants` lists sheet columns only.
         "participantCount": _participant_count(),
         "highlightsDuration": config.HIGHLIGHTS_REEL_DURATION_SECONDS,
-        "titlecardsEnabled": config.TITLECARDS_ENABLED,
+        "titlecardsEnabled": titlecards.cards_enabled(),
         "titlecardDuration": config.TITLECARD_DURATION_SECONDS,
         "cellExpandHover": config.STUDIO_CELL_EXPAND_HOVER,
         "cardScrubberEnabled": config.STUDIO_CARD_SCRUBBER,
@@ -1391,9 +1391,9 @@ def _revert_unsupported_formats() -> None:
             "GIF_FORMAT set to .webm but ffmpeg lacks libvpx-vp9; "
             "reverting to the default format."
         )
-    if config.TITLECARDS_ENABLED and not video.check_drawtext_support():
+    if titlecards.cards_enabled() and not video.check_drawtext_support():
         with config.SETTINGS_LOCK:
-            config.TITLECARDS_ENABLED = False
+            config.TITLECARD_IMAGE = config.CARD_IMAGE_NONE
         utils.warning_print(
             "Titlecards are enabled but ffmpeg lacks the drawtext filter; "
             "disabling titlecards for this run."
@@ -2557,12 +2557,11 @@ def _apply_settings_payload(
                 {"setting": format_name},
             )
 
-    if "TITLECARDS_ENABLED" in settings_data:
-        raw_value = settings_data["TITLECARDS_ENABLED"]
-        new_enabled = utils.coerce_bool(raw_value)
+    if "TITLECARD_IMAGE" in settings_data:
+        new_enabled = settings_data["TITLECARD_IMAGE"] != config.CARD_IMAGE_NONE
         if (
             new_enabled
-            and not getattr(config, "TITLECARDS_ENABLED", False)
+            and not titlecards.cards_enabled()
             and not video.check_drawtext_support()
         ):
             return (
@@ -2571,7 +2570,7 @@ def _apply_settings_payload(
                     "Titlecards not available: ffmpeg lacks the drawtext filter "
                     "(requires libfreetype). Install an ffmpeg build with libfreetype to enable titlecards."
                 ),
-                {"setting": "TITLECARDS_ENABLED"},
+                {"setting": "TITLECARD_IMAGE"},
             )
 
     # Coerce every key before applying any, so one bad value changes nothing.
@@ -2674,7 +2673,7 @@ def _coerce_card_image(value: Any, kind: str) -> str | None:
 
     Returns the cleaned selection id, or None when the value is invalid. Accepts
     the sentinel ids (empty = bundled default, CARD_IMAGE_COLOR = solid color,
-    and — for endcards only — CARD_IMAGE_NONE) or the basename of an existing
+    and CARD_IMAGE_NONE) or the basename of an existing
     uploaded image. Rejects path separators / traversal so a setting can never
     point outside the titlecard_images pool (see titlecards.resolve_card_background).
     """
@@ -2682,7 +2681,7 @@ def _coerce_card_image(value: Any, kind: str) -> str | None:
         return None
     if value in ("", config.CARD_IMAGE_COLOR):
         return value
-    if kind == "end" and value == config.CARD_IMAGE_NONE:
+    if value == config.CARD_IMAGE_NONE:
         return value
     # Otherwise a bare basename with an allowed extension that exists in the pool.
     if Path(value).name != value:
@@ -2706,16 +2705,15 @@ def _card_picker_payload(kind: str) -> dict[str, Any]:
             "deletable": False,
         }
     ]
-    if kind == "end":
-        items.append(
-            {
-                "id": config.CARD_IMAGE_NONE,
-                "label": "None",
-                "kind": "none",
-                "url": None,
-                "deletable": False,
-            }
-        )
+    items.append(
+        {
+            "id": config.CARD_IMAGE_NONE,
+            "label": "None",
+            "kind": "none",
+            "url": None,
+            "deletable": False,
+        }
+    )
     items.append(
         {
             "id": config.CARD_IMAGE_COLOR,

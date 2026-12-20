@@ -123,7 +123,7 @@ def test_reel_mode_joins_the_selected_cells_into_one_video(project, tmp_path):
         "-R",
         "P01.6, P01.8",
         "--set",
-        "TITLECARDS_ENABLED=false",
+        "TITLECARD_IMAGE=none",
     )
 
     assert process.returncode == 0, process.stdout + process.stderr

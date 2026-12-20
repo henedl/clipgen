@@ -138,13 +138,13 @@ def test_profile_flag_enables_profiling(monkeypatch):
 def test_set_flag_pins_config(monkeypatch):
     import config
 
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(config, "AUDIO_NORMALIZE", True)
     monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
-    args = _base_args(set_pairs=["titlecards_enabled=false", "TRANSCRIBE_MODEL=small"])
+    args = _base_args(set_pairs=["audio_normalize=false", "TRANSCRIBE_MODEL=small"])
     cli._apply_config_overrides(args, cli_mode=True)
-    assert config.TITLECARDS_ENABLED is False
+    assert config.AUDIO_NORMALIZE is False
     assert config.TRANSCRIBE_MODEL == "small"
-    assert config.CLI_PINNED == {"TITLECARDS_ENABLED": True, "TRANSCRIBE_MODEL": "base"}
+    assert config.CLI_PINNED == {"AUDIO_NORMALIZE": True, "TRANSCRIBE_MODEL": "base"}
 
 
 @pytest.mark.parametrize(
@@ -161,6 +161,7 @@ def test_set_flag_pins_config(monkeypatch):
         ("FILMSTRIP_ENABLED=yes", "FILMSTRIP_ENABLED", True),
         ("GALLERY_BUNDLE_ENABLED=1", "GALLERY_BUNDLE_ENABLED", True),
         ("ENDCARD_IMAGE=none", "ENDCARD_IMAGE", "__none__"),
+        ("TITLECARD_IMAGE=default", "TITLECARD_IMAGE", ""),
         (
             "SCREENSPACE_HEATMAP_TOOLS=change, flow",
             "SCREENSPACE_HEATMAP_TOOLS",

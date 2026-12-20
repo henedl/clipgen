@@ -32,16 +32,15 @@ LICENSE: str = "MIT"
 REENCODING: bool = False
 AUDIO_NORMALIZE: bool = False
 FILEFORMAT: str = ".mp4"
-TITLECARDS_ENABLED: bool = False  # --set TITLECARDS_ENABLED=... overrides it per run
 FILMSTRIP_ENABLED: bool = False  # --set FILMSTRIP_ENABLED=true overrides it per run
 TITLECARD_DURATION_SECONDS: int = (
     2  # duration in seconds; falls back to color fill when no source frame available
 )
-# Empty = bundled default; sentinels below = solid fill or no card; else uploaded filename.
-TITLECARD_IMAGE: str = ""
-ENDCARD_IMAGE: str = ""
 CARD_IMAGE_COLOR: str = "__color__"  # solid color fill, no background image
-CARD_IMAGE_NONE: str = "__none__"  # endcard only: append no endcard
+CARD_IMAGE_NONE: str = "__none__"  # no card; a titlecard of none drops both cards
+# Empty = bundled default; sentinels above = solid fill or no card; else uploaded filename.
+TITLECARD_IMAGE: str = CARD_IMAGE_NONE
+ENDCARD_IMAGE: str = ""
 TITLECARD_IMAGES_DIRNAME: str = "titlecard_images"  # upload pool under the output dir
 # Fill colors (#rrggbb) used when the corresponding card is set to a solid color.
 TITLECARD_COLOR: str = "#000000"
@@ -954,13 +953,6 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "step": 10,
         "description": "Time budget for the highlights reel.",
     },
-    "TITLECARDS_ENABLED": {
-        "tab": "Video & Clips",
-        "group": "Titlecards",
-        "label": "Add titlecards",
-        "type": "bool",
-        "description": "Add a titlecard before each video clip.",
-    },
     "TITLECARD_DURATION_SECONDS": {
         "tab": "Video & Clips",
         "group": "Titlecards",
@@ -973,10 +965,10 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
     "TITLECARD_IMAGE": {
         "tab": "Video & Clips",
         "group": "Titlecards",
-        "label": "Titlecard background",
+        "label": "Titlecard",
         "type": "card_picker",
         "kind": "title",
-        "description": "The default, a solid color or your own image. The clip description goes on top.",
+        "description": "None, the default, a solid color or your own image under the clip description. None adds no endcard either.",
     },
     "ENDCARD_IMAGE": {
         "tab": "Video & Clips",

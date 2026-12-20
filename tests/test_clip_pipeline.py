@@ -467,7 +467,7 @@ def test_process_single_clip_segments_forwards_cancel_to_video(monkeypatch, make
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", fake_run_ffmpeg)
     monkeypatch.setattr(pipeline.video, "extract_screenshot", fake_screenshot)
     monkeypatch.setattr(pipeline.video, "extract_gif", fake_gif)
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", False)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
 
     sentinel = lambda: False
     pipeline._process_single_clip_segments(
@@ -507,7 +507,7 @@ def test_process_single_clip_segments_unlinks_partial_on_cancel(
         return False
 
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", fake_run_ffmpeg)
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", False)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
 
     generated, paths, _ = pipeline._process_single_clip_segments(
         raw_clip,
@@ -646,7 +646,7 @@ def test_process_clips_forwards_titlecard_options_to_wrap(monkeypatch, make_clip
     monkeypatch.setattr(pipeline.Path, "is_file", lambda self: True)
     monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
     monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 1)
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", False)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
     monkeypatch.setattr(
         pipeline.files, "get_unique_filename", lambda *_a, **_k: "out.mp4"
     )
@@ -722,7 +722,7 @@ def test_reel_part_cut_is_not_size_capped(monkeypatch, make_clip):
         pipeline.files, "get_unique_filename", lambda *_a, **_k: "out.mp4"
     )
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_k: True)
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", False)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
 
     enforce = Mock()
     monkeypatch.setattr(pipeline.video, "enforce_filesize_limit", enforce)
@@ -1125,7 +1125,7 @@ def test_process_clips_skips_titlecard_cache_clear_when_disabled(
     monkeypatch.setattr(pipeline.Path, "is_file", lambda self: True)
     monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
     monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 1)
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(
         pipeline.files, "get_unique_filename", lambda *_a, **_k: "out.mp4"
     )
@@ -1369,7 +1369,7 @@ def test_resolve_clip_workers_explicit_and_auto(monkeypatch):
 
 
 def test_resolve_titlecard_options_defaults_and_overrides(monkeypatch):
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(config, "TITLECARD_DURATION_SECONDS", 3)
     # None -> fall back to config.
     assert pipeline._resolve_titlecard_options(None, None) == (True, 3)

@@ -75,7 +75,9 @@ def test_wrap_clip_with_cards_respects_disabled_flag(monkeypatch, make_clip):
 
     calls = {"build_title": 0, "build_end": 0, "ffmpeg": 0}
 
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", False)
+    monkeypatch.setattr(
+        titlecards.config, "TITLECARD_IMAGE", titlecards.config.CARD_IMAGE_NONE
+    )
     monkeypatch.setattr(
         titlecards,
         "build_titlecard_frame",
@@ -101,7 +103,7 @@ def test_wrap_clip_with_cards_respects_disabled_flag(monkeypatch, make_clip):
 def test_wrap_clip_with_cards_single_encode_happy_path(monkeypatch, make_clip):
     clip = make_clip()
 
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(
         video,
@@ -171,7 +173,7 @@ def test_wrap_clip_with_cards_single_encode_happy_path(monkeypatch, make_clip):
 def test_wrap_clip_with_cards_title_only_fallback(monkeypatch, make_clip):
     clip = make_clip()
 
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(
         video,
@@ -225,7 +227,7 @@ def test_wrap_clip_with_cards_title_only_fallback(monkeypatch, make_clip):
 def test_wrap_clip_with_cards_no_audio_drops_audio_stream(monkeypatch, make_clip):
     clip = make_clip()
 
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(
         video,
@@ -273,7 +275,7 @@ def test_wrap_clip_with_cards_no_audio_drops_audio_stream(monkeypatch, make_clip
 def test_wrap_clip_with_cards_no_cards_is_noop(monkeypatch, make_clip):
     clip = make_clip()
 
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(
         video,
@@ -338,7 +340,7 @@ def test_wrap_clip_with_cards_copy_path_builds_matching_cards(monkeypatch, make_
     body is joined via concat-demuxer -c copy (no re-encode)."""
     clip = make_clip()
     titlecards.clear_endcard_cache()
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.config, "ENDCARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(
@@ -388,7 +390,7 @@ def test_wrap_clip_with_cards_copy_path_no_audio(monkeypatch, make_clip):
         **_COPY_SAFE_PROBE,
         "audio_tracks": [],
     }
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.config, "ENDCARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(video, "probe_video_properties", lambda _p: dict(probe))
@@ -424,7 +426,7 @@ def test_wrap_clip_with_cards_non_copy_safe_reencodes(monkeypatch, make_clip):
     clip = make_clip()
     probe = dict(_COPY_SAFE_PROBE)
     probe["pix_fmt"] = "yuv444p"
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(video, "probe_video_properties", lambda _p: dict(probe))
     monkeypatch.setattr(
@@ -462,7 +464,7 @@ def test_wrap_clip_with_cards_copy_failure_falls_back(monkeypatch, make_clip):
     """When the -c copy concat fails, wrap re-encodes via the filter path."""
     clip = make_clip()
     titlecards.clear_endcard_cache()
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.config, "ENDCARD_IMAGE", "")
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
     monkeypatch.setattr(
@@ -761,7 +763,7 @@ def test_card_encode_uses_fast_preset(monkeypatch, make_clip):
 def test_wrap_reencode_uses_fast_preset(monkeypatch, make_clip):
     """The clip-body wrap re-encode honors the fast preset + CRF."""
     clip = make_clip()
-    monkeypatch.setattr(titlecards.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(titlecards.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(titlecards.config, "TITLECARD_ENCODE_PRESET", "veryfast")
     monkeypatch.setattr(titlecards.config, "TITLECARD_ENCODE_CRF", 20)
     monkeypatch.setattr(titlecards.Path, "is_file", lambda self: True)
@@ -829,7 +831,7 @@ def test_pipeline_wraps_clip_without_forcing_source_resolution(monkeypatch, make
     clip["times"] = [("00:10", "00:20"), ("00:30", "00:40")]
     clip["severity"] = ""
 
-    monkeypatch.setattr(pipeline.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(pipeline.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(pipeline.config, "REENCODING", False)
     monkeypatch.setattr(pipeline.config, "DEBUGGING", False)
 

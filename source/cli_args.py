@@ -704,7 +704,7 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
         action="append",
         metavar="KEY=VALUE",
         help="Change one setting for this run, e.g. TRANSCRIBE_MODEL=small "
-        "or TITLECARDS_ENABLED=false; repeatable. '--set help' lists them",
+        "or TITLECARD_IMAGE=none; repeatable. '--set help' lists them",
     )
     run_opts.add_argument(
         "--settings",
@@ -774,7 +774,7 @@ Examples:
   python clipgen.py --open composer --window desktop
                                            Composer in a native window
   python clipgen.py -b -i ./videos -o ./out   Custom input/output directories
-  python clipgen.py -b --set TITLECARDS_ENABLED=false   No titlecards this run
+  python clipgen.py -b --set TITLECARD_IMAGE=default   Default titlecards this run
   python clipgen.py --set help             List every setting --set accepts
 
 Note: Non-interactive mode (using -b, -l, -r, -C, -c, -p, -k, -S, -M, -R, -T, or -H) is silent by default,

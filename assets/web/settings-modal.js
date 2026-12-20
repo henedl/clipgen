@@ -2176,7 +2176,8 @@
       img.loading = "lazy";
       preview.appendChild(img);
     } else if (item.kind === "none") {
-      preview.appendChild(el("span", "card-tile-placeholder", "No endcard"));
+      var noneText = kind === "title" ? "No cards" : "No endcard";
+      preview.appendChild(el("span", "card-tile-placeholder", noneText));
     } else if (item.kind === "color") {
       preview.style.background = _cardCurrentColor(kind);
     }
