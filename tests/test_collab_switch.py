@@ -615,6 +615,20 @@ def test_guest_reads_no_host_recents_or_paths(client, collab_on):
     assert client.get("/api/settings").get_json()["path"]
 
 
+def test_guest_cannot_answer_the_first_run_ai_question(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "AI_CHOICE_MADE", False)
+    reply = client.put(
+        "/api/settings",
+        json={"settings": {"AI_CHOICE_MADE": True}},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert config.AI_CHOICE_MADE is False
+    overlay = (WEB / "start-overlay.js").read_text()
+    assert "els.aiChoice.hidden = !!ai.choice_made || isGuest;" in overlay
+
+
 def test_host_bound_to_a_lan_address_is_local(combined_app, monkeypatch):
     monkeypatch.setattr(config, "BIND_HOST", "192.168.1.5")
     for address, local in (("192.168.1.5", True), ("192.168.1.20", False)):

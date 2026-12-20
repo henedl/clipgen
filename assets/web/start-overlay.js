@@ -1647,7 +1647,8 @@
   function applyAiChoice(ai) {
     if (!els.aiChoice || !ai) return;
     state.aiChoice = ai;
-    els.aiChoice.hidden = !!ai.choice_made;
+    // The host answers this; a guest never sees it.
+    els.aiChoice.hidden = !!ai.choice_made || isGuest;
     els.aiChoiceAi.checked = ai.enabled !== false;
     els.aiChoiceTranscription.checked = ai.transcription !== false;
   }
@@ -2161,7 +2162,7 @@
     var u = state.update;
     aboutRow("Version", function (val) {
       val.appendChild(el("span", "mono", "v" + (s.version || "0.0.0")));
-      if (u && u.supported) val.appendChild(buildAutoCheckToggle(u));
+      if (u && u.supported && !isGuest) val.appendChild(buildAutoCheckToggle(u));
     });
     if (u && u.supported) {
       aboutRow("Update", function (val) { buildUpdateRow(val, u); });
