@@ -104,7 +104,17 @@ def _strip_think(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 _MIN_TEXT_LENGTH = 50  # skip summarization for very short transcripts
-_MAX_TRANSCRIPT_CHARS = 6000  # truncate long transcripts to fit context window
+
+
+def _scaled(chars: int, model: str) -> int:
+    """*chars*, sized for the smallest window, grown to *model*'s window."""
+    return chars * llm_client.context_tokens(model) // llm_client.MIN_CONTEXT
+
+
+def _summary_chars(model: str) -> int:
+    """Transcript characters a summary prompt can hold in *model*'s window."""
+    tokens = llm_client.context_tokens(model) - llm_client.CONTEXT_RESERVE
+    return tokens * llm_client.CHARS_PER_TOKEN
 
 
 def _truncate_middle(text: str, limit: int) -> str:
@@ -144,7 +154,7 @@ def summarize_transcript(
     if model is None:
         model = config.LLM_SUMMARY_MODEL
 
-    text = _truncate_middle(text, _MAX_TRANSCRIPT_CHARS)
+    text = _truncate_middle(text, _summary_chars(model))
 
     utils.verbose_print(
         f"Summarizing transcript ({len(segments)} segments, "
@@ -208,7 +218,7 @@ def _transcript_text(
 # ---------------------------------------------------------------------------
 
 _MAX_REFS_PER_CLAIM = 4  # hard cap enforced during parsing
-_MAX_CITATION_TRANSCRIPT_CHARS = 12000  # generous context-window limit
+_MAX_CITATION_TRANSCRIPT_CHARS = 12000  # at the smallest window; grows with it
 
 _CITATION_LINE_RE = re.compile(r"^(\d+)\s*:\s*(.+)$", re.MULTILINE)
 _TIMESTAMP_RE = re.compile(r"(\d{1,2}:\d{2}(?::\d{2})?)")
@@ -348,7 +358,7 @@ def find_citations(
     claims_text = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(sentences))
     transcript_text = _truncate_middle(
         _format_segment_chunk(segments, speaker_labels),
-        _MAX_CITATION_TRANSCRIPT_CHARS,
+        _scaled(_MAX_CITATION_TRANSCRIPT_CHARS, model),
     )
 
     utils.verbose_print(
@@ -418,7 +428,7 @@ def _run_citations(
 # Friction agent (Pass 3)
 # ---------------------------------------------------------------------------
 
-_MAX_FRICTION_SUMMARY_CHARS = 2000  # cap summary context fed to the friction prompt
+_MAX_FRICTION_SUMMARY_CHARS = 2000  # summary fed to friction, at the smallest window
 
 
 def _extract_json_objects(text: str) -> list[dict[str, Any]]:
@@ -626,7 +636,7 @@ def find_friction_moments(
         return None
 
     prompt = config.LLM_FRICTION_PROMPT.format(
-        summary=_truncate_middle(summary, _MAX_FRICTION_SUMMARY_CHARS),
+        summary=_truncate_middle(summary, _scaled(_MAX_FRICTION_SUMMARY_CHARS, model)),
         segments=block,
         limit=config.FRICTION_MOMENT_LIMIT,
     )
@@ -711,6 +721,7 @@ def _run_friction(
 # Report agent (Pass 4) — per-participant mini-report
 # ---------------------------------------------------------------------------
 
+# Report sources at the smallest window; each grows with the model's window.
 _MAX_REPORT_SUMMARY_CHARS = 2000
 _MAX_REPORT_OBSERVATIONS_CHARS = 4000
 _MAX_REPORT_MARKS_CHARS = 6000
@@ -852,11 +863,13 @@ def build_report(
         model = report_model()
     prompt = config.LLM_REPORT_PROMPT.format(
         participant=participant or "unknown",
-        summary=_truncate_middle(summary, _MAX_REPORT_SUMMARY_CHARS)
+        summary=_truncate_middle(summary, _scaled(_MAX_REPORT_SUMMARY_CHARS, model))
         or _REPORT_EMPTY_SECTION,
-        observations=_truncate_middle(observations_text, _MAX_REPORT_OBSERVATIONS_CHARS)
+        observations=_truncate_middle(
+            observations_text, _scaled(_MAX_REPORT_OBSERVATIONS_CHARS, model)
+        )
         or _REPORT_EMPTY_SECTION,
-        bookmarks=_truncate_middle(marks_text, _MAX_REPORT_MARKS_CHARS)
+        bookmarks=_truncate_middle(marks_text, _scaled(_MAX_REPORT_MARKS_CHARS, model))
         or _REPORT_EMPTY_SECTION,
     )
     utils.verbose_print(f"Generating mini-report for {participant} with model {model}")

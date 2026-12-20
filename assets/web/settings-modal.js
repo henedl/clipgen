@@ -731,10 +731,10 @@
     }
     // Every applicable caveat shows; the GPU note must not hide a fit problem.
     var notes = [];
+    // A stopped server needs no note: the first AI request starts it.
     var status = clipgenLlmStatus(llm);
-    if (status.state !== "ok") {
-      notes.push(status.message +
-        (status.state === "missing" && status.hint.length ? " " + status.hint[0] : ""));
+    if (status.state === "missing") {
+      notes.push(status.message + (status.hint.length ? " " + status.hint[0] : ""));
     }
     if (!pick && hw.memory_mb) notes.push("No catalog model fits this machine.");
     if (hw.note) notes.push(hw.note);

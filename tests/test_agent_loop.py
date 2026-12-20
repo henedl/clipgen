@@ -9,6 +9,7 @@ from flask import Flask
 import agent_loop
 import agent_tools
 import config
+import llm_client
 import overview
 import server_utils
 import transcripts_server
@@ -37,6 +38,29 @@ def _turn(*calls, content=""):
 
 def _finish(answer="Done.", **extra):
     return _turn(_call("finish", "f", answer=answer, **extra))
+
+
+@pytest.fixture(autouse=True)
+def window(monkeypatch):
+    """Every model gets the smallest window unless a test sets another."""
+    seen: list = []
+    size = {"tokens": llm_client.MIN_CONTEXT}
+
+    def fake_context(model):
+        seen.append(model)
+        return size["tokens"]
+
+    monkeypatch.setattr(agent_loop.llm_client, "context_tokens", fake_context)
+    return size, seen
+
+
+def _fits_smallest_window(tools) -> bool:
+    """Schemas plus the smallest window's history leave room for a reply."""
+    chars = (
+        len(json.dumps(tools)) + agent_loop.budgets(llm_client.MIN_CONTEXT)["history"]
+    )
+    tokens = chars / llm_client.CHARS_PER_TOKEN + agent_loop.REPLY_TOKENS
+    return tokens < llm_client.MIN_CONTEXT
 
 
 @pytest.fixture
@@ -389,11 +413,13 @@ def test_a_finished_turn_leaves_its_scans_running(model):
 
 def test_an_overfull_request_is_retried_with_older_results_dropped(model, monkeypatch):
     script, sent = model
-    errors = iter(["request (8529 tokens) exceeds the available context size", "x"])
+    overflow = "request (8529 tokens) exceeds the available context size"
+    errors = iter([overflow, overflow, "x"])
     monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
     script += [
         _turn(_call("get_project")),
         _turn(_call("get_project", "c2")),
+        None,
         None,
         _finish("Fits now."),
     ]
@@ -401,12 +427,30 @@ def test_an_overfull_request_is_retried_with_older_results_dropped(model, monkey
     result, _steps = _run(model)
 
     assert result["answer"] == "Fits now."
-    overfull, retried = sent[2]["messages"], sent[3]["messages"]
+    # Half the budget still holds this small conversation, so it fails again.
+    overfull, retried = sent[2]["messages"], sent[4]["messages"]
+    assert sent[3]["messages"] == overfull
     assert "dropped" not in overfull[3]["content"]
     # The oldest result went; the newest, which the model must act on, stayed.
     assert "dropped to save space" in retried[3]["content"]
     assert "dropped" not in retried[5]["content"]
     assert all("dropped" not in message for message in retried)
+
+
+def test_an_overfull_request_first_keeps_half_the_history(model, monkeypatch):
+    script, sent = model
+    overflow = "request (9100 tokens) exceeds the available context size"
+    errors = iter([overflow, "x"])
+    monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
+    script += [_turn(_call("get_project", f"c{n}")) for n in range(4)]
+    script += [None, _finish("Fits now.")]
+
+    result, _steps = _run(model, lambda name, arguments, actor: {"text": "x" * 1000})
+
+    assert result["answer"] == "Fits now."
+    results = [m["content"] for m in sent[5]["messages"] if m["role"] == "tool"]
+    # Only the oldest goes; a full drop would keep just the newest.
+    assert ["dropped" in text for text in results] == [True, False, False, False]
 
 
 def test_results_are_rounded_and_cut_to_fit_the_window():
@@ -415,6 +459,52 @@ def test_results_are_rounded_and_cut_to_fit_the_window():
     long = agent_loop._clip({"rows": ["line"] * 2000})
     assert len(long) < agent_loop.RESULT_CHARS + 80
     assert "more characters cut; narrow the request" in long
+
+
+def test_budgets_grow_with_the_window():
+    assert agent_loop.budgets(8192) == {"result": 3000, "history": 11000, "frames": 2}
+    # Extra tokens count as numeric JSON; a result is a quarter of history.
+    history = 11000 + int(1.4 * 8192)
+    assert agent_loop.budgets(16384) == {
+        "result": history // 4,
+        "history": history,
+        "frames": 4,
+    }
+    history = 11000 + int(1.4 * 24576)
+    assert agent_loop.budgets(32768) == {
+        "result": history // 4,
+        "history": history,
+        "frames": 6,
+    }
+
+
+def test_history_fits_the_window_even_as_numeric_json():
+    # Event JSON measured 1.9 characters a token on the 2B tokenizer.
+    schemas = 10500 / 3.5
+    for context in (16384, 32768):
+        history = agent_loop.budgets(context)["history"]
+        assert history / 1.9 + schemas + agent_loop.REPLY_TOKENS < context
+
+
+def test_a_larger_window_keeps_more_of_each_result(model, window):
+    script, sent = model
+    size, seen = window
+    size["tokens"] = 32768
+    script += [_turn(_call("get_project")), _finish()]
+    _run(model, lambda name, arguments, actor: {"rows": ["line"] * 3000})
+    result = sent[1]["messages"][-1]["content"]
+    limit = agent_loop.budgets(32768)["result"]
+    assert limit <= len(result) < limit + 80
+    # The investigate model sets the window when the run names none.
+    assert seen == [agent_loop.investigate_model()]
+
+
+def test_the_named_model_sets_the_window(model, window):
+    script, _sent = model
+    _size, seen = window
+    script += [_finish()]
+    agent_loop.run_investigation("Q?", TOOLS, lambda *_a: {}, model="acme/tiny:Q8_0")
+    assert seen == ["acme/tiny:Q8_0"]
 
 
 def test_history_compaction_drops_oldest_results_first():
@@ -566,15 +656,16 @@ def test_a_frame_costs_a_fixed_share_of_the_budget():
 def test_the_overflow_retry_keeps_only_the_newest_frame(model, frames, monkeypatch):
     script, sent = model
     call_tool, _calls = frames
-    errors = iter(["request (8529 tokens) exceeds the available context size", "x"])
+    overflow = "request (8529 tokens) exceeds the available context size"
+    errors = iter([overflow, overflow, "x"])
     monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
-    script += [_turn(_look("a")), _turn(_look("b")), None, _finish("Fits now.")]
+    script += [_turn(_look("a")), _turn(_look("b")), None, None, _finish("Fits now.")]
 
     result, _steps = _run(model, call_tool, FRAME_TOOLS)
 
     assert result["answer"] == "Fits now."
     assert len(_images(sent[2]["messages"])) == 2
-    assert _images(sent[3]["messages"]) == ["data:image/jpeg;base64,anBlZzI="]
+    assert _images(sent[4]["messages"]) == ["data:image/jpeg;base64,anBlZzI="]
 
 
 def test_a_frame_that_cannot_be_read_is_an_error(model):
@@ -877,8 +968,8 @@ def test_start_route_hands_the_local_model_the_core_tools(client):
     assert {"exclude_events", "cancel_scan"} <= set(names)
     assert "allow_unredacted" not in json.dumps(tools)
     assert call_tool is agent_tools.call_tool
-    # Schemas share the local model's 8192-token window; grow it on purpose.
-    assert len(json.dumps(tools)) < 9000
+    # The tool set must still fit the smallest window.
+    assert _fits_smallest_window(tools)
 
 
 def test_start_route_adds_frames_for_a_model_that_can_see(client, monkeypatch):
@@ -890,8 +981,8 @@ def test_start_route_adds_frames_for_a_model_that_can_see(client, monkeypatch):
     assert names[-2:] == ["get_frame", "finish"]
     frame = tools[-2]["function"]["parameters"]["properties"]
     assert "rect" in frame and "width" not in frame
-    # Schemas plus get_frame must leave room for the conversation and two frames.
-    assert len(json.dumps(tools)) < 9800
+    # Schemas plus get_frame must still fit the smallest window.
+    assert _fits_smallest_window(tools)
 
 
 def test_start_route_refusals(client, monkeypatch):

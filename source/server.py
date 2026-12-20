@@ -5125,7 +5125,9 @@ def api_models() -> Response:
             "model_url": llm_client.model_card_url(m["name"]),
             "size_mb": round(m["size_bytes"] / (1024 * 1024)),
             "unusable": failures.get(m["name"], ""),
-            "fit": llm_client.model_fit(round(m["size_bytes"] / (1024 * 1024)), hw),
+            "fit": llm_client.model_fit(
+                m["name"], round(m["size_bytes"] / (1024 * 1024)), hw
+            ),
             "source": m.get("source", "local"),
             "vision": llm_client.projector_info(m["name"]),
             **llm_client.model_license(m["name"]),
@@ -5147,7 +5149,7 @@ def api_models() -> Response:
             "description": m["description"],
             "installed": llm_client.is_model_installed(m["name"], raw),
             "unusable": failures.get(llm_client.model_name(m["name"]), ""),
-            "fit": llm_client.model_fit(m["size_mb"], hw),
+            "fit": llm_client.model_fit(m["name"], m["size_mb"], hw),
             "vision": llm_client.projector_info(m["name"]),
             "license": m["license"],
             "license_url": m["license_url"],
@@ -5172,7 +5174,7 @@ def api_models() -> Response:
                 "unusable": failures.get(llm_client.model_name(model), ""),
                 # Unknown size (a hand-dropped, absent file) reads as unknown fit.
                 "fit": llm_client.model_fit(
-                    size_by_stem.get(llm_client.model_name(model), 0), hw
+                    model, size_by_stem[llm_client.model_name(model)], hw
                 )
                 if llm_client.model_name(model) in size_by_stem
                 else {"level": "unknown", "need_mb": 0, "usable_mb": 0},

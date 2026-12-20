@@ -108,6 +108,51 @@ class TestRegistry:
         assert thinking_agents.resolve_model(report) == "llama3.1:8b"
 
 
+class TestWindowBudgets:
+    """Prompt limits follow the model's window; 8192 is the smallest."""
+
+    def _window(self, monkeypatch, tokens):
+        monkeypatch.setattr(
+            thinking_agents.llm_client, "context_tokens", lambda model: tokens
+        )
+
+    def test_limits_scale_with_the_window(self, monkeypatch):
+        self._window(monkeypatch, 8192)
+        assert thinking_agents._scaled(12000, "m") == 12000
+        assert thinking_agents._summary_chars("m") == (8192 - 2048) * 3
+        self._window(monkeypatch, 32768)
+        assert thinking_agents._scaled(12000, "m") == 48000
+        assert thinking_agents._summary_chars("m") == (32768 - 2048) * 3
+
+    @patch("thinking_agents.llm_client.generate")
+    def test_summary_reads_what_the_window_holds(self, mock_generate, monkeypatch):
+        mock_generate.return_value = "ok"
+        # 60000 characters: the old 6000 limit kept a tenth of this.
+        segments = [{"text": f"word{i:05d} " * 50} for i in range(100)]
+        self._window(monkeypatch, 32768)
+        thinking_agents.summarize_transcript(segments, model="m")
+        assert "[...]" not in mock_generate.call_args[0][0]
+        self._window(monkeypatch, 8192)
+        thinking_agents.summarize_transcript(segments, model="m")
+        prompt = mock_generate.call_args[0][0]
+        assert "[...]" in prompt
+        cap = (8192 - 2048) * 3 + len(config.LLM_SUMMARY_PROMPT) + len("\n[...]\n")
+        assert len(prompt) <= cap
+
+    @patch("thinking_agents.llm_client.generate")
+    def test_citations_get_a_larger_transcript_slice(self, mock_generate, monkeypatch):
+        mock_generate.return_value = "1: NONE"
+        segments = [
+            {"start": i, "end": i + 1, "text": "x" * 200} for i in range(0, 600, 2)
+        ]
+        self._window(monkeypatch, 8192)
+        thinking_agents.find_citations("A claim.", segments, model="m")
+        small = len(mock_generate.call_args[0][0])
+        self._window(monkeypatch, 32768)
+        thinking_agents.find_citations("A claim.", segments, model="m")
+        assert len(mock_generate.call_args[0][0]) > 3 * small
+
+
 class TestSummarizeTranscript:
     def test_returns_none_for_empty_segments(self):
         result = thinking_agents.summarize_transcript([])

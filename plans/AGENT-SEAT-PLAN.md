@@ -1,5 +1,7 @@
 # Agent seat: let agents drive clipgen like a researcher does
 
+> **2026-12-20:** the single 8192-token window is gone. Each model now gets its own `ctx-size` through the router's preset INI (`llm_client.planned_context`: 2B 16k; 4B, 9B and Gemma 32k, stepped down to fit the machine; 8192 for hand-added models), and the loop's budgets scale with it (`agent_loop.budgets`). The 8192 figures below record what was built and measured at the time; the schema tests still require the core tool set to fit 8192.
+
 ## Context
 
 Target scenario: an agent runs a Screenspace visual query, inspects a frame, refines params or region, reruns, then supports the finding with transcript quotes and sheet observations for the same time range, and leaves marks and clips.
@@ -33,7 +35,7 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | Privacy | Transcript tools return `redact.entry_texts` output only, never `words`, plus `redacted: bool` per participant. Consent copy states that frames, OCR text and sheet text leave unredacted |
 | Activity feed | In-memory ring plus cursor poll, only when access is on. No SSE |
 | In-app UI | Overview "Investigate" tab |
-| Local model | `start_server` passes `--jinja` and `--ctx-size 8192`; `llm_client.chat` handles `delta.tool_calls` |
+| Local model | `start_server` passes `--jinja` and a per-model `ctx-size` preset (8192 at the time; see the note above); `llm_client.chat` handles `delta.tool_calls` |
 
 ## Status
 

@@ -38,10 +38,16 @@ ACTOR = "agent:local"
 # Model turns per investigation, and tool calls honoured per turn.
 MAX_TURNS = 12
 MAX_CALLS_PER_TURN = 4
-# One result's share of the 8192-token window, in characters.
+# One result's share of the smallest window, in characters.
 RESULT_CHARS = 3000
-# Conversation budget in characters; the tool schemas take 1800 tokens more.
+# Conversation budget at the smallest window; the tool schemas take 1800 tokens more.
 HISTORY_CHARS = 11000
+# Characters per token for history beyond the smallest window: event JSON measured 1.9.
+HISTORY_CHARS_PER_TOKEN = 1.4
+# Tokens left for the model's reply.
+REPLY_TOKENS = 1024
+# Most frames kept, however large the window.
+MAX_FRAMES_KEPT = 6
 MAX_EVIDENCE = 20
 # Earlier turns a follow-up sees.
 MAX_HISTORY_TURNS = 4
@@ -51,13 +57,30 @@ SPAN_SECONDS = 10
 MAKE_KINDS = ("clip", "screen", "gif", "reel")
 # Pixel width of a frame the model looks at; about 340 tokens at 16:9.
 FRAME_WIDTH = 768
-# Frames per step, and frames kept in the conversation.
+# Frames per step, and frames kept at the smallest window.
 MAX_IMAGES = 2
-# One frame's share of HISTORY_CHARS; the router caps a frame at 400 tokens.
+# What one frame costs in history; the router caps a frame at 400 tokens.
 IMAGE_CHARS = 1400
 _FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
 # llama.cpp's wording when a request does not fit the window.
 _OVERFLOW = "exceeds the available context size"
+
+
+def budgets(context: int) -> dict[str, int]:
+    """Result, history and kept-frame limits for a *context*-token window.
+
+    Extra tokens go to history, counted like numeric JSON. A step's unread
+    results must fit in history together, so one result gets a quarter.
+    """
+    scale = context / llm_client.MIN_CONTEXT
+    extra = max(0, context - llm_client.MIN_CONTEXT)
+    history = HISTORY_CHARS + int(HISTORY_CHARS_PER_TOKEN * extra)
+    return {
+        "result": max(RESULT_CHARS, history // MAX_CALLS_PER_TURN),
+        "history": history,
+        "frames": min(MAX_FRAMES_KEPT, int(MAX_IMAGES * scale)),
+    }
+
 
 _FINISH_TOOL: dict[str, Any] = {
     "type": "function",
@@ -151,13 +174,13 @@ def _rounded(value: Any) -> Any:
     return value
 
 
-def _clip(result: Any) -> str:
-    """A tool result as JSON the context window can afford."""
+def _clip(result: Any, limit: int = RESULT_CHARS) -> str:
+    """A tool result as JSON in at most *limit* characters."""
     text = json.dumps(_rounded(result), ensure_ascii=False, default=str)
-    if len(text) <= RESULT_CHARS:
+    if len(text) <= limit:
         return text
-    cut = len(text) - RESULT_CHARS
-    return text[:RESULT_CHARS] + f"… [{cut} more characters cut; narrow the request]"
+    cut = len(text) - limit
+    return text[:limit] + f"… [{cut} more characters cut; narrow the request]"
 
 
 def _is_image(part: Any) -> bool:
@@ -192,14 +215,18 @@ def _drop_frames(messages: list[dict[str, Any]], keep: int) -> None:
                 content[index] = {"type": "text", "text": _FRAME_DROPPED}
 
 
-def _compact(messages: list[dict[str, Any]], budget: int = HISTORY_CHARS) -> None:
+def _compact(
+    messages: list[dict[str, Any]],
+    budget: int = HISTORY_CHARS,
+    frames: int = MAX_IMAGES,
+) -> None:
     """Drop the oldest tool results until the conversation fits *budget*.
 
     Results after the last model turn are unread, so they stay; only the
     overflow retry (budget 0) drops them. The newest result always stays.
-    Frames go first: ``MAX_IMAGES`` stay, one on the overflow retry.
+    Frames go first: *frames* stay, one on the overflow retry.
     """
-    _drop_frames(messages, MAX_IMAGES if budget else 1)
+    _drop_frames(messages, frames if budget else 1)
     results = [m for m in messages if m.get("role") == "tool"]
     keep = 1
     if budget:
@@ -350,13 +377,14 @@ def _ask(
     tools: list[dict[str, Any]],
     model: str | None,
     cancel_event: threading.Event | None,
+    history: int = HISTORY_CHARS,
 ) -> dict[str, Any] | str:
     """One model turn, or the reason there was none.
 
-    A request the window cannot hold is retried once with every older tool
-    result dropped: the size estimate is rough, and token counts vary by model.
+    A request the window cannot hold is retried at half the *history* budget,
+    then with every older result dropped: token counts vary by model and text.
     """
-    for budget in (None, 0):
+    for budget in (None, history // 2, 0):
         if budget is not None:
             _compact(messages, budget)
         sent = [{k: v for k, v in m.items() if k != "dropped"} for m in messages]
@@ -371,7 +399,9 @@ def _ask(
     return reason
 
 
-def _history(turns: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+def _history(
+    turns: list[dict[str, Any]] | None, limit: int = RESULT_CHARS
+) -> list[dict[str, Any]]:
     """Earlier answered turns as user and assistant messages, newest kept."""
     answered = [t for t in turns or [] if t.get("status") == "done" and t.get("answer")]
     messages: list[dict[str, Any]] = []
@@ -384,8 +414,8 @@ def _history(turns: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
         ]
         if moments:
             answer += "\nEvidence: " + "; ".join(moments)
-        if len(answer) > RESULT_CHARS:
-            answer = answer[:RESULT_CHARS] + "…"
+        if len(answer) > limit:
+            answer = answer[:limit] + "…"
         messages.append({"role": "user", "content": turn["question"]})
         messages.append({"role": "assistant", "content": answer})
     return messages
@@ -410,13 +440,14 @@ def run_investigation(
     to be cut into clips, stills or a reel; ``artifacts`` names them. A
     cancelled turn cancels the scans it started.
     """
+    limits = budgets(llm_client.context_tokens(model or investigate_model()))
     system = config.LLM_INVESTIGATE_SYSTEM
     if any(tool["function"]["name"] == "get_frame" for tool in tools):
         # Only a model that can see is told about looking.
         system += "\n" + config.LLM_INVESTIGATE_VISION
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system},
-        *_history(history),
+        *_history(history, limits["result"]),
         {"role": "user", "content": question},
     ]
 
@@ -459,8 +490,8 @@ def run_investigation(
             nudge = "You are out of steps. Call finish now with what you found."
             messages.append({"role": "user", "content": nudge})
         offered_names = {tool["function"]["name"] for tool in offered}
-        _compact(messages)
-        turn = _ask(messages, offered, model, cancel_event)
+        _compact(messages, limits["history"], limits["frames"])
+        turn = _ask(messages, offered, model, cancel_event, limits["history"])
         if cancel_event is not None and cancel_event.is_set():
             return cancelled()
         if isinstance(turn, str):
@@ -527,8 +558,9 @@ def run_investigation(
             step["ms"] = round((time.monotonic() - started) * 1000)
             if on_step is not None:
                 on_step(step)
+            text = _clip(result, limits["result"])
             messages.append(
-                {"role": "tool", "tool_call_id": call["id"], "content": _clip(result)}
+                {"role": "tool", "tool_call_id": call["id"], "content": text}
             )
             if cancel_event is not None and cancel_event.is_set():
                 return cancelled()
