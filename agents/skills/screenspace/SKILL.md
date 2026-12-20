@@ -50,7 +50,7 @@ absolute paths; relative ones resolve against the repo root.
 - **template**, **shape**: `--ss-min-matches N --ss-max-matches N` keep only frames whose match count is in range (max `0` = no limit)
 - **timelapse**: `--ss-speedup FACTOR` (required), optional `--ss-output-format mp4|gif`
 - **attention**: optional `--ss-threshold FLOAT` (shift distance)
-- **any tool**: `--ss-interval SECONDS`, `--ss-start SECONDS`, `--ss-end SECONDS`, `--ss-event-label STR`
+- **any tool**: `--ss-interval SECONDS`, `--ss-span START-END` (seconds or M:SS; either side may be blank), `--ss-event-label STR`
 - **scene**: `--ss-scene-ref NAME:TIMESTAMP[:THRESHOLD]` (repeatable; TIMESTAMP in seconds, NAME has no `:`). Each reference frame is cropped from the region at TIMESTAMP. Optional per-scene THRESHOLD overrides `--ss-threshold`.
 
 ```
@@ -65,7 +65,7 @@ UI. Once saved to the manifest, re-run any task headlessly by id. Reference fram
 re-extracted from the source video:
 
 ```
-uv run clipgen.py --ss-list-tasks -i INPUT -o OUTPUT     # find the task id
+uv run clipgen.py --ss-list tasks -i INPUT -o OUTPUT      # find the task id
 uv run clipgen.py --ss-run-task ss_abcd1234 -i INPUT -o OUTPUT
 ```
 
@@ -76,10 +76,10 @@ saved to re-extract from). The CLI reports this and exits.
 ### List operations
 
 ```
-uv run clipgen.py --ss-list-regions -i INPUT_DIR          # show defined regions
-uv run clipgen.py --ss-list-tasks -i INPUT_DIR             # all tasks
-uv run clipgen.py --ss-list-tasks completed -i INPUT_DIR   # filter by status
-uv run clipgen.py --ss-list-stashes -i INPUT_DIR           # saved region stashes
+uv run clipgen.py --ss-list regions -i INPUT_DIR           # show defined regions
+uv run clipgen.py --ss-list tasks -i INPUT_DIR             # all tasks
+uv run clipgen.py --ss-list tasks:completed -i INPUT_DIR   # filter by status
+uv run clipgen.py --ss-list stashes -i INPUT_DIR           # saved region stashes
 ```
 
 ## Cut clips from events

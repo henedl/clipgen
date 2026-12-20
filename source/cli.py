@@ -1038,23 +1038,11 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         dispatch=cli_screenspace._run_ss_rerun_task,
     ),
     _ModeSpec(
-        key="ss_list_regions",
-        error="--ss-list-regions cannot be combined with other modes.",
-        hint="Use --ss-list-regions on its own (with -i/-o for directories).",
-        dispatch=cli_screenspace._run_ss_list_regions,
-    ),
-    _ModeSpec(
-        key="ss_list_stashes",
-        error="--ss-list-stashes cannot be combined with other modes.",
-        hint="Use --ss-list-stashes on its own (with -i/-o for directories).",
-        dispatch=cli_screenspace._run_ss_list_stashes,
-    ),
-    _ModeSpec(
-        key="ss_list_tasks",
-        error="--ss-list-tasks cannot be combined with other modes.",
-        hint="Use --ss-list-tasks on its own (with -i/-o for directories).",
+        key="ss_list",
+        error="--ss-list cannot be combined with other modes.",
+        hint="Use --ss-list on its own (with -i/-o for directories).",
         is_value=True,
-        dispatch=cli_screenspace._run_ss_list_tasks,
+        dispatch=cli_screenspace._run_ss_list,
     ),
     _ModeSpec(
         key="analyze",

@@ -151,10 +151,11 @@ def _ss_build_params(
 
     if args.ss_interval is not None:
         params["interval"] = args.ss_interval
-    if args.ss_start is not None:
-        params["start_seconds"] = args.ss_start
-    if args.ss_end is not None:
-        params["end_seconds"] = args.ss_end
+    start, end = args.ss_span or (None, None)
+    if start is not None:
+        params["start_seconds"] = start
+    if end is not None:
+        params["end_seconds"] = end
     if args.ss_event_label:
         params["event_label"] = args.ss_event_label
 
@@ -309,7 +310,22 @@ def _print_ss_table(
             utils.info_print("  " + "  ".join(cells))
 
 
-def _run_ss_list_regions(args: argparse.Namespace) -> None:
+def _run_ss_list(args: argparse.Namespace) -> None:
+    """Dispatch ``--ss-list KIND[:STATUS]``."""
+    kind, _, status = (args.ss_list or "").partition(":")
+    kind = kind.strip().lower()
+    if kind == "regions":
+        _run_ss_list_regions()
+    elif kind == "stashes":
+        _run_ss_list_stashes()
+    elif kind == "tasks":
+        _run_ss_list_tasks(status)
+    else:
+        utils.error_print(f"--ss-list takes regions, stashes or tasks; got {kind!r}.")
+        sys.exit(2)
+
+
+def _run_ss_list_regions() -> None:
     """List active Screenspace regions from the manifest."""
     import screenspace
 
@@ -347,7 +363,7 @@ def _run_ss_list_regions(args: argparse.Namespace) -> None:
     )
 
 
-def _run_ss_list_stashes(args: argparse.Namespace) -> None:
+def _run_ss_list_stashes() -> None:
     """List Screenspace region stashes."""
     import screenspace
 
@@ -381,13 +397,13 @@ def _run_ss_list_stashes(args: argparse.Namespace) -> None:
     )
 
 
-def _run_ss_list_tasks(args: argparse.Namespace) -> None:
+def _run_ss_list_tasks(status: str = "") -> None:
     """List Screenspace tasks from the manifest, optionally filtered by status."""
     import screenspace
 
     manifest = screenspace.load_screenspace_manifest()
     tasks = manifest.get("tasks", [])
-    status_filter = (args.ss_list_tasks or "").strip().lower() or None
+    status_filter = status.strip().lower() or None
     if status_filter:
         tasks = [t for t in tasks if (t.get("status") or "").lower() == status_filter]
     if not tasks:
@@ -689,7 +705,7 @@ def _run_ss_rerun_task(args: argparse.Namespace) -> None:
     if saved is None:
         utils.error_print(
             f"Task {task_id!r} not found in the manifest.",
-            ["List available tasks with --ss-list-tasks."],
+            ["List available tasks with --ss-list tasks."],
         )
         sys.exit(1)
 

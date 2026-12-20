@@ -64,6 +64,31 @@ def _pad_pair(text: str) -> tuple[float, float]:
     return (values[0], values[-1])
 
 
+def _span_side(text: str) -> float | None:
+    """One ``--ss-span`` side in seconds; blank means open."""
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        seconds = utils.timestamp_to_seconds(text)
+        if seconds is None:
+            raise argparse.ArgumentTypeError(f"bad time {text!r}") from None
+        return seconds
+
+
+def _span_pair(text: str) -> tuple[float | None, float | None]:
+    """Parse ``--ss-span START-END``; either side may be blank."""
+    start, sep, end = text.partition("-")
+    if not sep:
+        raise argparse.ArgumentTypeError("use START-END, e.g. 1:20-4:05")
+    pair = (_span_side(start), _span_side(end))
+    if pair[0] is not None and pair[1] is not None and pair[1] <= pair[0]:
+        raise argparse.ArgumentTypeError("END must come after START")
+    return pair
+
+
 def _add_selection_args(parser: argparse.ArgumentParser) -> None:
     selection = parser.add_argument_group("selection mode (choose at most one)")
     mode_group = selection.add_mutually_exclusive_group()
@@ -331,8 +356,8 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
             "template, shape, flow, inactivity, scene, boundary, attention. REGION is optional "
             "and must "
             "already "
-            "exist in the active manifest or in a stash (use --ss-list-regions / "
-            "--ss-list-stashes); omit it (or pass 'full_frame') to scan the whole frame."
+            "exist in the active manifest or in a stash (use --ss-list regions / "
+            "--ss-list stashes); omit it (or pass 'full_frame') to scan the whole frame."
         ),
     )
     ss_modes.add_argument(
@@ -344,28 +369,16 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
             "Re-run a saved Screenspace task from the manifest by id, re-extracting "
             "reference frames from the source video. The only headless path for "
             "multitool tasks (build the chain in --open screenspace, then run it here). "
-            "Find ids with --ss-list-tasks."
+            "Find ids with --ss-list tasks."
         ),
     )
     ss_modes.add_argument(
-        "--ss-list-regions",
-        action="store_true",
-        help="List active Screenspace regions from the manifest and exit.",
-    )
-    ss_modes.add_argument(
-        "--ss-list-stashes",
-        action="store_true",
-        help="List Screenspace region stashes and exit.",
-    )
-    ss_modes.add_argument(
-        "--ss-list-tasks",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="STATUS",
+        "--ss-list",
+        metavar="KIND",
         help=(
-            "List Screenspace tasks from the manifest. Optional STATUS filter: "
-            "queued, running, completed, failed, cancelled, paused."
+            "List regions, stashes or tasks from the manifest and exit. "
+            "tasks:STATUS keeps one status: queued, running, completed, failed, "
+            "cancelled, paused."
         ),
     )
 
@@ -521,16 +534,10 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
         help="Output format (timelapse tool).",
     )
     screenspace_cli.add_argument(
-        "--ss-start",
-        type=float,
-        metavar="SECONDS",
-        help="Start time in seconds (timelapse and other range-aware tools).",
-    )
-    screenspace_cli.add_argument(
-        "--ss-end",
-        type=float,
-        metavar="SECONDS",
-        help="End time in seconds (timelapse and other range-aware tools).",
+        "--ss-span",
+        type=_span_pair,
+        metavar="START-END",
+        help="Scan only this span, in seconds or M:SS (e.g. 1:20-4:05, 90-, -45).",
     )
     screenspace_cli.add_argument(
         "--ss-interval",
