@@ -2212,3 +2212,31 @@ def test_forget_drops_one_host(client):
 
 def test_collab_info_names_the_host(client):
     assert client.get("/api/collab/info").get_json()["name"]
+
+
+def test_saved_card_survives_a_launch_in_another_folder(client, monkeypatch, tmp_path):
+    """A card uploaded in one project keeps its pick while another is open."""
+    config = server.config
+    elsewhere = tmp_path / "elsewhere"
+    project = tmp_path / "project"
+    (project / config.TITLECARD_IMAGES_DIRNAME).mkdir(parents=True)
+    (project / config.TITLECARD_IMAGES_DIRNAME / "mine.png").write_bytes(b"x")
+    elsewhere.mkdir()
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(elsewhere))
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
+    monkeypatch.setattr(config, "ENDCARD_IMAGE", config.ENDCARD_IMAGE)
+    monkeypatch.setattr(config, "REENCODING", config.REENCODING)
+    server.start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"TITLECARD_IMAGE": "mine.png"}
+    )
+    server._load_studio_settings()
+    # The bundled card stands in, so titlecards stay on.
+    assert config.TITLECARD_IMAGE == ""
+    # An unrelated save keeps the pick for its project.
+    client.put("/studio/api/settings", json={"settings": {"REENCODING": True}})
+    saved = server.start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME)
+    assert saved["TITLECARD_IMAGE"] == "mine.png"
+    # Opening the project restores it.
+    reply = client.post("/api/dirs", json={"output": str(project)})
+    assert reply.status_code == 200, reply.get_json()
+    assert config.TITLECARD_IMAGE == "mine.png"

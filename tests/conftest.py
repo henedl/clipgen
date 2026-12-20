@@ -291,6 +291,7 @@ def _reset_cli_pins():
         server = sys.modules.get("server")
         if server is not None:
             vars(server)["_pinned_saved"].clear()
+            vars(server)["_unresolved_cards"].clear()
 
 
 @pytest.fixture(autouse=True)

@@ -233,6 +233,8 @@ _settings_defaults: dict[str, Any] = {
 }
 # Saved values a CLI flag overrode this run; saves write these back, not the flag.
 _pinned_saved: dict[str, Any] = {}
+# Saved card uploads the open output folder lacks; saves keep them for their project.
+_unresolved_cards: dict[str, str] = {}
 # A saved "off" is already applied here; without this the next save drops it.
 _settings_defaults.update(config.AI_SWITCH_DEFAULTS)
 
@@ -1336,6 +1338,16 @@ def _load_studio_settings() -> dict[str, Any]:
             if name not in config.STUDIO_SETTINGS:
                 continue
             ok, coerced, _ = _coerce_studio_setting(name, value)
+            card = config.STUDIO_SETTINGS[name].get("type") == "card_picker"
+            if (
+                not ok
+                and card
+                and _is_card_name(value)
+                and name not in config.CLI_PINNED
+            ):
+                # Another project's upload: use the bundled card until it opens.
+                _unresolved_cards[name] = value
+                coerced, ok = "", True
             if not ok:
                 continue
             if name in config.CLI_PINNED:
@@ -1346,12 +1358,33 @@ def _load_studio_settings() -> dict[str, Any]:
     return applied
 
 
+def _is_card_name(value: Any) -> bool:
+    """A bare upload filename, whether or not this output folder holds it."""
+    if not isinstance(value, str) or Path(value).name != value:
+        return False
+    return Path(value).suffix.lower() in _ALLOWED_CARD_EXTS
+
+
+def _revalidate_cards() -> None:
+    """Re-check card picks against the open output folder's uploads."""
+    with config.SETTINGS_LOCK:
+        for name, meta in config.STUDIO_SETTINGS.items():
+            if meta.get("type") != "card_picker" or name in config.CLI_PINNED:
+                continue
+            wanted = _unresolved_cards.pop(name, getattr(config, name))
+            if _coerce_card_image(wanted, str(meta.get("kind", "title"))) is None:
+                _unresolved_cards[name] = wanted
+                wanted = ""
+            setattr(config, name, wanted)
+
+
 def _settings_snapshot() -> dict[str, Any]:
     """Every setting's value to save; CLI-pinned names keep their saved value."""
     snapshot = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
     for name in config.CLI_PINNED:
         if name in snapshot:
             snapshot[name] = _pinned_saved.get(name, _settings_defaults.get(name))
+    snapshot.update(_unresolved_cards)
     return snapshot
 
 
@@ -2520,6 +2553,7 @@ def _apply_settings_payload(
                 setattr(config, name, default)
                 applied[name] = default
                 _release_pin(name)
+                _unresolved_cards.pop(name, None)
 
         # Snapshot every setting; _save_studio_settings drops defaults, keeping other
         # overrides intact.
@@ -2597,9 +2631,10 @@ def _apply_settings_payload(
     was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
     with config.SETTINGS_LOCK:
         for name, coerced in applied.items():
-            # The modal sends every key; only a real change replaces a flag.
-            if name in config.CLI_PINNED and coerced != getattr(config, name):
+            # The modal sends every key; a real change replaces a flag or another project's card.
+            if coerced != getattr(config, name):
                 _release_pin(name)
+                _unresolved_cards.pop(name, None)
             setattr(config, name, coerced)
     # A switch that just turned off stops its live work.
     for kind, before in was_blocked.items():
@@ -4239,6 +4274,7 @@ def api_dirs_post() -> FlaskResponse:
             start_settings.record_recent_output(str(p))
             # Every tool holds the old folder's state; the next save would overwrite.
             if moving:
+                _revalidate_cards()
                 _load_generated_output()
                 screenspace_server._init_screenspace_state(sheet_context=_sheet_context)
                 transcripts_server._init_transcripts_state(sheet_context=_sheet_context)
