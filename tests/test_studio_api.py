@@ -3151,7 +3151,7 @@ def test_api_settings_includes_transcription_settings(client):
         "TRANSCRIBE_MODEL",
         "TRANSCRIBE_FORMAT",
         "TRANSCRIBE_PREWARM",
-        "TRANSCRIBE_VAD_FILTER",
+        "TRANSCRIBE_VAD_THRESHOLD",
         "TRANSCRIBE_NO_SPEECH_THRESHOLD",
         "TRANSCRIBE_LOG_PROB_THRESHOLD",
         "TRANSCRIBE_COMPRESSION_RATIO_THRESHOLD",
@@ -3160,9 +3160,9 @@ def test_api_settings_includes_transcription_settings(client):
     ):
         assert name in by_name
         assert by_name[name]["tab"] == "Transcription"
-    quality = by_name["TRANSCRIBE_VAD_FILTER"]
+    quality = by_name["TRANSCRIBE_VAD_THRESHOLD"]
     assert quality["group"] == "Transcription quality"
-    assert quality["type"] == "bool"
+    assert quality["type"] == "float"
     speakers = by_name["TRANSCRIBE_SPEAKERS"]
     assert speakers["group"] == "Speakers"
     assert speakers["type"] == "select"

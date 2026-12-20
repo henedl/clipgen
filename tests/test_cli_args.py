@@ -150,7 +150,7 @@ def test_set_flag_pins_config(monkeypatch):
 @pytest.mark.parametrize(
     "pair,attr,expected",
     [
-        ("TRANSCRIBE_VAD_FILTER=off", "TRANSCRIBE_VAD_FILTER", False),
+        ("TRANSCRIBE_VAD_THRESHOLD=0", "TRANSCRIBE_VAD_THRESHOLD", 0.0),
         (
             "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD=2.5",
             "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD",

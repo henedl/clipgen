@@ -418,7 +418,7 @@ class TestWriteTranscript:
 
 class TestBuildTranscribeKwargs:
     def test_defaults_include_vad(self, monkeypatch):
-        monkeypatch.setattr(config, "TRANSCRIBE_VAD_FILTER", True)
+        monkeypatch.setattr(config, "TRANSCRIBE_VAD_THRESHOLD", 0.2)
         kwargs = transcripts._build_transcribe_kwargs(
             language="en", initial_prompt="test"
         )
@@ -432,12 +432,11 @@ class TestBuildTranscribeKwargs:
         )
 
     def test_vad_can_be_disabled(self, monkeypatch):
-        monkeypatch.setattr(config, "TRANSCRIBE_VAD_FILTER", False)
+        monkeypatch.setattr(config, "TRANSCRIBE_VAD_THRESHOLD", 0.0)
         kwargs = transcripts._build_transcribe_kwargs(language=None, initial_prompt="")
         assert kwargs["vad_filter"] is False
 
     def test_vad_parameters_included_when_vad_on(self, monkeypatch):
-        monkeypatch.setattr(config, "TRANSCRIBE_VAD_FILTER", True)
         monkeypatch.setattr(config, "TRANSCRIBE_VAD_THRESHOLD", 0.3)
         monkeypatch.setattr(config, "TRANSCRIBE_VAD_SPEECH_PAD_MS", 400)
         monkeypatch.setattr(config, "TRANSCRIBE_VAD_MIN_SILENCE_MS", 2000)
@@ -449,7 +448,7 @@ class TestBuildTranscribeKwargs:
         }
 
     def test_vad_parameters_omitted_when_vad_off(self, monkeypatch):
-        monkeypatch.setattr(config, "TRANSCRIBE_VAD_FILTER", False)
+        monkeypatch.setattr(config, "TRANSCRIBE_VAD_THRESHOLD", 0.0)
         kwargs = transcripts._build_transcribe_kwargs(language=None, initial_prompt="")
         assert "vad_parameters" not in kwargs
 
@@ -531,7 +530,7 @@ class TestTranscribeVideoWhisperKwargs:
         monkeypatch.setattr(
             video_mod, "decode_audio_pcm", lambda _path, _idx=0, **_kw: _FAKE_AUDIO
         )
-        monkeypatch.setattr(config, "TRANSCRIBE_VAD_FILTER", True)
+        monkeypatch.setattr(config, "TRANSCRIBE_VAD_THRESHOLD", 0.2)
         monkeypatch.setattr(config, "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD", 0.0)
         monkeypatch.setattr(config, "TRANSCRIBE_WORD_TIMESTAMPS", False)
 

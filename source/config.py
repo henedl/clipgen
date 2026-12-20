@@ -504,9 +504,10 @@ TRANSCRIBE_BEAM_SIZE: int = (
 )
 # CTranslate2 CPU threads for the Whisper model; 0 = auto (os.cpu_count()).
 TRANSCRIBE_CPU_THREADS: int = 0
-TRANSCRIBE_VAD_FILTER: bool = True  # Silero VAD: transcribe speech spans only
-# VAD tuning, applied only when TRANSCRIBE_VAD_FILTER is on; recall-safe defaults keep quiet speech.
-TRANSCRIBE_VAD_THRESHOLD: float = 0.2  # Silero speech-probability cutoff (lower = more permissive; 0.3 missed quiet speech in testing)
+# Silero VAD transcribes speech spans only; recall-safe defaults keep quiet speech.
+TRANSCRIBE_VAD_THRESHOLD: float = (
+    0.2  # speech-probability cutoff; 0 turns VAD off (0.3 missed quiet speech)
+)
 TRANSCRIBE_VAD_SPEECH_PAD_MS: int = (
     400  # padding added to each speech span so word edges aren't clipped
 )
@@ -1217,26 +1218,17 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "step": 1,
         "description": "1 is fastest. Higher is slower and slightly more accurate.",
     },
-    "TRANSCRIBE_VAD_FILTER": {
-        "tab": "Transcription",
-        "ai": "transcription",
-        "group": "Transcription quality",
-        "advanced": True,
-        "label": "Skip silence (VAD)",
-        "type": "bool",
-        "description": "Transcribe only the speech Silero VAD finds. Cuts invented text during long silences.",
-    },
     "TRANSCRIBE_VAD_THRESHOLD": {
         "tab": "Transcription",
         "ai": "transcription",
         "group": "Transcription quality",
         "advanced": True,
-        "label": "VAD threshold",
+        "label": "Skip silence (VAD threshold)",
         "type": "float",
         "min": 0.0,
         "max": 1.0,
         "step": 0.05,
-        "description": "Speech probability VAD needs. Lower catches quieter speech and drops fewer words.",
+        "description": "Transcribe only speech Silero VAD hears at this probability, cutting invented text in silences. Lower catches quieter speech; 0 turns VAD off.",
     },
     "TRANSCRIBE_VAD_SPEECH_PAD_MS": {
         "tab": "Transcription",
