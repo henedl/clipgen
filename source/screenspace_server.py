@@ -2098,8 +2098,9 @@ def _coerce_task_params(task_type: str, parameters: dict[str, Any]) -> dict[str,
                 _coerce_offset(step, context=step_context)
         else:
             _coerce_tool_spec(parameters, task_type)
-            if task_type in ("text", "numbers", "change", "flow"):
-                _coerce_consecutive(parameters)
+            tool_spec = screenspace.TOOLS.get(task_type)
+            if tool_spec and "min_hold" in tool_spec.param_schema:
+                _coerce_min_hold(parameters)
     except ValueError as exc:
         raise ApiError(str(exc)) from exc
 
@@ -2786,21 +2787,13 @@ def _coerce_ocr_controls(params: dict[str, Any], *, context: str = "") -> None:
     params["ocr_confidence_threshold"] = threshold
 
 
-def _coerce_consecutive(params: dict[str, Any], *, context: str = "") -> None:
-    """Clamp require_consecutive to its limit; drop the default of 1."""
-    raw = params.get("require_consecutive")
-    if raw is None:
-        params.pop("require_consecutive", None)
+def _coerce_min_hold(params: dict[str, Any], *, context: str = "") -> None:
+    """Clamp min_hold seconds to its limit; drop the default of 0."""
+    hold = _coerce_float(params.get("min_hold"), "min_hold", context=context)
+    if hold is None or hold <= 0:
+        params.pop("min_hold", None)
         return
-    try:
-        count = int(raw)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{context}require_consecutive must be an integer") from exc
-    count = max(1, min(config.SCREENSPACE_REQUIRE_CONSECUTIVE_MAX, count))
-    if count == 1:
-        params.pop("require_consecutive", None)
-    else:
-        params["require_consecutive"] = count
+    params["min_hold"] = min(config.SCREENSPACE_MIN_HOLD_MAX_SECONDS, hold)
 
 
 def _coerce_color_controls(params: dict[str, Any], *, context: str = "") -> None:

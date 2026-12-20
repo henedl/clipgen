@@ -627,6 +627,7 @@
         setInputValue("#paramColorMinArea", params.min_coverage != null ? params.min_coverage * 100 : 0);
       }
       _updateMinAreaReadout("");
+      if (params.min_hold != null) setInputValue("#paramColorMinHold", params.min_hold);
       // setTargetColor writes hidden h/s/v + hex input + preview + palette + brightness strip.
       SS.setTargetColor(ch, cs, cv);
     } else if (task.type !== "multitool") {

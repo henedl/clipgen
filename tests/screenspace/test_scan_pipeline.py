@@ -29,6 +29,7 @@ class TestFastScanDispatchIntervalMultiplier:
             end_seconds=None,
             color_mode="average",
             min_coverage=0.0,
+            min_run=1,
             on_progress=None,
             cancel_flag=None,
             on_result=None,
@@ -68,9 +69,12 @@ class TestFastScanDispatchIntervalMultiplier:
             ("change", {}, True),
             ("inactivity", {}, False),
             ("color", {}, False),
-            ("text", {"require_consecutive": 1}, True),
-            ("text", {"require_consecutive": 3}, False),
-            ("numbers", {"require_consecutive": 2}, False),
+            ("text", {"min_hold": 2}, True),
+            ("text", {"min_hold": 6}, False),
+            ("numbers", {"min_hold": 4}, False),
+            # Fast scan triples the 1 s interval, so 6 s is two samples.
+            ("change", {"min_hold": 6}, False),
+            ("template", {"min_hold": 6}, False),
             ("multitool", {"steps": [{"type": "change"}, {"type": "flow"}]}, True),
             ("multitool", {"steps": [{"type": "change"}, {"type": "color"}]}, False),
             (
@@ -78,7 +82,7 @@ class TestFastScanDispatchIntervalMultiplier:
                 {
                     "steps": [
                         {"type": "change"},
-                        {"type": "text", "require_consecutive": 3},
+                        {"type": "text", "min_hold": 6},
                     ]
                 },
                 False,
@@ -152,6 +156,7 @@ class TestFastScanDispatchIntervalMultiplier:
             end_seconds=None,
             color_mode="average",
             min_coverage=0.0,
+            min_run=1,
             on_progress=None,
             cancel_flag=None,
             on_result=None,
@@ -200,6 +205,7 @@ class TestFastScanDispatchIntervalMultiplier:
             end_seconds=None,
             color_mode="average",
             min_coverage=0.0,
+            min_run=1,
             on_progress=None,
             cancel_flag=None,
             on_result=None,
@@ -244,6 +250,7 @@ class TestFastScanDispatchIntervalMultiplier:
             end_seconds=None,
             color_mode="average",
             min_coverage=0.0,
+            min_run=1,
             on_progress=None,
             cancel_flag=None,
             on_result=None,
@@ -291,6 +298,7 @@ class TestFastScanDispatchIntervalMultiplier:
             template_scale=1.0,
             min_matches=1,
             max_matches=0,
+            min_run=1,
             start_seconds=0.0,
             end_seconds=None,
             on_progress=None,
@@ -1006,6 +1014,7 @@ class TestDeclarativeScanForwarding:
                 "tolerance": {"h": 10, "s": 50, "v": 50},
                 "color_mode": "average",
                 "min_coverage": 0.0,
+                "min_run": 1,
             },
             0,
         ),
@@ -1018,7 +1027,7 @@ class TestDeclarativeScanForwarding:
         "similarity": (
             "scan_similarity",
             {"reference_frame": _REF_FRAME},
-            {"reference_frame": _REF_FRAME, "threshold": 0},
+            {"reference_frame": _REF_FRAME, "threshold": 0, "min_run": 1},
             0,
         ),
         "text": (
@@ -1060,7 +1069,7 @@ class TestDeclarativeScanForwarding:
         "scene": (
             "scan_scene",
             {"reference_scenes": _REF_SCENES},
-            {"reference_scenes": _REF_SCENES, "threshold": 0},
+            {"reference_scenes": _REF_SCENES, "threshold": 0, "min_run": 1},
             0,
         ),
         "inactivity": (

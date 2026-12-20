@@ -123,6 +123,12 @@
     }
   }
 
+  // "Must last" seconds; zero stays off the wire.
+  function _holdParam(rd, p, tool, id) {
+    var hold = rd.num(id, paramDefault(tool, "min_hold"));
+    if (hold > 0) p.min_hold = hold;
+  }
+
   // Matches-per-frame range; defaults stay off the wire. False when min exceeds max.
   function _matchRange(rd, p, tool, prefix) {
     var low = rd.intv(prefix + "MinMatches", paramDefault(tool, "min_matches"));
@@ -238,13 +244,13 @@
       params.steps[0].interval = params.interval;
     } else if (type === "color") {
       _colorParams(rd, params);
+      _holdParam(rd, params, "color", "paramColorMinHold");
       params.interval = num("paramColorInterval", paramDefault("color", "interval"));
     } else if (type === "change") {
       params.threshold = num("paramChangeThresh", paramDefault("change", "threshold"));
       params.noise_threshold = intv("paramChangeNoise", paramDefault("change", "noise_threshold"));
       params.interval = num("paramChangeInterval", paramDefault("change", "interval"));
-      var rcChange = intv("paramChangeConsecutive", paramDefault("change", "require_consecutive"));
-      if (rcChange > 1) params.require_consecutive = rcChange;
+      _holdParam(rd, params, "change", "paramChangeMinHold");
     } else if (type === "similarity") {
       if (state.referenceTimestamp === null) {
         toast("Capture a reference frame first");
@@ -252,6 +258,7 @@
       }
       params.reference_timestamp = state.referenceTimestamp;
       params.threshold = num("paramSimThresh", paramDefault("similarity", "threshold"));
+      _holdParam(rd, params, "similarity", "paramSimMinHold");
       params.interval = num("paramSimInterval", paramDefault("similarity", "interval"));
     } else if (type === "text") {
       params.search_string = str("paramTextSearch", "");
@@ -266,8 +273,7 @@
       params.interval = num("paramTextInterval", paramDefault("text", "interval"));
       var lang = str("paramTextLang", "en");
       params.languages = [lang];
-      var rcText = intv("paramTextConsecutive", paramDefault("text", "require_consecutive"));
-      if (rcText > 1) params.require_consecutive = rcText;
+      _holdParam(rd, params, "text", "paramTextMinHold");
     } else if (type === "numbers") {
       var op = str("paramNumOperator", "gt");
       params.operator = op;
@@ -293,8 +299,7 @@
       params.ocr_preprocess = chk("paramNumOcrPreprocess");
       params.integers_only = chk("paramNumIntegersOnly");
       params.interval = num("paramNumInterval", paramDefault("numbers", "interval"));
-      var rcNum = intv("paramNumConsecutive", paramDefault("numbers", "require_consecutive"));
-      if (rcNum > 1) params.require_consecutive = rcNum;
+      _holdParam(rd, params, "numbers", "paramNumMinHold");
     } else if (type === "timelapse") {
       params.speedup_factor = num("paramTlSpeed", paramDefault("timelapse", "speedup_factor"));
       var si = rawNum("paramTlSampleInterval");
@@ -337,18 +342,19 @@
         params.interval = num("paramShapeInterval", paramDefault("shape", "interval"));
       }
       var rangePrefix = type === "template" ? "paramTemplate" : "paramShape";
+      _holdParam(rd, params, type, rangePrefix + "MinHold");
       if (!_matchRange(rd, params, type, rangePrefix)) return null;
     } else if (type === "flow") {
       params.magnitude_threshold = num("paramFlowMag", paramDefault("flow", "magnitude_threshold"));
       params.interval = num("paramFlowInterval", paramDefault("flow", "interval"));
-      var rcFlow = intv("paramFlowConsecutive", paramDefault("flow", "require_consecutive"));
-      if (rcFlow > 1) params.require_consecutive = rcFlow;
+      _holdParam(rd, params, "flow", "paramFlowMinHold");
     } else if (type === "scene") {
       if (state.sceneReferences.length === 0) {
         toast("Add at least one scene reference");
         return null;
       }
       params.scene_references = state.sceneReferences.map(sceneRefPayload);
+      _holdParam(rd, params, "scene", "paramSceneMinHold");
       params.interval = num("paramSceneInterval", paramDefault("scene", "interval"));
     } else if (type === "inactivity") {
       params.threshold = intv("paramInactThresh", paramDefault("inactivity", "threshold"));

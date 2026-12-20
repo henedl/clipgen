@@ -307,6 +307,7 @@
       });
     }
     _updateMinAreaReadout("");
+    schemaRow(container, "color", "min_hold", "paramColorMinHold");
 
     intervalSlot("color", "paramColorInterval");
 
@@ -338,6 +339,7 @@
     refRow.appendChild(refControl);
     container.appendChild(refRow);
     schemaRow(container, "similarity", "threshold", "paramSimThresh");
+    schemaRow(container, "similarity", "min_hold", "paramSimMinHold");
     intervalSlot("similarity", "paramSimInterval");
   }
 
@@ -357,7 +359,7 @@
     labeledRow(container, "text", "languages", langSel);
     schemaRow(container, "text", "ocr_preprocess", "paramTextOcrPreprocess");
     labeledRow(container, "text", "ocr_normalize", buildNormalizeControl("paramTextOcrNormalize", "off"));
-    schemaRow(container, "text", "require_consecutive", "paramTextConsecutive");
+    schemaRow(container, "text", "min_hold", "paramTextMinHold");
   }
 
   function renderNumbersParams(container) {
@@ -412,7 +414,7 @@
     schemaRow(container, "numbers", "ocr_confidence_threshold", "paramNumOcrConf");
     schemaRow(container, "numbers", "ocr_preprocess", "paramNumOcrPreprocess");
     intervalSlot("numbers", "paramNumInterval");
-    schemaRow(container, "numbers", "require_consecutive", "paramNumConsecutive");
+    schemaRow(container, "numbers", "min_hold", "paramNumMinHold");
   }
 
   function renderTimelapseParams(container) {
@@ -622,6 +624,7 @@
   function renderTemplateParams(container) {
     renderRefCaptureRow(container, "template");
     schemaRow(container, "template", "threshold", "paramTemplateThresh");
+    schemaRow(container, "template", "min_hold", "paramTemplateMinHold");
     schemaRow(container, "template", "template_scale", "paramTemplateScale");
     var scaleSlider = qs("#paramTemplateScale");
     if (scaleSlider) {
@@ -640,6 +643,7 @@
     schemaRow(container, "shape", "threshold", "paramShapeThresh");
     var rowXMin = schemaRow(container, "shape", "scale_min", "paramShapeScaleMin");
     var rowXMax = schemaRow(container, "shape", "scale_max", "paramShapeScaleMax");
+    schemaRow(container, "shape", "min_hold", "paramShapeMinHold");
     var rowXSteps = schemaRow(container, "shape", "scale_steps", "paramShapeSteps");
     // Unlinked axes: width-only sliders plus a height ladder; the sweep multiplies cost.
     var linkCb = checkboxInput("paramShapeLinkAxes", true);
@@ -740,6 +744,7 @@
     addScCtrl.appendChild(scCapBtn);
     addScRow.appendChild(addScCtrl);
     container.appendChild(addScRow);
+    schemaRow(container, "scene", "min_hold", "paramSceneMinHold");
     intervalSlot("scene", "paramSceneInterval");
   }
 
@@ -935,7 +940,7 @@
       schemaRow(container, "change", "threshold", "paramChangeThresh");
       schemaRow(container, "change", "noise_threshold", "paramChangeNoise");
       intervalSlot("change", "paramChangeInterval");
-      schemaRow(container, "change", "require_consecutive", "paramChangeConsecutive");
+      schemaRow(container, "change", "min_hold", "paramChangeMinHold");
     }
     else if (type === "similarity") renderSimilarityParams(container);
     else if (type === "text") renderTextParams(container);
@@ -946,7 +951,7 @@
     else if (type === "flow") {
       schemaRow(container, "flow", "magnitude_threshold", "paramFlowMag");
       intervalSlot("flow", "paramFlowInterval");
-      schemaRow(container, "flow", "require_consecutive", "paramFlowConsecutive");
+      schemaRow(container, "flow", "min_hold", "paramFlowMinHold");
     }
     else if (type === "scene") renderSceneParams(container);
     else if (type === "inactivity") {

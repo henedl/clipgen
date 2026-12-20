@@ -22,6 +22,7 @@ from screenspace_primitives import (
     PHash,
     ScanCallback,
     _ConsecutiveBuffer,
+    _RunGate,
     _cv_scale,
     _frame_diff_layers,
     _frame_is_static,
@@ -91,10 +92,12 @@ def _box_match_callback(
     on_result: Callable[[dict[str, Any]], None] | None,
     min_matches: int = 1,
     max_matches: int = 0,
+    min_run: int = 1,
 ) -> ScanCallback:
     """Template/shape frame callback; *match_fn(frame, gray, scale_back, window)* finds boxes.
 
     A frame whose match count falls outside *min_matches*..*max_matches* is no hit.
+    Hits count only in runs of *min_run* consecutive samples.
     """
     downscale = bool(fast_opts and fast_opts.get("template_downscale"))
     # Match boxes must undo both the ffmpeg cv_scale and the fast-scan 2x downscale.
@@ -102,17 +105,19 @@ def _box_match_callback(
     # Static-frame carry: re-emit the last row re-stamped. Skipping would flicker a persistent match.
     prev_skip_gray: list[np.ndarray | None] = [None]
     last_rd: list[dict[str, Any] | None] = [None]
+    gate = _RunGate(min_run)
 
     def _emit(rd: dict[str, Any]) -> None:
-        results.append(rd)
-        if on_result:
-            on_result(
-                {
-                    "timestamp": rd["timestamp"],
-                    "best_score": rd["best_score"],
-                    "match_count": rd["match_count"],
-                }
-            )
+        for row in gate.push(rd):
+            results.append(row)
+            if on_result:
+                on_result(
+                    {
+                        "timestamp": row["timestamp"],
+                        "best_score": row["best_score"],
+                        "match_count": row["match_count"],
+                    }
+                )
 
     def _cb(ts: float, frame: np.ndarray) -> bool | None:
         if cancel_flag and cancel_flag():
@@ -168,6 +173,7 @@ def _box_match_callback(
         else:
             # No hit this frame: a later static frame has nothing to carry.
             last_rd[0] = None
+            gate.miss()
         report(ts)
         return None
 
@@ -185,6 +191,7 @@ def scan_color(
     end_seconds: float | None = None,
     color_mode: str = "average",
     min_coverage: float = 0.0,
+    min_run: int = 1,
     on_progress: Callable[[float], None] | None = None,
     cancel_flag: Callable[[], bool] | None = None,
     on_result: Callable[[dict[str, Any]], None] | None = None,
@@ -195,7 +202,8 @@ def scan_color(
     With ``color_mode="average"`` (default) a frame matches when the region's
     *average* color is within tolerance. With ``color_mode="presence"`` a frame
     matches when the target color appears anywhere in the region (per-pixel),
-    covering at least ``min_coverage`` of it.
+    covering at least ``min_coverage`` of it. Matches count only in runs of
+    ``min_run`` consecutive samples.
 
     Returns list of ``{start, end, duration}`` spans (consecutive matches
     merged).
@@ -211,6 +219,7 @@ def scan_color(
 
     matches: list[float] = []
     mask_for = region_masker(region)
+    gate = _RunGate(min_run)
 
     def _cb(ts: float, pixels: np.ndarray) -> bool | None:
         if cancel_flag and cancel_flag():
@@ -223,9 +232,12 @@ def scan_color(
         else:
             matched, conf = color_matches(pixels, target_color, tolerance, mask=mask)
         if matched:
-            matches.append(ts)
-            if on_result:
-                on_result({"timestamp": ts, "_confidence": conf})
+            for row in gate.push({"timestamp": ts, "_confidence": conf}):
+                matches.append(row["timestamp"])
+                if on_result:
+                    on_result(row)
+        else:
+            gate.miss()
         report(ts)
         return None
 
@@ -349,6 +361,7 @@ def scan_similarity(
     threshold: float = 0.0,
     interval_seconds: float = 0.0,
     *,
+    min_run: int = 1,
     start_seconds: float = 0.0,
     end_seconds: float | None = None,
     on_progress: Callable[[float], None] | None = None,
@@ -358,8 +371,9 @@ def scan_similarity(
 ) -> list[dict[str, Any]]:
     """Find frames where region is similar to a reference.
 
-    Returns list of ``{timestamp, score}`` dicts, sorted by score
-    descending.
+    Matches count only in runs of *min_run* consecutive samples; a run needs
+    every frame scored, so static frames are skipped only when *min_run* is 1.
+    Returns list of ``{timestamp, score}`` dicts, sorted by score descending.
     """
     if threshold <= 0:
         threshold = config.SCREENSPACE_SSIM_THRESHOLD
@@ -382,17 +396,19 @@ def scan_similarity(
     ref_gray = blur_gray(ref_resized)
 
     prev_skip_gray: list[np.ndarray | None] = [None]
+    gate = _RunGate(min_run)
 
     def _cb(ts: float, pixels: np.ndarray) -> bool | None:
         if cancel_flag and cancel_flag():
             return False
         # Static-frame skip
         gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
-        if _frame_is_static(prev_skip_gray[0], gray):
+        if gate.size == 1 and _frame_is_static(prev_skip_gray[0], gray):
             report(ts)
             return None
         prev_skip_gray[0] = gray
 
+        score = -1.0
         frame_phash = compute_phash(pixels, gray=gray)
         if ref_phash - frame_phash <= phash_threshold:
             # Always resize candidate to match reference dimensions for SSIM
@@ -403,11 +419,13 @@ def scan_similarity(
                 cand = pixels
             cand_gray = blur_gray(cand)
             score, _ = structural_similarity(ref_gray, cand_gray)
-            if score >= threshold:
-                rd = {"timestamp": ts, "score": round(score, 4)}
+        if score >= threshold:
+            for rd in gate.push({"timestamp": ts, "score": round(score, 4)}):
                 results.append(rd)
                 if on_result:
                     on_result(rd)
+        else:
+            gate.miss()
         report(ts)
         return None
 
@@ -795,6 +813,7 @@ def scan_template(
     template_scale: float = 1.0,
     min_matches: int = 1,
     max_matches: int = 0,
+    min_run: int = 1,
     start_seconds: float = 0.0,
     end_seconds: float | None = None,
     on_progress: Callable[[float], None] | None = None,
@@ -810,7 +829,7 @@ def scan_template(
     of an uploaded PNG. A real *region* rect scopes the search to matches
     centered inside it — pick Full frame to search anywhere. A frame is a hit
     only when its match count sits in *min_matches*..*max_matches* (a zero
-    max means no cap).
+    max means no cap), and only inside a run of *min_run* hit samples.
 
     Returns list of ``{timestamp, matches, best_score, match_count}`` dicts.
     """
@@ -851,6 +870,7 @@ def scan_template(
         on_result,
         min_matches,
         max_matches,
+        min_run,
     )
 
     scan_video_full_frames(
@@ -885,6 +905,7 @@ def scan_shape(
     scale_y_steps: int = 0,
     min_matches: int = 1,
     max_matches: int = 0,
+    min_run: int = 1,
     start_seconds: float = 0.0,
     end_seconds: float | None = None,
     on_progress: Callable[[float], None] | None = None,
@@ -902,7 +923,8 @@ def scan_shape(
     ladder (see :func:`_prepare_shape_reference`). A real *region* rect scopes
     the search to matches centered inside it — pick Full frame to search
     anywhere (template's always-full-frame semantics). *min_matches* and
-    *max_matches* bound the per-frame match count as in :func:`scan_template`.
+    *max_matches* bound the per-frame match count and *min_run* the run length,
+    as in :func:`scan_template`.
 
     Returns list of ``{timestamp, matches, best_score, match_count}`` dicts.
     """
@@ -965,6 +987,7 @@ def scan_shape(
         on_result,
         min_matches,
         max_matches,
+        min_run,
     )
 
     try:
@@ -1099,6 +1122,7 @@ def scan_scene(
     threshold: float = 0.0,
     interval_seconds: float = 0.0,
     *,
+    min_run: int = 1,
     start_seconds: float = 0.0,
     end_seconds: float | None = None,
     on_progress: Callable[[float], None] | None = None,
@@ -1111,7 +1135,8 @@ def scan_scene(
     *reference_scenes* is a list of ``{name: str, frame: np.ndarray}``
     dicts, optionally with a per-scene ``threshold`` float.  Each
     frame's region is fingerprinted and compared against all references;
-    the best match above its threshold is reported.
+    the best match above its threshold is reported. A match counts only in a
+    run of *min_run* consecutive samples of the same scene.
 
     Returns list of ``{timestamp, scene_name, score}`` dicts.
     """
@@ -1140,14 +1165,16 @@ def scan_scene(
 
     results: list[dict[str, Any]] = []
     prev_skip_gray: list[np.ndarray | None] = [None]
+    gate = _RunGate(min_run)
+    run_scene: list[str] = [""]
 
     def _cb(ts: float, pixels: np.ndarray) -> bool | None:
         if cancel_flag and cancel_flag():
             return False
 
-        # Static-frame skip
+        # Static-frame skip; a run needs every frame scored.
         curr_gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
-        if _frame_is_static(prev_skip_gray[0], curr_gray):
+        if gate.size == 1 and _frame_is_static(prev_skip_gray[0], curr_gray):
             report(ts)
             return None
         prev_skip_gray[0] = curr_gray
@@ -1164,14 +1191,22 @@ def scan_scene(
                 best_thresh = ref_thresh
 
         if best_score >= best_thresh:
-            rd = {
+            # A different scene starts a new run.
+            if best_name != run_scene[0]:
+                gate.miss()
+                run_scene[0] = best_name
+            row = {
                 "timestamp": ts,
                 "scene_name": best_name,
                 "score": round(best_score, 4),
             }
-            results.append(rd)
-            if on_result:
-                on_result(rd)
+            for rd in gate.push(row):
+                results.append(rd)
+                if on_result:
+                    on_result(rd)
+        else:
+            gate.miss()
+            run_scene[0] = ""
         report(ts)
         return None
 

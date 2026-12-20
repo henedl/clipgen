@@ -103,7 +103,7 @@ def test_defaults_pass_coercion(name):
         ("numbers", {"languages": ["xx"]}, None),
         ("color", {"color_mode": "presence", "min_coverage": 1.5}, None),
         ("template", {"min_matches": 0}, None),
-        ("change", {"require_consecutive": 99}, "require_consecutive"),
+        ("change", {"min_hold": 99}, "min_hold"),
         ("template", {"template_scale": 99}, "template_scale"),
         ("shape", {"scale_max": 99}, "scale_max"),
         ("shape", {"scale_steps": 99}, "scale_steps"),

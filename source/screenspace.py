@@ -40,6 +40,7 @@ from screenspace_primitives import (
     ScanCallback,
     PHash,
     _ConsecutiveBuffer,
+    _RunGate,
     _frame_edge_map,
     _merge_timestamp_spans,
     _morph_kernel,

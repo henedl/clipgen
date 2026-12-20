@@ -345,14 +345,11 @@
   }
 
   function _calCoverageNote() {
-    var consecutiveIds = ["paramChangeConsecutive", "paramTextConsecutive", "paramNumConsecutive", "paramFlowConsecutive"];
-    var hasConsecutive = consecutiveIds.some(function (id) {
-      var c = qs("#" + id);
-      return c && parseInt(c.value, 10) > 1;
-    });
+    var hold = qs('#workflowParams [data-param="min_hold"] input');
+    var hasHold = hold && parseFloat(hold.value) > 0;
     var df = qs("#paramDetectFirst");
-    if (hasConsecutive || (df && df.checked)) {
-      return "Consecutive / detect-first settings are not validated by calibration.";
+    if (hasHold || (df && df.checked)) {
+      return "Calibration skips Must last and Detect first.";
     }
     return null;
   }

@@ -507,12 +507,12 @@ _FAST_SCAN_PARAM: dict[str, Any] = {
     "default": "normal",
     "description": "Fast trades accuracy for speed.",
 }
-_CONSECUTIVE_PARAM: dict[str, Any] = {
-    "type": "integer",
-    "minimum": 1,
-    "maximum_setting": "SCREENSPACE_REQUIRE_CONSECUTIVE_MAX",
-    "default": 1,
-    "description": "Consecutive matching samples needed for a hit.",
+_MIN_HOLD_PARAM: dict[str, Any] = {
+    "type": "number",
+    "minimum": 0,
+    "maximum_setting": "SCREENSPACE_MIN_HOLD_MAX_SECONDS",
+    "default": 0,
+    "description": "Seconds a match must last before it counts.",
 }
 _REFERENCE_PARAM: dict[str, Any] = {
     "type": "number",
@@ -557,7 +557,7 @@ _OCR_PARAMS: dict[str, dict[str, Any]] = {
         "default": ["en"],
         "description": "Languages to read.",
     },
-    "require_consecutive": _CONSECUTIVE_PARAM,
+    "min_hold": _MIN_HOLD_PARAM,
 }
 
 
@@ -590,6 +590,12 @@ _SHAPE_SCALE_UI: dict[str, Any] = {
     "unit": "%",
 }
 _WEIGHT_UI: dict[str, Any] = {"min": 0, "max": 2, "step": 0.05, "advanced": True}
+_MIN_HOLD_UI: dict[str, Any] = {
+    "label": "Must last (s)",
+    "control": "number",
+    "step": 0.5,
+    "help": "Ignore matches shorter than this; 0 keeps every match",
+}
 
 
 def _hsv_param(description: str) -> dict[str, Any]:
@@ -659,6 +665,8 @@ class AnalysisTool:
     shared_params: ClassVar[tuple[str, ...]] = tuple(_SHARED_PARAM_SCHEMA)
     # Setting behind the sampling interval when scan_interval_default is 0.
     interval_setting: ClassVar[str] = "SCREENSPACE_DEFAULT_INTERVAL"
+    # Scan kwarg that takes min_hold as samples: a collapsing buffer or a run gate.
+    hold_kwarg: ClassVar[str] = "require_consecutive"
 
     def check_frame(
         self,
@@ -707,11 +715,28 @@ class AnalysisTool:
             if value is default and isinstance(default, dict):
                 value = dict(default)
             kwargs[key] = value
+        if "min_hold" in self.param_schema:
+            kwargs[self.hold_kwarg] = self._hold_samples(params)
         return kwargs
 
+    def _hold_samples(self, params: dict[str, Any]) -> int:
+        """``min_hold`` seconds as consecutive samples at this task's interval."""
+        hold = float(params.get("min_hold") or 0)
+        if hold <= 0:
+            return 1
+        interval = float(
+            params.get("interval")
+            or self.scan_interval_default
+            or getattr(config, self.interval_setting)
+        )
+        return max(1, math.ceil(hold / interval - 1e-9))
+
     def skips_static(self, params: dict[str, Any]) -> bool:
-        """Whether fast scan may drop unchanged frames before the callback."""
-        return True
+        """Whether fast scan may drop unchanged frames before the callback.
+
+        A held run needs every sample, so a ``min_hold`` above one sample keeps them.
+        """
+        return self._hold_samples(params) <= 1
 
     def _prepare_scan(
         self, params: dict[str, Any], fast_opts: dict[str, Any] | None
@@ -759,6 +784,7 @@ class AnalysisTool:
 
 class ColorTool(AnalysisTool):
     name = "color"
+    hold_kwarg = "min_run"
     fast_scan_description = "Lower resolution"
     preview_float_args = ("h", "s", "v")
     fast_scan_region_dim = 32
@@ -789,6 +815,7 @@ class ColorTool(AnalysisTool):
             "default": 0,
             "description": "Presence mode: smallest matching share of the region.",
         },
+        "min_hold": _MIN_HOLD_PARAM,
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "target_color": {
@@ -801,6 +828,7 @@ class ColorTool(AnalysisTool):
         },
         "color_mode": {"label": "Mode"},
         "min_coverage": {"label": "Min area %"},
+        "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("target_color",)
 
@@ -867,7 +895,6 @@ class ChangeTool(AnalysisTool):
     scan_defaults: ClassVar[dict[str, Any]] = {
         "threshold": 0,
         "noise_threshold": 0,
-        "require_consecutive": 1,
     }
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
         "threshold": {
@@ -884,7 +911,7 @@ class ChangeTool(AnalysisTool):
             "default_setting": "SCREENSPACE_NOISE_THRESHOLD",
             "description": "Per-pixel difference ignored as noise.",
         },
-        "require_consecutive": _CONSECUTIVE_PARAM,
+        "min_hold": _MIN_HOLD_PARAM,
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "threshold": {
@@ -901,7 +928,7 @@ class ChangeTool(AnalysisTool):
             "step": 1,
             "advanced": True,
         },
-        "require_consecutive": {"label": "Consecutive", "control": "number"},
+        "min_hold": _MIN_HOLD_UI,
     }
 
     def check_frame(
@@ -931,6 +958,7 @@ class ChangeTool(AnalysisTool):
 class SimilarityTool(AnalysisTool):
     # Scalar SSIM only; a spatial heatmap needs per-frame ssim_diff_map, so gate it behind phash.
     name = "similarity"
+    hold_kwarg = "min_run"
     fast_scan_description = "Lower resolution, skips unchanged frames"
     has_confidence = True
     reference_region_param = "reference_frame"
@@ -950,6 +978,7 @@ class SimilarityTool(AnalysisTool):
             "default_setting": "SCREENSPACE_SSIM_THRESHOLD",
             "description": "Lowest similarity score that counts.",
         },
+        "min_hold": _MIN_HOLD_PARAM,
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "reference_timestamp": {
@@ -964,6 +993,7 @@ class SimilarityTool(AnalysisTool):
             "step": 0.01,
             "display": "percent",
         },
+        "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("reference_timestamp",)
     internal_params = ("reference_frame",)
@@ -1001,7 +1031,6 @@ class TextTool(AnalysisTool):
         "fuzzy_threshold": 0,
         "ocr_confidence_threshold": None,
         "ocr_preprocess": False,
-        "require_consecutive": 1,
         "languages": None,
     }
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
@@ -1049,7 +1078,7 @@ class TextTool(AnalysisTool):
         "languages": {"label": "Language", "advanced": True},
         "ocr_preprocess": {"label": "Enhance text", "advanced": True},
         "ocr_normalize": {"label": "Fix look-alikes", "advanced": True},
-        "require_consecutive": {"label": "Consecutive", "control": "number"},
+        "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("search_string",)
 
@@ -1078,10 +1107,6 @@ class TextTool(AnalysisTool):
             explain_text_readings, "text", frame, region, params, ocr_reader
         )
 
-    def skips_static(self, params):
-        # A consecutive run over static text needs the unchanged frames.
-        return params.get("require_consecutive", 1) <= 1
-
 
 class NumbersTool(AnalysisTool):
     name = "numbers"
@@ -1100,7 +1125,6 @@ class NumbersTool(AnalysisTool):
         "ocr_confidence_threshold": None,
         "ocr_preprocess": False,
         "integers_only": False,
-        "require_consecutive": 1,
         "languages": None,
     }
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
@@ -1136,7 +1160,7 @@ class NumbersTool(AnalysisTool):
             "display": "percent",
         },
         "ocr_preprocess": {"label": "Enhance text", "advanced": True},
-        "require_consecutive": {"label": "Consecutive", "control": "number"},
+        "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("operator",)
 
@@ -1156,10 +1180,6 @@ class NumbersTool(AnalysisTool):
         return _explain_ocr_frame(
             explain_numbers_readings, "numbers", frame, region, params, ocr_reader
         )
-
-    def skips_static(self, params):
-        # A consecutive run over static numbers needs the unchanged frames.
-        return params.get("require_consecutive", 1) <= 1
 
 
 def _match_range(params: dict[str, Any]) -> tuple[int, int]:
@@ -1193,6 +1213,7 @@ class TemplateTool(AnalysisTool):
             "description": "Resize factor applied to the template.",
         },
         **_MATCH_RANGE_PARAMS,
+        "min_hold": _MIN_HOLD_PARAM,
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "reference_timestamp": {
@@ -1218,6 +1239,7 @@ class TemplateTool(AnalysisTool):
             "advanced": True,
         },
         **_MATCH_RANGE_UI,
+        "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("reference_timestamp",)
 
@@ -1329,6 +1351,7 @@ class TemplateTool(AnalysisTool):
             template_scale=float(params.get("template_scale", 1.0)),
             min_matches=min_matches,
             max_matches=max_matches,
+            min_run=self._hold_samples(params),
             start_seconds=params.get("start_seconds", 0.0),
             end_seconds=params.get("end_seconds"),
             on_progress=on_progress,
@@ -1406,6 +1429,7 @@ class ShapeTool(AnalysisTool):
             "description": "Vertical scales tried.",
         },
         **_MATCH_RANGE_PARAMS,
+        "min_hold": _MIN_HOLD_PARAM,
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "reference_timestamp": {
@@ -1446,6 +1470,7 @@ class ShapeTool(AnalysisTool):
             "advanced": True,
         },
         **_MATCH_RANGE_UI,
+        "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("reference_timestamp",)
 
@@ -1537,6 +1562,7 @@ class ShapeTool(AnalysisTool):
             scale_y_steps=int(params.get("scale_y_steps", 0)),
             min_matches=min_matches,
             max_matches=max_matches,
+            min_run=self._hold_samples(params),
             start_seconds=params.get("start_seconds", 0.0),
             end_seconds=params.get("end_seconds"),
             on_progress=on_progress,
@@ -1558,7 +1584,6 @@ class FlowTool(AnalysisTool):
     scan_fn_name = "scan_flow"
     scan_defaults: ClassVar[dict[str, Any]] = {
         "magnitude_threshold": 0,
-        "require_consecutive": 1,
     }
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
         "magnitude_threshold": {
@@ -1567,7 +1592,7 @@ class FlowTool(AnalysisTool):
             "default_setting": "SCREENSPACE_FLOW_MAGNITUDE_THRESHOLD",
             "description": "Smallest mean motion, in pixels, that counts.",
         },
-        "require_consecutive": _CONSECUTIVE_PARAM,
+        "min_hold": _MIN_HOLD_PARAM,
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "magnitude_threshold": {
@@ -1576,7 +1601,7 @@ class FlowTool(AnalysisTool):
             "max": 20,
             "step": 0.5,
         },
-        "require_consecutive": {"label": "Consecutive", "control": "number"},
+        "min_hold": _MIN_HOLD_UI,
     }
 
     def check_frame(
@@ -1600,6 +1625,7 @@ class FlowTool(AnalysisTool):
 
 class SceneTool(AnalysisTool):
     name = "scene"
+    hold_kwarg = "min_run"
     fast_scan_description = "Lower resolution, skips unchanged frames"
     has_confidence = True
     fast_scan_region_dim = 64
@@ -1635,12 +1661,14 @@ class SceneTool(AnalysisTool):
             "default_setting": "SCREENSPACE_SCENE_SIMILARITY_THRESHOLD",
             "description": "Lowest similarity score that counts.",
         },
+        "min_hold": _MIN_HOLD_PARAM,
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "scene_references": {
             "label": "Add Scene",
             "help": "Name and capture each screen to recognize",
         },
+        "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("scene_references",)
     internal_params = ("reference_scenes",)
