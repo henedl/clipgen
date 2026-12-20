@@ -2446,9 +2446,6 @@ def _settings_records() -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for name, meta in config.STUDIO_SETTINGS.items():
         kind = meta.get("type", "str")
-        # A desktop window has no terminal to style.
-        if meta.get("terminal") and utils.GUI_LAUNCH:
-            kind = "hidden"
         records.append(
             {
                 "name": name,

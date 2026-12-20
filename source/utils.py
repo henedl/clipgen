@@ -214,8 +214,10 @@ console = Console(theme=_CLIPGEN_THEME, highlight=False) if RICH_AVAILABLE else 
 
 
 def _use_rich() -> bool:
-    """Check if Rich output should be used."""
-    return RICH_AVAILABLE and console is not None and config.RICH_OUTPUT
+    """Rich styling: on in a terminal unless NO_COLOR or ``RICH_OUTPUT`` says no."""
+    if not (RICH_AVAILABLE and console is not None and config.RICH_OUTPUT):
+        return False
+    return console.is_terminal and not os.environ.get("NO_COLOR")
 
 
 def use_progress() -> bool:

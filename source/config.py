@@ -712,21 +712,20 @@ FRICTION_CANDIDATE_LIMIT: int = 15  # top-N scored segments fed to the LLM stage
 FRICTION_MOMENT_LIMIT: int = 5  # number of moments the LLM returns
 
 # ── Rich Output ──────────────────────────────────────────────────────
-RICH_OUTPUT: bool = (
-    True  # Colors, panels and progress bars (set False for piped output)
-)
+RICH_OUTPUT: bool = True  # styling also needs a terminal and no NO_COLOR
 
 # ── Settings Metadata ────────────────────────────────────────────────
 # CLI-only settings; STUDIO_SETTINGS entries carry their own description.
 CLI_SETTING_DESCRIPTIONS: dict[str, str] = {
     "DEBUGGING": "Enable debug output via icecream and skip ffmpeg execution.",
+    "RICH_OUTPUT": "Colors, panels and progress bars in a terminal. Off by itself when piped or NO_COLOR is set.",
     "VERBOSITY": "Verbosity level: 0=quiet (CLI default), 1=standard (interactive default), 2=verbose (most detail).",
     "FILMSTRIP_ENABLED": "Show thumbnail images on timeline markers instead of solid colors (in the HTML viewer).",
     "GALLERY_BUNDLE_ENABLED": "Embed gallery images as base64 data URIs in the HTML file, making it fully self-contained.",
     "SCREENSPACE_OCR_MIN_CONFIDENCE": "Default minimum OCR per-detection confidence for Text/Numbers tasks. Raise to suppress noisy OCR misreads; lower if real hits are being dropped. Per-task slider overrides this default.",
 }
 
-# Studio settings by page (`tab`). `advanced` rows fold away; `terminal` rows hide in desktop.
+# Studio settings by page (`tab`). `advanced` rows fold away.
 STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
     # ── General ──
     "AI_ENABLED": {
@@ -773,14 +772,6 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "label": "Check for updates on launch",
         "type": "bool",
         "description": "Checks GitHub for new releases when the desktop app starts. Start → About checks anytime.",
-    },
-    "RICH_OUTPUT": {
-        "tab": "General",
-        "group": "System",
-        "label": "Rich terminal output",
-        "type": "bool",
-        "terminal": True,
-        "description": "Use colors, panels and progress bars in the terminal.",
     },
     # ── Display ──
     "CROSS_REFERENCES_ENABLED": {

@@ -358,18 +358,10 @@ def test_settings_records_include_update_toggle(client):
     assert by_name["UPDATE_CHECK_ON_LAUNCH"]["group"] == "System"
 
 
-def test_settings_records_hide_terminal_rows_in_desktop(client, monkeypatch):
-    """The desktop app has no terminal, so its styling row ships hidden."""
+def test_settings_records_carry_option_labels(client):
     rows = {
         s["name"]: s for s in client.get("/studio/api/settings").get_json()["settings"]
     }
-    assert rows["RICH_OUTPUT"]["type"] == "bool"
-    assert rows["RICH_OUTPUT"]["label"] == "Rich terminal output"
-    monkeypatch.setattr(server.utils, "GUI_LAUNCH", True)
-    rows = {
-        s["name"]: s for s in client.get("/studio/api/settings").get_json()["settings"]
-    }
-    assert rows["RICH_OUTPUT"]["type"] == "hidden"
     # Select rows carry readable option names.
     assert (
         rows["TRANSCRIBE_PREWARM"]["optionLabels"]["queue_open"]
@@ -3172,25 +3164,31 @@ def test_api_settings_includes_transcription_settings(client):
     assert config.STUDIO_SETTINGS["TRANSCRIBE_SPEAKERS"]["description"]
 
 
-def test_api_settings_has_one_terminal_toggle(client):
-    """One General toggle replaces the old CLI tab."""
-    resp = client.get("/studio/api/settings")
-    data = resp.get_json()
+def test_api_settings_has_no_terminal_rows(client):
+    """Terminal styling detects itself; the web settings carry no CLI rows."""
+    data = client.get("/studio/api/settings").get_json()
     by_name = {s["name"]: s for s in data["settings"]}
-    assert by_name["RICH_OUTPUT"]["tab"] == "General"
-    assert by_name["RICH_OUTPUT"]["type"] == "bool"
     assert not any(s["tab"] == "CLI" for s in data["settings"])
-    for name in ("RICH_COLORS", "RICH_PANELS", "RICH_PROGRESS"):
+    for name in ("RICH_OUTPUT", "RICH_COLORS", "RICH_PANELS", "RICH_PROGRESS"):
         assert name not in by_name
 
 
 def test_rich_output_gates_terminal_styling(monkeypatch):
-    """RICH_OUTPUT off disables Rich styling and progress bars."""
+    """Rich needs a terminal, no NO_COLOR, and RICH_OUTPUT left on."""
+    import types
+
     monkeypatch.setattr(utils, "RICH_AVAILABLE", True)
-    monkeypatch.setattr(utils, "console", object())
+    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=True))
+    monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(config, "RICH_OUTPUT", True)
     assert utils._use_rich()
     assert utils.use_progress()
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert not utils._use_rich()
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=False))
+    assert not utils._use_rich()
+    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=True))
     monkeypatch.setattr(config, "RICH_OUTPUT", False)
     assert not utils._use_rich()
     assert not utils.use_progress()
