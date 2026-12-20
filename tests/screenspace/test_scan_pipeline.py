@@ -596,7 +596,7 @@ class TestKeyframeSkipGating:
             lambda _: {"width": 4, "height": 2, "video_codec": codec},
         )
         monkeypatch.setattr("video.probe_max_keyframe_gap", lambda _: kf_gap)
-        monkeypatch.setattr(config, "SCREENSPACE_FAST_SCAN_SKIP_NONKEY", True)
+        monkeypatch.setattr(config, "SCREENSPACE_DECODE_SKIP", "keyframes")
         screenspace._scan_via_ffmpeg_pipe(
             "/fake.mp4",
             None,
@@ -657,7 +657,7 @@ class TestKeyframeSkipGating:
             return 1.0
 
         monkeypatch.setattr("video.probe_max_keyframe_gap", _probe)
-        monkeypatch.setattr(config, "SCREENSPACE_FAST_SCAN_SKIP_NONKEY", True)
+        monkeypatch.setattr(config, "SCREENSPACE_DECODE_SKIP", "keyframes")
         screenspace._scan_via_ffmpeg_pipe(
             "/fake.mp4", None, 3.0, lambda ts, f: None, duration=30.0
         )
@@ -716,8 +716,9 @@ class TestKeyframeSkipGating:
             "video.probe_max_reference_gap",
             lambda _: probes.append(1) or ref_gap,
         )
-        monkeypatch.setattr(config, "SCREENSPACE_REFERENCE_FRAMES_ONLY", enabled)
-        monkeypatch.setattr(config, "SCREENSPACE_FAST_SCAN_SKIP_NONKEY", True)
+        monkeypatch.setattr(
+            config, "SCREENSPACE_DECODE_SKIP", "keyframes" if enabled else "off"
+        )
         screenspace._scan_via_ffmpeg_pipe(
             "/fake.mp4",
             None,

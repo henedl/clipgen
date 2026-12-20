@@ -351,7 +351,7 @@ def _reference_skip_allowed(
     save), and a reference gap small against the interval, so samples stay
     within ``SCREENSPACE_REFERENCE_GAP_MARGIN`` of their grid point.
     """
-    if not config.SCREENSPACE_REFERENCE_FRAMES_ONLY:
+    if config.SCREENSPACE_DECODE_SKIP == "off":
         return False
     if props.get("video_codec") not in _NONKEY_SKIP_CODECS:
         return False
@@ -383,7 +383,7 @@ def _decode_plan(
     select_interval = interval_seconds
     if (
         fast_opts
-        and config.SCREENSPACE_FAST_SCAN_SKIP_NONKEY
+        and config.SCREENSPACE_DECODE_SKIP == "keyframes"
         and props.get("video_codec") in _NONKEY_SKIP_CODECS
     ):
         max_gap = video.probe_max_keyframe_gap(video_path)

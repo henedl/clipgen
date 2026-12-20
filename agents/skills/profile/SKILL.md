@@ -523,8 +523,7 @@ CLIPGEN_UI_CHECK=1 uv run --extra ui python tests/ui/shot.py transcripts \
 ## Step 4 — Interpret
 
 - `scan.decode_wait` dominates → the scan is decode-bound: look at the decode
-  knobs (`SCREENSPACE_REFERENCE_FRAMES_ONLY`, `SCREENSPACE_FAST_SCAN_SKIP_NONKEY`,
-  GOP/interval) in [PERFORMANCE.md](../../PERFORMANCE.md), not the callback.
+  knobs (`SCREENSPACE_DECODE_SKIP`, GOP/interval) in [PERFORMANCE.md](../../PERFORMANCE.md), not the callback.
   Check `scan.decode_mode.*` first: `full` on H.264 means the reference probe
   refused (span under 120 s, no droppable frames, or a gap over 15% of the
   interval). **A scan's wall time is the larger of ffmpeg's pipeline and the

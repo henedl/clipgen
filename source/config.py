@@ -326,8 +326,8 @@ SCREENSPACE_CHANGE_HEATMAP_MIN_FRAC: float = (
 )
 SCREENSPACE_FAST_SCAN_INTERVAL_MULTIPLIER: float = 3.0
 SCREENSPACE_FAST_SCAN_PHASH_THRESHOLD: int = 12  # tighter than general 15
-SCREENSPACE_FAST_SCAN_SKIP_NONKEY: bool = True  # fast-scan decodes keyframes only; auto-off per video when the probed keyframe gap is too long
-SCREENSPACE_REFERENCE_FRAMES_ONLY: bool = True  # scans skip decoding frames nothing else references (bit-identical frames, large CPU saving)
+# "references" skips unreferenced frames; "keyframes" adds keyframe-only fast scans.
+SCREENSPACE_DECODE_SKIP: str = "keyframes"
 SCREENSPACE_REFERENCE_GAP_MARGIN: float = (
     0.1  # reference-only decode needs max reference gap <= interval * this
 )
@@ -1012,19 +1012,18 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "step": 0.25,
         "description": "Scale region frames before analysis. Higher helps noisy video but runs slower. 1.0 is unchanged.",
     },
-    "SCREENSPACE_FAST_SCAN_SKIP_NONKEY": {
+    "SCREENSPACE_DECODE_SKIP": {
         "tab": "Screenspace",
         "group": "Analysis quality",
-        "label": "Keyframes only in fast scans",
-        "type": "bool",
-        "description": "Fast scans decode only H.264 and HEVC keyframes when that loses no samples.",
-    },
-    "SCREENSPACE_REFERENCE_FRAMES_ONLY": {
-        "tab": "Screenspace",
-        "group": "Analysis quality",
-        "label": "Skip B-frames",
-        "type": "bool",
-        "description": "Decode only frames others depend on. Halves scan CPU; samples may land slightly late.",
+        "label": "Decode shortcuts",
+        "type": "select",
+        "options": ["off", "references", "keyframes"],
+        "option_labels": {
+            "off": "Decode every frame",
+            "references": "Skip B-frames",
+            "keyframes": "Skip B-frames, keyframes in fast scans",
+        },
+        "description": "On H.264 and HEVC. Skipping B-frames halves scan CPU; samples may land slightly late. Fast scans may also decode only keyframes when that loses no samples.",
     },
     "SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD": {
         "tab": "Screenspace",
