@@ -232,6 +232,19 @@ def test_saved_switch_binds_the_network(monkeypatch):
     assert config.COLLAB_FORCED is False
 
 
+@pytest.mark.parametrize(
+    "saved,pinned,host", [(True, False, "127.0.0.1"), (False, True, "0.0.0.0")]
+)
+def test_a_pinned_sharing_switch_beats_the_saved_one(monkeypatch, saved, pinned, host):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", saved)
+    start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ENABLED": saved}
+    )
+    cli._apply_set_pair(f"COLLAB_ENABLED={str(pinned).lower()}")
+    _share(monkeypatch)
+    assert config.BIND_HOST == host
+
+
 def test_no_flag_and_no_switch_binds_loopback(monkeypatch):
     _share(monkeypatch)
     assert config.BIND_HOST == "127.0.0.1"

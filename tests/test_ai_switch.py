@@ -691,3 +691,15 @@ def test_agent_read_frame_refuses_ocr(ai_off):
         )
     assert raised.value.code == 403
     assert raised.value.fields == {"ai_disabled": "ai", "reason": "refused"}
+
+
+@pytest.mark.parametrize("saved,pinned", [(False, True), (True, False)])
+def test_a_pinned_ai_switch_beats_the_saved_one(monkeypatch, saved, pinned):
+    monkeypatch.setattr(config, "AI_ENABLED", saved)
+    monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", saved)
+    _save_switches(AI_ENABLED=saved, AI_TRANSCRIPTION_ENABLED=saved)
+    cli._apply_set_pair(f"AI_ENABLED={str(pinned).lower()}")
+    cli._apply_set_pair(f"AI_TRANSCRIPTION_ENABLED={str(pinned).lower()}")
+    cli._apply_ai_switches(argparse.Namespace())
+    assert config.AI_ENABLED is pinned
+    assert config.AI_TRANSCRIPTION_ENABLED is pinned
