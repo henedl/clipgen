@@ -99,7 +99,13 @@
     return "not " + (OPERATOR_SIGNS[params.operator] || params.operator) + " " + params.target_value;
   }
 
+  // No target typed yet: readings show without a verdict.
+  function _hasTarget(params) {
+    return params.operator === "range" || params.target_value != null;
+  }
+
   function _numberStatus(row, params) {
+    if (!_hasTarget(params) && (row.state === "counts" || row.state === "operator")) return ["", ""];
     if (row.state === "counts") return ["✓ counts", "is-ok"];
     if (row.state === "operator") return [_conditionText(params), ""];
     if (row.state === "integer") return ["not whole", ""];
@@ -258,7 +264,7 @@
     var specs = [];
     rows.forEach(function (row) {
       var status = _numberStatus(row, params);
-      var hit = row.state === "counts";
+      var hit = row.state === "counts" && _hasTarget(params);
       var value = row.value == null ? "" : String(row.value) + " · ";
       var tag = hit ? value + _pct(row.confidence) : value + status[0];
       var key = row.box.join(",");

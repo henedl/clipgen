@@ -172,8 +172,10 @@
     } else if (stepType === "numbers") {
       p.operator = str("paramNumOperator", "gt");
       p.target_value = rawNum("paramNumTarget");
-      if (isNaN(p.target_value)) {
-        toast("Step " + (idx + 1) + ": enter a valid target number");
+      if (isNaN(p.target_value) && rd.partial) {
+        delete p.target_value;
+      } else if (isNaN(p.target_value)) {
+        toast("Step " + (idx + 1) + ": enter a target number");
         return null;
       }
       p.ocr_confidence_threshold = num("paramNumOcrConf", paramDefault("numbers", "ocr_confidence_threshold"));
@@ -290,8 +292,11 @@
         }
       } else {
         params.target_value = rawNum("paramNumTarget");
-        if (isNaN(params.target_value)) {
-          toast("Enter a valid target number");
+        // The readout lists readings before a target exists.
+        if (isNaN(params.target_value) && rd.partial) {
+          delete params.target_value;
+        } else if (isNaN(params.target_value)) {
+          toast("Enter a target number");
           return null;
         }
       }

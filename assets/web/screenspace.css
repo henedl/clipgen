@@ -2680,18 +2680,32 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
 }
 
 /* Advanced rows: one disclosure per panel and multitool step, opened together. */
+/* Reads like the info panel's section headers; the rule marks where basic rows end. */
 .ss-adv-toggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
-  align-self: flex-start;
-  margin: 0;
+  width: 100%;
+  margin: var(--space-2) 0 0;
   padding: var(--space-1) 0;
   border: 0;
   background: none;
+  font: inherit;
   font-size: var(--text-xs);
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--color-text-dim);
   cursor: pointer;
+  transition: color var(--duration-fast);
+}
+
+.ss-adv-toggle::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  margin-left: var(--space-2);
+  background: var(--color-border);
 }
 
 .ss-adv-toggle:hover {
@@ -2700,14 +2714,22 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
 
 .ss-adv-chevron {
   display: block;
+  flex-shrink: 0;
   width: var(--icon-size-xs);
   height: var(--icon-size-xs);
   background: currentColor;
+  -webkit-mask-repeat: no-repeat;
+          mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+          mask-size: contain;
+  -webkit-mask-position: center;
+          mask-position: center;
+  transform: rotate(-90deg);
   transition: transform var(--duration-fast) var(--ease-out);
 }
 
 .ss-adv-open .ss-adv-chevron {
-  transform: rotate(90deg);
+  transform: none;
 }
 
 .ss-adv-changed {

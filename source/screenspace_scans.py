@@ -118,6 +118,9 @@ def _box_match_callback(
                         "match_count": row["match_count"],
                     }
                 )
+            # Detect-first raises the stop flag on the first hit; drop the rest of the run.
+            if cancel_flag and cancel_flag():
+                break
 
     def _cb(ts: float, frame: np.ndarray) -> bool | None:
         if cancel_flag and cancel_flag():
@@ -236,6 +239,9 @@ def scan_color(
                 matches.append(row["timestamp"])
                 if on_result:
                     on_result(row)
+                # Detect-first raises the stop flag on the first hit.
+                if cancel_flag and cancel_flag():
+                    break
         else:
             gate.miss()
         report(ts)
@@ -424,6 +430,9 @@ def scan_similarity(
                 results.append(rd)
                 if on_result:
                     on_result(rd)
+                # Detect-first raises the stop flag on the first hit.
+                if cancel_flag and cancel_flag():
+                    break
         else:
             gate.miss()
         report(ts)
@@ -1204,6 +1213,9 @@ def scan_scene(
                 results.append(rd)
                 if on_result:
                     on_result(rd)
+                # Detect-first raises the stop flag on the first hit.
+                if cancel_flag and cancel_flag():
+                    break
         else:
             gate.miss()
             run_scene[0] = ""

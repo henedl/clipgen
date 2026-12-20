@@ -135,8 +135,8 @@
     if (!rows.length) return;
     var toggle = el("button", "ss-adv-toggle");
     toggle.type = "button";
-    toggle.appendChild(iconMaskSpan("chevron-right", { className: "ss-adv-chevron" }));
-    toggle.appendChild(el("span", null, "Advanced"));
+    toggle.appendChild(iconMaskSpan("chevron-down", { className: "ss-adv-chevron" }));
+    toggle.appendChild(el("span", "ss-adv-label", "Advanced"));
     toggle.appendChild(el("span", "ss-adv-changed"));
     toggle.addEventListener("click", function () { setAdvancedOpen(!state.advancedOpen); });
     var group = el("div", "ss-adv-group");
@@ -392,7 +392,9 @@
     targetRow.id = "paramNumTargetRow";
     targetRow.appendChild(el("span", "param-label", paramLabel("numbers", "target_value")));
     var targetCtrl = el("div", "param-control");
-    var targetInp = numberInput("paramNumTarget", -999999, 999999, paramDefault("numbers", "target_value"), 1);
+    // Empty on purpose: any default would match on an untouched panel.
+    var targetInp = numberInput("paramNumTarget", -999999, 999999, "", 1);
+    targetInp.placeholder = "e.g. 100";
     targetInp.className = "param-input-wide";
     targetCtrl.appendChild(targetInp);
     targetRow.appendChild(targetCtrl);

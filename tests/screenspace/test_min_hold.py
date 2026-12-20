@@ -124,6 +124,70 @@ class TestScanHolds:
         assert [r["timestamp"] for r in streamed] == [2.0, 3.0]
 
 
+class TestDetectFirstWithHold:
+    """Detect-first stops at one hit even when a held run releases several."""
+
+    def test_color_stops_at_the_run_start(self, monkeypatch):
+        red = _solid((0, 0, 255))
+        _feed(monkeypatch, [(float(i), red) for i in range(5)])
+        streamed = []
+        screenspace_scans.scan_color(
+            "/fake.mp4",
+            REGION,
+            target_color={"h": 0, "s": 255, "v": 255},
+            tolerance={"h": 10, "s": 50, "v": 50},
+            interval_seconds=1.0,
+            min_run=3,
+            on_result=streamed.append,
+            cancel_flag=lambda: bool(streamed),
+        )
+        assert [r["timestamp"] for r in streamed] == [0.0]
+
+    def test_similarity_and_scene_stop_at_one(self, monkeypatch):
+        ref = _noise(1)
+        _feed(monkeypatch, [(float(i), ref) for i in range(5)])
+        streamed = []
+        screenspace_scans.scan_similarity(
+            "/fake.mp4",
+            REGION,
+            ref,
+            threshold=0.9,
+            interval_seconds=1.0,
+            min_run=3,
+            on_result=streamed.append,
+            cancel_flag=lambda: bool(streamed),
+        )
+        assert len(streamed) == 1
+        streamed.clear()
+        screenspace_scans.scan_scene(
+            "/fake.mp4",
+            REGION,
+            [{"name": "menu", "frame": ref}],
+            threshold=0.9,
+            interval_seconds=1.0,
+            min_run=3,
+            on_result=streamed.append,
+            cancel_flag=lambda: bool(streamed),
+        )
+        assert len(streamed) == 1
+
+    def test_box_matches_stop_at_one(self):
+        results, streamed = [], []
+        cb = screenspace_scans._box_match_callback(
+            lambda *_a: [{"x": 1, "y": 1, "w": 4, "h": 4, "score": 0.9}],
+            {"x": 0, "y": 0, "w": 0, "h": 0},
+            None,
+            results,
+            lambda _ts: None,
+            lambda: bool(streamed),
+            streamed.append,
+            min_run=3,
+        )
+        for i in range(3):
+            cb(float(i), _noise(20 + i))
+        assert [r["timestamp"] for r in results] == [0.0]
+
+
 class TestToolLayer:
     @pytest.mark.parametrize(
         ("tool", "params", "samples"),

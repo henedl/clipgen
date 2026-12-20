@@ -240,7 +240,8 @@
     var targetIn = document.createElement("input");
     targetIn.type = "number"; targetIn.id = "paramNumTarget" + sfx; targetIn.className = "param-input-wide";
     targetIn.style.fontSize = "var(--text-xs)";
-    targetIn.value = numberOrDefault(init.target_value, paramDefault("numbers", "target_value"));
+    targetIn.value = init.target_value != null ? init.target_value : "";
+    targetIn.placeholder = "e.g. 100";
     c2.appendChild(targetIn);
     r2.appendChild(c2);
     body.appendChild(r2);

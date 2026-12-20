@@ -440,19 +440,23 @@
   // Transitions and media, not detections: matching most of a scan is normal.
   var NOISE_EXEMPT = { timelapse: true, attention: true, boundary: true };
   var NOISY_SHARE = 0.5;
+  var NOISY_MIN_SAMPLES = 5;
 
   // Share of the scanned time a finished task matched; null when it cannot tell.
   function matchedShare(task, results) {
     var p = task.parameters || {};
     if (task.status !== "completed" || NOISE_EXEMPT[task.type] || p.scan_mode === "fast") return null;
-    if (!Array.isArray(results) || results.length < 5) return null;
+    if (!Array.isArray(results) || !results.length) return null;
     if (task.participant !== state.selectedParticipant || !state.videoInfo) return null;
     var start = p.start_seconds || 0;
     var end = p.end_seconds != null ? p.end_seconds : state.videoInfo.duration;
     if (!(end > start)) return null;
     var interval = p.interval || SS.paramDefault(task.type, "interval") || 1;
+    // A span (Color, Inactivity) covers its duration plus the sample that ends it.
     var matched = 0;
     results.forEach(function (r) { matched += (r.duration || 0) + interval; });
+    // Too few matched samples to call it noise, however short the scan.
+    if (matched / interval < NOISY_MIN_SAMPLES) return null;
     return Math.min(matched / (end - start), 1);
   }
 
