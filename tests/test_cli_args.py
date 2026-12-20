@@ -167,6 +167,8 @@ def test_set_flag_pins_config(monkeypatch):
             ["flow", "change"],
         ),
         ("SCREENSPACE_HEATMAP_TOOLS=", "SCREENSPACE_HEATMAP_TOOLS", []),
+        ("TRANSCRIBE_MODEL=small", "TRANSCRIBE_MODEL", "small"),
+        ("TRANSCRIBE_MODEL=org/whisper-x", "TRANSCRIBE_MODEL", "org/whisper-x"),
     ],
 )
 def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
@@ -188,6 +190,7 @@ def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
         ("SCREENSPACE_HEATMAP_TOOLS=boundary", "expected some of template"),
         ("TITLECARD_IMAGE=missing.png", "none, default, color or an upload"),
         ("TRANSCRIBE_MODEL", "KEY=VALUE"),
+        ("TRANSCRIBE_MODEL=bogus", "expected one of tiny, base"),
     ],
 )
 def test_set_flag_rejects_bad_pairs(monkeypatch, capsys, pair, message):
@@ -341,7 +344,7 @@ def test_studio_with_spreadsheet_does_not_short_circuit(monkeypatch):
     )
     monkeypatch.setattr(cli, "_maybe_apply_persisted_dirs", lambda _args: None)
 
-    args = _base_args(studio=True, spreadsheet="mystudy")
+    args = _base_args(open="studio", spreadsheet="mystudy")
     result = cli._dispatch_standalone_mode(args, cli_mode=False, gallery_arg=None)
     assert result is False
 
@@ -1600,8 +1603,11 @@ def test_settings_grid_coerces_like_set(monkeypatch, name, typed, expected):
     monkeypatch.setattr(config, name, getattr(config, name))
     answers = iter([name, typed])
     monkeypatch.setattr(interactive.utils, "read_user_input", lambda _p: next(answers))
+    before = getattr(config, name)
     assert interactive.set_program_settings() is True
     assert getattr(config, name) == expected
+    # Pinned like a flag: a saved value cannot replace it this run.
+    assert config.CLI_PINNED[name] == before
 
 
 @pytest.mark.parametrize(

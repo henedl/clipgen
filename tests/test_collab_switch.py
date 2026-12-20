@@ -192,7 +192,7 @@ def test_collaboration_tab_holds_the_switch_and_folders():
     ]
     assert names == ["COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"]
     assert config.STUDIO_SETTINGS["COLLAB_ENABLED"]["type"] == "collab_switch"
-    assert set(names) <= config.HOST_ONLY_SETTINGS
+    assert not set(names) & config.GUEST_SETTINGS
 
 
 # ---- CLI ----
@@ -230,6 +230,19 @@ def test_saved_switch_binds_the_network(monkeypatch):
     _share(monkeypatch)
     assert config.BIND_HOST == "0.0.0.0"
     assert config.COLLAB_FORCED is False
+
+
+@pytest.mark.parametrize(
+    "saved,pinned,host", [(True, False, "127.0.0.1"), (False, True, "0.0.0.0")]
+)
+def test_a_pinned_sharing_switch_beats_the_saved_one(monkeypatch, saved, pinned, host):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", saved)
+    start_settings.save_config_json(
+        config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ENABLED": saved}
+    )
+    cli._apply_set_pair(f"COLLAB_ENABLED={str(pinned).lower()}")
+    _share(monkeypatch)
+    assert config.BIND_HOST == host
 
 
 def test_no_flag_and_no_switch_binds_loopback(monkeypatch):
@@ -291,25 +304,35 @@ def test_remote_browser_is_served_while_on(client, collab_on):
     assert client.get("/studio/", environ_base=REMOTE).status_code == 200
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/api/folder-picker",
-        "/studio/api/open-viewer",
-        "/studio/api/reveal-artifact",
-        "/api/settings/reveal",
-        "/api/update/apply",
-        "/api/start-settings",
-        "/api/remote-hosts/connect",
-        "/api/remote-hosts/forget",
-        "/api/spreadsheets/google/auth",
-        "/transcripts/api/models/llm/download",
-    ],
+# Words that mark a route acting on the host machine itself.
+_HOST_ACTION = re.compile(
+    r"reveal|picker|/update/|/models/|remote-hosts|start-settings|open-viewer"
+    r"|/auth$|download"
 )
-def test_host_actions_refuse_a_remote_browser(client, collab_on, path):
-    reply = client.post(path, json={}, environ_base=REMOTE)
-    assert reply.status_code == 403
-    assert reply.get_json()["reason"] == "host_only"
+# Starting the local model server is shared work, not a host action.
+_GUEST_HOST_ACTIONS = {"/transcripts/api/models/llm/start"}
+
+
+def _host_action_rules(app):
+    for rule in app.url_map.iter_rules():
+        methods = rule.methods & server._STATE_CHANGING_METHODS
+        shared = rule.rule in _GUEST_HOST_ACTIONS
+        if methods and _HOST_ACTION.search(rule.rule) and not shared:
+            yield rule, sorted(methods)
+
+
+def test_url_map_has_host_actions(combined_app):
+    # Guards the walk below against a regex that matches nothing.
+    assert len(list(_host_action_rules(combined_app))) > 20
+
+
+def test_every_host_action_refuses_a_remote_browser(combined_app, client, collab_on):
+    for rule, methods in _host_action_rules(combined_app):
+        path = re.sub(r"<[^>]+>", "x", rule.rule)
+        for method in methods:
+            reply = client.open(path, method=method, json={}, environ_base=REMOTE)
+            assert reply.status_code == 403, (method, rule.rule)
+            assert reply.get_json()["reason"] == "host_only", (method, rule.rule)
 
 
 def test_remote_browser_may_still_start_the_model_server(
@@ -330,7 +353,7 @@ def test_host_keeps_its_own_dialogs(client, collab_on, monkeypatch):
 
 def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkeypatch):
     monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
-    monkeypatch.setattr(config, "REENCODING", config.REENCODING)
+    monkeypatch.setattr(config, "CROSS_REFERENCES_ENABLED", False)
     changed = client.put(
         "/studio/api/settings",
         json={"settings": {"COLLAB_SHARED_FOLDERS": ["/"]}},
@@ -344,11 +367,13 @@ def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkey
     # The modal re-sends every key; an unchanged one must not block the save.
     same = client.put(
         "/studio/api/settings",
-        json={"settings": {"COLLAB_SHARED_FOLDERS": [], "REENCODING": True}},
+        json={
+            "settings": {"COLLAB_SHARED_FOLDERS": [], "CROSS_REFERENCES_ENABLED": True}
+        },
         environ_base=REMOTE,
     )
     assert same.status_code == 200
-    assert "COLLAB_SHARED_FOLDERS" not in same.get_json()["applied"]
+    assert same.get_json()["applied"] == {"CROSS_REFERENCES_ENABLED": True}
     # A guest cannot let agents read unchecked transcripts either.
     looser = client.put(
         "/studio/api/settings",
@@ -367,6 +392,83 @@ def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkey
     assert ai_off.status_code == 403
     assert ai_off.get_json()["reason"] == "host_only"
     assert config.AI_ENABLED is True
+
+
+def test_guest_settings_are_a_short_allowlist():
+    assert config.GUEST_SETTINGS <= set(config.STUDIO_SETTINGS)
+    for name in (
+        "LLM_BASE_URL",
+        "TRANSCRIBE_MODEL",
+        "AI_CHOICE_MADE",
+        "HOTKEY_OVERRIDES",
+    ):
+        assert name not in config.GUEST_SETTINGS
+
+
+def test_guest_cannot_repoint_the_llm_server(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "LLM_BASE_URL", "http://127.0.0.1:8790")
+    reply = client.put(
+        "/api/settings",
+        json={"settings": {"LLM_BASE_URL": "http://0.0.0.0:9999"}},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
+    assert config.LLM_BASE_URL == "http://127.0.0.1:8790"
+
+
+def test_guest_may_change_an_allowed_setting(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "TITLECARD_DURATION_SECONDS", 2)
+    reply = client.put(
+        "/api/settings",
+        json={"settings": {"TITLECARD_DURATION_SECONDS": 4}},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 200
+    assert config.TITLECARD_DURATION_SECONDS == 4
+
+
+@pytest.mark.parametrize("scope", ["all", "tab:Models"])
+def test_guest_cannot_reset_settings(client, collab_on, monkeypatch, scope):
+    saved = []
+    monkeypatch.setattr(server, "_save_studio_settings", saved.append)
+    monkeypatch.setattr(config, "LLM_BASE_URL", "http://127.0.0.1:1")
+    reply = client.put("/api/settings", json={"reset": scope}, environ_base=REMOTE)
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
+    assert config.LLM_BASE_URL == "http://127.0.0.1:1"
+    assert saved == []
+
+
+def test_guest_cannot_download_a_whisper_model(client, collab_on, monkeypatch):
+    import transcripts_server
+
+    monkeypatch.setattr(
+        transcripts_server, "queue_transcription", lambda *a, **k: pytest.fail("ran")
+    )
+    reply = client.post(
+        "/transcripts/api/transcribe",
+        json={"participants": ["P01"], "allow_download": True},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
+
+
+def test_guest_cannot_force_a_warmup_download(client, collab_on, monkeypatch):
+    import transcripts
+    import transcripts_server
+
+    monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", True)
+    monkeypatch.setattr(transcripts_server, "_transcribe_prewarm_setting", lambda: "on")
+    monkeypatch.setattr(transcripts, "is_transcription_model_loaded", lambda: False)
+    reply = client.post(
+        "/transcripts/api/transcribe/warmup", json={"force": True}, environ_base=REMOTE
+    )
+    assert reply.status_code == 403
+    assert reply.get_json()["reason"] == "host_only"
 
 
 def test_remote_browser_opens_only_shared_folders(
@@ -425,6 +527,129 @@ def test_remote_path_must_be_a_shared_string(client, collab_on, monkeypatch, tmp
         environ_base=REMOTE,
     )
     assert opened.status_code == 403
+
+
+def _override(client, tmp_path, filename):
+    source = str(tmp_path / "in" / "study.xlsx")
+    return client.post(
+        "/api/spreadsheets/preview/override",
+        json={
+            "type": "excel",
+            "id_or_path": source,
+            "worksheet": "",
+            "participant": "P99",
+            "filename": filename,
+        },
+        environ_base=REMOTE,
+    )
+
+
+def test_guest_override_cannot_name_a_host_file(
+    client, collab_on, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(config, "FILENAME_OVERRIDES", {}, raising=False)
+    secret = tmp_path / "private" / "8089.json"
+    secret.parent.mkdir()
+    secret.write_text('{"token": "SECRET"}')
+    for name in (str(secret), "../private/8089.json", "ok.mp4 + ../private/8089.json"):
+        reply = _override(client, tmp_path, name)
+        assert reply.status_code == 403, name
+        assert reply.get_json()["reason"] == "not_shared"
+    assert "P99" not in config.FILENAME_OVERRIDES
+
+
+def test_guest_override_may_name_a_study_file(client, collab_on, monkeypatch, tmp_path):
+    monkeypatch.setattr(start_settings, "set_filename_override", lambda *a: {})
+    reply = _override(client, tmp_path, "day1/P99.mp4")
+    assert reply.status_code == 200, reply.get_json()
+
+
+def test_overridden_stream_stays_in_the_input_folder(
+    client, collab_on, monkeypatch, tmp_path
+):
+    secret = tmp_path / "8089.json"
+    secret.write_text('{"token": "SECRET"}')
+    monkeypatch.setattr(config, "FILENAME_OVERRIDES", {}, raising=False)
+    source = {
+        "type": "excel",
+        "id_or_path": str(tmp_path / "in" / "study.xlsx"),
+        "label": "Study",
+        "worksheet": "",
+    }
+    monkeypatch.setattr(server, "_active_project_source", source)
+    # The host itself may store any name; resolving it must still stay inside.
+    body = dict(source, participant="P99", filename=str(secret))
+    assert (
+        client.post("/api/spreadsheets/preview/override", json=body).status_code == 200
+    )
+    reply = client.get("/screenspace/api/video/stream/P99", environ_base=REMOTE)
+    assert b"SECRET" not in reply.data
+
+
+def _open_google(monkeypatch, name="Study"):
+    source = {"type": "google", "id_or_path": name, "label": name, "worksheet": ""}
+    monkeypatch.setattr(server, "_active_project_source", source)
+
+
+def test_guest_lists_only_the_open_google_sheet(client, collab_on, monkeypatch):
+    _open_google(monkeypatch)
+    monkeypatch.setattr(server._google_auth, "client", object())
+    metas = [{"name": "Study"}, {"name": "Payroll"}]
+    monkeypatch.setattr(server, "_cached_spreadsheet_meta", lambda force=False: metas)
+    guest = client.get("/api/spreadsheets/google", environ_base=REMOTE).get_json()
+    assert [s["name"] for s in guest["sheets"]] == ["Study"]
+    host = client.get("/api/spreadsheets/google").get_json()
+    assert len(host["sheets"]) == 2
+
+
+def test_guest_gets_no_google_setup_paths(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server._google_auth, "client", None)
+    body = client.get("/api/spreadsheets/google", environ_base=REMOTE).get_json()
+    assert "credentials_paths" not in body and body["sheets"] == []
+
+
+def test_guest_cannot_open_another_google_sheet(client, collab_on, monkeypatch):
+    _open_google(monkeypatch)
+    for target, allowed in (("Payroll", False), ("Study", True)):
+        reply = client.get(
+            "/api/spreadsheets/worksheets",
+            query_string={"type": "google", "id_or_path": target},
+            environ_base=REMOTE,
+        )
+        assert (reply.status_code != 403) is allowed, target
+    opened = client.post(
+        "/api/spreadsheets/open",
+        json={"type": "google", "id_or_path": "Payroll"},
+        environ_base=REMOTE,
+    )
+    assert opened.status_code == 403
+    assert opened.get_json()["reason"] == "not_shared"
+
+
+def test_guest_reads_no_host_recents_or_paths(client, collab_on):
+    start_settings.record_recent_input("/Users/host/Secret Client/videos")
+    start_settings.record_remote_host("http://10.0.0.7:8089", "other-host")
+    guest = client.get("/api/start-settings", environ_base=REMOTE).get_json()
+    assert sorted(guest["settings"]) == ["persist_enabled", "remember_window"]
+    assert "Secret Client" not in json.dumps(guest)
+    host = client.get("/api/start-settings").get_json()
+    assert host["settings"]["remote_hosts"]
+    assert client.get("/api/settings", environ_base=REMOTE).get_json()["path"] == ""
+    assert client.get("/api/settings").get_json()["path"]
+
+
+def test_guest_cannot_answer_the_first_run_ai_question(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+    monkeypatch.setattr(config, "AI_CHOICE_MADE", False)
+    reply = client.put(
+        "/api/settings",
+        json={"settings": {"AI_CHOICE_MADE": True}},
+        environ_base=REMOTE,
+    )
+    assert reply.status_code == 403
+    assert config.AI_CHOICE_MADE is False
+    overlay = (WEB / "start-overlay.js").read_text()
+    assert "els.aiChoice.hidden = !!ai.choice_made || isGuest;" in overlay
 
 
 def test_host_bound_to_a_lan_address_is_local(combined_app, monkeypatch):

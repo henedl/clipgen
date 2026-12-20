@@ -111,7 +111,7 @@ uv run clipgen.py --transcript-mark TERM --transcript-mark-category CAT [filters
 
 Required:
 - `--transcript-mark "checkout flow"` — word or phrase to find (quote multi-word terms). Case-insensitive substring match against corrected segment text.
-- `--transcript-mark-category insight` — a category key from Settings → Transcription → Markers, custom ones included. The built-in keys are `pain_point`, `delight`, `quote`, `insight`, `task`, `bookmark` and `friction`; an unknown key prints the valid list.
+- `--transcript-mark-category insight` — a category key from Settings → Transcription → Marks, custom ones included. The built-in keys are `pain_point`, `delight`, `quote`, `insight`, `task`, `bookmark` and `friction`; an unknown key prints the valid list.
 
 Optional:
 - `--participants P01,P02` — restrict to specific participants. Omit to mark across all transcripts.

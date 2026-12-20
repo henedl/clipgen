@@ -70,7 +70,7 @@
   var _confirmEl = null;
   var _confirmReturn = null;
   var HOST_ONLY_NOTE = "Only the host computer can change this.";
-  var HOST_MODELS_NOTE = "Only the host computer can download or remove models.";
+  var HOST_MODELS_NOTE = "Only the host computer can change models.";
   // Survives the reload a switch toggle triggers; names the tab to reopen.
   var REOPEN_KEY = "clipgen-settings-reopen";
   var AI_SWITCHES = {
@@ -674,7 +674,10 @@
       wrap.classList.add("is-locked");
       wrap.appendChild(_aiNote("ai"));
     }
-    if (_isGuest()) wrap.appendChild(el("div", "settings-ai-note", HOST_MODELS_NOTE));
+    if (_isGuest()) {
+      wrap.classList.add("is-locked");
+      wrap.appendChild(el("div", "settings-ai-note", HOST_MODELS_NOTE));
+    }
     _mv = {
       wrap: wrap, slots: slots, llm: {}, entries: [], armed: null, dragValue: "", stale: false,
       reco: wrap.appendChild(el("div", "settings-models-reco")),
@@ -986,7 +989,7 @@
   // Same save path as a row edit; an undownloaded pick starts its download.
   function _assignModel(settingName, value) {
     var s = _findSetting(settingName);
-    if (!s || _aiBlocked("ai")) return;
+    if (!s || _aiBlocked("ai") || _isGuest()) return;
     s.value = value;
     _scheduleSave();
     var entry = _findModelEntry(value);
@@ -1171,7 +1174,8 @@
     resetAll.textContent = "Reset all to defaults";
     resetAll.setAttribute("data-hotkey", "settings.resetAll");
     resetAll.addEventListener("click", function () { _resetAll(); });
-    actions.appendChild(resetAll);
+    // Resets are host-only; a guest never sees the buttons.
+    if (!_isGuest()) actions.appendChild(resetAll);
     var status = el("span", "settings-save-status");
     footer.appendChild(actions);
     footer.appendChild(status);
@@ -1597,6 +1601,7 @@
   }
 
   function _reset(payload, okLabel, scope) {
+    if (_isGuest()) return;
     apiPut(API_ROOT + "/settings", { reset: payload })
       .then(function (data) {
         if (!data.ok) {
@@ -1634,6 +1639,7 @@
   }
 
   function _resetAll() {
+    if (_isGuest()) return;
     _confirm("Reset every setting to its default?", "Reset all", function () {
       _reset("all", "Reset to defaults", "all");
     });
@@ -2471,7 +2477,7 @@
       resetTabBtn.type = "button";
       resetTabBtn.setAttribute("data-hotkey", "settings.resetTab");
       resetTabBtn.addEventListener("click", _makeTabResetHandler(name));
-      panel.appendChild(resetTabBtn);
+      if (!_isGuest()) panel.appendChild(resetTabBtn);
 
       _panelsEl.appendChild(panel);
     }

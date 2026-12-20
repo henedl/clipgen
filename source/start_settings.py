@@ -85,7 +85,8 @@ def _read_json_file(path: Path, label: str) -> Any:
         return None
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        # ValueError covers bad JSON and bytes that are not UTF-8.
         utils.warning_print(f"Could not read {label}; using defaults.")
         return None
 
@@ -93,7 +94,13 @@ def _read_json_file(path: Path, label: str) -> Any:
 def load_config_json(filename: str, *, default: Any = None) -> Any:
     """Read a JSON file from the config dir, returning *default* if unusable."""
     data = _read_json_file(config_json_path(filename), filename)
-    return default if data is None else data
+    if data is None:
+        return default
+    # A dict default means callers index it; any other shape counts as unusable.
+    if isinstance(default, dict) and not isinstance(data, dict):
+        utils.warning_print(f"{filename} is not a JSON object; using defaults.")
+        return default
+    return data
 
 
 def save_config_json(filename: str, data: Any) -> Path | None:

@@ -331,7 +331,9 @@ def test_remote_form_hides_the_local_one():
     src = strip_comments(read("start-overlay.js"))
     body = src[src.index("function setWhere") :]
     body = body[: body.index("\n  function ")]
-    assert "els.localOnly" in body and "els.remoteSection" in body
+    # Remote mode hides the local rows and shows the remote section, not the reverse.
+    assert "setHidden(node, remote)" in body
+    assert "setHidden(els.remoteSection, !remote)" in body
     assert '"Connect"' in body
     # The radio keys move between the two options.
     assert '"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"' in src

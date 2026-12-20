@@ -233,6 +233,8 @@ _settings_defaults: dict[str, Any] = {
 }
 # Saved values a CLI flag overrode this run; saves write these back, not the flag.
 _pinned_saved: dict[str, Any] = {}
+# Saved card uploads the open output folder lacks; saves keep them for their project.
+_unresolved_cards: dict[str, str] = {}
 # A saved "off" is already applied here; without this the next save drops it.
 _settings_defaults.update(config.AI_SWITCH_DEFAULTS)
 
@@ -446,11 +448,14 @@ def _generation_busy() -> bool:
         return any(_busy_slots.values()) or _intake_active > 0
 
 
-_TOOL_BUSY_MESSAGE = "Wait for scans, transcripts and workflows to finish."
+_TOOL_BUSY_MESSAGE = (
+    "Wait for scans, transcripts, workflows and investigations to finish."
+)
 
 
 def _tool_work_busy() -> bool:
-    """True while scans, transcript work or workflow runs are live."""
+    """True while scans, transcript work, workflow runs or an investigation are live."""
+    import agent_loop
     import screenspace_server
     import transcripts_server
     import workflows_server
@@ -459,6 +464,7 @@ def _tool_work_busy() -> bool:
         screenspace_server.scan_active()
         or transcripts_server.work_active()
         or workflows_server.run_active()
+        or bool(agent_loop.running_id())
     )
 
 
@@ -1336,6 +1342,16 @@ def _load_studio_settings() -> dict[str, Any]:
             if name not in config.STUDIO_SETTINGS:
                 continue
             ok, coerced, _ = _coerce_studio_setting(name, value)
+            card = config.STUDIO_SETTINGS[name].get("type") == "card_picker"
+            if (
+                not ok
+                and card
+                and _is_card_name(value)
+                and name not in config.CLI_PINNED
+            ):
+                # Another project's upload: use the bundled card until it opens.
+                _unresolved_cards[name] = value
+                coerced, ok = "", True
             if not ok:
                 continue
             if name in config.CLI_PINNED:
@@ -1346,12 +1362,33 @@ def _load_studio_settings() -> dict[str, Any]:
     return applied
 
 
+def _is_card_name(value: Any) -> bool:
+    """A bare upload filename, whether or not this output folder holds it."""
+    if not isinstance(value, str) or Path(value).name != value:
+        return False
+    return Path(value).suffix.lower() in _ALLOWED_CARD_EXTS
+
+
+def _revalidate_cards() -> None:
+    """Re-check card picks against the open output folder's uploads."""
+    with config.SETTINGS_LOCK:
+        for name, meta in config.STUDIO_SETTINGS.items():
+            if meta.get("type") != "card_picker" or name in config.CLI_PINNED:
+                continue
+            wanted = _unresolved_cards.pop(name, getattr(config, name))
+            if _coerce_card_image(wanted, str(meta.get("kind", "title"))) is None:
+                _unresolved_cards[name] = wanted
+                wanted = ""
+            setattr(config, name, wanted)
+
+
 def _settings_snapshot() -> dict[str, Any]:
     """Every setting's value to save; CLI-pinned names keep their saved value."""
     snapshot = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
     for name in config.CLI_PINNED:
         if name in snapshot:
             snapshot[name] = _pinned_saved.get(name, _settings_defaults.get(name))
+    snapshot.update(_unresolved_cards)
     return snapshot
 
 
@@ -2469,7 +2506,7 @@ def _settings_records() -> list[dict[str, Any]]:
                 "emptyLabel": meta.get("emptyLabel"),
                 "placeholders": meta.get("placeholders"),
                 # A guest browser sees these read-only.
-                "hostOnly": name in config.HOST_ONLY_SETTINGS,
+                "hostOnly": name not in config.GUEST_SETTINGS,
             }
         )
     return records
@@ -2485,6 +2522,9 @@ def _apply_settings_payload(
     """
     reset = data.get("reset")
     if reset is not None:
+        if not server_utils.is_local_request():
+            message = "Only the host computer can reset settings."
+            return {}, message, {"reason": "host_only"}
         if reset == "all":
             target_names = list(config.STUDIO_SETTINGS.keys())
         elif isinstance(reset, str) and reset.startswith("tab:"):
@@ -2517,6 +2557,7 @@ def _apply_settings_payload(
                 setattr(config, name, default)
                 applied[name] = default
                 _release_pin(name)
+                _unresolved_cards.pop(name, None)
 
         # Snapshot every setting; _save_studio_settings drops defaults, keeping other
         # overrides intact.
@@ -2581,7 +2622,7 @@ def _apply_settings_payload(
             if error is not None:
                 return {}, error, {"setting": name}
             continue
-        if remote and name in config.HOST_ONLY_SETTINGS:
+        if remote and name not in config.GUEST_SETTINGS:
             # The modal sends every key; only a real change is refused.
             if coerced != getattr(config, name):
                 return (
@@ -2594,9 +2635,10 @@ def _apply_settings_payload(
     was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
     with config.SETTINGS_LOCK:
         for name, coerced in applied.items():
-            # The modal sends every key; only a real change replaces a flag.
-            if name in config.CLI_PINNED and coerced != getattr(config, name):
+            # The modal sends every key; a real change replaces a flag or another project's card.
+            if coerced != getattr(config, name):
                 _release_pin(name)
+                _unresolved_cards.pop(name, None)
             setattr(config, name, coerced)
     # A switch that just turned off stops its live work.
     for kind, before in was_blocked.items():
@@ -2624,7 +2666,8 @@ def _apply_settings_payload(
 def api_settings_get() -> FlaskResponse:
     return ok(
         settings=_settings_records(),
-        path=str(_studio_settings_path()),
+        # The file path names the host's home folder; a guest gets none.
+        path=str(_studio_settings_path()) if server_utils.is_local_request() else "",
         # `desktop` gates the reveal button: a native window can't open the path itself.
         desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
     )
@@ -3733,6 +3776,16 @@ def _remote_paths() -> list[str] | None:
                 paths.append(value)
             elif value.strip():
                 paths.append(value.strip())
+        filename = source.get("filename")
+        if filename is not None:
+            if not isinstance(filename, str):
+                return None
+            # Override parts resolve against the input folder, never the working one.
+            base = str(source.get("input_dir") or "").strip()
+            base = base or str(utils.get_effective_input_dir())
+            for part in filename.split("+"):
+                if part.strip():
+                    paths.append(str(Path(base).expanduser() / part.strip()))
         target = source.get("id_or_path")
         # A Google id is not a path; everything else names a local file.
         kind = str(source.get("type") or "").strip()
@@ -3742,6 +3795,24 @@ def _remote_paths() -> list[str] | None:
             if target.strip():
                 paths.append(target.strip())
     return paths
+
+
+def _open_google_sheet() -> str:
+    """The open study's Google sheet name, or "" when none is open."""
+    active = _active_project_source or {}
+    return str(active.get("id_or_path") or "") if active.get("type") == "google" else ""
+
+
+def _names_other_google_sheet() -> bool:
+    """True when a request names a Google sheet other than the open one."""
+    body = request.get_json(silent=True) if request.is_json else None
+    for source in (request.args, body if isinstance(body, dict) else {}):
+        if str(source.get("type") or "").strip() != "google":
+            continue
+        target = str(source.get("id_or_path") or "").strip()
+        if target and target != _open_google_sheet():
+            return True
+    return False
 
 
 def _remote_path_allowed(path: str) -> bool:
@@ -3781,7 +3852,11 @@ def _gate_remote() -> FlaskResponse | None:
         return server_utils.host_only_refusal()
     if request.path.startswith(("/api/dirs", "/api/spreadsheets/")):
         paths = _remote_paths()
-        if paths is None or not all(_remote_path_allowed(p) for p in paths):
+        if (
+            paths is None
+            or not all(_remote_path_allowed(p) for p in paths)
+            or _names_other_google_sheet()
+        ):
             return err(
                 "That folder is not shared with other computers.",
                 403,
@@ -4203,6 +4278,7 @@ def api_dirs_post() -> FlaskResponse:
             start_settings.record_recent_output(str(p))
             # Every tool holds the old folder's state; the next save would overwrite.
             if moving:
+                _revalidate_cards()
                 _load_generated_output()
                 screenspace_server._init_screenspace_state(sheet_context=_sheet_context)
                 transcripts_server._init_transcripts_state(sheet_context=_sheet_context)
@@ -4309,8 +4385,15 @@ def api_spreadsheets_google() -> Response:
     (the picker's Refresh button) re-lists from Drive so a spreadsheet created
     mid-session shows up without waiting out the TTL.
     """
+    remote = not server_utils.is_local_request()
     if _google_auth.client is None:
         import cli as _cli
+
+        if remote:
+            # A guest sees no setup guidance: it names paths on the host.
+            return ok(
+                authenticated=False, auth_in_flight=False, auth_error="", sheets=[]
+            )
 
         # Searched paths and setup link ride the unauthenticated response; windowed
         # launches have no stdout.
@@ -4333,6 +4416,9 @@ def api_spreadsheets_google() -> Response:
             auth_error=str(exc),
             sheets=[],
         )
+    if remote:
+        # A guest may use only the sheet that is open.
+        metas = [m for m in metas if m["name"] == _open_google_sheet()]
     # id stays the name for open-by-name; modifiedTime (Drive ISO-8601) feeds the
     # "Edited …" sub-line.
     return ok(
@@ -4736,9 +4822,13 @@ def api_licenses() -> Response:
 
 
 def api_start_settings_get() -> Response:
+    settings = start_settings.load_start_settings()
+    if not server_utils.is_local_request():
+        # Recents, saved hosts and overrides name places on the host; a guest gets none.
+        settings = {k: settings[k] for k in ("persist_enabled", "remember_window")}
     # `desktop` gates the window-rect toggle: a browser tab has no window to remember.
     return ok(
-        settings=start_settings.load_start_settings(),
+        settings=settings,
         desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
         # Drives the overlay's first-run AI question.
         ai={
@@ -4762,6 +4852,7 @@ _JOIN_REFUSALS = {
     "unreachable": "Could not reach that host. Check the address and network.",
     "collab_off": "Sharing is off on that host. Ask them to turn it on.",
     "not_clipgen": "That address is not a clipgen host.",
+    "self": "That is this computer.",
 }
 
 
@@ -4776,7 +4867,7 @@ def api_remote_hosts_connect() -> FlaskResponse:
         return err(_JOIN_REFUSALS[reason], 400, reason=reason)
     # The host saw this request as its own: joining it would not make a guest.
     if info.get("is_host"):
-        return err("That is this computer.", 400, reason="self")
+        return err(_JOIN_REFUSALS["self"], 400, reason="self")
     name = str(info.get("name") or "")[:80]
     hosts = start_settings.record_remote_host(url, name)
     return ok(url=url + "/", hosts=hosts)
@@ -5162,6 +5253,8 @@ def api_collab_info() -> Response:
         is_host=server_utils.is_local_request(),
         # Labels this host in a guest's saved-host list.
         name=socket.gethostname(),
+        # Lets a probe tell this server from any other, including itself.
+        boot=collab.BOOT,
     )
 
 

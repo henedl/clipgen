@@ -2549,6 +2549,8 @@ def _set_event_excluded(event_id: str, excluded: bool) -> FlaskResponse:
         for e in _manifest.get("events", []):
             if e.get("id") == event_id:
                 e["excluded"] = excluded
+                # A person's choice now; no agent may flip it back.
+                e.pop("excluded_by", None)
                 _bump_events_version()
                 _do_persist(drain_events=False)
                 return ok()
@@ -2573,7 +2575,7 @@ def _bulk_set_excluded(excluded: bool) -> FlaskResponse:
     picked = select_event_ids(
         set(ids) if ids else None, task_id, participant, start, end
     )
-    return ok(updated=set_events_excluded(picked, excluded))
+    return ok(updated=len(set_events_excluded(picked, excluded)))
 
 
 def select_event_ids(
@@ -2601,18 +2603,28 @@ def select_event_ids(
     return picked
 
 
-def set_events_excluded(ids: set[str], excluded: bool) -> int:
-    """Flag every event in *ids*; returns how many it found."""
+def set_events_excluded(ids: set[str], excluded: bool, actor: str = "") -> set[str]:
+    """Flag every event in *ids*; returns the ids it changed.
+
+    An agent (*actor*) skips an event someone else excluded, and is recorded
+    as ``excluded_by`` on what it hides. A person's call always applies.
+    """
     with _manifest_lock:
-        count = 0
+        changed: set[str] = set()
         for e in _manifest.get("events", []):
-            if e.get("id") in ids:
-                e["excluded"] = excluded
-                count += 1
-        if count:
+            if e.get("id") not in ids:
+                continue
+            if actor and e.get("excluded") and e.get("excluded_by") != actor:
+                continue
+            e["excluded"] = excluded
+            e.pop("excluded_by", None)
+            if actor and excluded:
+                e["excluded_by"] = actor
+            changed.add(e["id"])
+        if changed:
             _bump_events_version()
         _do_persist(drain_events=False)
-    return count
+    return changed
 
 
 @screenspace_bp.route("/api/events/<event_id>/exclude", methods=["PUT"])

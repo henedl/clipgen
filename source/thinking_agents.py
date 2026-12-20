@@ -744,9 +744,9 @@ def configure(
 def report_source_lines(participant: str) -> tuple[list[str], list[str]]:
     """Formatted observation + mark lines for *participant* via the configured getters.
 
-    The seam ``configure()`` wires in server.py; unwired (CLI, tests, a
-    sheet-less launch) both lists come back empty and a report simply covers
-    the summary alone. Shared by ``_run_report`` and the Workflows report node.
+    The seam ``configure()`` wires in server.py; ``--analyze`` wires saved marks
+    only. An unwired list comes back empty and the report covers the rest.
+    Shared by ``_run_report`` and the Workflows report node.
     """
     # A raising getter (network hiccup) costs its section, not the whole report.
     obs_rows: list[dict[str, Any]] = []

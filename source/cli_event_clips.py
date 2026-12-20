@@ -512,7 +512,9 @@ def _post_marks_to_running_server(
     record = agent_client.find_server(str(utils.get_effective_output_dir()))
     if record is None:
         return "unreachable"
-    url = f"http://127.0.0.1:{record['port']}/transcripts/api/marks"
+    # A server bound to one interface listens only there, as agent_client knows.
+    host = record.get("host") or "127.0.0.1"
+    url = f"http://{host}:{record['port']}/transcripts/api/marks"
     payload = json.dumps(
         {"segment_ids": segment_ids, "category": category, "label": label}
     ).encode("utf-8")

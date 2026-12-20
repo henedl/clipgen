@@ -205,7 +205,7 @@ def test_model_assignment_saves_and_starts_a_missing_download():
     assert "data-model-download" in assign
     assert assign.index("_scheduleSave()") < assign.index("dl.click()")
     # An AI switch that is off blocks every assignment path at once.
-    assert 'if (!s || _aiBlocked("ai")) return;' in assign
+    assert 'if (!s || _aiBlocked("ai") || _isGuest()) return;' in assign
 
 
 def test_models_assign_by_click_keyboard_and_drag():
@@ -412,6 +412,12 @@ def test_guests_get_read_only_host_controls():
     assert "HOST_MODELS_NOTE" in _fn("_buildModelsBlock", "_refreshModelsBlock")
     # The folder list reads the same helper.
     assert "var guest = _isGuest();" in _fn("_buildFolderListRow", "_findSetting")
+    # Resets and model picks are host-only too.
+    assert "if (!_isGuest()) actions.appendChild(resetAll);" in _JS
+    assert "if (!_isGuest()) panel.appendChild(resetTabBtn);" in _JS
+    assert '_aiBlocked("ai") || _isGuest()) return;' in _fn(
+        "_assignModel", "_armModelPick"
+    )
 
 
 def test_reset_says_what_it_kept():

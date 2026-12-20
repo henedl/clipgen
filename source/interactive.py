@@ -470,7 +470,8 @@ def set_program_settings() -> bool:
         utils.error_print(str(error))
         return False
 
-    setattr(config, setting_name, converted)
+    # Pinned like a flag, so a Studio launch this run keeps it over saved settings.
+    utils.pin_setting(setting_name, converted)
     utils.info_print(f"  '{setting_name}' set to {converted!r}")
     return True
 

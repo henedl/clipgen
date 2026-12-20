@@ -131,7 +131,7 @@ the investigation still going.
 - `get_transcript`, `find_evidence`, `search_transcript` and `get_analysis` refuse text from
   a transcript nothing has checked for personal data (a study-wide search lists them under
   `unchecked`). Ask the researcher to run redaction, or to agree; only then pass
-  `allow_unredacted`. The researcher can drop this check with Require Redaction For Agents
+  `allow_unredacted`. The researcher can drop this check with Require redaction for agents
   in Settings → General.
 - An agent replaces only analyses it wrote itself. A researcher's edit or Regenerate makes
   the result theirs.

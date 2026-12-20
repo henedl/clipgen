@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import math
 import re
 import threading
 import time
@@ -83,6 +84,9 @@ def check_args(schema: dict[str, Any], value: Any, where: str = "arguments") -> 
             numeric and isinstance(value, bool)
         ):
             raise fail(f"must be of type {kind}")
+        # JSON lets NaN and 1e999 through; neither is a usable time or count.
+        if numeric and not math.isfinite(value):
+            raise fail("must be a finite number")
     if "enum" in schema and value not in schema["enum"]:
         raise fail(f"must be one of {schema['enum']}")
     if "minimum" in schema and value < schema["minimum"]:
@@ -433,7 +437,7 @@ def _require_screened(pid: str, state: dict[str, Any], args: dict[str, Any]) -> 
     raise ApiError(
         f"Nothing has checked {pid}'s transcript for personal data. Ask the "
         "researcher to run redaction in Transcripts, to turn off Require "
-        "Redaction For Agents in Settings, or to agree to send it as it is; "
+        "redaction for agents in Settings, or to agree to send it as it is; "
         "then pass allow_unredacted.",
         403,
         reason="unredacted",
@@ -566,7 +570,6 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
-    del actor
     if utils.ai_blocked("ai"):
         raise ApiError(
             "AI is off in Settings; ask the researcher.", 403, reason="ai_disabled"
@@ -579,7 +582,7 @@ def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     if not busy and kind in state["analyses"] and not args.get("regenerate"):
         hint = "Already stored. Read it with get_analysis, or pass regenerate."
         return {**answer, "status": "done", "hint": hint, "writes": []}
-    transcripts_server.start_analysis(kind, pid)
+    transcripts_server.start_analysis(kind, pid, actor)
     return {
         **answer,
         "status": "running",
@@ -636,11 +639,17 @@ def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
 def _list_findings(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import agent_loop
+    import redact
+    import transcripts_server
 
     del actor
     items = list(reversed(agent_loop.list_investigations()))
     offset, limit = args.get("offset", 0), args.get("limit", 20)
-    page = items[offset : offset + limit]
+    # A finding may quote anyone, so every participant's known names are hidden.
+    hidden: dict[str, str] = {}
+    for pid in transcripts_server.transcript_states():
+        hidden.update(transcripts_server._agent_placeholders(pid, strict=True))
+    page = redact.scrub_value(items[offset : offset + limit], hidden)
     result: dict[str, Any] = {
         "total": len(items),
         "running": agent_loop.running_id(),
@@ -758,7 +767,6 @@ def _cancel_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _exclude_events(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import screenspace_server
 
-    del actor
     ids, task_id = args.get("event_ids"), args.get("task_id", "")
     participant = args.get("participant", "")
     start, end = args.get("start"), args.get("end")
@@ -769,11 +777,15 @@ def _exclude_events(args: dict[str, Any], actor: str) -> dict[str, Any]:
     picked = screenspace_server.select_event_ids(
         set(ids) if ids else None, task_id, participant, start, end
     )
-    updated = screenspace_server.set_events_excluded(picked, args.get("excluded", True))
-    return {
-        "updated": updated,
-        "writes": [{"kind": "event", "id": event_id} for event_id in sorted(picked)],
+    excluded = args.get("excluded", True)
+    changed = screenspace_server.set_events_excluded(picked, excluded, actor)
+    result: dict[str, Any] = {
+        "updated": len(changed),
+        "writes": [{"kind": "event", "id": event_id} for event_id in sorted(changed)],
     }
+    if len(changed) < len(picked):
+        result["hint"] = "Someone else hid some of these; they were left alone."
+    return result
 
 
 def _save_region(args: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -944,8 +956,8 @@ _ALLOW_UNREDACTED = {
     "default": False,
     "description": (
         "Send text from a transcript nothing has checked for personal data. "
-        "Only after the researcher agrees; not needed once Require Redaction "
-        "For Agents is off."
+        "Only after the researcher agrees; not needed once Require redaction "
+        "for agents is off."
     ),
 }
 _DETECTOR = {

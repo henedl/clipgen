@@ -243,7 +243,11 @@ def test_summarize_overwrites_with_overwrite(monkeypatch):
         saved.append({k: dict(v) for k, v in source_transcripts.items()})
 
     manifest = _make_manifest(
-        P01={"segments": [{"start": 0, "end": 1, "text": "hello"}], "summary": "old"},
+        P01={
+            "segments": [{"start": 0, "end": 1, "text": "hello"}],
+            "summary": "old",
+            "agent_analyses": {"summary": {"created_by": "agent:claude"}},
+        },
     )
     monkeypatch.setattr(cli.transcripts, "load_transcripts_manifest", lambda: manifest)
     monkeypatch.setattr(cli.transcripts, "save_transcripts_manifest", fake_save)
@@ -258,6 +262,8 @@ def test_summarize_overwrites_with_overwrite(monkeypatch):
     cli._run_analyze(args)
 
     assert saved[-1]["P01"]["summary"] == "NEW"
+    # The outside agent no longer made it.
+    assert saved[-1]["P01"]["agent_analyses"] == {}
 
 
 def test_summarize_handles_none_result(monkeypatch, capsys):
@@ -441,3 +447,37 @@ def test_friction_warns_when_llm_failed(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "programmatic scores stored" in out
     assert manifest["source_transcripts"]["P01"]["friction"]["llm_ok"] is False
+
+
+def test_report_reads_the_saved_marks(monkeypatch):
+    import thinking_agents
+
+    manifest = _make_manifest(
+        P01={
+            "segments": [
+                {"id": "P01:0", "start": 0, "end": 1, "text": "hello"},
+                {"id": "P01:1", "start": 65, "end": 66, "text": "teh menu is hidden"},
+            ],
+            "summary": "They looked.",
+        },
+    )
+    manifest["corrections"] = [{"id": "c1", "from": "teh", "to": "the"}]
+    manifest["marks"] = [
+        {"id": "m1", "segment_id": "P01:1", "category": "pain", "label": ""}
+    ]
+    monkeypatch.setattr(cli.transcripts, "load_transcripts_manifest", lambda: manifest)
+    monkeypatch.setattr(
+        cli.transcripts, "save_transcripts_manifest", lambda *a, **k: None
+    )
+    seen = {}
+    report = thinking_agents.get_agent("report")
+    assert report is not None
+
+    def run(entry, cancel_event, on_token=None):
+        seen["lines"] = thinking_agents.report_source_lines(entry["participant"])
+
+    monkeypatch.setitem(report, "run", run)
+    cli._run_analyze(_agent_args(analyze="report", participants="P01"))
+
+    _observations, marks = seen["lines"]
+    assert any("the menu is hidden" in line for line in marks), marks

@@ -2223,6 +2223,15 @@ def coerce_setting(
         if not _SETTING_COLOR_RE.match(color):
             return False, None, f"Invalid {name}: expected a #rrggbb hex color"
         return True, color, None
+    if stype == "model_select" and meta.get("provider") == "whisper":
+        import transcripts
+
+        text = str(value).strip()
+        known = [str(m["name"]) for m in transcripts.WHISPER_MODELS]
+        # A Hugging Face repo id (owner/name) also loads.
+        if text not in known and "/" not in text:
+            return False, None, f"Invalid {name}: expected one of {', '.join(known)}"
+        return True, text, None
     if name == "SOURCE_FILENAME_PATTERN":
         text = str(value).strip()
         err = validate_source_filename_pattern(text)
@@ -2264,6 +2273,12 @@ def coerce_setting(
 
 # Typed-text shapes a single value cannot express; Settings edits them.
 TEXT_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
+
+
+def pin_setting(name: str, value: Any) -> None:
+    """Set a setting for this run; saved settings cannot replace it."""
+    config.CLI_PINNED.setdefault(name, getattr(config, name))
+    setattr(config, name, value)
 
 
 def parse_setting_text(name: str, raw: str) -> tuple[bool, Any, str | None]:

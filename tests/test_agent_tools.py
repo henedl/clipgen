@@ -234,6 +234,8 @@ def test_the_local_model_sees_the_core_loop_only():
         ({"type": "integer"}, 1.5, "must be of type integer"),
         ({"type": "string", "enum": ["a", "b"]}, "c", "must be one of"),
         ({"type": "number", "minimum": 0}, -1, "at least 0"),
+        ({"type": "number", "maximum": 60}, float("nan"), "finite number"),
+        ({"type": "number", "minimum": 0}, float("inf"), "finite number"),
         ({"type": "number", "maximum": 5}, 6, "at most 5"),
         ({"type": "number", "exclusiveMinimum": 0}, 0, "greater than 0"),
         ({"type": "string", "minLength": 1}, "", "must not be empty"),
@@ -794,6 +796,13 @@ def test_start_scan_needs_what_the_detector_requires(project, monkeypatch):
     assert _refusal("start_scan", participant="P01", detector="multitool").fields == {
         "reason": "bad_args"
     }
+    slow = _refusal(
+        "start_scan",
+        participant="P01",
+        detector="timelapse",
+        parameters={"speedup_factor": 0.001},
+    )
+    assert "speedup_factor must be at least 1" in slow.message
     assert "writes" not in _last_activity()
 
 
@@ -856,21 +865,32 @@ def test_exclude_events_hides_and_restores(scan):
 
 
 def test_exclude_events_by_scan_participant_and_time(scan):
-    # ev_1 (11 s), ev_2 (30 s), ev_4 (12 s, excluded) are P01's; ev_3 is P02's.
+    # P01 has ev_1 (11s), ev_2 (30s), person-excluded ev_4 (12s); P02 has ev_3.
     assert _call("exclude_events", task_id="ss_a", start=20) == {"updated": 1}
     assert _excluded() == {"ev_2", "ev_4"}
+    # The person's exclusion stays; the agent restores only what it may.
     restored = _call("exclude_events", participant="P01", excluded=False)
-    assert restored == {"updated": 3}
-    assert _excluded() == set()
+    assert restored["updated"] == 2 and "hint" in restored
+    assert _excluded() == {"ev_4"}
     # A point event at the window's start belongs; one at its end does not.
     _call("exclude_events", participant="P01", start=11, end=30)
     assert _excluded() == {"ev_1", "ev_4"}
-    assert _last_activity()["writes"] == [
-        {"kind": "event", "id": "ev_1"},
-        {"kind": "event", "id": "ev_4"},
-    ]
+    assert _last_activity()["writes"] == [{"kind": "event", "id": "ev_1"}]
     _call("exclude_events", task_id="ss_a", event_ids=["ev_3", "nope"])
     assert _excluded() == {"ev_1", "ev_3", "ev_4"}
+
+
+def test_exclude_events_records_the_agent_and_keeps_others_off(scan):
+    _call("exclude_events", event_ids=["ev_1"])
+    event = next(e for e in screenspace_server._manifest["events"] if e["id"] == "ev_1")
+    assert event["excluded_by"] == "agent:test"
+    other = agent_tools.call_tool(
+        "exclude_events", {"event_ids": ["ev_1"], "excluded": False}, "agent:other"
+    )
+    assert other["updated"] == 0 and "ev_1" in _excluded()
+    # A person may always change it, and then owns the choice.
+    screenspace_server.set_events_excluded({"ev_1"}, False)
+    assert "excluded_by" not in event and "ev_1" not in _excluded()
 
 
 def test_exclude_events_needs_a_selector(scan):
@@ -915,6 +935,14 @@ def test_list_findings_reads_the_investigate_tab(project, monkeypatch):
     assert [item["id"] for item in rest["items"]] == [first["id"]]
     assert "next_offset" not in rest
     json.dumps(page)
+
+
+def test_list_findings_hides_known_names(project, monkeypatch):
+    monkeypatch.setattr(agent_loop, "_live", {})
+    transcripts_server._manifest["redact_terms"] = ["acme"]
+    agent_loop.save_finding("Who hired Bo?", "acme hired Bo.", None, "agent:scout")
+    turn = _call("list_findings")["items"][0]["turns"][0]
+    assert turn["answer"] == "[REDACTED_1] hired Bo."
 
 
 def test_save_region_stores_frame_fractions(scan, monkeypatch):
@@ -1638,6 +1666,8 @@ def runs(analyses, monkeypatch):
         "run_agent",
         lambda key, pid, force=False: started.append((key, pid, force)),
     )
+    monkeypatch.setattr(transcripts_server.llm_client, "is_model_installed", bool)
+    monkeypatch.setattr(config, "LLM_SUMMARY_MODEL", "some-model")
     return started
 
 
@@ -1656,12 +1686,34 @@ def test_run_analysis_starts_a_report_once_a_summary_exists(analyses, runs):
 
 def test_run_analysis_keeps_a_stored_result_unless_told(analyses, runs):
     analyses["summary"] = _SUMMARY
+    analyses["agent_analyses"] = {"summary": {"created_by": "agent:test"}}
     kept = _call("run_analysis", participant="P01", kind="summary")
     assert (kept["status"], runs, analyses["summary"]) == ("done", [], _SUMMARY)
 
     redone = _call("run_analysis", participant="P01", kind="summary", regenerate=True)
     assert (redone["status"], runs) == ("running", [("summary", "P01", True)])
-    assert "summary" not in analyses
+    # The old result stays until the new one commits.
+    assert analyses["summary"] == _SUMMARY
+
+
+def test_run_analysis_replaces_only_its_own_result(analyses, runs):
+    analyses["summary"] = _SUMMARY
+    for maker in (None, "agent:other"):
+        analyses["agent_analyses"] = {"summary": {"created_by": maker}} if maker else {}
+        refused = _refusal(
+            "run_analysis", participant="P01", kind="summary", regenerate=True
+        )
+        assert (refused.code, refused.fields) == (409, {"reason": "not_owner"})
+    assert (runs, analyses["summary"]) == ([], _SUMMARY)
+
+
+def test_run_analysis_needs_an_installed_model(analyses, runs, monkeypatch):
+    monkeypatch.setattr(
+        transcripts_server.llm_client, "is_model_installed", lambda _m: False
+    )
+    refused = _refusal("run_analysis", participant="P01", kind="summary")
+    assert (refused.code, refused.fields) == (409, {"reason": "model_missing"})
+    assert runs == []
 
 
 def test_run_analysis_refusals(analyses, runs, monkeypatch):
@@ -1702,4 +1754,4 @@ def test_require_redaction_is_on_by_default_and_named_in_the_refusal(project):
     assert config.REQUIRE_REDACTION_FOR_AGENTS is True
     _unscreen()
     refusal = _refusal("get_transcript", participant="P01")
-    assert "Require Redaction For Agents" in refusal.message
+    assert "Require redaction for agents" in refusal.message
