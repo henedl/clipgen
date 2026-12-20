@@ -603,6 +603,18 @@ def test_guest_cannot_open_another_google_sheet(client, collab_on, monkeypatch):
     assert opened.get_json()["reason"] == "not_shared"
 
 
+def test_guest_reads_no_host_recents_or_paths(client, collab_on):
+    start_settings.record_recent_input("/Users/host/Secret Client/videos")
+    start_settings.record_remote_host("http://10.0.0.7:8089", "other-host")
+    guest = client.get("/api/start-settings", environ_base=REMOTE).get_json()
+    assert sorted(guest["settings"]) == ["persist_enabled", "remember_window"]
+    assert "Secret Client" not in json.dumps(guest)
+    host = client.get("/api/start-settings").get_json()
+    assert host["settings"]["remote_hosts"]
+    assert client.get("/api/settings", environ_base=REMOTE).get_json()["path"] == ""
+    assert client.get("/api/settings").get_json()["path"]
+
+
 def test_host_bound_to_a_lan_address_is_local(combined_app, monkeypatch):
     monkeypatch.setattr(config, "BIND_HOST", "192.168.1.5")
     for address, local in (("192.168.1.5", True), ("192.168.1.20", False)):

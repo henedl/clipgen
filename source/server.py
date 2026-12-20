@@ -2627,7 +2627,8 @@ def _apply_settings_payload(
 def api_settings_get() -> FlaskResponse:
     return ok(
         settings=_settings_records(),
-        path=str(_studio_settings_path()),
+        # The file path names the host's home folder; a guest gets none.
+        path=str(_studio_settings_path()) if server_utils.is_local_request() else "",
         # `desktop` gates the reveal button: a native window can't open the path itself.
         desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
     )
@@ -4781,9 +4782,13 @@ def api_licenses() -> Response:
 
 
 def api_start_settings_get() -> Response:
+    settings = start_settings.load_start_settings()
+    if not server_utils.is_local_request():
+        # Recents, saved hosts and overrides name places on the host; a guest gets none.
+        settings = {k: settings[k] for k in ("persist_enabled", "remember_window")}
     # `desktop` gates the window-rect toggle: a browser tab has no window to remember.
     return ok(
-        settings=start_settings.load_start_settings(),
+        settings=settings,
         desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
         # Drives the overlay's first-run AI question.
         ai={
