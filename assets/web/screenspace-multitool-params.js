@@ -242,6 +242,7 @@
     targetIn.style.fontSize = "var(--text-xs)";
     targetIn.value = init.target_value != null ? init.target_value : "";
     targetIn.placeholder = "e.g. 100";
+    clipgenWheelNudge(targetIn);
     c2.appendChild(targetIn);
     r2.appendChild(c2);
     body.appendChild(r2);

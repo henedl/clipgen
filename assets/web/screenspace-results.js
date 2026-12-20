@@ -225,6 +225,7 @@
       state.certaintyCutoff = parseInt(this.value, 10) / 100;
       renderResults();
     });
+    clipgenWheelNudge(certaintySlider);
     attachHoverTooltip(certaintySlider, function () {
       return "Certainty threshold: " + certaintySlider.value + "%";
     }, { align: "center" });

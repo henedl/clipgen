@@ -998,6 +998,29 @@ var numberOrDefault = function (value, fallback) {
   return isNaN(n) ? fallback : n;
 };
 
+// Steps a range or number input and fires input; returns whether it moved.
+var stepNumberInput = function (ctrl, steps) {
+  var declared = ctrl.getAttribute("data-step");
+  var step = parseFloat(declared || ctrl.step) || 1;
+  var before = String(ctrl.value);
+  var value = numberOrDefault(before, 0);
+  var dir = steps > 0 ? 1 : -1;
+  var base = numberOrDefault(ctrl.min, 0);
+  var k = (value - base) / step;
+  if (declared && Math.abs(k - Math.round(k)) > 1e-6) {
+    // A typed off-step value counts its neighbouring declared step as the first step.
+    value = base + (dir > 0 ? Math.ceil(k) : Math.floor(k)) * step + (steps - dir) * step;
+  } else {
+    value += step * steps;
+  }
+  if (declared) ctrl.step = declared;
+  value = clamp(value, numberOrDefault(ctrl.min, -Infinity), numberOrDefault(ctrl.max, Infinity));
+  ctrl.value = String(Math.round(value * 1e6) / 1e6); // trim fractional-step float drift
+  if (String(ctrl.value) === before) return false;
+  ctrl.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+};
+
 // parseInt (base 10) with a fallback for NaN/empty/garbage input.
 var intOrDefault = function (value, fallback) {
   var n = parseInt(value, 10);
@@ -1249,6 +1272,64 @@ var clipgenWheelToHorizontal = function (el) {
     },
     { passive: false }
   );
+};
+
+// A wheel gesture belongs to its first target; a pause starts a new gesture.
+var WHEEL_GESTURE_GAP_MS = 200;
+var WHEEL_STEP_PX = 24;
+var WHEEL_CHANGE_MS = 250;
+var _wheelGesture = { watching: false, fresh: true, last: -Infinity, owner: null };
+
+// Hover a value and scroll to nudge it; Shift moves ten steps.
+var clipgenWheelNudge = function (ctrl, opts) {
+  opts = opts || {};
+  var g = _wheelGesture;
+  if (!g.watching) {
+    g.watching = true;
+    document.addEventListener(
+      "wheel",
+      function (e) {
+        g.fresh = e.timeStamp - g.last >= WHEEL_GESTURE_GAP_MS;
+        if (g.fresh) g.owner = null;
+        g.last = e.timeStamp;
+      },
+      { capture: true, passive: true }
+    );
+  }
+  var targets = [ctrl].concat(opts.targets || []);
+  var acc = 0, moved = false, idleTimer = null;
+
+  function settle() {
+    targets.forEach(function (t) { t.classList.remove("is-nudging"); });
+    if (moved) {
+      moved = false;
+      ctrl.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+
+  function onWheel(e) {
+    if (e.ctrlKey || ctrl.disabled || (opts.canNudge && !opts.canNudge())) return;
+    // A page scroll passing over the control keeps scrolling the page.
+    if (g.fresh) { g.owner = ctrl; acc = 0; }
+    else if (g.owner !== ctrl) return;
+    e.preventDefault();
+    var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    var steps = 0;
+    if (g.fresh || e.deltaMode !== 0) {
+      steps = d < 0 ? 1 : d > 0 ? -1 : 0;
+    } else {
+      // Trackpads send many small pixel deltas; step once per WHEEL_STEP_PX.
+      acc -= d;
+      steps = acc > 0 ? Math.floor(acc / WHEEL_STEP_PX) : Math.ceil(acc / WHEEL_STEP_PX);
+      acc -= steps * WHEEL_STEP_PX;
+    }
+    if (steps && stepNumberInput(ctrl, e.shiftKey ? steps * 10 : steps)) moved = true;
+    targets.forEach(function (t) { t.classList.add("is-nudging"); });
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(settle, WHEEL_CHANGE_MS);
+  }
+
+  targets.forEach(function (t) { t.addEventListener("wheel", onWheel, { passive: false }); });
 };
 
 // ---- API helpers (always check r.ok) ----

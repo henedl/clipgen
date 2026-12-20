@@ -420,6 +420,26 @@ def test_slider_numerals_accept_typed_values():
         assert cls in SCREENSPACE_CSS, f"{cls} is set in JS but never styled"
 
 
+def test_values_nudge_on_scroll():
+    """Every slider, readout and number field takes a wheel nudge; keys and wheel share one stepper."""
+    utils_js = read("screenspace-utils.js")
+
+    def fn(name):
+        start = utils_js.index("function " + name + "(")
+        return utils_js[start : utils_js.index("\n}\n", start)]
+
+    assert "clipgenWheelNudge(slider, {" in fn("rangeReadoutEdit")
+    assert "targets: [readout]" in fn("rangeReadoutEdit")
+    assert "clipgenWheelNudge(inp);" in fn("numberInput")
+    assert "clipgenWheelNudge(certaintySlider);" in read("screenspace-results.js")
+    assert "clipgenWheelNudge(targetIn);" in MULTITOOL_JS
+    assert "clipgenWheelNudge(slider, {" in read("video-controls.js")
+    start = SCREENSPACE_JS.index("function ssAdjustControl(")
+    assert "stepNumberInput(ctrl, dir);" in SCREENSPACE_JS[start : start + 400]
+    for cls in (".range-readout.is-nudging", ".audio-popover-value.is-nudging"):
+        assert cls in SCREENSPACE_CSS + read("tokens.css"), cls
+
+
 READOUT_JS = read("screenspace-readout.js")
 
 

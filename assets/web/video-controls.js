@@ -94,6 +94,11 @@
       slider.value = "100";
       commit();
     });
+    // Wheels carry no user activation; nudging before the context runs mutes WebKit.
+    clipgenWheelNudge(slider, {
+      targets: [value],
+      canNudge: function () { return !!AUDIO_CTX && AUDIO_CTX.state === "running"; },
+    });
     row.appendChild(label);
     row.appendChild(slider);
     row.appendChild(value);

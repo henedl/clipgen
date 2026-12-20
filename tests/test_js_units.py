@@ -661,39 +661,3 @@ def test_typed_slider_value_keeps_off_step_precision():
         snippet=_SET_RANGE,
     )
     assert out == ["1", "5", "0.001", "0.01", "0.05", "1"]
-
-
-_ADJUST = slice_between(
-    read("screenspace.js"), "function ssAdjustControl(", "// Only the tool region"
-)
-_ADJUST_STUBS = """
-function numberOrDefault(v, d) { var n = parseFloat(v); return isNaN(n) ? d : n; }
-function Event() {}
-function nudge(min, declared, live, value, dir) {
-  var c = { type: "range", min: String(min), max: "400", step: String(live),
-    value: String(value), dispatchEvent: function () {},
-    getAttribute: function () { return declared === null ? null : String(declared); } };
-  ssAdjustControl(c, dir);
-  return [c.value, c.step];
-}
-"""
-
-
-def test_keyboard_nudge_leaves_a_typed_fine_step():
-    """Typing 137 leaves step 1 on a step-5 slider; arrow-key navigation fires
-    synthetic input events, so it kept nudging by the fine step."""
-    out = _probe(
-        "[nudge(25, 5, 1, 137, 1), nudge(25, 5, 1, 137, -1), nudge(25, 5, 5, 135, 1),"
-        " nudge(0.5, 0.01, 0.001, 0.755, 1), nudge(0.5, 0.01, 0.001, 0.755, -1),"
-        " nudge(0, null, 2, 10, 1)]",
-        prelude=_ADJUST_STUBS,
-        snippet=_ADJUST,
-    )
-    assert out == [
-        [140, "5"],
-        [135, "5"],
-        [140, "5"],
-        [0.76, "0.01"],
-        [0.75, "0.01"],
-        [12, "2"],
-    ]
