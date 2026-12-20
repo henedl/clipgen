@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import math
 import re
 import threading
 import time
@@ -83,6 +84,9 @@ def check_args(schema: dict[str, Any], value: Any, where: str = "arguments") -> 
             numeric and isinstance(value, bool)
         ):
             raise fail(f"must be of type {kind}")
+        # JSON lets NaN and 1e999 through; neither is a usable time or count.
+        if numeric and not math.isfinite(value):
+            raise fail("must be a finite number")
     if "enum" in schema and value not in schema["enum"]:
         raise fail(f"must be one of {schema['enum']}")
     if "minimum" in schema and value < schema["minimum"]:

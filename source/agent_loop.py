@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import threading
 import time
 import uuid
@@ -275,10 +276,15 @@ def _evidence(raw: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict) or not item.get("participant"):
             continue
         try:
-            start = max(0.0, float(item.get("start")))
-            end = max(start, float(item.get("end") or start))
+            raw_start = float(item.get("start"))
+            raw_end = float(item.get("end") or raw_start)
         except (TypeError, ValueError):
             continue
+        # A NaN or infinite time breaks the JSON the Investigate tab reads.
+        if not (math.isfinite(raw_start) and math.isfinite(raw_end)):
+            continue
+        start = max(0.0, raw_start)
+        end = max(start, raw_end)
         kept.append(
             {
                 "participant": str(item["participant"]),

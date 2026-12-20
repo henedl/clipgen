@@ -234,6 +234,8 @@ def test_the_local_model_sees_the_core_loop_only():
         ({"type": "integer"}, 1.5, "must be of type integer"),
         ({"type": "string", "enum": ["a", "b"]}, "c", "must be one of"),
         ({"type": "number", "minimum": 0}, -1, "at least 0"),
+        ({"type": "number", "maximum": 60}, float("nan"), "finite number"),
+        ({"type": "number", "minimum": 0}, float("inf"), "finite number"),
         ({"type": "number", "maximum": 5}, 6, "at most 5"),
         ({"type": "number", "exclusiveMinimum": 0}, 0, "greater than 0"),
         ({"type": "string", "minLength": 1}, "", "must not be empty"),

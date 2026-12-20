@@ -991,3 +991,13 @@ def test_a_finding_names_the_clips_and_reels_it_made(study, monkeypatch):
         )
     assert refused.value.fields["reason"] == "bad_args"
     assert len(_saved(study)) == 1
+
+
+def test_evidence_drops_non_finite_times():
+    raw = [
+        {"participant": "P01", "start": 1e999, "end": 2},
+        {"participant": "P01", "start": "nan", "end": 2},
+        {"participant": "P01", "start": 3, "end": float("inf")},
+        {"participant": "P02", "start": 4, "end": 5},
+    ]
+    assert [e["participant"] for e in agent_loop._evidence(raw)] == ["P02"]
