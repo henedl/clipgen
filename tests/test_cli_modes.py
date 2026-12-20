@@ -29,71 +29,33 @@ def _args(**overrides):
         "verbose": False,
         "spreadsheet": None,
         "viewer": False,
-        "screenspace": False,
-        "transcripts": False,
-        "workflows": False,
-        "composer": False,
-        "overview": False,
+        "open": None,
     }
     base.update(overrides)
     return Namespace(**base)
 
 
-def test_workflows_mode_accepted_alone():
-    """--workflows alone validates and is reported active by mode detection."""
-    modes = cli._validate_mode_conflicts(_args(workflows=True))
-    assert modes["workflows"] is True
+@pytest.mark.parametrize("page", config.WEB_PAGES)
+def test_open_mode_accepted_alone(page):
+    """--open PAGE validates and is reported active by mode detection."""
+    modes = cli._validate_mode_conflicts(_args(open=page))
+    assert modes["open"] is True
 
 
-def test_workflows_mode_conflicts_with_other_web_modes():
-    """--workflows is mutually exclusive with the other web frontends."""
-    for other in ("studio", "screenspace", "transcripts"):
-        with pytest.raises(SystemExit):
-            cli._validate_mode_conflicts(_args(workflows=True, **{other: True}))
-
-
-def test_workflows_mode_conflicts_with_selection_flags():
-    """--workflows accepts only -s/-i/-o/-v, not selection/format modes."""
+def test_open_mode_conflicts_with_selection_flags():
+    """--open accepts only -s/-i/-o/-v, not selection/format modes."""
     with pytest.raises(SystemExit):
-        cli._validate_mode_conflicts(_args(workflows=True, batch=True))
+        cli._validate_mode_conflicts(_args(open="composer", batch=True))
 
 
-def test_composer_mode_accepted_alone():
-    """--composer alone validates and is reported active by mode detection."""
-    modes = cli._validate_mode_conflicts(_args(composer=True))
-    assert modes["composer"] is True
-
-
-def test_composer_mode_conflicts_with_other_web_modes():
-    """--composer is mutually exclusive with the other web frontends."""
-    for other in ("studio", "screenspace", "transcripts", "workflows"):
-        with pytest.raises(SystemExit):
-            cli._validate_mode_conflicts(_args(composer=True, **{other: True}))
-
-
-def test_composer_mode_conflicts_with_selection_flags():
-    """--composer accepts only -s/-i/-o/-v, not selection/format modes."""
+def test_open_flag_parses_page(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open", "overview"])
+    assert cli.parse_arguments().open == "overview"
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open"])
+    assert cli.parse_arguments().open == "studio"
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open", "nope"])
     with pytest.raises(SystemExit):
-        cli._validate_mode_conflicts(_args(composer=True, batch=True))
-
-
-def test_overview_mode_accepted_alone():
-    """--overview alone validates and is reported active by mode detection."""
-    modes = cli._validate_mode_conflicts(_args(overview=True))
-    assert modes["overview"] is True
-
-
-def test_overview_mode_conflicts_with_other_web_modes():
-    """--overview is mutually exclusive with the other web frontends."""
-    for other in ("studio", "screenspace", "transcripts", "workflows"):
-        with pytest.raises(SystemExit):
-            cli._validate_mode_conflicts(_args(overview=True, **{other: True}))
-
-
-def test_overview_mode_conflicts_with_selection_flags():
-    """--overview accepts only -s/-i/-o/-v, not selection/format modes."""
-    with pytest.raises(SystemExit):
-        cli._validate_mode_conflicts(_args(overview=True, batch=True))
+        cli.parse_arguments()
 
 
 def test_run_cli_mode_rejects_chronologic_in_mixed_mode(monkeypatch):

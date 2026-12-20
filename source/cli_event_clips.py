@@ -374,7 +374,7 @@ def _run_ss_clips(args: argparse.Namespace) -> None:
             "No Screenspace events found.",
             [
                 (
-                    "Run --screenspace (UI) or --ss-task to generate events first, "
+                    "Run --open screenspace or --ss-task to generate events first, "
                     "or check your input/output directory."
                 )
             ],
@@ -437,7 +437,7 @@ def _run_transcript_clips(args: argparse.Namespace) -> None:
             "No transcripts found.",
             [
                 (
-                    "Run --transcribe (with a clip mode) or --pre-transcribe / --transcripts "
+                    "Run --transcribe (with a clip mode) or --pre-transcribe / --open transcripts "
                     "to generate transcripts first."
                 )
             ],
@@ -574,7 +574,7 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
             "No transcripts found.",
             [
                 (
-                    "Run --transcribe (with a clip mode) or --pre-transcribe / --transcripts "
+                    "Run --transcribe (with a clip mode) or --pre-transcribe / --open transcripts "
                     "to generate transcripts first."
                 )
             ],

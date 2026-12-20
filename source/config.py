@@ -195,6 +195,15 @@ MANIFEST_FILENAME: str = "clipgen.json"  # one sectioned state file per output d
 SERVER_PORT: int = (
     8089  # port for the combined Studio/Screenspace/Transcripts Flask server
 )
+# Pages `--open PAGE` can land on; the first is the default.
+WEB_PAGES: tuple[str, ...] = (
+    "studio",
+    "screenspace",
+    "transcripts",
+    "workflows",
+    "composer",
+    "overview",
+)
 # Desktop chrome (desktop_chrome.py): AppKit and CSS share these via render_index_html() custom properties.
 DESKTOP_CHROME_BAR_HEIGHT: int = 48  # titlebar band height; drives --topnav-height
 # Traffic lights span 16 + 40 + 14 = 70px; remainder is gap before brand.

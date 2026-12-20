@@ -87,7 +87,7 @@ port or you will measure a stale process:
 pkill -f "clipgen.app/Contents/MacOS/clipgen"; sleep 3
 lsof -nP -iTCP:8089 -sTCP:LISTEN >/dev/null && { echo "ABORT: port held"; exit 1; }
 start=$(python3 -c 'import time;print(time.time())')
-./dist/clipgen.app/Contents/MacOS/clipgen --studio --browser >/dev/null 2>&1 &
+./dist/clipgen.app/Contents/MacOS/clipgen --open --window browser >/dev/null 2>&1 &
 for i in $(seq 1 80); do curl -s -o /dev/null --max-time 1 http://127.0.0.1:8089/studio/ && break; sleep 0.5; done
 python3 -c "print(f'{$(python3 -c 'import time;print(time.time())') - $start:.1f}s')"
 ```

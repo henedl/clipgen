@@ -2,7 +2,7 @@
 
 The bar itself (NSMenu, key equivalents, the Window menu) cannot exist under
 pytest — per the desktop_chrome precedent, native chrome is measured manually
-with ``uv run clipgen.py --studio --desktop -v``. What *is* testable is the
+with ``uv run clipgen.py --open --window desktop -v``. What *is* testable is the
 decision layer: the Tier 1 menu tree pywebview is handed (titles, order, what
 each action does), the platform gate, the topnav sync, and the source-shape
 rules that keep the Linux CI typecheck green.

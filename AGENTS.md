@@ -13,10 +13,10 @@ uv run clipgen.py --help                                    # full mode and flag
 uv run --extra dev pytest -c tests/pytest.ini               # tests (see agents/skills/test/SKILL.md)
 uv run ruff format --check && uv run ruff check --fix && uv run ty check  # pre-commit (see agents/skills/check/SKILL.md)
 
-uv run clipgen.py --studio                                  # spreadsheet UI (-s optional)
-uv run clipgen.py --screenspace -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/screenspace/
-uv run clipgen.py --transcripts -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/transcripts/
-uv run clipgen.py --composer -i INPUT_DIR -o OUTPUT_DIR     # http://127.0.0.1:8089/composer/
+uv run clipgen.py --open                                    # Studio, the spreadsheet UI (-s optional)
+uv run clipgen.py --open screenspace -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/screenspace/
+uv run clipgen.py --open transcripts -i INPUT_DIR -o OUTPUT_DIR  # http://127.0.0.1:8089/transcripts/
+uv run clipgen.py --open composer -i INPUT_DIR -o OUTPUT_DIR     # http://127.0.0.1:8089/composer/
 uv run clipgen.py --serve -i INPUT_DIR -o OUTPUT_DIR        # headless, agent access on (see agents/skills/agent/SKILL.md)
 uv run clipgen.py --agent get_project -o OUTPUT_DIR         # one agent tool call on the running server, JSON on stdout
 uv run clipgen.py --mcp -i INPUT_DIR -o OUTPUT_DIR          # the agent tools as an MCP stdio server
@@ -123,13 +123,13 @@ The version lives in [build/VERSION](build/VERSION). Agents bump the patch numbe
 - `generate_list()`, `sheet.find()`, and `sheet.get_all_values()` are Google Sheets API calls and heavily rate-limited. Repeated calls get throttled **without warnings**, which masquerades as bugs (e.g. silently skipped timestamps) and makes development difficult.
 - **A fragmented MP4 (OBS "fragmented recording") looks healthy server-side and is broken in the browser.** Detect with `video.probe_container_seekability()` — never ffprobe, which cannot tell the containers apart — and fix with `video.remux_to_faststart()`. Full story: the probe's docstring in [video.py](source/video.py).
 - **All Python modules live in [source/](source/); the repo root holds only the `clipgen.py` launcher.** `source/` is not a package — it goes on `sys.path` and modules import by bare name (`import config`). A new module must also be listed in `pyproject.toml` `[tool.setuptools] py-modules`, or installed/frozen builds die with `ModuleNotFoundError` (source-tree pytest masks the omission; `tests/test_packaging.py` guards it). Repo-root paths resolve through `utils.get_bundled_assets_root()`, never a hand-rolled `Path(__file__).parent` (`tests/test_source_conventions.py` bans it). God-file splits: [agents/skills/split-module/SKILL.md](agents/skills/split-module/SKILL.md).
-- **Native window chrome cannot be reasoned about, only measured.** Before touching [desktop_chrome.py](source/desktop_chrome.py), run `uv run clipgen.py --studio --desktop -v` and read the printed titlebar view shapes; three fixes written from plausible models were all wrong. The module docstring holds the full story (Sequoia sharing-pill behavior, the notification gap, the deferred re-check chain).
+- **Native window chrome cannot be reasoned about, only measured.** Before touching [desktop_chrome.py](source/desktop_chrome.py), run `uv run clipgen.py --open --window desktop -v` and read the printed titlebar view shapes; three fixes written from plausible models were all wrong. The module docstring holds the full story (Sequoia sharing-pill behavior, the notification gap, the deferred re-check chain).
 - **Browser UIs are hub + satellite.** Six pages share state through a `window.Clipgen*` namespace (`SS`/`TS`/`STUDIO`/`OV`/`WF`/`CO`) with same-named guarded delegators in the hub. A bare cross-file reference to a moved `var` throws a runtime `ReferenceError` that `node --check` cannot see, and load order is a contract. Procedure and worked examples: [agents/skills/carve-satellite/SKILL.md](agents/skills/carve-satellite/SKILL.md); file inventory: the `assets/web/` row in [agents/ARCHITECTURE.md](agents/ARCHITECTURE.md); guard: `tests/test_frontend_satellite_wiring.py`.
 - Studio Build Reel uses two paths: `/studio/api/reel` (spreadsheet-only queues; re-resolves cells from the sheet, ignores panel order) and `/studio/api/reel-direct` (intake/mixed queues; panel order, no highlights). Details in the route docstrings in [server.py](source/server.py).
 
 ## Pointers
 
-- **CLI modes and flags** — `uv run clipgen.py --help`. Gotchas: `-H/--highlights` scores a reel by severity/uniqueness/annotations (default 180s budget; pass seconds e.g. `-H 120`). `--studio`, `--screenspace`, and `--transcripts` share one Flask app but are mutually exclusive.
+- **CLI modes and flags** — `uv run clipgen.py --help`. Gotchas: `-H/--highlights` scores a reel by severity/uniqueness/annotations (default 180s budget; pass seconds e.g. `-H 120`). `--open PAGE` picks the landing page of one Flask app that serves them all; `--window desktop|browser` picks where.
 - **Spreadsheet layout** — required columns: **ID**, **Observation**, **Category**; participant columns start with `P` or `G`; optional `Baseline time` row. Details in [spreadsheet.py](source/spreadsheet.py) module docstring and [README.md](README.md).
 - **Tests** — [agents/skills/test/SKILL.md](agents/skills/test/SKILL.md). Every new CLI mode, flag, or selector needs at least one smoke test. A test that lands in `--durations=20` gets [agents/skills/test-perf/SKILL.md](agents/skills/test-perf/SKILL.md) before it ships.
 - **Performance** — [agents/PERFORMANCE.md](agents/PERFORMANCE.md). Measure before optimizing: [agents/skills/profile/SKILL.md](agents/skills/profile/SKILL.md) (`--profile`, `--profile-sample`, `/api/profile`, `shot.py --perf`).

@@ -239,7 +239,7 @@ Version: this ships as `feat(transcripts): ...`, so bump the patch in `build/VER
 ## Verification
 
 1. `uv run build/fetch_binaries.py`, then run `nemo-speech doctor` from `build/vendor/macos-arm64/bin/`.
-2. `uv run clipgen.py --transcripts -i <fixtures> -o <out>`:
+2. `uv run clipgen.py --open transcripts -i <fixtures> -o <out>`:
    - Pick Nemotron 3.5 in Settings, confirm the download, watch the progress bar finish.
    - Transcribe P03. Check segments, word timing in the editor, marks, and search.
    - Repeat with Parakeet v3.

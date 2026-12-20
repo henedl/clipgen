@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Run clipgen Studio against ~/Projects/clipgen with the 'clipgen-test' sheet.
-# Opens the native desktop window; pass --browser to get a browser tab instead.
+# Opens the native desktop window; pass --window browser for a browser tab.
 # macOS only for now.
 set -e
 
@@ -22,4 +22,4 @@ cd "$REPO_ROOT"
 # Conductor drops in via .worktreeinclude, resolved against cwd.
 MEDIA_DIR="${CONDUCTOR_ROOT_PATH:-$HOME/Projects/clipgen}"
 
-exec uv run clipgen.py -i "$MEDIA_DIR" -s "clipgen-test" --desktop --studio "$@"
+exec uv run clipgen.py -i "$MEDIA_DIR" -s "clipgen-test" --open studio --window desktop "$@"

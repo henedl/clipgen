@@ -31,7 +31,7 @@ uv run clipgen.py -b --transcribe -s "Study" -i INPUT_DIR -o OUTPUT_DIR
 ## Step 3: Launch transcript workspace
 
 ```
-uv run clipgen.py --transcripts -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --open transcripts -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 UI at `http://127.0.0.1:8089/transcripts/`

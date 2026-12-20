@@ -255,49 +255,22 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         help="Regenerate all media artifacts from saved manifest (no spreadsheet needed)",
     )
     viewer_manifest.add_argument(
-        "--studio",
-        action="store_true",
-        help="Launch the Studio web interface for interactive artifact generation and reel building",
+        "--open",
+        nargs="?",
+        const="studio",
+        choices=config.WEB_PAGES,
+        metavar="PAGE",
+        help=f"Launch a web page: {', '.join(config.WEB_PAGES)} (default: studio)",
     )
     viewer_manifest.add_argument(
-        "--screenspace",
-        action="store_true",
-        help="Launch the Screenspace analysis interface for video frame analysis",
-    )
-    viewer_manifest.add_argument(
-        "--transcripts",
-        action="store_true",
-        help="Launch the Transcript workspace for viewing, editing, and managing transcriptions",
-    )
-    viewer_manifest.add_argument(
-        "--workflows",
-        action="store_true",
-        help="Launch the Workflows node-canvas for chaining clip, Screenspace, and transcript actions",
-    )
-    viewer_manifest.add_argument(
-        "--composer",
-        action="store_true",
-        help="Launch the Composer timeline for cutting source videos and reviewing markers",
-    )
-    viewer_manifest.add_argument(
-        "--overview",
-        action="store_true",
-        help="Launch the Overview frontend (Metadata, Convergence, Reports)",
-    )
-    viewer_manifest.add_argument(
-        "--desktop",
-        action="store_true",
-        help="Open the web frontend in a native window instead of a browser (implies --studio when no frontend is given)",
-    )
-    viewer_manifest.add_argument(
-        "--browser",
-        action="store_true",
-        help="Open the web frontend in the default browser; overrides --desktop (implies --studio when no frontend is given)",
+        "--window",
+        choices=("desktop", "browser"),
+        help="Open the page in a native window or the default browser (implies --open)",
     )
     viewer_manifest.add_argument(
         "--serve",
         action="store_true",
-        help="Serve the web frontend without opening a browser or window, with agent access on (implies --studio when no frontend is given)",
+        help="Serve the web page without opening a browser or window, with agent access on (implies --open)",
     )
     viewer_manifest.add_argument(
         "--port",
@@ -369,7 +342,7 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
         help=(
             "Re-run a saved Screenspace task from the manifest by id, re-extracting "
             "reference frames from the source video. The only headless path for "
-            "multitool tasks (build the chain in --screenspace, then run it here). "
+            "multitool tasks (build the chain in --open screenspace, then run it here). "
             "Find ids with --ss-list-tasks."
         ),
     )
@@ -824,8 +797,10 @@ Examples:
   python clipgen.py -b --viewer            Timeline viewer after batch run
   python clipgen.py --viewer               Regenerate clips_viewer.html from saved manifest
   python clipgen.py --regenerate            Regenerate all media artifacts from saved manifest
-  python clipgen.py --studio                  Launch Studio web interface
-  python clipgen.py --studio -s "My Study"   Studio with specific spreadsheet
+  python clipgen.py --open                  Launch Studio web interface
+  python clipgen.py --open -s "My Study"    Studio with specific spreadsheet
+  python clipgen.py --open composer --window desktop
+                                           Composer in a native window
   python clipgen.py -b -i ./videos -o ./out   Custom input/output directories
   python clipgen.py -b --set TITLECARDS_ENABLED=false   No titlecards this run
   python clipgen.py --set help             List every setting --set accepts

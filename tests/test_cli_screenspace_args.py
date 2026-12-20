@@ -32,9 +32,7 @@ def _ss_args(**overrides):
         "viewer": False,
         "manifest": False,
         "regenerate": False,
-        "studio": False,
-        "screenspace": False,
-        "transcripts": False,
+        "open": None,
         "timeline_viewer": False,
         "gallery": None,
         "interval": None,
@@ -282,7 +280,7 @@ def test_ss_build_params_color_average_omits_mode():
                 "ss_target_color": "#FF0000",
                 "ss_tolerance": "20,30,30",
                 "ss_threshold": 0.85,
-                "studio": True,
+                "open": "studio",
             },
             id="ss-task-vs-studio",
         ),
@@ -291,7 +289,7 @@ def test_ss_build_params_color_average_omits_mode():
             id="summarize-vs-pre-transcribe",
         ),
         pytest.param(
-            {"ss_run_task": "ss_abc", "studio": True}, id="ss-run-task-vs-studio"
+            {"ss_run_task": "ss_abc", "open": "studio"}, id="ss-run-task-vs-studio"
         ),
     ],
 )
@@ -310,7 +308,7 @@ def test_validate_returns_dict_shape():
     modes = cli._validate_mode_conflicts(args)
     assert isinstance(modes, dict)
     assert modes["ss_list_regions"] is True
-    assert modes["studio"] is False
+    assert modes["open"] is False
     assert modes["gallery_arg"] is None
 
 

@@ -30,8 +30,7 @@ def _base_args(**overrides):
         "verbose": False,
         "spreadsheet": None,
         "viewer": False,
-        "screenspace": False,
-        "transcripts": False,
+        "open": None,
         "pre_transcribe": None,
         "ss_task": None,
         "ss_list_regions": False,
@@ -100,7 +99,7 @@ def test_export_dispatch_calls_run_cli_export(monkeypatch):
 
 
 def test_export_conflicts_with_studio(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--export", "--studio"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--export", "--open"])
     args = cli.parse_arguments()
     with pytest.raises(SystemExit) as exc:
         cli._validate_mode_conflicts(args)
@@ -111,8 +110,8 @@ def test_export_conflicts_with_studio(monkeypatch):
     "argv",
     [
         ["clipgen.py", "--profile", "--ss-task", "change", "P01"],
-        ["clipgen.py", "--profile", "--screenspace"],
-        ["clipgen.py", "--profile-output", "/tmp/p.json", "--screenspace"],
+        ["clipgen.py", "--profile", "--open", "screenspace"],
+        ["clipgen.py", "--profile-output", "/tmp/p.json", "--open", "screenspace"],
     ],
 )
 def test_profile_combines_with_modes(monkeypatch, argv):
@@ -221,11 +220,11 @@ def test_profile_sample_parses_rate_and_starts_sampler(monkeypatch):
     import config
     import profiling
 
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--profile-sample", "--studio"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--profile-sample", "--open"])
     assert cli.parse_arguments().profile_sample == 100
     monkeypatch.setattr("sys.argv", ["clipgen.py", "--profile-sample", "250"])
     assert cli.parse_arguments().profile_sample == 250
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--studio"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open"])
     assert cli.parse_arguments().profile_sample is None
 
     started = []
@@ -262,7 +261,7 @@ def test_profile_flag_default_leaves_profiling_off(monkeypatch):
 def test_web_mode_without_spreadsheet_dispatches_standalone(
     monkeypatch, flag, expected_default_page
 ):
-    """--studio / --screenspace / --transcripts without -s launches the combined
+    """--open PAGE without -s launches the combined
     server with worksheet=None and the right default page."""
     import server
 
@@ -296,7 +295,7 @@ def test_web_mode_without_spreadsheet_dispatches_standalone(
 
     monkeypatch.setattr(cli, "_try_silent_google_auth", fail_silent_auth)
 
-    args = _base_args(**{flag: True})
+    args = _base_args(open=flag)
     result = cli._dispatch_standalone_mode(args, cli_mode=False, gallery_arg=None)
 
     assert result is True
@@ -444,7 +443,7 @@ def test_frozen_no_args_launches_studio(monkeypatch, tmp_path):
 def test_frozen_with_explicit_flag_is_respected(monkeypatch, tmp_path):
     """Frozen binary invoked with an explicit flag must not be overridden."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen", "--screenspace"])
+    monkeypatch.setattr("sys.argv", ["clipgen", "--open", "screenspace"])
     monkeypatch.setattr("sys.frozen", True, raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -458,9 +457,9 @@ def test_frozen_with_explicit_flag_is_respected(monkeypatch, tmp_path):
 
 
 def test_frozen_no_args_with_browser_flag_uses_browser(monkeypatch, tmp_path):
-    """--browser is the escape hatch out of the desktop window."""
+    """--window browser is the escape hatch out of the desktop window."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen", "--browser"])
+    monkeypatch.setattr("sys.argv", ["clipgen", "--window", "browser"])
     monkeypatch.setattr("sys.frozen", True, raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -471,9 +470,9 @@ def test_frozen_no_args_with_browser_flag_uses_browser(monkeypatch, tmp_path):
 
 
 def test_desktop_flag_from_source_opens_window(monkeypatch, tmp_path):
-    """--desktop alone means Studio in a window, mirroring a double-click."""
+    """--window desktop alone means Studio in a window, like a double-click."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--desktop"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--window", "desktop"])
     monkeypatch.delattr("sys.frozen", raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -487,7 +486,7 @@ def test_desktop_flag_from_source_opens_window(monkeypatch, tmp_path):
 def test_web_frontend_from_source_defaults_to_browser(monkeypatch, tmp_path):
     """A plain source-checkout launch keeps the pre-existing browser behaviour."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--composer"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open", "composer"])
     monkeypatch.delattr("sys.frozen", raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -500,7 +499,7 @@ def test_web_frontend_from_source_defaults_to_browser(monkeypatch, tmp_path):
 
 def test_frozen_no_args_threads_into_standalone_branch(monkeypatch, tmp_path):
     """Frozen-no-argv must dispatch through the no-spreadsheet branch in
-    _dispatch_standalone_mode, not the later --studio + -s branch that goes
+    _dispatch_standalone_mode, not the later --open + -s branch that goes
     through worksheet selection."""
     import excel_io
 
@@ -1274,7 +1273,7 @@ class TestInstallGuidance:
 
 
 def test_desktop_with_spreadsheet_defers_auth_and_selection(monkeypatch, tmp_path):
-    """`-s` + --desktop must launch the window path immediately: no Google auth
+    """`-s` + --window desktop must launch the window path immediately: no Google auth
     and no worksheet selection on the main thread."""
     import desktop
 
@@ -1298,7 +1297,7 @@ def test_desktop_with_spreadsheet_defers_auth_and_selection(monkeypatch, tmp_pat
         ),
     )
     monkeypatch.setattr(
-        "sys.argv", ["clipgen.py", "--studio", "--desktop", "-s", "mystudy"]
+        "sys.argv", ["clipgen.py", "--open", "--window", "desktop", "-s", "mystudy"]
     )
 
     with pytest.raises(SystemExit) as exc:
@@ -1400,7 +1399,7 @@ def test_serve_with_spreadsheet_defers_the_open(monkeypatch, tmp_path):
         lambda *_a, **_kw: pytest.fail("--serve must not prompt for a worksheet"),
     )
     monkeypatch.setattr(
-        "sys.argv", ["clipgen.py", "--screenspace", "--serve", "-s", "mystudy"]
+        "sys.argv", ["clipgen.py", "--open", "screenspace", "--serve", "-s", "mystudy"]
     )
 
     with pytest.raises(SystemExit) as exc:
@@ -1417,7 +1416,7 @@ def test_a_browser_launch_keeps_agent_access_off(monkeypatch, tmp_path):
     import config
 
     captured = _capture_server_start(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--composer"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open", "composer"])
     monkeypatch.delattr("sys.frozen", raising=False)
 
     with pytest.raises(SystemExit):

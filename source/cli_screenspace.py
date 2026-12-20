@@ -482,7 +482,7 @@ def _run_ss_task(args: argparse.Namespace) -> None:
         hint = (
             f"Available regions: {', '.join(available)}"
             if available
-            else "No regions defined. Use --screenspace to define regions in the web UI first."
+            else "No regions defined. Use --open screenspace to define regions first."
         )
         utils.error_print(f"Region {region_name!r} not found.", [hint])
         sys.exit(1)

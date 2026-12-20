@@ -3,7 +3,7 @@
 ## Launch the UI
 
 ```
-uv run clipgen.py --screenspace -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --open screenspace -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 UI available at `http://127.0.0.1:8089/screenspace/`
@@ -60,7 +60,7 @@ uv run clipgen.py --ss-task scene P01 myregion \
 
 ### Re-run a saved task (multitool, scene, any type)
 
-Multitool chains and complex scene setups are easiest to build in the `--screenspace`
+Multitool chains and complex scene setups are easiest to build in the `--open screenspace`
 UI. Once saved to the manifest, re-run any task headlessly by id. Reference frames are
 re-extracted from the source video:
 

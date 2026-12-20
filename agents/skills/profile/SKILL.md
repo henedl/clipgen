@@ -279,7 +279,7 @@ project without touching it, point `-i` at the media, copy only the sheet and
 
 ```bash
 mkdir -p /tmp/proj/out && cp study.xlsx /tmp/proj/ && cp clipgen.json /tmp/proj/out/
-BROWSER=/usr/bin/true uv run clipgen.py --studio -s /tmp/proj/study.xlsx \
+BROWSER=/usr/bin/true uv run clipgen.py --open -s /tmp/proj/study.xlsx \
     -i /path/to/real/media -o /tmp/proj/out --no-input --profile-sample &
 curl -s "http://127.0.0.1:8089/api/profile?reset=1" > /dev/null   # open a window
 # ...load a page, run a job...

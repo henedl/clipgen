@@ -81,7 +81,7 @@ def test_parse_transcript_clips_with_mark(monkeypatch):
     "args_overrides,expects_exit",
     [
         ({"ss_clips": True, "transcript_clips": True}, True),
-        ({"ss_clips": True, "studio": True}, True),
+        ({"ss_clips": True, "open": "studio"}, True),
         (
             {
                 "ss_clips": True,
@@ -92,7 +92,7 @@ def test_parse_transcript_clips_with_mark(monkeypatch):
             },
             True,
         ),
-        ({"transcript_clips": True, "screenspace": True}, True),
+        ({"transcript_clips": True, "open": "screenspace"}, True),
         # Previously-uncaught pairs: --ss-run-task was in no other mode's
         # conflict list and vice-versa. The all-pairs derivation closes the gap.
         ({"ss_run_task": "ss_1", "ss_clips": True}, True),
@@ -671,7 +671,7 @@ def test_transcript_mark_conflicts_with_transcript_clips():
 
 
 def test_transcript_mark_conflicts_with_studio():
-    args = _ss_args(transcript_mark="x", studio=True)
+    args = _ss_args(transcript_mark="x", open="studio")
     with pytest.raises(SystemExit):
         cli._validate_mode_conflicts(args)
 

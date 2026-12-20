@@ -30,9 +30,7 @@ def _agent_args(**overrides):
         "viewer": False,
         "manifest": False,
         "regenerate": False,
-        "studio": False,
-        "screenspace": False,
-        "transcripts": False,
+        "open": None,
         "timeline_viewer": False,
         "gallery": None,
         "interval": None,
@@ -126,7 +124,7 @@ def test_overwrite_with_agent_flag_passes():
 
 
 def test_summarize_conflicts_with_screenspace_ui():
-    args = _agent_args(summarize=[], screenspace=True)
+    args = _agent_args(summarize=[], open="screenspace")
     with pytest.raises(SystemExit):
         cli._validate_mode_conflicts(args)
 

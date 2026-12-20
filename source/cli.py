@@ -989,7 +989,7 @@ _BASE_SELECTOR_ATTRS = _SELECTION_ATTRS + ("screen", "gif", "viewer", "regenerat
 # Headless CLI modes additionally conflict with --highlights.
 _CLI_SELECTOR_ATTRS = _BASE_SELECTOR_ATTRS + ("highlights",)
 # Flags a served web page accepts, named in its conflict hint.
-_WEB_PAGE_FLAGS = "-s, -i/-o, -v, --desktop, --browser, --serve, --port, --host"
+_WEB_PAGE_FLAGS = "-s, -i/-o, -v, --window, --serve, --port, --host"
 
 
 class _ModeSpec(NamedTuple):
@@ -1023,51 +1023,17 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         selector_attrs=_BASE_SELECTOR_ATTRS,
     ),
     _ModeSpec(
-        key="studio",
-        error="--studio cannot be combined with mode, format, or --viewer/--regenerate flags.",
-        hint=f"Allowed with --studio: {_WEB_PAGE_FLAGS}.",
+        key="open",
+        error="--open cannot be combined with mode, format, or --viewer/--regenerate flags.",
+        hint=f"Allowed with --open: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="screenspace",
-        error="--screenspace cannot be combined with mode, format, or --viewer/--regenerate/--studio flags.",
-        hint=f"Allowed with --screenspace: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="transcripts",
-        error="--transcripts cannot be combined with mode, format, or --viewer/--regenerate/--studio/--screenspace flags.",
-        hint=f"Allowed with --transcripts: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="workflows",
-        error="--workflows cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint=f"Allowed with --workflows: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="composer",
-        error="--composer cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint=f"Allowed with --composer: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="overview",
-        error="--overview cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint=f"Allowed with --overview: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
+        is_value=True,
         implies_cli_mode=False,
     ),
     _ModeSpec(
         key="gallery",
         # `gallery` carries an optional VIDEO arg, so presence means active.
-        error="--gallery cannot be combined with selection modes, --viewer, --regenerate, --studio, or --timeline-viewer.",
+        error="--gallery cannot be combined with selection modes, --viewer, --regenerate, --open, or --timeline-viewer.",
         hint="Only --gif, --interval, --set, -i/-o (directories), and -v (verbose) may be used alongside --gallery.",
         # Gallery permits --screen and --gif as output-format toggles.
         selector_attrs=tuple(
@@ -1078,7 +1044,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
     ),
     _ModeSpec(
         key="pre_transcribe",
-        error="--pre-transcribe cannot be combined with mode, format, or --studio/--screenspace/--transcripts flags.",
+        error="--pre-transcribe cannot be combined with mode, format, or --open.",
         hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --pre-transcribe.",
         # pre-transcribe additionally conflicts with --highlights.
         is_value=True,
@@ -1389,37 +1355,23 @@ def _maybe_apply_persisted_dirs(args: Any) -> None:
             config.OUTPUT_DIR = last_output
 
 
-# Ordered so the first match wins, matching the mutually-exclusive frontend
-# flags validated by _validate_mode_conflicts.
-_WEB_MODES = (
-    "studio",
-    "screenspace",
-    "transcripts",
-    "workflows",
-    "composer",
-    "overview",
-)
-
-
 def _resolve_web_mode(args: Any) -> str | None:
-    """Return the web frontend requested by *args*, or None if none was."""
-    for mode in _WEB_MODES:
-        if getattr(args, mode, False):
-            return mode
-    return None
+    """Return the web page requested by *args*, or None if none was."""
+    return getattr(args, "open", None)
 
 
 def _use_desktop_window(args: Any) -> bool:
     """Decide whether a web frontend opens in a native window or the browser.
 
-    ``--browser`` always wins. Otherwise a window is used when asked for with
-    ``--desktop``, or when a frozen bundle was launched with no arguments at all
+    ``--window browser`` always wins. Otherwise a window is used when asked for
+    with ``--window desktop``, or when a frozen bundle was launched with no arguments at all
     — a Finder/Explorer double-click. Every other invocation, including every
     explicit CLI run of a frozen binary, keeps the browser behaviour.
     """
-    if getattr(args, "browser", False) or getattr(args, "serve", False):
+    window = getattr(args, "window", None)
+    if window == "browser" or getattr(args, "serve", False):
         return False
-    if getattr(args, "desktop", False):
+    if window == "desktop":
         return True
     return bool(getattr(sys, "frozen", False)) and not sys.argv[1:]
 
@@ -1636,16 +1588,11 @@ def main() -> None:
     profiling.mark("startup.args_parsed")
     _dispatch_agent_client(args)
 
-    # Frozen bundle with no args (Finder/Explorer double-click) lands in Studio.
-    if getattr(sys, "frozen", False) and not sys.argv[1:]:
-        args.studio = True
-
-    # --desktop / --browser / --serve name a surface, not a frontend; default to Studio.
-    surface_only = any(
-        getattr(args, flag, False) for flag in ("desktop", "browser", "serve")
-    )
-    if surface_only and _resolve_web_mode(args) is None:
-        args.studio = True
+    # A frozen double-click, --window or --serve name no page: land in Studio.
+    frozen_click = getattr(sys, "frozen", False) and not sys.argv[1:]
+    surface = getattr(args, "window", None) or getattr(args, "serve", False)
+    if (frozen_click or surface) and _resolve_web_mode(args) is None:
+        args.open = config.WEB_PAGES[0]
 
     utils.NO_INPUT_MODE = bool(getattr(args, "no_input", False))
 
