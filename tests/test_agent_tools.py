@@ -858,21 +858,32 @@ def test_exclude_events_hides_and_restores(scan):
 
 
 def test_exclude_events_by_scan_participant_and_time(scan):
-    # ev_1 (11 s), ev_2 (30 s), ev_4 (12 s, excluded) are P01's; ev_3 is P02's.
+    # P01 has ev_1 (11s), ev_2 (30s), person-excluded ev_4 (12s); P02 has ev_3.
     assert _call("exclude_events", task_id="ss_a", start=20) == {"updated": 1}
     assert _excluded() == {"ev_2", "ev_4"}
+    # The person's exclusion stays; the agent restores only what it may.
     restored = _call("exclude_events", participant="P01", excluded=False)
-    assert restored == {"updated": 3}
-    assert _excluded() == set()
+    assert restored["updated"] == 2 and "hint" in restored
+    assert _excluded() == {"ev_4"}
     # A point event at the window's start belongs; one at its end does not.
     _call("exclude_events", participant="P01", start=11, end=30)
     assert _excluded() == {"ev_1", "ev_4"}
-    assert _last_activity()["writes"] == [
-        {"kind": "event", "id": "ev_1"},
-        {"kind": "event", "id": "ev_4"},
-    ]
+    assert _last_activity()["writes"] == [{"kind": "event", "id": "ev_1"}]
     _call("exclude_events", task_id="ss_a", event_ids=["ev_3", "nope"])
     assert _excluded() == {"ev_1", "ev_3", "ev_4"}
+
+
+def test_exclude_events_records_the_agent_and_keeps_others_off(scan):
+    _call("exclude_events", event_ids=["ev_1"])
+    event = next(e for e in screenspace_server._manifest["events"] if e["id"] == "ev_1")
+    assert event["excluded_by"] == "agent:test"
+    other = agent_tools.call_tool(
+        "exclude_events", {"event_ids": ["ev_1"], "excluded": False}, "agent:other"
+    )
+    assert other["updated"] == 0 and "ev_1" in _excluded()
+    # A person may always change it, and then owns the choice.
+    screenspace_server.set_events_excluded({"ev_1"}, False)
+    assert "excluded_by" not in event and "ev_1" not in _excluded()
 
 
 def test_exclude_events_needs_a_selector(scan):

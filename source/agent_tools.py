@@ -767,7 +767,6 @@ def _cancel_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _exclude_events(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import screenspace_server
 
-    del actor
     ids, task_id = args.get("event_ids"), args.get("task_id", "")
     participant = args.get("participant", "")
     start, end = args.get("start"), args.get("end")
@@ -778,11 +777,15 @@ def _exclude_events(args: dict[str, Any], actor: str) -> dict[str, Any]:
     picked = screenspace_server.select_event_ids(
         set(ids) if ids else None, task_id, participant, start, end
     )
-    updated = screenspace_server.set_events_excluded(picked, args.get("excluded", True))
-    return {
-        "updated": updated,
-        "writes": [{"kind": "event", "id": event_id} for event_id in sorted(picked)],
+    excluded = args.get("excluded", True)
+    changed = screenspace_server.set_events_excluded(picked, excluded, actor)
+    result: dict[str, Any] = {
+        "updated": len(changed),
+        "writes": [{"kind": "event", "id": event_id} for event_id in sorted(changed)],
     }
+    if len(changed) < len(picked):
+        result["hint"] = "Someone else hid some of these; they were left alone."
+    return result
 
 
 def _save_region(args: dict[str, Any], actor: str) -> dict[str, Any]:
