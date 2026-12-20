@@ -103,7 +103,7 @@ AI_CHOICE_MADE: bool = False
 AGENT_ACCESS_ENABLED: bool = False
 # --serve and --mcp turn access on for one run, whatever the setting says.
 AGENT_ACCESS_FORCED: bool = False
-# On: agents read only transcripts a redaction pass or study terms checked.
+# On: agents read only transcripts the Redact pass checked.
 REQUIRE_REDACTION_FOR_AGENTS: bool = True
 # On shares this server on the network, with the collaboration features.
 COLLAB_ENABLED: bool = False
@@ -763,9 +763,9 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
     "REQUIRE_REDACTION_FOR_AGENTS": {
         "tab": "General",
         "group": "Agents",
-        "label": "Require redaction for agents",
+        "label": "Agents read only redacted transcripts",
         "type": "bool",
-        "description": "Agents read only transcripts that redaction or study terms checked. Off sends unchecked ones too.",
+        "description": "Covers Investigate and connected agents. Off adds unchecked transcripts; found names stay hidden.",
     },
     "UPDATE_CHECK_ON_LAUNCH": {
         "tab": "General",

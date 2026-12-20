@@ -3741,6 +3741,63 @@ def test_on_task_complete_refreshes_agents_on_retranscription(monkeypatch):
     assert chained == [pid]
 
 
+@pytest.mark.parametrize(
+    ("created_by", "required", "redaction", "ai_on", "model", "queued"),
+    [
+        ("agent:claude", True, None, True, True, True),
+        ("agent:claude", False, None, True, True, False),
+        ("", True, None, True, True, False),
+        ("agent:claude", True, {"enabled": False}, True, True, False),
+        ("agent:claude", True, None, False, True, False),
+        ("agent:claude", True, None, True, False, False),
+        # The researcher's own switch still queues it, whoever transcribed.
+        ("", False, {"enabled": True}, True, True, True),
+    ],
+)
+def test_an_agent_transcription_gets_a_redact_pass_while_required(
+    monkeypatch, created_by, required, redaction, ai_on, model, queued
+):
+    pid = "P01"
+    entry: dict = {} if redaction is None else {"redaction": redaction}
+    monkeypatch.setattr(
+        transcripts_server, "_manifest", {"source_transcripts": {pid: entry}}
+    )
+    task = {
+        "id": "tr_agent",
+        "participant": pid,
+        "status": transcripts.TASK_STATUS_COMPLETED,
+        "result": {"segments": [{"id": "s0", "text": "fresh"}]},
+    }
+    if created_by:
+        task["created_by"] = created_by
+    monkeypatch.setattr(
+        transcripts_server,
+        "_worker",
+        cast("transcripts.TranscriptWorker", _CompletedTasksWorker([task])),
+        raising=False,
+    )
+    transcripts_server._merged_task_ids.clear()
+    monkeypatch.setattr(transcripts_server, "_pending_chain_pids", [])
+    monkeypatch.setattr(transcripts_server, "_agent_transcribed", set())
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", False)
+    monkeypatch.setattr(config, "AI_ENABLED", ai_on)
+    monkeypatch.setattr(transcripts_server, "_redact_model_ready", lambda: model)
+    redacts: list[str] = []
+    monkeypatch.setattr(
+        transcripts_server,
+        "_enqueue_redact_task",
+        lambda p, _entry: redacts.append(p),
+    )
+    monkeypatch.setattr(transcripts_server._orchestrator, "run_chain", lambda p: None)
+    monkeypatch.setattr(transcripts, "save_transcripts_manifest", lambda *a, **k: None)
+
+    transcripts_server._on_task_complete()
+
+    assert redacts == ([pid] if queued else [])
+    assert transcripts_server._agent_transcribed == set()
+
+
 class TestMediaRouteFollowsTheInputDir:
     """``/media/<file>`` must resolve the input directory per request.
 

@@ -694,19 +694,10 @@ def test_the_local_model_never_picks_a_frame_width():
     ]
 
 
-def test_the_local_model_cannot_consent_to_unredacted_text(model):
-    readers = [
-        t
-        for t in agent_tools.list_tools()
-        if "allow_unredacted" in t["params"]["properties"]
-    ]
-    assert readers
-    for tool in readers:
-        assert (
-            "allow_unredacted"
-            not in agent_loop.local_tool(tool)["params"]["properties"]
-        )
-    # An invented flag is dropped before the registry sees it.
+def test_the_local_model_is_offered_no_consent_flag(model):
+    tools = [agent_loop.local_tool(t) for t in agent_tools.list_tools()]
+    assert "allow_unredacted" not in json.dumps(tools)
+    # An invented flag reaches the registry, which refuses it as unknown.
     script, _sent = model
     script += [
         _turn(_call("search_transcript", query="save", allow_unredacted=True)),
@@ -716,7 +707,7 @@ def test_the_local_model_cannot_consent_to_unredacted_text(model):
 
     _run(model, lambda name, args, actor: seen.append(args) or {})
 
-    assert seen == [{"query": "save"}]
+    assert seen == [{"query": "save", "allow_unredacted": True}]
 
 
 # ---- Records ----

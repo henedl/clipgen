@@ -7,6 +7,8 @@ imported inside handlers, which keeps this module cheap to import.
 
 Transcript text always leaves through the strict redaction view: every known
 detection and study term is a placeholder, whatever the participant's switch.
+Whether an unchecked transcript leaves at all is the researcher's setting
+(``REQUIRE_REDACTION_FOR_AGENTS``); no agent can agree on their behalf.
 """
 
 from __future__ import annotations
@@ -157,7 +159,11 @@ def _get_project(args: dict[str, Any], actor: str) -> dict[str, Any]:
             "id": pid,
             "has_video": bool(record.get("has_video")),
             "in_sheet": bool(record.get("in_sheet")),
-            "transcript": transcripts.get(pid),
+            "transcript": (
+                {**transcripts[pid], "readable": not _screen_needed(transcripts[pid])}
+                if pid in transcripts
+                else None
+            ),
         }
         if entry["has_video"]:
             paths = screenspace_server._participant_video_paths(pid)
@@ -271,7 +277,6 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import server
     import transcripts_server
 
-    del actor
     pid, start, end = args["participant"], args["start"], args["end"]
     if end <= start:
         raise ApiError("arguments.end must be greater than start", reason="bad_args")
@@ -301,7 +306,7 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     # Lines and the marks that quote them carry transcript text.
     state = transcripts_server.transcript_states().get(pid) or {}
     if state and {"transcript", "marks"} & set(kinds):
-        _require_screened(pid, state, args)
+        _require_screened(pid, state)
     rows = transcripts_server.segments_between(pid, lo, hi, strict=True)
     if "transcript" in kinds:
         found["transcript"] = [{key: row[key] for key in _LINE_KEYS} for row in rows]
@@ -347,7 +352,7 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
     if offsets:
         result["lane_offsets"] = offsets
     if not state and {"transcript", "marks"} & set(kinds):
-        result.update(_transcript_hint([pid]))
+        result.update(_transcript_hint(actor, [pid]))
     for kind, rows in found.items():
         result[kind] = rows[:limit]
     return utils.sanitize_floats(result)
@@ -356,21 +361,18 @@ def _find_evidence(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
-    del actor
     # An empty needle would match every line.
     if not args["query"].strip():
         raise ApiError("arguments.query is blank", reason="bad_args")
     states = transcripts_server.transcript_states()
     only = args.get("participant", "")
     if only in states:
-        _require_screened(only, states[only], args)
+        _require_screened(only, states[only])
     results, counts = transcripts_server.search_segments(
         args["query"].strip(), only, args.get("context", 0), strict=True
     )
     # Unchecked transcripts drop out of a study-wide search and are named.
-    unchecked = sorted(
-        pid for pid in counts if _screen_needed(states.get(pid, {}), args)
-    )
+    unchecked = sorted(pid for pid in counts if _screen_needed(states.get(pid, {})))
     counts = {pid: n for pid, n in counts.items() if pid not in unchecked}
     results = [row for row in results if row["participant"] not in unchecked]
     answer: dict[str, Any] = {
@@ -383,12 +385,13 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     if unchecked:
         answer["unchecked"] = unchecked
     if only not in states:
-        answer.update(_transcript_hint([only] if only else None))
+        answer.update(_transcript_hint(actor, [only] if only else None))
     return answer
 
 
-def _transcript_hint(pids: list[str] | None = None) -> dict[str, Any]:
+def _transcript_hint(actor: str, pids: list[str] | None = None) -> dict[str, Any]:
     """Which of *pids* (all when None) lack a transcript, and what to do."""
+    import agent_loop
     import transcripts_server
 
     missing = {
@@ -407,38 +410,57 @@ def _transcript_hint(pids: list[str] | None = None) -> dict[str, Any]:
         hints.append(
             f"No transcript for {idle}. Transcription is off; ask the researcher."
         )
+    elif idle and actor == agent_loop.ACTOR:
+        # The loop is not offered start_transcription.
+        hints.append(f"No transcript for {idle}. Ask the researcher to transcribe it.")
     elif idle:
         hints.append(f"No transcript for {idle}. Call start_transcription to make one.")
     return {"untranscribed": missing, "hint": " ".join(hints)}
 
 
-def _transcript_state(pid: str) -> dict[str, Any]:
+def _transcript_state(pid: str, actor: str) -> dict[str, Any]:
     """The participant's transcript state; ApiError when there is none."""
     import transcripts_server
 
     state = transcripts_server.transcript_states().get(pid)
     if state is None:
-        hint = _transcript_hint([pid]).get("hint") or f"No transcript for {pid}."
+        hint = _transcript_hint(actor, [pid]).get("hint") or f"No transcript for {pid}."
         raise ApiError(hint, 404, reason="not_found")
     return state
 
 
-def _screen_needed(state: dict[str, Any], args: dict[str, Any]) -> bool:
-    """True when this read must not send the transcript: unchecked and not agreed."""
-    if not config.REQUIRE_REDACTION_FOR_AGENTS or args.get("allow_unredacted"):
-        return False
-    return not state.get("screened")
+def _screen_needed(state: dict[str, Any]) -> bool:
+    """True when the setting requires a Redact pass this transcript lacks."""
+    return config.REQUIRE_REDACTION_FOR_AGENTS and not state.get("screened")
 
 
-def _require_screened(pid: str, state: dict[str, Any], args: dict[str, Any]) -> None:
-    """Refuse transcript text nothing has checked for personal data."""
-    if not _screen_needed(state, args):
+def _redact_blocker() -> str:
+    """Why no Redact pass can run now; empty when one can."""
+    import transcripts_server
+
+    if utils.ai_blocked("ai"):
+        return "AI is off in Settings, so Redact cannot run."
+    if not transcripts_server._redact_model_ready():
+        return "The Redact model is not downloaded."
+    return ""
+
+
+def _require_screened(pid: str, state: dict[str, Any]) -> None:
+    """Refuse transcript text the Redact pass has not checked, while required."""
+    if not _screen_needed(state):
         return
+    if state.get("redacting"):
+        raise ApiError(
+            f"Redact is checking {pid}'s transcript; try again in a minute.",
+            403,
+            reason="redacting",
+        )
+    cause = _redact_blocker()
     raise ApiError(
-        f"Nothing has checked {pid}'s transcript for personal data. Ask the "
-        "researcher to run redaction in Transcripts, to turn off Require "
-        "redaction for agents in Settings, or to agree to send it as it is; "
-        "then pass allow_unredacted.",
+        f"Redact has not checked {pid}'s transcript for personal data."
+        f"{' ' + cause if cause else ''} Ask the researcher to run Redact in "
+        "Transcripts, or to turn off Agents read only redacted transcripts "
+        "in Settings.",
         403,
         reason="unredacted",
     )
@@ -477,6 +499,21 @@ def _start_transcription(args: dict[str, Any], actor: str) -> dict[str, Any]:
     hints = []
     if queued:
         hints.append("It takes minutes; get_project shows each transcript when done.")
+    if queued and config.REQUIRE_REDACTION_FOR_AGENTS:
+        with transcripts_server._manifest_lock:
+            src = transcripts_server._manifest.get("source_transcripts", {})
+            off = [
+                pid for pid in queued if transcripts_server._redact_off(src.get(pid))
+            ]
+        cause = _redact_blocker() or (
+            f"Redaction is off for {', '.join(off)}." if off else ""
+        )
+        if cause:
+            hints.append(
+                f"{cause} You cannot read these until the researcher runs Redact."
+            )
+        else:
+            hints.append("Redact then checks each one; read once readable is true.")
     if result["skipped"]:
         hints.append("Skipped ones have a transcript, a queued task, or no video.")
     result["hint"] = " ".join(hints)
@@ -486,10 +523,9 @@ def _start_transcription(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _get_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
-    del actor
     pid = args["participant"]
-    state = _transcript_state(pid)
-    _require_screened(pid, state, args)
+    state = _transcript_state(pid, actor)
+    _require_screened(pid, state)
     rows = transcripts_server.segments_between(
         pid, args.get("start", 0.0), args.get("end", float("inf")), strict=True
     )
@@ -512,11 +548,10 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import thinking_agents
     import transcripts_server
 
-    del actor
     pid = args["participant"]
-    state = _transcript_state(pid)
+    state = _transcript_state(pid, actor)
     # The local model wrote it from the real text.
-    _require_screened(pid, state, args)
+    _require_screened(pid, state)
     made_by = state["analyses"]
     if args.get("kind"):
         made_by = {k: v for k, v in made_by.items() if k == args["kind"]}
@@ -575,7 +610,7 @@ def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
             "AI is off in Settings; ask the researcher.", 403, reason="ai_disabled"
         )
     pid, kind = args["participant"], args["kind"]
-    state = _transcript_state(pid)
+    state = _transcript_state(pid, actor)
     answer: dict[str, Any] = {"participant": pid, "kind": kind}
     busy = transcripts_server._orchestrator.is_generating(pid, kind)
     # A stored result may be a person's edit; replace it only when asked.
@@ -951,15 +986,6 @@ _LIMIT = {
     "default": 50,
     "description": "Most rows returned per list.",
 }
-_ALLOW_UNREDACTED = {
-    "type": "boolean",
-    "default": False,
-    "description": (
-        "Send text from a transcript nothing has checked for personal data. "
-        "Only after the researcher agrees; not needed once Require redaction "
-        "for agents is off."
-    ),
-}
 _DETECTOR = {
     "type": "string",
     "minLength": 1,
@@ -1103,7 +1129,6 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Limit the answer to these kinds.",
                 },
                 "limit": _LIMIT,
-                "allow_unredacted": _ALLOW_UNREDACTED,
             },
             "participant",
             "start",
@@ -1131,7 +1156,6 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Neighbouring lines to add around each hit.",
                 },
                 "limit": _LIMIT,
-                "allow_unredacted": _ALLOW_UNREDACTED,
             },
             "query",
         ),
@@ -1154,7 +1178,6 @@ TOOLS: list[dict[str, Any]] = [
                     "enum": list(_ANALYSIS_KINDS),
                     "description": "Return only this one.",
                 },
-                "allow_unredacted": _ALLOW_UNREDACTED,
             },
             "participant",
         ),
@@ -1200,7 +1223,6 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Lines to skip; use next_offset.",
                 },
                 "limit": {**_LIMIT, "default": 200},
-                "allow_unredacted": _ALLOW_UNREDACTED,
             },
             "participant",
         ),

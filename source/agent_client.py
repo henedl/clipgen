@@ -44,8 +44,8 @@ _MCP_INSTRUCTIONS = (
     "find_evidence returns what was seen, said and noted in one time window. "
     "You can write the summary, citations, friction moments and report "
     "yourself: read get_transcript, then save_analysis, and no local model "
-    "has to start. If a tool says a transcript is unchecked for personal "
-    "data, ask the researcher before passing allow_unredacted. "
+    "has to start. If a tool refuses an unchecked transcript, the researcher "
+    "decides in Settings; tell them, and do not retry. "
     "What you create is tagged with your name, and you cannot replace a "
     "researcher's regions or marks."
 )

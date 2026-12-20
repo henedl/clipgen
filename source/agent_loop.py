@@ -144,8 +144,8 @@ def openai_tools(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*tools, _FINISH_TOOL]
 
 
-# Params the loop sets itself (width) or the model must not (consent is the researcher's).
-_LOOP_PARAMS = ("width", "allow_unredacted")
+# Params the loop sets itself.
+_LOOP_PARAMS = ("width",)
 
 
 def local_tool(tool: dict[str, Any]) -> dict[str, Any]:
@@ -277,8 +277,6 @@ def _run_tool(
         return {"error": f"Only {MAX_IMAGES} frames per step."}
     # A copy: handlers load media into their arguments, the step must not.
     sent = json.loads(json.dumps(arguments))
-    # Small models invent params; a refusal's hint must not become consent.
-    sent.pop("allow_unredacted", None)
     if looking:
         sent["width"] = FRAME_WIDTH
     try:
