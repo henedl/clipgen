@@ -1080,10 +1080,6 @@ html[data-theme="light"] .settings-sidebar {
   color: var(--severity-medium);
 }
 
-.settings-models-reco-note--info {
-  color: var(--fg-muted);
-}
-
 /* Tiles and columns share one hairline frame, split by inner borders. */
 .settings-model-slots,
 .settings-model-cols {

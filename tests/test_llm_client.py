@@ -155,7 +155,7 @@ class TestModelFit:
         fit = llm_client.model_fit(_LARGE, 5417, _ROOMY)
         # Weights × 1.25, 512 scratch, 876 projector, 32 KB per token.
         assert fit["need_mb"] == int(5417 * 1.25 + 512 + 876 + 32 * 32768 / 1024)
-        assert fit["minutes"] == (32768 - 2048) // 250
+        assert fit["context"] == 32768
         monkeypatch.setattr(llm_client.config, "LLM_VISION_ENABLED", False)
         assert llm_client.model_fit(_LARGE, 5417, _ROOMY)["need_mb"] == (
             fit["need_mb"] - 876

@@ -155,8 +155,6 @@ _FIT_KV_KB_DEFAULT = 64
 _CONTEXT_STEPS = (32768, 16384, MIN_CONTEXT)
 # Largest window without a GPU: prompt reading is slow on CPU.
 _CPU_CONTEXT_CAP = 16384
-# Tokens per minute of speech, rounded up for languages that tokenize worse.
-_TOKENS_PER_MINUTE = 250
 # Tokens kept for the prompt's instructions and the reply.
 CONTEXT_RESERVE = 2048
 # Characters per token when sizing text: low, so estimates run long.
@@ -209,7 +207,6 @@ def model_fit(value: str, size_mb: int, hw: dict[str, Any]) -> dict[str, Any]:
             "need_mb": need,
             "usable_mb": usable,
             "context": context,
-            "minutes": (context - CONTEXT_RESERVE) // _TOKENS_PER_MINUTE,
         }
         if level == "fits":
             break
