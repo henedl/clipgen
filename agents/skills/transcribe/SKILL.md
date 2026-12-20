@@ -75,7 +75,7 @@ Friction detection (depends on `summary`; surfaces moments of likely interest):
 Turn transcript segments into video clips, no UI required:
 
 ```
-uv run clipgen.py --transcript-clips [filters] [--cluster-gap N] [--clip-pre N --clip-post N] -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --transcript-clips [filters] [--cluster-gap N] [--pad N[,N]] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 Filters (all optional, comma-separated where listed):
@@ -84,7 +84,7 @@ Filters (all optional, comma-separated where listed):
 - `--transcript-clips-text "checkout"` — case-insensitive substring on segment text
 
 Clustering & padding (defaults shown): same as `--ss-clips`:
-`--cluster-gap 5.0`, `--clip-pre 5.0`, `--clip-post 5.0`, `--max-clip-duration 0`.
+`--cluster-gap 5.0`, `--pad 5`, `--max-clip-duration 0`.
 
 Examples:
 

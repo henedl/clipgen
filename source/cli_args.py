@@ -53,6 +53,17 @@ class _LicensesAction(argparse.Action):
         parser.exit()
 
 
+def _pad_pair(text: str) -> tuple[float, float]:
+    """Parse ``--pad``: one number pads both sides, two give before and after."""
+    try:
+        values = [float(part) for part in text.split(",")]
+    except ValueError:
+        values = []
+    if len(values) not in (1, 2) or any(v < 0 for v in values):
+        raise argparse.ArgumentTypeError("use SECONDS or BEFORE,AFTER, not negative")
+    return (values[0], values[-1])
+
+
 def _add_selection_args(parser: argparse.ArgumentParser) -> None:
     selection = parser.add_argument_group("selection mode (choose at most one)")
     mode_group = selection.add_mutually_exclusive_group()
@@ -544,7 +555,7 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
             "Cut clips from existing Screenspace events (reads the manifest). "
             "Filter with --ss-clips-detector / --ss-clips-region / --participants / "
             "--ss-clips-min-confidence / --ss-clips-event-type. Cluster nearby events with "
-            "--cluster-gap and pad with --clip-pre / --clip-post."
+            "--cluster-gap and pad with --pad."
         ),
     )
     event_clips.add_argument(
@@ -633,18 +644,11 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         ),
     )
     event_clips.add_argument(
-        "--clip-pre",
-        type=float,
-        default=5.0,
-        metavar="SECONDS",
-        help="Pad each cluster's start by SECONDS (default: 5.0).",
-    )
-    event_clips.add_argument(
-        "--clip-post",
-        type=float,
-        default=5.0,
-        metavar="SECONDS",
-        help="Pad each cluster's end by SECONDS (default: 5.0).",
+        "--pad",
+        type=_pad_pair,
+        default=(5.0, 5.0),
+        metavar="SECONDS[,SECONDS]",
+        help="Pad each cluster by SECONDS, or by BEFORE,AFTER (default: 5).",
     )
     event_clips.add_argument(
         "--max-clip-duration",

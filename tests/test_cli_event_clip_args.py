@@ -22,8 +22,7 @@ def test_parse_ss_clips_minimal(monkeypatch):
     assert args.transcript_clips is False
     # Defaults match the user-confirmed plan choices.
     assert args.cluster_gap == 5.0
-    assert args.clip_pre == 5.0
-    assert args.clip_post == 5.0
+    assert args.pad == (5.0, 5.0)
     assert args.max_clip_duration == 0.0
 
 
@@ -41,10 +40,8 @@ def test_parse_ss_clips_with_filters(monkeypatch):
             "dialog",
             "--cluster-gap",
             "3",
-            "--clip-pre",
-            "1",
-            "--clip-post",
-            "2",
+            "--pad",
+            "1,2",
         ],
     )
     args = cli.parse_arguments()
@@ -52,8 +49,7 @@ def test_parse_ss_clips_with_filters(monkeypatch):
     assert args.ss_clips_min_confidence == 0.7
     assert args.ss_clips_region == "dialog"
     assert args.cluster_gap == 3.0
-    assert args.clip_pre == 1.0
-    assert args.clip_post == 2.0
+    assert args.pad == (1.0, 2.0)
 
 
 def test_parse_transcript_clips_with_mark(monkeypatch):
@@ -970,3 +966,16 @@ def test_run_transcript_mark_rejected_by_server_skips_disk(monkeypatch, capsys):
 def test_participant_filter_reads_participants(value, expected):
     """--ss-clips, --transcript-clips and --transcript-mark share --participants."""
     assert cli_event_clips._participant_filter(_ss_args(participants=value)) == expected
+
+
+@pytest.mark.parametrize("value,expected", [("3", (3.0, 3.0)), ("0,7.5", (0.0, 7.5))])
+def test_pad_takes_one_or_two_numbers(monkeypatch, value, expected):
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--ss-clips", "--pad", value])
+    assert cli.parse_arguments().pad == expected
+
+
+@pytest.mark.parametrize("value", ["", "1,2,3", "-1", "x"])
+def test_pad_rejects_bad_values(monkeypatch, value):
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--ss-clips", "--pad", value])
+    with pytest.raises(SystemExit):
+        cli.parse_arguments()

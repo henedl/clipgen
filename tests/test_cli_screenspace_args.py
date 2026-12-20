@@ -87,8 +87,7 @@ def _ss_args(**overrides):
         "transcript_mark_category": None,
         "transcript_mark_label": None,
         "cluster_gap": 5.0,
-        "clip_pre": 5.0,
-        "clip_post": 5.0,
+        "pad": (5.0, 5.0),
         "max_clip_duration": 0.0,
         "export": False,
     }

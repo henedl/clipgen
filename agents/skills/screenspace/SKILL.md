@@ -87,7 +87,7 @@ uv run clipgen.py --ss-list-stashes -i INPUT_DIR           # saved region stashe
 Turn the events you generated above into video clips, no UI required:
 
 ```
-uv run clipgen.py --ss-clips [filters] [--cluster-gap N] [--clip-pre N --clip-post N] -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --ss-clips [filters] [--cluster-gap N] [--pad N[,N]] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 Filters (all optional, comma-separated where listed):
@@ -99,7 +99,7 @@ Filters (all optional, comma-separated where listed):
 
 Clustering & padding (defaults shown):
 - `--cluster-gap 5.0` — merge events within N seconds into one clip; `0` = one clip per event
-- `--clip-pre 5.0 --clip-post 5.0` — pad each cluster's start/end with N seconds
+- `--pad 5` — pad each cluster's start and end by 5 seconds; `--pad 2,8` pads 2 before, 8 after
 - `--max-clip-duration 0` — when `>0`, split clusters longer than N seconds
 
 Examples:

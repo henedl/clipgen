@@ -412,8 +412,8 @@ def _run_ss_clips(args: argparse.Namespace) -> None:
     clusters = _build_clusters_from_ss_events(
         filtered,
         gap=args.cluster_gap,
-        pad_pre=args.clip_pre,
-        pad_post=args.clip_post,
+        pad_pre=args.pad[0],
+        pad_post=args.pad[1],
         max_duration=args.max_clip_duration,
     )
     if not clusters:
@@ -464,8 +464,8 @@ def _run_transcript_clips(args: argparse.Namespace) -> None:
         rows,
         manifest,
         gap=args.cluster_gap,
-        pad_pre=args.clip_pre,
-        pad_post=args.clip_post,
+        pad_pre=args.pad[0],
+        pad_post=args.pad[1],
         max_duration=args.max_clip_duration,
     )
     if not clusters:

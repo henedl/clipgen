@@ -1068,7 +1068,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         error="--ss-clips cannot be combined with mode, format, or other standalone flags.",
         hint=(
             "Use --ss-clips with -i/-o (directories), -v (verbose), "
-            "--cluster-gap / --clip-pre / --clip-post / --max-clip-duration, "
+            "--cluster-gap / --pad / --max-clip-duration, "
             "and --ss-clips-* filters."
         ),
         dispatch=cli_event_clips._run_ss_clips,
@@ -1078,7 +1078,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         error="--transcript-clips cannot be combined with mode, format, or other standalone flags.",
         hint=(
             "Use --transcript-clips with -i/-o (directories), -v (verbose), "
-            "--cluster-gap / --clip-pre / --clip-post / --max-clip-duration, "
+            "--cluster-gap / --pad / --max-clip-duration, "
             "and --transcript-clips-* filters."
         ),
         dispatch=cli_event_clips._run_transcript_clips,
