@@ -181,6 +181,17 @@ def test_resolve_source_video_paths_override(tmp_path):
     assert [p.name for p in paths] == ["x.mp4", "y.mp4"]
 
 
+@pytest.mark.parametrize("name", ["/etc/hosts.mp4", "../secret.mp4", "sub/../../x.mp4"])
+def test_override_never_leaves_the_input_folder(tmp_path, name):
+    paths = files.resolve_source_video_paths("study", "P01", name, tmp_path)
+    assert all(p.is_relative_to(tmp_path) for p in paths)
+
+
+def test_override_may_name_a_subfolder(tmp_path):
+    paths = files.resolve_source_video_paths("study", "P01", "day1/a.mp4", tmp_path)
+    assert paths == [tmp_path / "day1" / "a.mp4"]
+
+
 # ---- Source resolution + timeline build (pipeline) ----
 
 

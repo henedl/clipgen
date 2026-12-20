@@ -173,9 +173,12 @@ def resolve_source_video_paths(
     """
     names = get_source_video_filenames(study, participant, override)
 
+    base = Path(os.path.normpath(input_dir))
+
     def _against_input_dir(name: str) -> Path:
-        path = Path(name)
-        return path if path.is_absolute() else input_dir / path
+        # A name that leaves the input folder keeps only its basename inside it.
+        path = Path(os.path.normpath(base / name))
+        return path if path.is_relative_to(base) else base / Path(name).name
 
     if override:
         return [_against_input_dir(n) for n in names]

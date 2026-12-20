@@ -427,6 +427,63 @@ def test_remote_path_must_be_a_shared_string(client, collab_on, monkeypatch, tmp
     assert opened.status_code == 403
 
 
+def _override(client, tmp_path, filename):
+    source = str(tmp_path / "in" / "study.xlsx")
+    return client.post(
+        "/api/spreadsheets/preview/override",
+        json={
+            "type": "excel",
+            "id_or_path": source,
+            "worksheet": "",
+            "participant": "P99",
+            "filename": filename,
+        },
+        environ_base=REMOTE,
+    )
+
+
+def test_guest_override_cannot_name_a_host_file(
+    client, collab_on, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(config, "FILENAME_OVERRIDES", {}, raising=False)
+    secret = tmp_path / "private" / "8089.json"
+    secret.parent.mkdir()
+    secret.write_text('{"token": "SECRET"}')
+    for name in (str(secret), "../private/8089.json", "ok.mp4 + ../private/8089.json"):
+        reply = _override(client, tmp_path, name)
+        assert reply.status_code == 403, name
+        assert reply.get_json()["reason"] == "not_shared"
+    assert "P99" not in config.FILENAME_OVERRIDES
+
+
+def test_guest_override_may_name_a_study_file(client, collab_on, monkeypatch, tmp_path):
+    monkeypatch.setattr(start_settings, "set_filename_override", lambda *a: {})
+    reply = _override(client, tmp_path, "day1/P99.mp4")
+    assert reply.status_code == 200, reply.get_json()
+
+
+def test_overridden_stream_stays_in_the_input_folder(
+    client, collab_on, monkeypatch, tmp_path
+):
+    secret = tmp_path / "8089.json"
+    secret.write_text('{"token": "SECRET"}')
+    monkeypatch.setattr(config, "FILENAME_OVERRIDES", {}, raising=False)
+    source = {
+        "type": "excel",
+        "id_or_path": str(tmp_path / "in" / "study.xlsx"),
+        "label": "Study",
+        "worksheet": "",
+    }
+    monkeypatch.setattr(server, "_active_project_source", source)
+    # The host itself may store any name; resolving it must still stay inside.
+    body = dict(source, participant="P99", filename=str(secret))
+    assert (
+        client.post("/api/spreadsheets/preview/override", json=body).status_code == 200
+    )
+    reply = client.get("/screenspace/api/video/stream/P99", environ_base=REMOTE)
+    assert b"SECRET" not in reply.data
+
+
 def test_host_bound_to_a_lan_address_is_local(combined_app, monkeypatch):
     monkeypatch.setattr(config, "BIND_HOST", "192.168.1.5")
     for address, local in (("192.168.1.5", True), ("192.168.1.20", False)):

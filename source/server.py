@@ -3733,6 +3733,16 @@ def _remote_paths() -> list[str] | None:
                 paths.append(value)
             elif value.strip():
                 paths.append(value.strip())
+        filename = source.get("filename")
+        if filename is not None:
+            if not isinstance(filename, str):
+                return None
+            # Override parts resolve against the input folder, never the working one.
+            base = str(source.get("input_dir") or "").strip()
+            base = base or str(utils.get_effective_input_dir())
+            for part in filename.split("+"):
+                if part.strip():
+                    paths.append(str(Path(base).expanduser() / part.strip()))
         target = source.get("id_or_path")
         # A Google id is not a path; everything else names a local file.
         kind = str(source.get("type") or "").strip()
