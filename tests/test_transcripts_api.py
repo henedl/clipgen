@@ -939,6 +939,45 @@ def test_agents_read_corrected_segments(_agent_state_clean, monkeypatch):
     assert raw["text"] == "teh frobnicator"
 
 
+def test_a_kept_result_and_its_dependents_change_only_at_commit(
+    _agent_state_clean, monkeypatch
+):
+    """An agent's regenerate keeps the old summary; the commit clears citations."""
+    orch = transcripts_server._orchestrator
+    entry = {
+        "segments": [{"id": "P01:0", "start": 0.0, "end": 1.0, "text": "x"}],
+        "summary": "old",
+        "citations": [{"claim": "old"}],
+    }
+    transcripts_server._manifest = {
+        "source_transcripts": {"P01": entry},
+        "corrections": [],
+        "marks": [],
+        "known_terms": [],
+    }
+    transcripts_server._bump_corrections_version()
+    monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
+    monkeypatch.setattr(orch, "run_chain", lambda *a, **k: None)
+    release = threading.Event()
+
+    def run(snapshot, cancel_event, on_token=None):
+        release.wait(5)
+        return "new"
+
+    summary_agent = thinking_agents.get_agent("summary")
+    assert summary_agent is not None
+    monkeypatch.setitem(summary_agent, "run", run)
+    orch.run_agent("summary", "P01", force=True)
+    assert (entry["summary"], entry["citations"]) == ("old", [{"claim": "old"}])
+    release.set()
+    for _ in range(100):
+        if not orch.is_generating("P01", "summary"):
+            break
+        time.sleep(0.05)
+    assert entry["summary"] == "new"
+    assert "citations" not in entry
+
+
 def test_orchestrator_stop_then_restart_isolates_run_state(
     _agent_state_clean, monkeypatch
 ):

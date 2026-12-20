@@ -1640,6 +1640,8 @@ def runs(analyses, monkeypatch):
         "run_agent",
         lambda key, pid, force=False: started.append((key, pid, force)),
     )
+    monkeypatch.setattr(transcripts_server.llm_client, "is_model_installed", bool)
+    monkeypatch.setattr(config, "LLM_SUMMARY_MODEL", "some-model")
     return started
 
 
@@ -1658,12 +1660,34 @@ def test_run_analysis_starts_a_report_once_a_summary_exists(analyses, runs):
 
 def test_run_analysis_keeps_a_stored_result_unless_told(analyses, runs):
     analyses["summary"] = _SUMMARY
+    analyses["agent_analyses"] = {"summary": {"created_by": "agent:test"}}
     kept = _call("run_analysis", participant="P01", kind="summary")
     assert (kept["status"], runs, analyses["summary"]) == ("done", [], _SUMMARY)
 
     redone = _call("run_analysis", participant="P01", kind="summary", regenerate=True)
     assert (redone["status"], runs) == ("running", [("summary", "P01", True)])
-    assert "summary" not in analyses
+    # The old result stays until the new one commits.
+    assert analyses["summary"] == _SUMMARY
+
+
+def test_run_analysis_replaces_only_its_own_result(analyses, runs):
+    analyses["summary"] = _SUMMARY
+    for maker in (None, "agent:other"):
+        analyses["agent_analyses"] = {"summary": {"created_by": maker}} if maker else {}
+        refused = _refusal(
+            "run_analysis", participant="P01", kind="summary", regenerate=True
+        )
+        assert (refused.code, refused.fields) == (409, {"reason": "not_owner"})
+    assert (runs, analyses["summary"]) == ([], _SUMMARY)
+
+
+def test_run_analysis_needs_an_installed_model(analyses, runs, monkeypatch):
+    monkeypatch.setattr(
+        transcripts_server.llm_client, "is_model_installed", lambda _m: False
+    )
+    refused = _refusal("run_analysis", participant="P01", kind="summary")
+    assert (refused.code, refused.fields) == (409, {"reason": "model_missing"})
+    assert runs == []
 
 
 def test_run_analysis_refusals(analyses, runs, monkeypatch):

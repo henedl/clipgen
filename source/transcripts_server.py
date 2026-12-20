@@ -1715,7 +1715,9 @@ def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
     return ok(generating=True)
 
 
-def start_analysis(agent_key: str, participant: str) -> None:
+def start_analysis(
+    agent_key: str, participant: str, created_by: str | None = None
+) -> None:
     """Clear *agent_key*'s result for *participant* and run it again.
 
     Manual trigger: runs even when the agent's enabled config is False so the
@@ -1725,18 +1727,38 @@ def start_analysis(agent_key: str, participant: str) -> None:
     citations and flags friction stale. ``run_agent`` auto-advances the chain
     on completion, so downstream enabled agents still run. A run already in
     flight is left alone. Raises ``ApiError`` when it cannot start.
+
+    An outside agent's run (*created_by*) needs an installed model, may replace
+    only its own result, and keeps the old one until the new one commits.
     """
     agent = thinking_agents.get_agent(agent_key)
     if agent is None:
         raise ApiError("Unknown agent", 404)
     if _orchestrator.is_generating(participant, agent_key):
         return
+    field = agent["manifest_field"]
+    agent_run = created_by is not None
+    if agent_run and not llm_client.is_model_installed(
+        thinking_agents.resolve_model(agent)
+    ):
+        raise ApiError(
+            f"No local model is installed for the {agent_key}",
+            409,
+            reason="model_missing",
+        )
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(participant)
         if not entry or not entry.get("segments"):
             raise ApiError(f"No transcript for {participant}", 404)
         if not _agent_dependencies_met(agent, entry):
             raise ApiError(f"Run {', '.join(agent['depends_on'])} first", 404)
+        maker = _agent_made(entry, field).get("created_by")
+        if agent_run and entry.get(field) and maker != created_by:
+            raise ApiError(
+                f"{participant} already has a {agent_key} that is not yours",
+                409,
+                reason="not_owner",
+            )
     # Stop dependents before clearing fields, or a stale run commits later; stop
     # takes _manifest_lock.
     for dep in thinking_agents.AGENTS:
@@ -1750,9 +1772,11 @@ def start_analysis(agent_key: str, participant: str) -> None:
             or not _agent_dependencies_met(agent, entry)
         ):
             raise ApiError("No transcript or unmet dependency", 404)
-        entry.pop(agent["manifest_field"], None)
-        _invalidate_dependents(entry, agent)
-    _persist_manifest()
+        if not agent_run:
+            entry.pop(field, None)
+            _invalidate_dependents(entry, agent)
+    if not agent_run:
+        _persist_manifest()
     _orchestrator.run_agent(agent_key, participant, force=True)
 
 
@@ -1910,9 +1934,7 @@ def save_analysis(
     with _manifest_lock:
         entry = check(_manifest.get("source_transcripts", {}).get(participant))
         # A dependent still running would commit against the replaced result.
-        for dep in thinking_agents.AGENTS:
-            if kind in dep["depends_on"]:
-                _orchestrator.stop_locked(dep["key"], participant)
+        _orchestrator.stop_dependents_locked(kind, participant)
         entry[field] = result
         entry.setdefault("agent_analyses", {})[field] = {
             "created_by": created_by,
@@ -3885,6 +3907,12 @@ class AgentOrchestrator:
         with self._lock:
             return self.stop_locked(agent_key, participant)
 
+    def stop_dependents_locked(self, agent_key: str, participant: str) -> None:
+        """Stop every agent that reads *agent_key*'s result; caller holds the lock."""
+        for dep in thinking_agents.AGENTS:
+            if agent_key in dep["depends_on"]:
+                self.stop_locked(dep["key"], participant)
+
     def stop_locked(self, agent_key: str, participant: str) -> bool:
         """:meth:`stop` for a caller already holding ``_manifest_lock``."""
         if participant not in self._in_flight.get(agent_key, set()):
@@ -4066,6 +4094,10 @@ class AgentOrchestrator:
                             return
                         entry = _manifest.get("source_transcripts", {}).get(participant)
                         if entry is not None:
+                            # A kept old result is replaced only now; so are its dependents.
+                            if entry.get(agent["manifest_field"]) is not None:
+                                self.stop_dependents_locked(agent_key, participant)
+                                _invalidate_dependents(entry, agent)
                             entry[agent["manifest_field"]] = result
                             # The local model's now, not the outside agent's.
                             (entry.get("agent_analyses") or {}).pop(

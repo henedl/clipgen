@@ -570,7 +570,6 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
 def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
-    del actor
     if utils.ai_blocked("ai"):
         raise ApiError(
             "AI is off in Settings; ask the researcher.", 403, reason="ai_disabled"
@@ -583,7 +582,7 @@ def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     if not busy and kind in state["analyses"] and not args.get("regenerate"):
         hint = "Already stored. Read it with get_analysis, or pass regenerate."
         return {**answer, "status": "done", "hint": hint, "writes": []}
-    transcripts_server.start_analysis(kind, pid)
+    transcripts_server.start_analysis(kind, pid, actor)
     return {
         **answer,
         "status": "running",
