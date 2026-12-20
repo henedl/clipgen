@@ -2,7 +2,7 @@
 
 The scan and clip halves have their benches; this is the third cost every
 long session pays, and the one that grows with the *whole* recording rather
-than with clip count. Each scenario runs the real CLI (`--pre-transcribe`)
+than with clip count. Each scenario runs the real CLI (`--transcribe-sources`)
 against a speech fixture, reads the `--profile-output` JSON, and prints one
 row per scenario with the realtime factor and peak memory.
 
@@ -148,7 +148,7 @@ def run_scenario(
     args = [
         "-s",
         str(input_dir / f"{STUDY}.xlsx"),
-        "--pre-transcribe",
+        "--transcribe-sources",
         "P01",
         "--set",
         f"TRANSCRIBE_MODEL={model}",

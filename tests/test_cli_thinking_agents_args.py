@@ -38,7 +38,7 @@ def _agent_args(**overrides):
         "input": None,
         "output": None,
         "transcribe": False,
-        "pre_transcribe": None,
+        "transcribe_sources": None,
         "summarize": None,
         "citations": None,
         "friction": None,

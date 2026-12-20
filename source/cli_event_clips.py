@@ -437,7 +437,7 @@ def _run_transcript_clips(args: argparse.Namespace) -> None:
             "No transcripts found.",
             [
                 (
-                    "Run --transcribe (with a clip mode) or --pre-transcribe / --open transcripts "
+                    "Run --transcribe (with a clip mode) or --transcribe-sources / --open transcripts "
                     "to generate transcripts first."
                 )
             ],
@@ -574,7 +574,7 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
             "No transcripts found.",
             [
                 (
-                    "Run --transcribe (with a clip mode) or --pre-transcribe / --open transcripts "
+                    "Run --transcribe (with a clip mode) or --transcribe-sources / --open transcripts "
                     "to generate transcripts first."
                 )
             ],

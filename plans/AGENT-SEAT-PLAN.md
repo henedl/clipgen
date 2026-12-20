@@ -134,7 +134,7 @@ Cut from v1: preview panels, pins and calibrate, multitool (`start_scan` refuses
 - `spreadsheet.participant_baseline(ctx, col_idx)`, extracted from `spreadsheet.py:609-616` and `server.py:870-875`.
 - `utils.cell_time_spans(value, baseline)` over `parse_cell_annotations`, `parse_timestamps`, `convert_clock_pairs_to_relative` (`utils.py:1504`, `1711`).
 - Callers: `server._sheet_observation_rows` (`server.py:702`), `screenspace_server.api_participant_issues` (`:391`). Row shape becomes `{participant, row, category, severity, text, spans}`; update the reader at `thinking_agents.py:805`.
-- Fix `agents/skills/screenspace/SKILL.md` and `transcribe/SKILL.md` (`--ss-ranges`, `--ss-rerun`, export filenames, the `.md` claim, the `--pre-transcribe` sheet requirement).
+- Fix `agents/skills/screenspace/SKILL.md` and `transcribe/SKILL.md` (`--ss-ranges`, `--ss-rerun`, export filenames, the `.md` claim, the `--transcribe-sources` sheet requirement).
 - Tests: baseline, blank and invalid-baseline columns in `test_studio_api.py`, `test_screenspace_api.py`, `test_thinking_agents.py`.
 
 ### P1 — `feat:` Screenspace param schema

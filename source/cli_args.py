@@ -166,11 +166,11 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
         help="Generate transcript files alongside artifacts",
     )
     transcription.add_argument(
-        "--pre-transcribe",
+        "--transcribe-sources",
         nargs="*",
         metavar="ID",
         default=None,
-        help="Pre-transcribe source videos. No IDs = all participants. Specify IDs to transcribe specific participants (e.g., P01 P03).",
+        help="Transcribe source videos. No IDs = all participants. Specify IDs to transcribe specific participants (e.g., P01 P03).",
     )
     transcription.add_argument(
         "--summarize",

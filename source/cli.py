@@ -563,8 +563,8 @@ def _run_gallery_cli(args: argparse.Namespace) -> None:
     )
 
 
-def _run_pre_transcribe(worksheet: Any, args: Any) -> None:
-    """Pre-transcribe source videos for specified participants."""
+def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
+    """Transcribe source videos for specified participants."""
     ctx = spreadsheet.build_sheet_context(worksheet)
     if ctx is None:
         utils.error_print("Cannot build sheet context.")
@@ -575,7 +575,7 @@ def _run_pre_transcribe(worksheet: Any, args: Any) -> None:
     )
 
     target_ids = _select_transcript_targets(
-        getattr(args, "pre_transcribe", []), available, "not found in spreadsheet."
+        getattr(args, "transcribe_sources", []), available, "not found in spreadsheet."
     )
 
     if not target_ids:
@@ -664,7 +664,7 @@ def _run_pre_transcribe(worksheet: Any, args: Any) -> None:
         utils.info_print(f"  {pid}: {len(result['segments'])} segments stored.")
 
     utils.info_print(
-        f"Pre-transcription complete: {transcribed} transcribed, {skipped} skipped."
+        f"Source transcription complete: {transcribed} transcribed, {skipped} skipped."
     )
 
 
@@ -1043,10 +1043,10 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         implies_cli_mode=False,
     ),
     _ModeSpec(
-        key="pre_transcribe",
-        error="--pre-transcribe cannot be combined with mode, format, or --open.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --pre-transcribe.",
-        # pre-transcribe additionally conflicts with --highlights.
+        key="transcribe_sources",
+        error="--transcribe-sources cannot be combined with mode, format, or --open.",
+        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --transcribe-sources.",
+        # transcribe-sources additionally conflicts with --highlights.
         is_value=True,
     ),
     _ModeSpec(
@@ -1179,7 +1179,7 @@ def _validate_mode_conflicts(args: Any) -> dict[str, Any]:
 
 # (argparse attribute, switch kind, flag) for modes a switch blocks outright.
 _AI_GATED_FLAGS = (
-    ("pre_transcribe", "transcription", "--pre-transcribe"),
+    ("transcribe_sources", "transcription", "--transcribe-sources"),
     ("summarize", "ai", "--summarize"),
     ("citations", "ai", "--citations"),
     ("friction", "ai", "--friction"),
@@ -1613,7 +1613,7 @@ def main() -> None:
     modes = _validate_mode_conflicts(args)
     timeline_viewer = modes["timeline_viewer"]
     gallery_arg = modes["gallery_arg"]
-    pre_transcribe_mode = modes["pre_transcribe"]
+    transcribe_sources_mode = modes["transcribe_sources"]
 
     # Headless modes set cli_mode via _ModeSpec.implies_cli_mode; web frontends,
     # gallery, and regenerate do not.
@@ -1778,8 +1778,8 @@ def main() -> None:
                 )
                 sys.exit(0)
 
-            if pre_transcribe_mode:
-                _run_pre_transcribe(worksheet, args)
+            if transcribe_sources_mode:
+                _run_transcribe_sources(worksheet, args)
                 sys.exit(0)
 
             # Execute based on mode

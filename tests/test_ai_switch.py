@@ -390,7 +390,12 @@ def test_cli_reads_the_switches_from_studio_settings(monkeypatch):
         ("summarize", [], {"AI_ENABLED": False}, "--summarize"),
         ("citations", ["P01"], {"AI_ENABLED": False}, "--citations"),
         ("friction", [], {"AI_ENABLED": False}, "--friction"),
-        ("pre_transcribe", [], {"AI_TRANSCRIPTION_ENABLED": False}, "--pre-transcribe"),
+        (
+            "transcribe_sources",
+            [],
+            {"AI_TRANSCRIPTION_ENABLED": False},
+            "--transcribe-sources",
+        ),
     ],
 )
 def test_cli_refuses_blocked_modes(monkeypatch, capsys, attr, value, saved, flag):
@@ -408,7 +413,7 @@ def test_cli_lets_unblocked_modes_through(monkeypatch):
     monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", True)
     _save_switches(AI_ENABLED=False)
     # Transcription is its own switch; an absent flag parses to None.
-    cli._apply_ai_switches(argparse.Namespace(pre_transcribe=[], summarize=None))
+    cli._apply_ai_switches(argparse.Namespace(transcribe_sources=[], summarize=None))
 
 
 # ---- Screenspace ----

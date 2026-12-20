@@ -36,7 +36,7 @@ Off never hides or deletes existing work. Transcripts, summaries, reports and sp
 
 - Screenspace OCR tools stay selectable through indirect paths (restoring the last tool, editing an old task, Z/X cycling skips them). The picker items and the Run button are greyed. Blocking selection itself raised a notice on page load.
 - The Model View preview for Text / Numbers stays open: it shows the preprocessed frame and runs no model.
-- `--transcribe` is not refused: clip transcripts are cut from existing source transcripts, and only a fresh transcription warns. `--pre-transcribe`, `--summarize`, `--citations`, `--friction` and OCR `--ss-task` runs exit.
+- `--transcribe` is not refused: clip transcripts are cut from existing source transcripts, and only a fresh transcription warns. `--transcribe-sources`, `--summarize`, `--citations`, `--friction` and OCR `--ss-task` runs exit.
 - A settings reset skips the AI group, so "Reset all" cannot turn a switch back on.
 - A running Whisper download cannot be interrupted (it runs inside faster-whisper); LLM and Redact downloads stop within one chunk.
 - A Workflows Multitool node with an OCR step is not flagged ahead of the run; the OCR chokepoint fails it at run time.

@@ -1,9 +1,9 @@
 # clipgen-transcribe — Transcription and thinking agent workflow
 
-## Step 1: Pre-transcribe source videos
+## Step 1: Transcribe source videos
 
 ```
-uv run clipgen.py --pre-transcribe [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --transcribe-sources [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 Omit participant IDs to transcribe all participants. Needs a spreadsheet (`-s`), which supplies the participant list. Transcripts are stored in the `transcripts` section of `clipgen.json`; no transcript files are written.
