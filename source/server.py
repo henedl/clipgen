@@ -55,7 +55,6 @@ import copy
 import functools
 import hashlib
 import json
-import math
 import os
 import queue
 import re
@@ -236,8 +235,6 @@ _settings_defaults: dict[str, Any] = {
 _pinned_saved: dict[str, Any] = {}
 # A saved "off" is already applied here; without this the next save drops it.
 _settings_defaults.update(config.AI_SWITCH_DEFAULTS)
-
-_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 # Structural validation only; the action catalog lives in assets/web/hotkeys.js, unknown ids never dispatch.
 _HOTKEY_ID_RE = re.compile(r"^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)+$")
@@ -1306,11 +1303,6 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
     default = _settings_defaults.get(name)
     stype = meta.get("type")
 
-    if stype == "mark_categories":
-        cleaned = utils.coerce_mark_categories(value)
-        if cleaned is None:
-            return False, None, f"Invalid {name} payload"
-        return True, cleaned, None
     if stype == "hotkeys":
         cleaned_hotkeys = _coerce_hotkey_overrides(value)
         if cleaned_hotkeys is None:
@@ -1321,59 +1313,12 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
         if cleaned is None:
             return False, None, f"Invalid {name} payload"
         return True, cleaned, None
-    if stype == "prompt":
-        text = str(value)
-        err = utils.validate_prompt(text, meta.get("placeholders") or [])
-        if err is not None:
-            return False, None, f"Invalid {name}: {err}"
-        return True, text, None
     if stype == "folder_list":
         folders = _coerce_folder_list(value)
         if folders is None:
             return False, None, f"Invalid {name}: expected absolute folder paths"
         return True, folders, None
-    if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
-        color = str(value)
-        if not _HEX_COLOR_RE.match(color):
-            return False, None, f"Invalid {name}: expected a #rrggbb hex color"
-        return True, color, None
-    if name == "SOURCE_FILENAME_PATTERN":
-        text = str(value).strip()
-        err = utils.validate_source_filename_pattern(text)
-        if err is not None:
-            return False, None, f"Invalid {name}: {err}"
-        return True, text, None
-
-    expected_type = type(default) if default is not None else str
-    try:
-        if expected_type is bool:
-            coerced: Any = utils.coerce_bool(value)
-        elif expected_type is int:
-            coerced = int(value)
-        elif expected_type is float:
-            coerced = float(value)
-        else:
-            coerced = str(value)
-    except (ValueError, TypeError):
-        return False, None, None  # soft skip in both paths
-    # Bounds and options come from the setting's own STUDIO_SETTINGS entry.
-    options = meta.get("options")
-    if stype == "select" and options and coerced not in options:
-        return False, None, f"Invalid {name}: expected one of {', '.join(options)}"
-    if expected_type in (int, float) and isinstance(coerced, (int, float)):
-        if not math.isfinite(coerced):
-            return False, None, f"Invalid {name}: expected a number"
-        low, high = meta.get("min"), meta.get("max")
-        if low is not None and coerced < low:
-            return False, None, f"Invalid {name}: must be at least {low}"
-        if high is not None and coerced > high:
-            return False, None, f"Invalid {name}: must be at most {high}"
-    if meta.get("format") == "url" and isinstance(coerced, str):
-        coerced = coerced.strip()
-        parts = urlsplit(coerced)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            return False, None, f"Invalid {name}: expected an http:// address"
-    return True, coerced, None
+    return utils.coerce_setting(name, value, default, meta)
 
 
 def _load_studio_settings() -> dict[str, Any]:

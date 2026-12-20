@@ -57,14 +57,14 @@ EXPECTED_CLIPS = 20  # rows 6-25 inclusive
 
 # Same 20 rows (6-25) so clip counts match across scenarios.
 SCENARIOS: dict[str, list[str]] = {
-    "clips": ["-r", RANGE, "--no-titlecards"],
-    "clips-cards": ["-r", RANGE, "--titlecards"],
-    "reel": ["-R", RANGE, "--titlecards"],
+    "clips": ["-r", RANGE, "--set", "TITLECARDS_ENABLED=false"],
+    "clips-cards": ["-r", RANGE, "--set", "TITLECARDS_ENABLED=true"],
+    "reel": ["-R", RANGE, "--set", "TITLECARDS_ENABLED=true"],
 }
-# Opt-in: no CLI flag reaches these settings, so the run sets config first.
+# Opt-in; OVERRIDES sets config first (a 0.1 MB cap is no int setting).
 EXTRA_SCENARIOS: dict[str, list[str]] = {
-    "clips-reencode": ["-r", RANGE, "--no-titlecards"],
-    "clips-compress": ["-r", RANGE, "--no-titlecards"],
+    "clips-reencode": ["-r", RANGE, "--set", "TITLECARDS_ENABLED=false"],
+    "clips-compress": ["-r", RANGE, "--set", "TITLECARDS_ENABLED=false"],
 }
 OVERRIDES: dict[str, dict[str, Any]] = {
     "clips-reencode": {"REENCODING": True},
@@ -141,7 +141,7 @@ def check_work(scenario: str, doc: dict[str, Any], out_dir: Path) -> list[str]:
     clips = int(labels.get("pipeline.clip", {}).get("count", 0))
     if clips != EXPECTED_CLIPS:
         reasons.append(f"{clips} clips cut, expected {EXPECTED_CLIPS}")
-    if "--titlecards" in ALL_SCENARIOS[scenario]:
+    if "TITLECARDS_ENABLED=true" in ALL_SCENARIOS[scenario]:
         wraps = int(labels.get("titlecard.wrap", {}).get("count", 0))
         if wraps != EXPECTED_CLIPS:
             # clipgen disables cards when ffmpeg lacks drawtext; that is not a speedup.

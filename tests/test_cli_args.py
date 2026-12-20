@@ -30,8 +30,6 @@ def _base_args(**overrides):
         "verbose": False,
         "spreadsheet": None,
         "viewer": False,
-        "titlecards": None,
-        "filmstrip": None,
         "screenspace": False,
         "transcripts": False,
         "pre_transcribe": None,
@@ -139,16 +137,66 @@ def test_profile_flag_enables_profiling(monkeypatch):
     profiling.reset()
 
 
-def test_setting_flags_pin_config(monkeypatch):
+def test_set_flag_pins_config(monkeypatch):
     import config
 
     monkeypatch.setattr(config, "TITLECARDS_ENABLED", True)
     monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
-    args = _base_args(titlecards=False, whisper_model="small")
+    args = _base_args(set_pairs=["titlecards_enabled=false", "TRANSCRIBE_MODEL=small"])
     cli._apply_config_overrides(args, cli_mode=True)
     assert config.TITLECARDS_ENABLED is False
     assert config.TRANSCRIBE_MODEL == "small"
     assert config.CLI_PINNED == {"TITLECARDS_ENABLED": True, "TRANSCRIBE_MODEL": "base"}
+
+
+@pytest.mark.parametrize(
+    "pair,attr,expected",
+    [
+        ("TRANSCRIBE_VAD_FILTER=off", "TRANSCRIBE_VAD_FILTER", False),
+        (
+            "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD=2.5",
+            "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD",
+            2.5,
+        ),
+        ("LLM_SUMMARY_MODEL=gemma3:4b", "LLM_SUMMARY_MODEL", "gemma3:4b"),
+        ("TRANSCRIBE_FORMAT=vtt", "TRANSCRIBE_FORMAT", "vtt"),
+        ("FILMSTRIP_ENABLED=yes", "FILMSTRIP_ENABLED", True),
+        ("GALLERY_BUNDLE_ENABLED=1", "GALLERY_BUNDLE_ENABLED", True),
+        ("ENDCARD_IMAGE=none", "ENDCARD_IMAGE", "__none__"),
+    ],
+)
+def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
+    import config
+
+    monkeypatch.setattr(config, attr, getattr(config, attr))
+    cli._apply_config_overrides(_base_args(set_pairs=[pair]), cli_mode=True)
+    assert getattr(config, attr) == expected
+
+
+@pytest.mark.parametrize(
+    "pair,message",
+    [
+        ("NOPE=1", "Unknown setting NOPE"),
+        ("TRANSCRIBE_FORMAT=docx", "expected one of md, srt, vtt"),
+        ("WEBP_QUALITY=500", "must be at most 100"),
+        ("HOTKEY_OVERRIDES=x", "in Settings"),
+        ("TRANSCRIBE_MODEL", "KEY=VALUE"),
+    ],
+)
+def test_set_flag_rejects_bad_pairs(monkeypatch, capsys, pair, message):
+    with pytest.raises(SystemExit) as exc:
+        cli._apply_config_overrides(_base_args(set_pairs=[pair]), cli_mode=True)
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().out
+
+
+def test_set_help_lists_settings(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli._apply_config_overrides(_base_args(set_pairs=["help"]), cli_mode=True)
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "TRANSCRIBE_MODEL" in out and "FILMSTRIP_ENABLED" in out
+    assert "HOTKEY_OVERRIDES" not in out
 
 
 def test_profile_output_enables_profiling(monkeypatch, tmp_path):
@@ -330,23 +378,6 @@ def test_maybe_apply_persisted_dirs_skips_when_disabled(monkeypatch):
 
     assert config.INPUT_DIR == ""
     assert config.OUTPUT_DIR == ""
-
-
-@pytest.mark.parametrize(
-    "argv_extra,attr,expected",
-    [
-        ([], "titlecards", None),
-        (["--titlecards"], "titlecards", True),
-        (["--no-titlecards"], "titlecards", False),
-        ([], "filmstrip", None),
-        (["--filmstrip"], "filmstrip", True),
-        (["--no-filmstrip"], "filmstrip", False),
-    ],
-)
-def test_three_state_bool_flags(monkeypatch, argv_extra, attr, expected):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", *argv_extra])
-    args = cli.parse_arguments()
-    assert getattr(args, attr, None) is expected
 
 
 def test_parse_cli_mode_args_parses_mixed_line_separators():
@@ -838,73 +869,6 @@ def test_settings_rejected_with_no_input(monkeypatch, capsys):
     assert "--settings" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    "flag,attr,value",
-    [
-        ("--whisper-model", "whisper_model", "medium"),
-        ("--llm-model", "llm_model", "gemma3:4b"),
-    ],
-)
-def test_model_flag_parses(monkeypatch, flag, attr, value):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", flag, value])
-    args = cli.parse_arguments()
-    assert getattr(args, attr) == value
-
-
-def test_whisper_model_flag_rejects_invalid(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--whisper-model", "huge"])
-    with pytest.raises(SystemExit):
-        cli.parse_arguments()
-
-
-def test_no_whisper_vad_flag_disables_vad(monkeypatch):
-    import config
-
-    original = config.TRANSCRIBE_VAD_FILTER
-    try:
-        monkeypatch.setattr("sys.argv", ["clipgen.py", "--no-whisper-vad"])
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert config.TRANSCRIBE_VAD_FILTER is False
-    finally:
-        config.TRANSCRIBE_VAD_FILTER = original
-
-
-def test_whisper_hallucination_silence_flag_applies_to_config(monkeypatch):
-    import config
-
-    original = config.TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD
-    try:
-        monkeypatch.setattr(
-            "sys.argv", ["clipgen.py", "--whisper-hallucination-silence", "2.5"]
-        )
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert config.TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD == 2.5
-    finally:
-        config.TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD = original
-
-
-@pytest.mark.parametrize(
-    "flag,value,config_attr",
-    [
-        ("--whisper-model", "small", "TRANSCRIBE_MODEL"),
-        ("--llm-model", "gemma3:4b", "LLM_SUMMARY_MODEL"),
-    ],
-)
-def test_model_flag_applies_to_config(monkeypatch, flag, value, config_attr):
-    import config
-
-    original = getattr(config, config_attr)
-    try:
-        monkeypatch.setattr("sys.argv", ["clipgen.py", flag, value])
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert getattr(config, config_attr) == value
-    finally:
-        setattr(config, config_attr, original)
-
-
 def test_run_gallery_cli_negative_interval_falls_back_to_default(tmp_path, monkeypatch):
     """A negative --interval must fall back to the default, mirroring the
     interactive gallery guard (a bare `or` would pass the truthy negative)."""
@@ -922,7 +886,7 @@ def test_run_gallery_cli_negative_interval_falls_back_to_default(tmp_path, monke
 
     monkeypatch.setattr(video, "generate_interval_captures", fake_captures)
 
-    args = Namespace(gallery=str(video_file), interval=-5, gif=False, bundle=False)
+    args = Namespace(gallery=str(video_file), interval=-5, gif=False)
     cli._run_gallery_cli(args)
     assert captured["interval"] == config.GALLERY_INTERVAL_SECONDS
 
@@ -1387,19 +1351,6 @@ def test_worksheet_factory_excel_needs_no_client(monkeypatch, tmp_path):
     factory = cli._make_worksheet_factory(_base_args(spreadsheet=str(xlsx)))
     assert factory(None) == ("excel-ws", None)
     assert seen["client"] is None
-
-
-def test_speakers_flag_enables_speaker_attribution(monkeypatch):
-    import config
-
-    original = config.TRANSCRIBE_SPEAKERS
-    try:
-        monkeypatch.setattr("sys.argv", ["clipgen.py", "--speakers"])
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert config.TRANSCRIBE_SPEAKERS is True
-    finally:
-        config.TRANSCRIBE_SPEAKERS = original
 
 
 def _capture_server_start(monkeypatch, tmp_path):

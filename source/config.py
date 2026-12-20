@@ -32,10 +32,8 @@ LICENSE: str = "MIT"
 REENCODING: bool = False
 AUDIO_NORMALIZE: bool = False
 FILEFORMAT: str = ".mp4"
-TITLECARDS_ENABLED: bool = (
-    False  # use --titlecards / --no-titlecards to override per run
-)
-FILMSTRIP_ENABLED: bool = False  # use --filmstrip / --no-filmstrip to override per run
+TITLECARDS_ENABLED: bool = False  # --set TITLECARDS_ENABLED=... overrides it per run
+FILMSTRIP_ENABLED: bool = False  # --set FILMSTRIP_ENABLED=true overrides it per run
 TITLECARD_DURATION_SECONDS: int = (
     2  # duration in seconds; falls back to color fill when no source frame available
 )

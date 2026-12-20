@@ -19,6 +19,7 @@ from datetime import datetime
 from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, TypedDict, TypeVar
+from urllib.parse import urlsplit
 
 import config
 
@@ -2181,6 +2182,72 @@ def validate_source_filename_pattern(text: str) -> str | None:
     except (KeyError, IndexError, ValueError, re.error) as exc:
         return f"pattern does not compile ({exc})"
     return None
+
+
+_SETTING_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def coerce_setting(
+    name: str, value: Any, default: Any, meta: dict[str, Any]
+) -> tuple[bool, Any, str | None]:
+    """Coerce one setting value against its *meta*; the type follows *default*.
+
+    Returns ``(ok, coerced, error)``. A hard failure carries an error; a failed
+    number cast returns ``(False, None, None)``.
+    """
+    stype = meta.get("type")
+    if stype == "mark_categories":
+        cleaned = coerce_mark_categories(value)
+        if cleaned is None:
+            return False, None, f"Invalid {name} payload"
+        return True, cleaned, None
+    if stype == "prompt":
+        text = str(value)
+        err = validate_prompt(text, meta.get("placeholders") or [])
+        if err is not None:
+            return False, None, f"Invalid {name}: {err}"
+        return True, text, None
+    if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
+        color = str(value)
+        if not _SETTING_COLOR_RE.match(color):
+            return False, None, f"Invalid {name}: expected a #rrggbb hex color"
+        return True, color, None
+    if name == "SOURCE_FILENAME_PATTERN":
+        text = str(value).strip()
+        err = validate_source_filename_pattern(text)
+        if err is not None:
+            return False, None, f"Invalid {name}: {err}"
+        return True, text, None
+
+    expected_type = type(default) if default is not None else str
+    try:
+        if expected_type is bool:
+            coerced: Any = coerce_bool(value)
+        elif expected_type is int:
+            coerced = int(value)
+        elif expected_type is float:
+            coerced = float(value)
+        else:
+            coerced = str(value)
+    except (ValueError, TypeError):
+        return False, None, None
+    options = meta.get("options")
+    if stype == "select" and options and coerced not in options:
+        return False, None, f"Invalid {name}: expected one of {', '.join(options)}"
+    if expected_type in (int, float) and isinstance(coerced, (int, float)):
+        if not math.isfinite(coerced):
+            return False, None, f"Invalid {name}: expected a number"
+        low, high = meta.get("min"), meta.get("max")
+        if low is not None and coerced < low:
+            return False, None, f"Invalid {name}: must be at least {low}"
+        if high is not None and coerced > high:
+            return False, None, f"Invalid {name}: must be at most {high}"
+    if meta.get("format") == "url" and isinstance(coerced, str):
+        coerced = coerced.strip()
+        parts = urlsplit(coerced)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            return False, None, f"Invalid {name}: expected an http:// address"
+    return True, coerced, None
 
 
 @functools.lru_cache(maxsize=8)

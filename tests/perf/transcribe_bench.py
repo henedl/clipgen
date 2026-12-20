@@ -44,7 +44,7 @@ import bench_fixtures as bf
 STUDY = "tsbench"
 SCENARIOS: dict[str, list[str]] = {
     "whisper": [],
-    "speakers": ["--speakers"],
+    "speakers": ["--set", "TRANSCRIBE_SPEAKERS=true"],
 }
 METRICS = ("elapsed_s", "whisper_s", "cpu_s")
 
@@ -150,8 +150,8 @@ def run_scenario(
         str(input_dir / f"{STUDY}.xlsx"),
         "--pre-transcribe",
         "P01",
-        "--whisper-model",
-        model,
+        "--set",
+        f"TRANSCRIBE_MODEL={model}",
         *SCENARIOS[scenario],
         "-i",
         str(input_dir),

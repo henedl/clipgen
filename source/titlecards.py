@@ -4,7 +4,7 @@ Prepends a short title card (first frame of source video + text overlay) and opt
 appends an endcard (last frame, no text) to each generated clip via FFmpeg. Falls back
 to a color fill when no source frame is available. Duration is set by
 config.TITLECARD_DURATION_SECONDS (default 2s). Enabled via config.TITLECARDS_ENABLED
-or the --titlecards / --no-titlecards CLI flags.
+or --set TITLECARDS_ENABLED=... on the command line.
 
 Key functions:
   build_titlecard_frame(clip, resolution) – build the title card FFmpeg segment

@@ -3461,7 +3461,7 @@ def test_load_studio_settings(monkeypatch, tmp_path):
 
 
 def _pin_model_flag(monkeypatch, saved):
-    """Fake `--whisper-model small` over a saved settings file."""
+    """Fake `--set TRANSCRIBE_MODEL=small` over a saved settings file."""
     import config
 
     monkeypatch.setattr(config, "CLI_PINNED", {"TRANSCRIBE_MODEL": "base"})

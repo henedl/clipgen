@@ -8,11 +8,11 @@ uv run clipgen.py --pre-transcribe [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
 
 Omit participant IDs to transcribe all participants. Needs a spreadsheet (`-s`), which supplies the participant list. Transcripts are stored in the `transcripts` section of `clipgen.json`; no transcript files are written.
 
-Options:
-- `--whisper-model tiny|base|small|medium|large-v3` (default: `base`)
-- `--no-whisper-vad` — disable Silero VAD (`TRANSCRIBE_VAD_FILTER` is **on by default**; VAD skips long silence on recordings that are mostly quiet, which is the common UX-research case)
-- `--whisper-hallucination-silence SEC` — enable hallucination silence skip when SEC > 0 (enables word timestamps; slower)
-- `--speakers` — label each line by detected speaker (`TRANSCRIBE_SPEAKERS`; bundled WeSpeaker model, no download)
+Options go through `--set KEY=VALUE` (repeatable; `--set help` lists every key):
+- `--set TRANSCRIBE_MODEL=tiny|base|small|medium|large-v3` (default: `base`)
+- `--set TRANSCRIBE_VAD_FILTER=false` — disable Silero VAD (**on by default**; VAD skips long silence on recordings that are mostly quiet, which is the common UX-research case)
+- `--set TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD=SEC` — enable hallucination silence skip when SEC > 0 (enables word timestamps; slower)
+- `--set TRANSCRIBE_SPEAKERS=true` — label each line by detected speaker (bundled WeSpeaker model, no download)
 
 Transcription quality knobs (`TRANSCRIBE_BEAM_SIZE`, `TRANSCRIBE_VAD_FILTER` + its recall-safe tuning `TRANSCRIBE_VAD_THRESHOLD`/`TRANSCRIBE_VAD_SPEECH_PAD_MS`/`TRANSCRIBE_VAD_MIN_SILENCE_MS`, no-speech / log-probability / compression-ratio thresholds, hallucination silence threshold, condition-on-previous-text) live in `config.py` and are exposed in Studio under **Transcription → Transcription quality**. If VAD ever drops real words, lower `TRANSCRIBE_VAD_THRESHOLD` (e.g. `0.2`) or raise `TRANSCRIBE_VAD_SPEECH_PAD_MS` rather than turning VAD off. Set `TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD` to `0` to disable silence-based hallucination skip. `TRANSCRIBE_CPU_THREADS` (Studio: **Transcription**) sets CTranslate2 CPU threads; `0` = auto (all cores).
 
@@ -22,7 +22,7 @@ Redact: `TRANSCRIBE_REDACT` (Studio: **Transcription → Redaction**, off by def
 
 ## Step 2: Generate clips with transcripts
 
-Add `--transcribe` to any generation command. Each clip gets a transcript file beside it; `--transcript-format md|srt|vtt` picks the format (default `md`):
+Add `--transcribe` to any generation command. Each clip gets a transcript file beside it; `--set TRANSCRIBE_FORMAT=md|srt|vtt` picks the format (default `md`):
 
 ```
 uv run clipgen.py -b --transcribe -s "Study" -i INPUT_DIR -o OUTPUT_DIR
@@ -48,7 +48,7 @@ Citations (Pass 2: requires summaries to exist first):
 uv run clipgen.py --citations [P01 P03 ...] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
-To use a specific AI model: `--llm-model MODEL` (a Hugging Face `user/repo:QUANT` ref or a
+To use a specific AI model: `--set LLM_SUMMARY_MODEL=MODEL` (a Hugging Face `user/repo:QUANT` ref or a
 GGUF stem). Settings → Models lists downloaded models beside `llm_client.SUGGESTED_MODELS`;
 drag one onto the Summary, Friction or Report tile (or click a tile, then a model). An
 undownloaded pick starts its download, and the Transcripts gate fetches one on first use.

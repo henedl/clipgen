@@ -75,7 +75,7 @@ Verified against the tree on 2026-09-24.
   - `_speaker_model_ready()` gates the speaker pass on the bundled CAM++ model.
   - The only download-with-progress routes are `POST /api/models/llm/download` and `GET /api/models/llm/download-status`, backed by a `JobRegistry`.
 - `source/server.py` `api_models()` returns `whisper.models` as `[{name, size_mb, description, selected, cached}]`.
-- `source/cli_args.py` `--whisper-model` has hardcoded `choices`.
+- The CLI sets the model through `--set TRANSCRIBE_MODEL=...`; nothing hardcodes the choices.
 - `source/config.py` `STUDIO_SETTINGS` declares `TRANSCRIBE_MODEL` as `{"type": "model_select", "provider": "whisper"}`.
 - Frontend:
   - `assets/web/settings-modal.js` `_loadModelsForSelect()` branches on `provider === "whisper"`.
@@ -182,8 +182,6 @@ One model string, no new engine setting: a `TRANSCRIBE_MODEL` (or per-participan
 
 `source/server.py` `api_models()`: append the two ASR entries to `whisper.models` with an extra `engine: "nemo"` field and `cached` from `is_model_downloaded`. The existing pickers then list them without a new provider key.
 
-`source/cli_args.py`: add `nemotron-3.5` and `parakeet-v3` to `--whisper-model` `choices` and its help string.
-
 `source/config.py`: extend `TRANSCRIBE_MODEL` help text to name the NVIDIA options and say that Whisper-only knobs (beam, VAD, prompt, hotwords) do not apply to them.
 
 Frontend (ES5, `.then()` chains):
@@ -227,7 +225,7 @@ Tests (no `nemo-speech` binary in CI; fake the subprocess):
   - ASR download start and status routes.
   - `api_models` lists nemo entries with `engine` and `cached`.
 - `tests/test_speakers.py` (or the existing speaker test file): overlap assignment, the 8-speaker cap, and a segment with no overlap.
-- `tests/test_cli_args.py`: the new `--whisper-model` choices parse.
+- `tests/test_cli_args.py`: `--set TRANSCRIBE_MODEL=parakeet-v3` pins the model.
 - `llm_client.download_model`: a `filename` + `dest_dir` case, and a check that the default path is unchanged.
 
 Docs:
@@ -247,7 +245,7 @@ Version: this ships as `feat(transcripts): ...`, so bump the patch in `build/VER
    - Repeat with Parakeet v3.
    - Turn on speakers with engine `nemotron`; confirm the download prompt, then distinct labels on P03.
    - Copy a GGUF into `asr_models/` by hand and confirm the picker drops "(not downloaded)".
-3. CLI: `uv run clipgen.py ... --transcribe --whisper-model parakeet-v3`.
+3. CLI: `uv run clipgen.py ... --transcribe --set TRANSCRIBE_MODEL=parakeet-v3`.
 4. `/check` (ruff format, ruff check, ty, pytest). `/ui-check` on Transcripts; read the model-picker screenshots.
 5. `/build` the `.app`, launch it like a user, transcribe one file with each engine, and confirm Metal loads inside the bundle (`-v` output names the device).
 6. Windows: an untested platform until someone runs a CI-built bundle; record it in the PR test plan as `[ ]`.

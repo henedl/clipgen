@@ -554,13 +554,12 @@ def _run_gallery_cli(args: argparse.Namespace) -> None:
     interval = getattr(args, "interval", None)
     if interval is None or interval <= 0:
         interval = config.GALLERY_INTERVAL_SECONDS
-    bundle = getattr(args, "bundle", False) or config.GALLERY_BUNDLE_ENABLED
     app._build_gallery(
         video_path,
         output_format,
         interval,
         config.GALLERY_GIF_DURATION_SECONDS,
-        bundle=bundle,
+        bundle=config.GALLERY_BUNDLE_ENABLED,
     )
 
 
@@ -1069,7 +1068,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         key="gallery",
         # `gallery` carries an optional VIDEO arg, so presence means active.
         error="--gallery cannot be combined with selection modes, --viewer, --regenerate, --studio, or --timeline-viewer.",
-        hint="Only --gif, --interval, --bundle, -i/-o (directories), and -v (verbose) may be used alongside --gallery.",
+        hint="Only --gif, --interval, --set, -i/-o (directories), and -v (verbose) may be used alongside --gallery.",
         # Gallery permits --screen and --gif as output-format toggles.
         selector_attrs=tuple(
             a for a in _BASE_SELECTOR_ATTRS if a not in ("screen", "gif")
@@ -1125,21 +1124,21 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
     _ModeSpec(
         key="summarize",
         error="--summarize cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --summarize with -i/-o (directories), -v (verbose), and --llm-model.",
+        hint="Use --summarize with -i/-o (directories), -v (verbose), and --set.",
         is_value=True,
         dispatch=_run_summarize,
     ),
     _ModeSpec(
         key="citations",
         error="--citations cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --citations with -i/-o (directories), -v (verbose), and --llm-model.",
+        hint="Use --citations with -i/-o (directories), -v (verbose), and --set.",
         is_value=True,
         dispatch=_run_citations,
     ),
     _ModeSpec(
         key="friction",
         error="--friction cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --friction with -i/-o (directories), -v (verbose), and --llm-model.",
+        hint="Use --friction with -i/-o (directories), -v (verbose), and --set.",
         is_value=True,
         dispatch=_run_friction_agent,
     ),
@@ -1230,7 +1229,7 @@ def _apply_ai_switches(args: Any) -> None:
 
     saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
     for name in ("AI_ENABLED", "AI_TRANSCRIPTION_ENABLED"):
-        if name in saved:
+        if name in saved and name not in config.CLI_PINNED:
             setattr(config, name, utils.coerce_bool(saved[name]))
     for attr, kind, flag in _AI_GATED_FLAGS:
         # A bare flag parses to [], so test presence, not truth.
@@ -1256,8 +1255,14 @@ def _apply_share_settings(args: Any) -> None:
         if not collab.is_loopback(host):
             config.COLLAB_FORCED = True
         return
-    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
-    if utils.coerce_bool(saved.get("COLLAB_ENABLED", False)):
+    if "COLLAB_ENABLED" in config.CLI_PINNED:
+        enabled = bool(config.COLLAB_ENABLED)
+    else:
+        saved = start_settings.load_config_json(
+            config.STUDIO_SETTINGS_FILENAME, default={}
+        )
+        enabled = utils.coerce_bool(saved.get("COLLAB_ENABLED", False))
+    if enabled:
         config.BIND_HOST = "0.0.0.0"
 
 
@@ -1265,6 +1270,63 @@ def _pin_setting(name: str, value: Any) -> None:
     """Set a studio setting from a flag; saved settings cannot replace it this run."""
     config.CLI_PINNED.setdefault(name, getattr(config, name))
     setattr(config, name, value)
+
+
+# Shapes a single command-line value cannot express; Settings edits them.
+_SET_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
+# Words for the card pickers' sentinel ids.
+_CARD_WORDS = {
+    "default": "",
+    "color": config.CARD_IMAGE_COLOR,
+    "none": config.CARD_IMAGE_NONE,
+}
+
+
+def _settable_names() -> list[str]:
+    """Settings ``--set`` accepts, in the order Settings lists them."""
+    studio = [
+        name
+        for name, meta in config.STUDIO_SETTINGS.items()
+        if meta.get("type") not in (*_SET_REFUSED_TYPES, "hidden")
+    ]
+    return studio + list(config.CLI_SETTING_DESCRIPTIONS)
+
+
+def _print_settings_help() -> None:
+    """List every ``--set`` key with its current value."""
+    for name in _settable_names():
+        meta = config.STUDIO_SETTINGS.get(name) or {}
+        description = meta.get("description") or config.CLI_SETTING_DESCRIPTIONS[name]
+        utils.info_print(f"{name} = {getattr(config, name)!r}\n    {description}")
+
+
+def _apply_set_pair(pair: str) -> None:
+    """Pin one ``--set KEY=VALUE`` for this run; exit on a bad key or value."""
+    key, sep, raw = pair.partition("=")
+    name = key.strip().upper()
+    if name == "HELP" and not sep:
+        _print_settings_help()
+        sys.exit(0)
+    if not sep or not name:
+        utils.error_print(f"--set needs KEY=VALUE, got {pair!r}.")
+        sys.exit(2)
+    meta = config.STUDIO_SETTINGS.get(name)
+    if meta is None and name not in config.CLI_SETTING_DESCRIPTIONS:
+        utils.error_print(f"Unknown setting {name}.", ["Try --set help."])
+        sys.exit(2)
+    meta = meta or {}
+    if meta.get("type") in _SET_REFUSED_TYPES:
+        utils.error_print(f"Change {name} in Settings.")
+        sys.exit(2)
+    if meta.get("type") == "card_picker":
+        value = _CARD_WORDS.get(raw.strip().lower(), raw.strip())
+        _pin_setting(name, value)
+        return
+    ok, value, error = utils.coerce_setting(name, raw, getattr(config, name), meta)
+    if not ok:
+        utils.error_print(error or f"Invalid {name}: {raw!r}.")
+        sys.exit(2)
+    _pin_setting(name, value)
 
 
 def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
@@ -1288,10 +1350,6 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     if getattr(args, "profile_sample", None):
         profiling.sample_start(args.profile_sample)
 
-    if getattr(args, "titlecards", None) is not None:
-        _pin_setting("TITLECARDS_ENABLED", bool(args.titlecards))
-    if getattr(args, "filmstrip", None) is not None:
-        config.FILMSTRIP_ENABLED = bool(args.filmstrip)
     # Absolute before main() changes directory: relative paths mean the caller's cwd.
     if getattr(args, "input", None) is not None:
         config.INPUT_DIR = os.path.abspath(args.input)
@@ -1304,21 +1362,8 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
         config.AGENT_ACCESS_FORCED = True
     if getattr(args, "transcribe", False):
         _pin_setting("TRANSCRIBE_ENABLED", True)
-    if getattr(args, "transcript_format", None):
-        _pin_setting("TRANSCRIBE_FORMAT", args.transcript_format)
-    if getattr(args, "whisper_model", None):
-        _pin_setting("TRANSCRIBE_MODEL", args.whisper_model)
-    if getattr(args, "no_whisper_vad", False):
-        _pin_setting("TRANSCRIBE_VAD_FILTER", False)
-    if getattr(args, "speakers", False):
-        _pin_setting("TRANSCRIBE_SPEAKERS", True)
-    if getattr(args, "whisper_hallucination_silence", None) is not None:
-        _pin_setting(
-            "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD",
-            args.whisper_hallucination_silence,
-        )
-    if getattr(args, "llm_model", None):
-        _pin_setting("LLM_SUMMARY_MODEL", args.llm_model)
+    for pair in getattr(args, "set_pairs", None) or []:
+        _apply_set_pair(pair)
 
     return parse_cli_mode_args(args)
 

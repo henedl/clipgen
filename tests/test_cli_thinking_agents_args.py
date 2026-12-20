@@ -39,13 +39,8 @@ def _agent_args(**overrides):
         "bundle": False,
         "input": None,
         "output": None,
-        "titlecards": None,
-        "filmstrip": None,
         "transcribe": False,
-        "transcript_format": None,
         "pre_transcribe": None,
-        "whisper_model": None,
-        "llm_model": None,
         "summarize": None,
         "citations": None,
         "friction": None,
@@ -99,13 +94,14 @@ def test_parse_summarize(monkeypatch, argv_extra, expected):
     assert args.summarize == expected
 
 
-def test_parse_citations_with_llm_model(monkeypatch):
+def test_parse_citations_with_model_setting(monkeypatch):
     monkeypatch.setattr(
-        "sys.argv", ["clipgen.py", "--citations", "P01", "--llm-model", "gemma3:4b"]
+        "sys.argv",
+        ["clipgen.py", "--citations", "P01", "--set", "LLM_SUMMARY_MODEL=gemma3:4b"],
     )
     args = cli.parse_arguments()
     assert args.citations == ["P01"]
-    assert args.llm_model == "gemma3:4b"
+    assert args.set_pairs == ["LLM_SUMMARY_MODEL=gemma3:4b"]
 
 
 def test_parse_overwrite(monkeypatch):

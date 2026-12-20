@@ -166,41 +166,11 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
         help="Generate transcript files alongside artifacts",
     )
     transcription.add_argument(
-        "--transcript-format",
-        type=str,
-        choices=["md", "srt", "vtt"],
-        metavar="FMT",
-        help="Transcript format: md (default), srt, or vtt",
-    )
-    transcription.add_argument(
         "--pre-transcribe",
         nargs="*",
         metavar="ID",
         default=None,
         help="Pre-transcribe source videos. No IDs = all participants. Specify IDs to transcribe specific participants (e.g., P01 P03).",
-    )
-    transcription.add_argument(
-        "--whisper-model",
-        type=str,
-        choices=["tiny", "base", "small", "medium", "large-v3"],
-        metavar="MODEL",
-        help="Whisper model for transcription: tiny, base, small, medium, large-v3 (default: base)",
-    )
-    transcription.add_argument(
-        "--no-whisper-vad",
-        action="store_true",
-        help="Disable Silero VAD pre-filter (transcribe full audio including long silence)",
-    )
-    transcription.add_argument(
-        "--whisper-hallucination-silence",
-        type=float,
-        metavar="SEC",
-        help="Enable hallucination silence skip when SEC > 0 (seconds; slower, uses word timestamps)",
-    )
-    transcription.add_argument(
-        "--speakers",
-        action="store_true",
-        help="Label transcript lines by detected speaker (bundled speaker model)",
     )
     transcription.add_argument(
         "--summarize",
@@ -230,16 +200,6 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
         "--overwrite",
         action="store_true",
         help="Replace existing --summarize, --citations or --friction results",
-    )
-
-
-def _add_ai_args(parser: argparse.ArgumentParser) -> None:
-    ai_opts = parser.add_argument_group("AI models")
-    ai_opts.add_argument(
-        "--llm-model",
-        type=str,
-        metavar="MODEL",
-        help="AI model for transcript summaries, citations, and friction (HF ref or downloaded name)",
     )
 
 
@@ -380,11 +340,6 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         type=int,
         metavar="SECONDS",
         help=f"Capture interval in seconds for gallery mode (default: {config.GALLERY_INTERVAL_SECONDS})",
-    )
-    viewer_manifest.add_argument(
-        "--bundle",
-        action="store_true",
-        help="Embed gallery images as base64 data URIs in the HTML (makes it fully self-contained)",
     )
 
 
@@ -799,6 +754,14 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
         "implies --profile): CPU per thread and function, memory timeline",
     )
     run_opts.add_argument(
+        "--set",
+        dest="set_pairs",
+        action="append",
+        metavar="KEY=VALUE",
+        help="Change one setting for this run, e.g. TRANSCRIBE_MODEL=small "
+        "or TITLECARDS_ENABLED=false; repeatable. '--set help' lists them",
+    )
+    run_opts.add_argument(
         "--settings",
         action="store_true",
         help="Open the interactive settings editor before running "
@@ -815,43 +778,6 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
         action=_LicensesAction,
         help="Print third-party license notices for the bundled software and exit",
     )
-
-
-def _add_titlecard_args(parser: argparse.ArgumentParser) -> None:
-    titlecards_grp = parser.add_argument_group("title cards (choose at most one)")
-    titlecard_group = titlecards_grp.add_mutually_exclusive_group()
-    titlecard_group.add_argument(
-        "--titlecards",
-        dest="titlecards",
-        action="store_true",
-        help="Enable titlecards for generated video clips for this run",
-    )
-    titlecard_group.add_argument(
-        "--no-titlecards",
-        dest="titlecards",
-        action="store_false",
-        help="Disable titlecards for generated video clips for this run",
-    )
-
-    parser.set_defaults(titlecards=None)
-
-
-def _add_filmstrip_args(parser: argparse.ArgumentParser) -> None:
-    filmstrip_grp = parser.add_argument_group("filmstrip (choose at most one)")
-    filmstrip_group = filmstrip_grp.add_mutually_exclusive_group()
-    filmstrip_group.add_argument(
-        "--filmstrip",
-        dest="filmstrip",
-        action="store_true",
-        help="Default viewer filmstrip thumbnails to on; the viewer's saved toggle wins",
-    )
-    filmstrip_group.add_argument(
-        "--no-filmstrip",
-        dest="filmstrip",
-        action="store_false",
-        help="Default viewer filmstrip thumbnails to off; the viewer's saved toggle wins",
-    )
-    parser.set_defaults(filmstrip=None)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -894,15 +820,15 @@ Examples:
   python clipgen.py -l 5 --gif             Line mode GIF output (.gif)
   python clipgen.py --timeline-viewer      Generate per-participant timeline viewer
   python clipgen.py -b --transcribe        Batch with Markdown transcripts per clip
-  python clipgen.py -b --transcribe --transcript-format vtt
+  python clipgen.py -b --transcribe --set TRANSCRIBE_FORMAT=vtt
   python clipgen.py -b --viewer            Timeline viewer after batch run
   python clipgen.py --viewer               Regenerate clips_viewer.html from saved manifest
   python clipgen.py --regenerate            Regenerate all media artifacts from saved manifest
   python clipgen.py --studio                  Launch Studio web interface
   python clipgen.py --studio -s "My Study"   Studio with specific spreadsheet
   python clipgen.py -b -i ./videos -o ./out   Custom input/output directories
-  python clipgen.py -b --titlecards        Enable titlecards for this run
-  python clipgen.py -b --no-titlecards     Disable titlecards for this run
+  python clipgen.py -b --set TITLECARDS_ENABLED=false   No titlecards this run
+  python clipgen.py --set help             List every setting --set accepts
 
 Note: Non-interactive mode (using -b, -l, -r, -C, -c, -p, -k, -S, -M, -R, -T, or -H) is silent by default,
       only showing errors and the final summary. Use -v for full output.
@@ -914,12 +840,9 @@ Exit status: 0 when a selection run created at least one output, 1 when it creat
     _add_selection_args(parser)
     _add_output_format_args(parser)
     _add_transcription_args(parser)
-    _add_ai_args(parser)
     _add_path_args(parser)
     _add_viewer_args(parser)
     _add_screenspace_args(parser)
     _add_event_clip_args(parser)
     _add_run_args(parser)
-    _add_titlecard_args(parser)
-    _add_filmstrip_args(parser)
     return parser.parse_args()
