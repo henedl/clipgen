@@ -47,7 +47,7 @@
     _updateMinAreaReadout = SS._updateMinAreaReadout,
     pauseVideo = SS.pauseVideo,
     stashRegions = SS.stashRegions,
-    pinCurrentFrame = SS.pinCurrentFrame,
+    pinFrame = SS.pinFrame,
     togglePinTrayVisibility = SS.togglePinTrayVisibility,
     clearAllPins = SS.clearAllPins,
     updatePinButtons = SS.updatePinButtons;
@@ -1000,10 +1000,10 @@
     // Pin current frame as a positive / negative calibration anchor
     var pinPosBtn = qs("#pinPositiveBtn");
     pinPosBtn.appendChild(iconSpan("check-circle"));
-    pinPosBtn.addEventListener("click", function () { pinCurrentFrame("positive"); });
+    pinPosBtn.addEventListener("click", function () { pinFrame("positive"); });
     var pinNegBtn = qs("#pinNegativeBtn");
     pinNegBtn.appendChild(iconSpan("x-circle"));
-    pinNegBtn.addEventListener("click", function () { pinCurrentFrame("negative"); });
+    pinNegBtn.addEventListener("click", function () { pinFrame("negative"); });
     qs("#togglePinTrayBtn").addEventListener("click", togglePinTrayVisibility);
     qs("#clearPinsBtn").addEventListener("click", clearAllPins);
     updatePinButtons();

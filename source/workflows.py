@@ -638,13 +638,13 @@ def _build_ss_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, A
         return {
             "threshold": _num("threshold"),
             "noise_threshold": _num("noise_threshold"),
-            "require_consecutive": int(_num("require_consecutive")),
+            "min_hold": _num("min_hold"),
             "interval": _num("interval"),
         }
     if tool_name == "flow":
         return {
             "magnitude_threshold": _num("magnitude_threshold"),
-            "require_consecutive": int(_num("require_consecutive")),
+            "min_hold": _num("min_hold"),
             "interval": _num("interval"),
         }
     if tool_name == "text":

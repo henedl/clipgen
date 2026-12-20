@@ -334,7 +334,7 @@ class TestDescribeTask:
     def test_flow_magnitude(self):
         assert (
             screenspace.describe_task("flow", "", {"magnitude_threshold": 2.5})
-            == "Flow ≥2.5"
+            == "Motion ≥2.5"
         )
 
     def test_scene_reference_names_capped(self):
@@ -356,7 +356,8 @@ class TestDescribeTask:
 
     def test_boundary_plain_label(self):
         assert (
-            screenspace.describe_task("boundary", "", {"threshold": 14}) == "Boundary"
+            screenspace.describe_task("boundary", "", {"threshold": 14})
+            == "Screen changes"
         )
 
     def test_timelapse_speedup_and_format(self):

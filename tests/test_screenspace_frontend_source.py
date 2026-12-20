@@ -175,16 +175,13 @@ def test_shape_model_view_sends_capture_mask():
 
 
 def test_shape_axis_labels_relabel_when_unlinked():
-    """Unlinked axes relabel the base ladder Width and reveal the Height rows;
-    every label variant needs a tooltip key or the hover lookup goes silent."""
+    """Unlinked axes relabel the base ladder Width and reveal the Height rows,
+    which come from the catalog so their tooltips follow the param, not the label."""
     start = PARAMS_JS.index("function syncAxisRows()")
     body = PARAMS_JS[start : PARAMS_JS.index("\n    }", start)]
-    assert '"Width scale min"' in body and '"Scale min"' in body
-    tips = SCREENSPACE_JS[SCREENSPACE_JS.index("    shape: {") :]
-    tips = tips[: tips.index("\n    },")]
-    for label in ("Width scale", "Height scale"):
-        for suffix in ("min", "max", "steps"):
-            assert f'"{label} {suffix}"' in tips, f"missing tooltip {label} {suffix}"
+    assert '"Smallest width"' in body and '"Smallest size"' in body
+    for name in ("scale_y_min", "scale_y_max", "scale_y_steps"):
+        assert f'schemaRow(container, "shape", "{name}"' in PARAMS_JS
 
 
 def test_shape_draw_mode_wiring():
@@ -194,8 +191,8 @@ def test_shape_draw_mode_wiring():
     assert esc < SCREENSPACE_JS.index(
         "} else if (state.pendingRegion || state.activeRegion) {"
     )
-    assert 'renderRefCaptureRow(container, "Shape", { draw: true })' in PARAMS_JS
-    assert 'renderRefCaptureRow(container, "Template");' in PARAMS_JS
+    assert 'renderRefCaptureRow(container, "shape", { draw: true })' in PARAMS_JS
+    assert 'renderRefCaptureRow(container, "template");' in PARAMS_JS
     assert "SS.cancelShapeDraw = cancelShapeDraw;" in INTERACTION_JS
     assert "if (state.shapeDraw) cancelShapeDraw();" in INTERACTION_JS
 
@@ -352,20 +349,14 @@ def test_task_restore_sets_template_reference_before_rendering():
         assert f"state.{key} = null;" in tail
 
 
-def test_task_restore_covers_attention():
+def test_task_restore_fills_catalog_rows():
+    """Every catalog row restores by its param name, scaled into control units."""
     body = _tasks_fn("restoreTaskToWorkflow")
-    branch = body[body.index('task.type === "attention"') :]
-    for key in (
-        "shift_threshold",
-        "ema_alpha",
-        "weight_spectral",
-        "weight_contrast",
-        "weight_motion",
-        "weight_face",
-        "center_bias",
-        "interval",
-    ):
-        assert f"params.{key}" in branch, f"attention restore skips {key}"
+    assert "restoreCatalogRows(task.type, params);" in body
+    assert 'qs("#workflowIntervalSlot input")' in body
+    helper = _tasks_fn("restoreCatalogRows")
+    assert 'row.getAttribute("data-param")' in helper
+    assert "SS.paramSpec(tool, name).ui.scale" in helper
 
 
 def test_multi_part_playback_hands_off_on_ended():

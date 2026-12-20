@@ -106,6 +106,32 @@ class _ConsecutiveBuffer:
         self._timestamps = []
 
 
+class _RunGate:
+    """Pass matches only from runs of at least ``size`` consecutive samples.
+
+    Holds a run's first ``size - 1`` matches; the next releases them all and later
+    ones pass straight through. ``miss()`` ends the run and drops what is held.
+    """
+
+    def __init__(self, size: int) -> None:
+        self.size = max(1, int(size))
+        self._held: list[Any] = []
+        self._open = False
+
+    def push(self, item: Any) -> list[Any]:
+        if self._open or self.size == 1:
+            return [item]
+        self._held.append(item)
+        if len(self._held) < self.size:
+            return []
+        released, self._held, self._open = self._held, [], True
+        return released
+
+    def miss(self) -> None:
+        self._held = []
+        self._open = False
+
+
 def _is_static_skip(
     ts: float,
     pixels: np.ndarray,

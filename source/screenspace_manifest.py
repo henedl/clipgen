@@ -10,7 +10,7 @@ import manifest
 import utils
 from screenspace_heatmap import _GRID_KEYS
 from screenspace_primitives import attach_capture_mask, extract_region
-from screenspace_tools import TOOLS, _extract_confidence
+from screenspace_tools import TOOLS, _extract_confidence, tool_label
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ def _fmt_num(value: Any) -> str:
 
 def _describe(task_type: str, params: dict[str, Any]) -> str:
     """Tool label + distinguishing parameter, without the region suffix."""
-    label = task_type.capitalize()
+    label = tool_label(task_type)
     if task_type == "color":
         target = params.get("target_color")
         if isinstance(target, dict):
@@ -155,7 +155,7 @@ def _describe(task_type: str, params: dict[str, Any]) -> str:
             return f"{label} {_fmt_num(speedup)}× {fmt}"
     elif task_type == "multitool":
         step_labels = [
-            str(step.get("type", "")).capitalize()
+            tool_label(str(step.get("type", "")))
             for step in params.get("steps", [])
             if isinstance(step, dict) and step.get("type")
         ]
@@ -174,7 +174,7 @@ def describe_task(task_type: str, region_name: str, parameters: dict[str, Any]) 
     try:
         name = _describe(task_type, parameters)
     except Exception:
-        name = task_type.capitalize()
+        name = tool_label(task_type)
     if region_name and region_name not in ("full_frame", "per_step"):
         name += f" · {region_name}"
     return name

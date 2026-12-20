@@ -89,6 +89,15 @@
 
   function initResultsPanel() {
     qs("#resultsList").addEventListener("click", function (e) {
+      var pinBtn = e.target.closest(".result-pin-btn");
+      if (pinBtn) {
+        SS.pinFrame("negative", parseFloat(pinBtn.dataset.timestamp)).then(function (pin) {
+          if (!pin) return;
+          renderResults();
+          showToast("Pinned as a miss for calibration");
+        });
+        return;
+      }
       // Handle exclude toggle
       var btn = e.target.closest(".result-exclude-btn");
       if (btn && btn.dataset.eventId) {
@@ -400,6 +409,15 @@
       row.appendChild(el("span", "result-score", ((r.min_confidence || 0) * 100).toFixed(1) + "%"));
     }
 
+    // An excluded hit can teach calibration: pin it as a frame that must not fire.
+    if (matchedEvent && isExcluded && canPinMiss(task, row.dataset.timestamp)) {
+      var pinBtn = el("button", "result-exclude-btn result-pin-btn");
+      pinBtn.dataset.timestamp = row.dataset.timestamp;
+      pinBtn.title = "Pin as miss";
+      pinBtn.setAttribute("aria-label", "Pin as miss");
+      pinBtn.appendChild(iconSpan("map-pin", "ss-icon--sm"));
+      row.appendChild(pinBtn);
+    }
     if (matchedEvent) {
       var btn = el("button", "result-exclude-btn");
       btn.dataset.eventId = matchedEvent.id;
@@ -410,6 +428,57 @@
       row.appendChild(btn);
     }
     return row;
+  }
+
+  // Pins live per participant, so only the one on screen can take one.
+  function canPinMiss(task, tsText) {
+    var ts = parseFloat(tsText);
+    if (isNaN(ts) || task.participant !== state.selectedParticipant) return false;
+    return !(state.pins || []).some(function (p) { return Math.abs(p.timestamp - ts) < 0.05; });
+  }
+
+  // Transitions and media, not detections: matching most of a scan is normal.
+  var NOISE_EXEMPT = { timelapse: true, attention: true, boundary: true };
+  var NOISY_SHARE = 0.5;
+  var NOISY_MIN_SAMPLES = 5;
+
+  // Share of the scanned time a finished task matched; null when it cannot tell.
+  function matchedShare(task, results) {
+    var p = task.parameters || {};
+    if (task.status !== "completed" || NOISE_EXEMPT[task.type] || p.scan_mode === "fast") return null;
+    if (!Array.isArray(results) || !results.length) return null;
+    if (task.participant !== state.selectedParticipant || !state.videoInfo) return null;
+    var start = p.start_seconds || 0;
+    var end = p.end_seconds != null ? p.end_seconds : state.videoInfo.duration;
+    if (!(end > start)) return null;
+    var interval = p.interval || SS.paramDefault(task.type, "interval") || 1;
+    // A span (Color, Inactivity) covers its duration plus the sample that ends it.
+    var matched = 0;
+    results.forEach(function (r) { matched += (r.duration || 0) + interval; });
+    // Too few matched samples to call it noise, however short the scan.
+    if (matched / interval < NOISY_MIN_SAMPLES) return null;
+    return Math.min(matched / (end - start), 1);
+  }
+
+  // A scan that matched most of its range is almost always set too loose.
+  function renderNoisyNote(container, task, results) {
+    var note = qs("#noisyScanNote");
+    if (!note) {
+      note = el("div", "noisy-scan-note hidden");
+      note.id = "noisyScanNote";
+      container.parentNode.insertBefore(note, container);
+    }
+    var share = task ? matchedShare(task, results) : null;
+    note.classList.toggle("hidden", !(share > NOISY_SHARE));
+    if (!(share > NOISY_SHARE)) return;
+    note.innerHTML = "";
+    note.appendChild(iconMaskSpan("exclamation-triangle", { className: "noisy-scan-note-icon" }));
+    note.appendChild(document.createTextNode(
+      "Matched " + Math.round(share * 100) + "% of the scan. Try stricter settings."
+    ));
+    var edit = el("button", "btn btn-small noisy-scan-note-btn", "Edit settings");
+    edit.addEventListener("click", function () { SS.restoreTaskToWorkflow(task); });
+    note.appendChild(edit);
   }
 
   // Which detectors offer a certainty cutoff comes from the server's tool catalog.
@@ -657,10 +726,12 @@
       fastLabel.classList.add("hidden");
       var emptyHist = qs("#confHistogram");
       if (emptyHist) emptyHist.classList.add("hidden");
+      renderNoisyNote(container, null, null);
       return;
     }
 
     actionsEl.classList.remove("hidden");
+    renderNoisyNote(container, task, results);
 
     if ((task.parameters || {}).scan_mode === "fast") {
       fastLabel.classList.remove("hidden");

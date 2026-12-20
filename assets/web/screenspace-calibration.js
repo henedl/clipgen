@@ -134,14 +134,14 @@
   }
 
   // Value grid behind the dots, using the same value→percent mapping as them.
-  function _calBuildGrid(ax, range, invert) {
+  function _calBuildGrid(ax, range, invert, pct) {
     var info = _calGridTicks(range.min, range.max);
     info.ticks.forEach(function (v) {
       var pos = _calPos(v, range, invert);
       var line = el("div", "cal-grid-line");
       line.style.left = pos + "%";
       ax.appendChild(line);
-      var label = el("span", "cal-grid-label", _calFmtVal(v, info.step));
+      var label = el("span", "cal-grid-label", _calFmtVal(v, info.step, pct));
       label.style.left = pos + "%";
       ax.appendChild(label);
     });
@@ -156,7 +156,8 @@
     var range = _calAxisRange(axis, sliderId);
     var ax = el("div", "cal-axis");
     ax._calLive = { tool: tool, stepIdx: stepIdx, range: range, invert: axis.invert, scale: scoreScale };
-    _calBuildGrid(ax, range, axis.invert);
+    var pct = scoreScale === 1 && isPercentSlider(sliderId ? qs("#" + sliderId) : null);
+    _calBuildGrid(ax, range, axis.invert, pct);
     if (axis.drawLine && range.value != null) {
       var line = el("div", "cal-threshold");
       line.style.left = _calPos(range.value, range, axis.invert) + "%";
@@ -181,17 +182,17 @@
         // Recorded only when a reachable cutoff exists, so slider marks match the Apply badge.
         _calBands[sliderId] = {
           lo: suggestion.lo, hi: suggestion.hi, compare: axis.compare,
-          applyVal: applyVal, min: range.min, max: range.max, step: step,
+          applyVal: applyVal, min: range.min, max: range.max, step: step, pct: pct,
         };
         // Marker sits where Apply lands, so the threshold line meets it exactly.
         var marker = el("div", "cal-suggestion");
         marker.style.left = _calPos(applyVal, range, axis.invert) + "%";
         ax.appendChild(marker);
-        applyBadge = el("button", "cal-suggest-apply", "Apply " + _calFmtVal(applyVal, step));
+        applyBadge = el("button", "cal-suggest-apply", "Apply " + _calFmtVal(applyVal, step, pct));
         applyBadge.type = "button";
         var applyTip;
         if (suggestion.mode === "gap") {
-          applyTip = "Set the threshold midway between your positives and negatives (gap " + _calFmtVal(suggestion.margin, step) + ").";
+          applyTip = "Set the threshold midway between your positives and negatives (gap " + _calFmtVal(suggestion.margin, step, pct) + ").";
         } else if (suggestion.mode === "positives") {
           applyTip = "Set the threshold at the edge of your positives. Pin a negative to widen the margin.";
         } else {
@@ -295,10 +296,14 @@
     };
   }
 
-  // Decimals follow the slider step (0.83 for 0.01 steps, 13 for integers).
-  function _calFmtVal(v, step) {
+  // Decimals follow the slider step (0.83 for 0.01 steps, 13 for integers); pct shows 83%.
+  function _calFmtVal(v, step, pct) {
+    if (pct) {
+      v *= 100;
+      step *= 100;
+    }
     var decimals = step >= 1 ? 0 : (step >= 0.1 ? 1 : 2);
-    return v.toFixed(decimals);
+    return v.toFixed(decimals) + (pct ? "%" : "");
   }
 
   // Inclusivity mirrors the backend comparison; `!= null` because 0 is a legal bound.
@@ -340,14 +345,11 @@
   }
 
   function _calCoverageNote() {
-    var consecutiveIds = ["paramChangeConsecutive", "paramTextConsecutive", "paramNumConsecutive", "paramFlowConsecutive"];
-    var hasConsecutive = consecutiveIds.some(function (id) {
-      var c = qs("#" + id);
-      return c && parseInt(c.value, 10) > 1;
-    });
+    var hold = qs('#workflowParams [data-param="min_hold"] input');
+    var hasHold = hold && parseFloat(hold.value) > 0;
     var df = qs("#paramDetectFirst");
-    if (hasConsecutive || (df && df.checked)) {
-      return "Consecutive / detect-first settings are not validated by calibration.";
+    if (hasHold || (df && df.checked)) {
+      return "Calibration skips Must last and Detect first.";
     }
     return null;
   }
@@ -479,8 +481,8 @@
 
   // Readout tooltip text; a bound is often open (positives-only pins).
   function _calBandLabel(band) {
-    var lo = band.lo != null ? _calFmtVal(band.lo, band.step) : null;
-    var hi = band.hi != null ? _calFmtVal(band.hi, band.step) : null;
+    var lo = band.lo != null ? _calFmtVal(band.lo, band.step, band.pct) : null;
+    var hi = band.hi != null ? _calFmtVal(band.hi, band.step, band.pct) : null;
     if (lo != null && hi != null) return lo + "–" + hi;
     if (hi != null) return "up to " + hi;
     return "from " + lo;

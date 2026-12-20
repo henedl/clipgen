@@ -255,6 +255,9 @@
     // reset buttons. See _snapshotParamValues.
     paramValues: {},
     paramDefaults: {},
+    // Panels wait for /api/tools; the Advanced switch is shared by every panel.
+    toolsLoaded: false,
+    advancedOpen: !!getStoredUIState("screenspace").advancedOpen,
   };
 
   var _playheadRaf = 0;
@@ -799,98 +802,6 @@
     return !!(tool && tool.supports_fast_scan);
   }
 
-  var PARAM_DESCRIPTIONS = {
-    _shared: {
-      "Event label":      "Tag added to each detected event for filtering",
-      "Detect first":     "Stop after the first match is found",
-      "Region":           "Which screen region this step analyzes",
-      "Consecutive":      "Require this many consecutive sampled frames to match before an event fires (suppresses single-frame flicker; reports the run's median time)",
-    },
-    color: {
-      "Tolerance":        "How far from the target color still counts. Widen to catch more shades, tighten to be stricter",
-      "Hex color":        "Target color in hex notation",
-      "Mode":             "Average matches the region's mean colour; Presence fires when the target colour appears anywhere in the region (per-pixel)",
-      "Min area %":       "Presence mode only: the minimum share of region pixels that must match before an event fires. 0% = any presence detected (no minimum size); raise it to ignore stray noise pixels. The readout shows the approximate pixel count for the current region.",
-    },
-    change: {
-      "Threshold":        "How much of the region must change to trigger. Raise it to ignore minor flicker",
-      "Noise Thr.":       "Ignore changes below this pixel intensity",
-      "Noise":            "Ignore changes below this pixel intensity",
-    },
-    similarity: {
-      "Reference":        "Capture the frame you want later frames to match against",
-      "Threshold":        "How close a frame must look to the reference. Lower it to allow looser matches",
-    },
-    text: {
-      "Search text":      "Exact or partial text to find on screen",
-      "Search":           "Exact or partial text to find on screen",
-      "Fuzzy Thr.":       "How closely the text must match (1.0 = exact). Lower it to tolerate more misreads",
-      "Fuzzy":            "How closely the text must match (1.0 = exact). Lower it to tolerate more misreads",
-      "Min OCR conf.":    "Drop OCR readings below this confidence before fuzzy matching (raise to suppress noisy misreads)",
-      "Min OCR":          "Drop OCR readings below this confidence before fuzzy matching (raise to suppress noisy misreads)",
-      "Enhance ROI":      "Upscale small/low-contrast crops and apply CLAHE before OCR (slower; helps tiny HUD text)",
-      "Normalize":        "Fold easily-confused glyphs before matching: digits to letters, off, or letters to digits. Pick the side that matches your search target (letters vs digits).",
-      "Language":         "OCR language for text recognition",
-    },
-    numbers: {
-      "Operator":         "Comparison operator for the detected number",
-      "Target value":     "Number to compare the detected value against",
-      "Target":           "Number to compare the detected value against",
-      "Range":            "Min and max bounds for the in-range check",
-      "Min OCR conf.":    "Drop OCR readings below this confidence before parsing numbers (raise to suppress noisy misreads)",
-      "Min OCR":          "Drop OCR readings below this confidence before parsing numbers (raise to suppress noisy misreads)",
-      "Enhance ROI":      "Upscale small/low-contrast crops and apply CLAHE before OCR (slower; helps tiny HUD numbers)",
-      "Integers only":    "Accept only whole-number readings: any extracted value carrying a decimal point or sign is rejected. For whole-number HUD targets.",
-      "Integers":         "Accept only whole-number readings: any extracted value carrying a decimal point or sign is rejected. For whole-number HUD targets.",
-    },
-    timelapse: {
-      "Speed":            "Playback speed multiplier for the output",
-      "Sample every":     "Seconds between captured frames (0 = every frame)",
-      "Format":           "Output file format: video or animated GIF",
-    },
-    template: {
-      "Template":         "Capture or upload the picture to search for. The selected region scopes where",
-      "Threshold":        "How closely the picture must match. Lower it to allow looser matches",
-    },
-    shape: {
-      "Shape":            "Capture, upload, or draw the shape to search for. Only its outline is matched; the selected region scopes where",
-      "Threshold":        "How closely the outline must match. Lower it to allow looser matches",
-      "Scale min":        "Smallest size to search at, as a percent of the reference",
-      "Scale max":        "Largest size to search at, as a percent of the reference",
-      "Scale steps":      "How many sizes to try between min and max. More steps = finer size coverage, slower scan",
-      "Link axes":        "Uncheck to search width and height independently — for buttons that stretch with their content. Every width is tried at every height, so the scan slows accordingly",
-      "Width scale min":  "Smallest width to search at, as a percent of the reference",
-      "Width scale max":  "Largest width to search at, as a percent of the reference",
-      "Width scale steps": "How many widths to try between min and max",
-      "Height scale min": "Smallest height to search at, as a percent of the reference",
-      "Height scale max": "Largest height to search at, as a percent of the reference",
-      "Height scale steps": "How many heights to try between min and max",
-    },
-    flow: {
-      "Magnitude":        "Minimum movement strength to count. Raise it to ignore small or slow motion",
-    },
-    scene: {
-      "Add Scene":        "Capture and name each screen you want to recognize",
-    },
-    inactivity: {
-      "Sensitivity":      "How little movement still counts as idle. Raise it to treat more frames as still",
-      "Min duration (s)": "Seconds of stillness required before a stall is reported",
-    },
-    boundary: {
-      "Sensitivity":      "Minimum frame-to-frame change to call a scene boundary (higher = only the biggest jumps)",
-      "Min gap (s)":      "Suppress further boundaries for this long after one fires (avoids storms during fast action)",
-    },
-    attention: {
-      "Sensitivity":      "How far the predicted focus must jump (as a fraction of the screen) to mark an attention shift. Raise it to mark only big jumps",
-      "Smoothing":        "How quickly the attention map follows each new frame (1.0 = instant, lower = steadier but slower to react)",
-      "Spectral wt.":     "Weight of the 'unexpected detail' channel (spectral residual): odd shapes and busy areas that stand out from the scene",
-      "Contrast wt.":     "Weight of the color/brightness contrast channel: elements that differ strongly from their surroundings",
-      "Motion wt.":       "Weight of the motion channel: areas that changed since the previous sample. Usually the strongest pull on screens",
-      "Faces wt.":        "Weight of the face channel (webcam picture-in-picture). 0 turns face detection off; UI avatars can trigger false hits",
-      "Center bias":      "How much the map favors the screen center. 0 = no preference; photos-style footage tolerates more than UI recordings",
-    },
-  };
-
   function renderScanModePicker() {
     var wrap = qs("#runScanModePicker");
     if (!wrap) return;
@@ -943,13 +854,14 @@
       return state.activeWorkflow;
     }
 
-    function getDescription(labelText, toolType) {
-      if (!toolType) return null;
-      var toolMap = PARAM_DESCRIPTIONS[toolType];
-      if (toolMap && toolMap[labelText]) return toolMap[labelText];
-      var shared = PARAM_DESCRIPTIONS._shared;
-      if (shared && shared[labelText]) return shared[labelText];
-      return null;
+    // A label's own data-desc, else the catalog help for its row's param.
+    function getDescription(labelEl, toolType) {
+      var own = labelEl.getAttribute("data-desc");
+      if (own) return own;
+      var row = labelEl.closest(".param-row");
+      var name = row && row.getAttribute("data-param");
+      if (!toolType || !name || !SS.paramHelp) return null;
+      return SS.paramHelp(toolType, name) || null;
     }
 
     container.addEventListener("mouseenter", function (e) {
@@ -962,8 +874,7 @@
       }
       var label = e.target.closest(".param-label");
       if (!label) return;
-      var text = label.textContent.trim();
-      var desc = getDescription(text, getToolType(label));
+      var desc = getDescription(label, getToolType(label));
       if (!desc) return;
       tooltip.show(label, desc);
     }, true);
@@ -1155,27 +1066,32 @@
     negBtn.title = "Pin this frame as a negative (condition must not fire here)" + capNote;
   }
 
-  function pinCurrentFrame(polarity) {
+  // Pins a selected-participant frame (default: the playhead); resolves to the pin.
+  function pinFrame(polarity, ts) {
     var pid = state.selectedParticipant;
-    if (!pid || !state.videoInfo) return;
+    if (!pid || !state.videoInfo) return Promise.resolve(null);
     if (state.maxPins != null && state.pins.length >= state.maxPins) {
       showToast("Pin limit reached (" + state.maxPins + ")");
-      return;
+      return Promise.resolve(null);
     }
-    var ts = state.currentTimestamp;
-    apiPost("api/pins/" + encodeURIComponent(pid), { timestamp: ts, polarity: polarity })
+    if (ts == null) ts = state.currentTimestamp;
+    return apiPost("api/pins/" + encodeURIComponent(pid), { timestamp: ts, polarity: polarity })
       .then(function (data) {
         if (!data.ok) {
           showToast(data.error || "Failed to pin frame");
-          return;
+          return null;
         }
-        if (pid !== state.selectedParticipant) return;
+        if (pid !== state.selectedParticipant) return null;
         state.pins.push(data.pin);
         // Re-reveal the tray so a new pin is always visible, even if hidden.
         state.pinTrayHidden = false;
         refreshPinViews();
+        return data.pin;
       })
-      .catch(function () { showToast("Failed to pin frame"); });
+      .catch(function () {
+        showToast("Failed to pin frame");
+        return null;
+      });
   }
 
   function removePin(pinId) {
@@ -1808,18 +1724,18 @@
   var TOOL_INFO = {
     multitool: "Combines several tools so a frame only matches when it passes every step. For example, a red health bar AND the word 'DEAD'. Add at least two steps; a step can also be set to exclude (match only when it does NOT apply). Get each tool working on its own first, then chain them here to pin down precise moments.",
     color: "Finds frames where the average color of your region matches a color you pick. Draw a small region over a solid-colored element and sample its color; widen Tolerance to catch more shades, tighten it to be stricter. Good for color-coded elements like a health bar or status light. To find a specific icon or picture instead, use Template.",
-    change: "Flags frames where the picture inside your region differs from a moment earlier: sudden changes such as a screen transition, a pop-up appearing, or a loading screen finishing. Raise the Threshold if it fires on every small flicker. Unlike Flow (which measures movement) it reacts to any difference; unlike Boundary it watches only the region you draw, not the whole screen.",
-    similarity: "Capture one reference frame, then this finds every later frame that looks almost identical: a strict, pixel-for-pixel match that's sensitive to lighting and layout shifts. Lower the Threshold to allow looser matches. Use it to catch when one exact state returns (a specific dialog or menu). For 'which screen are we on' across several screens that vary, use Scene instead.",
-    text: "Reads on-screen text in your region (OCR) and flags frames matching your search words, allowing for small misreads. Draw a tight region around the text; raise the OCR confidence if you get false hits. Good for catching specific labels, error messages, or button text. To compare on-screen numbers (e.g. score over 1000), use Numbers.",
+    change: "Flags frames where the picture inside your region differs from a moment earlier: sudden changes such as a screen transition, a pop-up appearing, or a loading screen finishing. Raise Min change if it fires on every small flicker. Unlike Motion (which measures movement) it reacts to any difference; unlike Screen changes it watches only the region you draw, not the whole screen.",
+    similarity: "Capture one reference frame, then this finds every later frame that looks almost identical: a strict, pixel-for-pixel match that's sensitive to lighting and layout shifts. Lower Strictness to allow looser matches. Use it to catch when one exact state returns (a specific dialog or menu). For 'which screen are we on' across several screens that vary, use Scene instead.",
+    text: "Reads on-screen text in your region (OCR) and flags frames matching your search words, allowing for small misreads. Draw a tight region around the text; raise Min confidence if you get false hits. Good for catching specific labels, error messages, or button text. To compare on-screen numbers (e.g. score over 1000), use Numbers.",
     numbers: "Reads a number from your region (OCR) and flags frames where it meets a rule you set: equals, greater than, less than, or within a range. Draw a tight region around just the number, then pick the operator and target value. Great for scores, timers, lives, or any changing count. For words rather than numbers, use Text.",
     timelapse: "Produces one sped-up video or GIF of your region over the time range you choose: a fast way to skim a long session. Unlike every other tool it doesn't mark individual moments on the timeline; it outputs a single clip. Set the speed, and optionally sample every N seconds for a shorter file.",
-    template: "Capture or upload a small reference image, then this looks for that exact picture within the selected region — pick Full frame to search the whole screen. Ideal for finding an icon, button, or logo wherever it appears. Lower the Threshold to allow looser matches. Unlike Color (which matches an average shade) it matches the picture itself; unlike Similarity it can find the picture anywhere, not just where it was sampled.",
+    template: "Capture or upload a small reference image, then this looks for that exact picture within the selected region — pick Full frame to search the whole screen. Ideal for finding an icon, button, or logo wherever it appears. Lower Strictness to allow looser matches. Unlike Color (which matches an average shade) it matches the picture itself; unlike Similarity it can find the picture anywhere, not just where it was sampled.",
     shape: "Capture or upload a reference image, then this looks for its outline within the selected region, sweeping a range of sizes — pick Full frame to search the whole screen. Because only edges are matched, it finds the shape even when its colors change (dark mode, hover states, hollow vs filled) or it appears larger or smaller than the reference. Text inside the reference counts as part of the outline, so a button sampled with one label scores lower against the same button with another; sample the chrome without the label when labels vary. Use Template when the exact pixels matter. Thin or tiny outlines are hard to match; prefer references at least ~20 px across.",
-    flow: "Detects movement inside your region: a character running, an animation playing, or activity in one corner. Raise the strength threshold to ignore small or slow motion. Unlike Change (which fires on any pixel difference, including flicker) Flow responds only to real movement, so it stays steadier on noisy footage.",
-    scene: "Capture and label several reference screens, then this tags each frame with whichever one it most resembles. This builds a timeline of which screen is showing (title, map, level, pause menu). It tolerates lighting and minor changes better than Similarity, and handles many screens at once where Similarity matches just one. Lower the Threshold if frames go untagged.",
+    flow: "Detects movement inside your region: a character running, an animation playing, or activity in one corner. Raise Min movement to ignore small or slow motion. Unlike Change (which fires on any pixel difference, including flicker) Motion responds only to real movement, so it stays steadier on noisy footage.",
+    scene: "Capture and label several reference screens, then this tags each frame with whichever one it most resembles. This builds a timeline of which screen is showing (title, map, level, pause menu). It tolerates lighting and minor changes better than Similarity, and handles many screens at once where Similarity matches just one. Lower a scene's slider if frames go untagged.",
     inactivity: "Finds stretches where your region barely changes for a while — loading screens, frozen states, or a player standing idle. It's the opposite of Change: it fires when nothing happens, not when something does. Set the minimum duration so brief pauses are ignored and only real stalls are reported.",
-    boundary: "Scans the whole screen for period transitions: menu to gameplay, a level loading, a loading screen ending. Metric: Auto (recommended) uses a content fingerprint and only marks a change that holds for a moment and is backed by a hard cut, so camera motion and brief overlays don't fragment one continuous period; pHash is the simpler 'any big frame-to-frame jump' detector. Sensitivity tunes the hard-cut threshold; Min gap avoids clustered markers during fast action. After scanning, near-identical periods are merged and transient blips dissolved. These are orientation markers, not clip candidates; unlike Scene, it doesn't label the screens; it only marks where they change.",
-    attention: "Predicts where a viewer is probably looking, with no eye-tracking hardware. It scores each sampled frame for what draws the eye (strong contrast, movement, unusual detail) and turns the whole scan into heatmaps: a static image, an accumulation animation, and a rolling replay similar to an eye-tracking gaze video. The timeline only gets a marker at an attention shift, when the predicted focus jumps to a different part of the screen. Raise Sensitivity so only big jumps count; raise Smoothing if shifts lag behind the action. The weight sliders control what counts as eye-catching, and the Model view re-renders live while you drag them. It works from the visuals alone, so treat the output as an informed guess about attention rather than a measurement."
+    boundary: "Scans the whole screen for period transitions: menu to gameplay, a level loading, a loading screen ending. Metric: Auto (recommended) uses a content fingerprint and only marks a change that holds for a moment and is backed by a hard cut, so camera motion and brief overlays don't fragment one continuous period; pHash is the simpler 'any big frame-to-frame jump' detector. Min jump tunes the hard-cut threshold; Min gap avoids clustered markers during fast action. After scanning, near-identical periods are merged and transient blips dissolved. These are orientation markers, not clip candidates; unlike Scene, it doesn't label the screens; it only marks where they change.",
+    attention: "Predicts where a viewer is probably looking, with no eye-tracking hardware. It scores each sampled frame for what draws the eye (strong contrast, movement, unusual detail) and turns the whole scan into heatmaps: a static image, an accumulation animation, and a rolling replay similar to an eye-tracking gaze video. The timeline only gets a marker at an attention shift, when the predicted focus jumps to a different part of the screen. Raise Min shift so only big jumps count; raise Smoothing if shifts lag behind the action. The weight sliders control what counts as eye-catching, and the Model view re-renders live while you drag them. It works from the visuals alone, so treat the output as an informed guess about attention rather than a measurement."
   };
 
   var _toolInfoPinned = false;
@@ -3124,12 +3040,27 @@
     // Load initial data; the tool catalog first so the pickers can consult it.
     apiGet("api/tools")
       .then(function (data) {
-        if (!data.ok) return;
+        if (!data.ok) throw new Error("no tool catalog");
         state.tools = data.tools || {};
+        setToolLabels(state.tools);
+        state.toolsLoaded = true;
+        renderWorkflowParams();
+        // The grouped nav may have been built before the labels arrived.
+        qsa("#workflowCategories .ss-cat-item").forEach(function (item) {
+          var label = item.querySelector(".ss-cat-item-label");
+          if (label) label.textContent = toolLabel(item.getAttribute("data-type"));
+        });
+        syncToolCategoryNav();
         markAiTools();
         updateRunButton();
       })
-      .catch(function () {})
+      .catch(function () {
+        // No catalog: render bare rows rather than an empty panel.
+        if (!state.toolsLoaded) {
+          state.toolsLoaded = true;
+          renderWorkflowParams();
+        }
+      })
       .then(function () { return apiGet("api/participants"); })
       .then(function (data) {
         if (!data.ok) return;
@@ -3298,7 +3229,7 @@
   // Helpers the overlay-interaction satellite reads; it publishes renderRegionChips,
   // computeLabelRect, updateRegionButtons, invalidateOverlayRect back.
   SS.pauseVideo = pauseVideo;
-  SS.pinCurrentFrame = pinCurrentFrame;
+  SS.pinFrame = pinFrame;
   SS.togglePinTrayVisibility = togglePinTrayVisibility;
   SS.clearAllPins = clearAllPins;
   SS.updatePinButtons = updatePinButtons;

@@ -19,7 +19,8 @@
     regionRefPayload = SS.regionRefPayload,
     enqueueTask = SS.enqueueTask,
     startSSE = SS.startSSE,
-    toolSupportsFastScan = SS.toolSupportsFastScan;
+    toolSupportsFastScan = SS.toolSupportsFastScan,
+    paramDefault = SS.paramDefault;
 
 
   function initRunButton() {
@@ -122,10 +123,16 @@
     }
   }
 
+  // "Must last" seconds; zero stays off the wire.
+  function _holdParam(rd, p, tool, id) {
+    var hold = rd.num(id, paramDefault(tool, "min_hold"));
+    if (hold > 0) p.min_hold = hold;
+  }
+
   // Matches-per-frame range; defaults stay off the wire. False when min exceeds max.
-  function _matchRange(rd, p, prefix) {
-    var low = rd.intv(prefix + "MinMatches", 1);
-    var cap = rd.intv(prefix + "MaxMatches", 0);
+  function _matchRange(rd, p, tool, prefix) {
+    var low = rd.intv(prefix + "MinMatches", paramDefault(tool, "min_matches"));
+    var cap = rd.intv(prefix + "MaxMatches", paramDefault(tool, "max_matches"));
     if (cap > 0 && low > cap) {
       rd.toast("Min matches cannot exceed max matches");
       return false;
@@ -142,8 +149,8 @@
     if (stepType === "color") {
       _colorParams(rd, p);
     } else if (stepType === "change") {
-      p.threshold = num("paramChangeThresh", 0.03);
-      p.noise_threshold = intv("paramChangeNoise", 30);
+      p.threshold = num("paramChangeThresh", paramDefault("change", "threshold"));
+      p.noise_threshold = intv("paramChangeNoise", paramDefault("change", "noise_threshold"));
     } else if (stepType === "similarity") {
       var step = state.multitoolSteps[idx];
       if (!step || step._refTs === undefined) {
@@ -151,25 +158,27 @@
         return null;
       }
       p.reference_timestamp = step._refTs;
-      p.threshold = num("paramSimThresh", 0.90);
+      p.threshold = num("paramSimThresh", paramDefault("similarity", "threshold"));
     } else if (stepType === "text") {
       p.search_string = str("paramTextSearch", "");
       if (!p.search_string.trim() && !rd.partial) {
         toast("Step " + (idx + 1) + ": enter a search string");
         return null;
       }
-      p.fuzzy_threshold = num("paramTextFuzzy", CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold);
-      p.ocr_confidence_threshold = num("paramTextOcrConf", CLIPGEN_CONFIG.screenspaceOcrMinConfidence);
+      p.fuzzy_threshold = num("paramTextFuzzy", paramDefault("text", "fuzzy_threshold"));
+      p.ocr_confidence_threshold = num("paramTextOcrConf", paramDefault("text", "ocr_confidence_threshold"));
       p.ocr_preprocess = chk("paramTextOcrPreprocess");
       p.ocr_normalize = str("paramTextOcrNormalize", "off");
     } else if (stepType === "numbers") {
       p.operator = str("paramNumOperator", "gt");
       p.target_value = rawNum("paramNumTarget");
-      if (isNaN(p.target_value)) {
-        toast("Step " + (idx + 1) + ": enter a valid target number");
+      if (isNaN(p.target_value) && rd.partial) {
+        delete p.target_value;
+      } else if (isNaN(p.target_value)) {
+        toast("Step " + (idx + 1) + ": enter a target number");
         return null;
       }
-      p.ocr_confidence_threshold = num("paramNumOcrConf", CLIPGEN_CONFIG.screenspaceOcrMinConfidence);
+      p.ocr_confidence_threshold = num("paramNumOcrConf", paramDefault("numbers", "ocr_confidence_threshold"));
       p.ocr_preprocess = chk("paramNumOcrPreprocess");
       p.integers_only = chk("paramNumIntegersOnly");
     } else if (stepType === "template") {
@@ -182,14 +191,14 @@
         toast("Step " + (idx + 1) + ": capture a template frame or upload a PNG");
         return null;
       }
-      p.threshold = num("paramTemplateThresh", 0.70);
+      p.threshold = num("paramTemplateThresh", paramDefault("template", "threshold"));
       var tScalePct = rawNum("paramTemplateScale");
-      if (!isNaN(tScalePct) && tScalePct > 0 && tScalePct !== 100) {
+      if (!isNaN(tScalePct) && tScalePct > 0 && tScalePct !== paramDefault("template", "template_scale")) {
         p.template_scale = tScalePct / 100;
       }
-      if (!_matchRange(rd, p, "paramTemplate")) return null;
+      if (!_matchRange(rd, p, "template", "paramTemplate")) return null;
     } else if (stepType === "flow") {
-      p.magnitude_threshold = num("paramFlowMag", 2.0);
+      p.magnitude_threshold = num("paramFlowMag", paramDefault("flow", "magnitude_threshold"));
     } else if (stepType === "scene") {
       step = state.multitoolSteps[idx];
       if (!step || !step._scenes || step._scenes.length === 0) {
@@ -232,41 +241,41 @@
         }
         params.steps.push(stepP);
       }
-      params.interval = num("paramMultitoolInterval", 1.0);
+      params.interval = num("paramMultitoolInterval", paramDefault("multitool", "interval"));
       // scan_multitool samples at steps[0].interval.
       params.steps[0].interval = params.interval;
     } else if (type === "color") {
       _colorParams(rd, params);
-      params.interval = num("paramColorInterval", 1.0);
+      _holdParam(rd, params, "color", "paramColorMinHold");
+      params.interval = num("paramColorInterval", paramDefault("color", "interval"));
     } else if (type === "change") {
-      params.threshold = num("paramChangeThresh", 0.03);
-      params.noise_threshold = intv("paramChangeNoise", 30);
-      params.interval = num("paramChangeInterval", 1.0);
-      var rcChange = intv("paramChangeConsecutive", 1);
-      if (rcChange > 1) params.require_consecutive = rcChange;
+      params.threshold = num("paramChangeThresh", paramDefault("change", "threshold"));
+      params.noise_threshold = intv("paramChangeNoise", paramDefault("change", "noise_threshold"));
+      params.interval = num("paramChangeInterval", paramDefault("change", "interval"));
+      _holdParam(rd, params, "change", "paramChangeMinHold");
     } else if (type === "similarity") {
       if (state.referenceTimestamp === null) {
         toast("Capture a reference frame first");
         return null;
       }
       params.reference_timestamp = state.referenceTimestamp;
-      params.threshold = num("paramSimThresh", 0.90);
-      params.interval = num("paramSimInterval", 1.0);
+      params.threshold = num("paramSimThresh", paramDefault("similarity", "threshold"));
+      _holdParam(rd, params, "similarity", "paramSimMinHold");
+      params.interval = num("paramSimInterval", paramDefault("similarity", "interval"));
     } else if (type === "text") {
       params.search_string = str("paramTextSearch", "");
       if (!params.search_string.trim() && !rd.partial) {
         toast("Enter a search string");
         return null;
       }
-      params.fuzzy_threshold = num("paramTextFuzzy", CLIPGEN_CONFIG.screenspaceOcrFuzzyThreshold);
-      params.ocr_confidence_threshold = num("paramTextOcrConf", CLIPGEN_CONFIG.screenspaceOcrMinConfidence);
+      params.fuzzy_threshold = num("paramTextFuzzy", paramDefault("text", "fuzzy_threshold"));
+      params.ocr_confidence_threshold = num("paramTextOcrConf", paramDefault("text", "ocr_confidence_threshold"));
       params.ocr_preprocess = chk("paramTextOcrPreprocess");
       params.ocr_normalize = str("paramTextOcrNormalize", "off");
-      params.interval = num("paramTextInterval", 2.0);
+      params.interval = num("paramTextInterval", paramDefault("text", "interval"));
       var lang = str("paramTextLang", "en");
       params.languages = [lang];
-      var rcText = intv("paramTextConsecutive", 1);
-      if (rcText > 1) params.require_consecutive = rcText;
+      _holdParam(rd, params, "text", "paramTextMinHold");
     } else if (type === "numbers") {
       var op = str("paramNumOperator", "gt");
       params.operator = op;
@@ -283,19 +292,21 @@
         }
       } else {
         params.target_value = rawNum("paramNumTarget");
-        if (isNaN(params.target_value)) {
-          toast("Enter a valid target number");
+        // The readout lists readings before a target exists.
+        if (isNaN(params.target_value) && rd.partial) {
+          delete params.target_value;
+        } else if (isNaN(params.target_value)) {
+          toast("Enter a target number");
           return null;
         }
       }
-      params.ocr_confidence_threshold = num("paramNumOcrConf", CLIPGEN_CONFIG.screenspaceOcrMinConfidence);
+      params.ocr_confidence_threshold = num("paramNumOcrConf", paramDefault("numbers", "ocr_confidence_threshold"));
       params.ocr_preprocess = chk("paramNumOcrPreprocess");
       params.integers_only = chk("paramNumIntegersOnly");
-      params.interval = num("paramNumInterval", 2.0);
-      var rcNum = intv("paramNumConsecutive", 1);
-      if (rcNum > 1) params.require_consecutive = rcNum;
+      params.interval = num("paramNumInterval", paramDefault("numbers", "interval"));
+      _holdParam(rd, params, "numbers", "paramNumMinHold");
     } else if (type === "timelapse") {
-      params.speedup_factor = num("paramTlSpeed", 10);
+      params.speedup_factor = num("paramTlSpeed", paramDefault("timelapse", "speedup_factor"));
       var si = rawNum("paramTlSampleInterval");
       if (si > 0) params.sample_interval = si;
       params.output_format = str("paramTlFormat", "mp4");
@@ -316,59 +327,60 @@
         return null;
       }
       if (type === "template") {
-        params.threshold = num("paramTemplateThresh", 0.70);
-        params.interval = num("paramTemplateInterval", 1.0);
+        params.threshold = num("paramTemplateThresh", paramDefault("template", "threshold"));
+        params.interval = num("paramTemplateInterval", paramDefault("template", "interval"));
         var scalePct = rawNum("paramTemplateScale");
-        if (!isNaN(scalePct) && scalePct > 0 && scalePct !== 100) {
+        if (!isNaN(scalePct) && scalePct > 0 && scalePct !== paramDefault("template", "template_scale")) {
           params.template_scale = scalePct / 100;
         }
       } else {
-        params.threshold = num("paramShapeThresh", 0.55);
-        params.scale_min = num("paramShapeScaleMin", 50) / 100;
-        params.scale_max = num("paramShapeScaleMax", 200) / 100;
-        params.scale_steps = intv("paramShapeSteps", 7);
+        params.threshold = num("paramShapeThresh", paramDefault("shape", "threshold"));
+        params.scale_min = num("paramShapeScaleMin", paramDefault("shape", "scale_min")) / 100;
+        params.scale_max = num("paramShapeScaleMax", paramDefault("shape", "scale_max")) / 100;
+        params.scale_steps = intv("paramShapeSteps", paramDefault("shape", "scale_steps"));
         var linkEl = qs("#paramShapeLinkAxes");
         if (linkEl && !linkEl.checked) {
-          params.scale_y_min = num("paramShapeScaleYMin", 90) / 100;
-          params.scale_y_max = num("paramShapeScaleYMax", 110) / 100;
-          params.scale_y_steps = intv("paramShapeStepsY", 3);
+          params.scale_y_min = num("paramShapeScaleYMin", paramDefault("shape", "scale_y_min")) / 100;
+          params.scale_y_max = num("paramShapeScaleYMax", paramDefault("shape", "scale_y_max")) / 100;
+          params.scale_y_steps = intv("paramShapeStepsY", paramDefault("shape", "scale_y_steps"));
         }
-        params.interval = num("paramShapeInterval", 1.0);
+        params.interval = num("paramShapeInterval", paramDefault("shape", "interval"));
       }
       var rangePrefix = type === "template" ? "paramTemplate" : "paramShape";
-      if (!_matchRange(rd, params, rangePrefix)) return null;
+      _holdParam(rd, params, type, rangePrefix + "MinHold");
+      if (!_matchRange(rd, params, type, rangePrefix)) return null;
     } else if (type === "flow") {
-      params.magnitude_threshold = num("paramFlowMag", 2.0);
-      params.interval = num("paramFlowInterval", 1.0);
-      var rcFlow = intv("paramFlowConsecutive", 1);
-      if (rcFlow > 1) params.require_consecutive = rcFlow;
+      params.magnitude_threshold = num("paramFlowMag", paramDefault("flow", "magnitude_threshold"));
+      params.interval = num("paramFlowInterval", paramDefault("flow", "interval"));
+      _holdParam(rd, params, "flow", "paramFlowMinHold");
     } else if (type === "scene") {
       if (state.sceneReferences.length === 0) {
         toast("Add at least one scene reference");
         return null;
       }
       params.scene_references = state.sceneReferences.map(sceneRefPayload);
-      params.interval = num("paramSceneInterval", 1.0);
+      _holdParam(rd, params, "scene", "paramSceneMinHold");
+      params.interval = num("paramSceneInterval", paramDefault("scene", "interval"));
     } else if (type === "inactivity") {
-      params.threshold = intv("paramInactThresh", 10);
-      params.min_duration = num("paramInactMinDur", 2.0);
-      params.interval = num("paramInactInterval", 1.0);
+      params.threshold = intv("paramInactThresh", paramDefault("inactivity", "threshold"));
+      params.min_duration = num("paramInactMinDur", paramDefault("inactivity", "min_duration"));
+      params.interval = num("paramInactInterval", paramDefault("inactivity", "interval"));
     } else if (type === "boundary") {
-      params.threshold = intv("paramBoundaryThresh", 14);
-      params.min_gap = num("paramBoundaryMinGap", 3.0);
-      params.interval = num("paramBoundaryInterval", 1.0);
+      params.threshold = intv("paramBoundaryThresh", paramDefault("boundary", "threshold"));
+      params.min_gap = num("paramBoundaryMinGap", paramDefault("boundary", "min_gap"));
+      params.interval = num("paramBoundaryInterval", paramDefault("boundary", "interval"));
       // Auto ("") omits metric so the server applies its configured default.
       var boundaryMetric = str("paramBoundaryMetric", "");
       if (boundaryMetric) params.metric = boundaryMetric;
     } else if (type === "attention") {
-      params.shift_threshold = num("paramAttnShift", 0.15);
-      params.ema_alpha = num("paramAttnSmooth", 0.6);
-      params.weight_spectral = num("paramAttnWSpectral", 1.0);
-      params.weight_contrast = num("paramAttnWContrast", 0.7);
-      params.weight_motion = num("paramAttnWMotion", 1.2);
-      params.weight_face = num("paramAttnWFace", 0);
-      params.center_bias = num("paramAttnCenterBias", 0.25);
-      params.interval = num("paramAttnInterval", 0.5);
+      params.shift_threshold = num("paramAttnShift", paramDefault("attention", "shift_threshold"));
+      params.ema_alpha = num("paramAttnSmooth", paramDefault("attention", "ema_alpha"));
+      params.weight_spectral = num("paramAttnWSpectral", paramDefault("attention", "weight_spectral"));
+      params.weight_contrast = num("paramAttnWContrast", paramDefault("attention", "weight_contrast"));
+      params.weight_motion = num("paramAttnWMotion", paramDefault("attention", "weight_motion"));
+      params.weight_face = num("paramAttnWFace", paramDefault("attention", "weight_face"));
+      params.center_bias = num("paramAttnCenterBias", paramDefault("attention", "center_bias"));
+      params.interval = num("paramAttnInterval", paramDefault("attention", "interval"));
     }
     var labelEl = qs("#paramEventLabel");
     if (labelEl && labelEl.value.trim()) {
