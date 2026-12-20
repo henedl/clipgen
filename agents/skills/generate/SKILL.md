@@ -34,11 +34,11 @@
 ## Other useful flags
 
 - `--no-input` — non-interactive mode: skip confirmation prompts and fail fast on prompts that would block on stdin (good for agent automation)
-- `--overwrite` — with `--summarize`, `--citations` or `--friction`, replace existing results. Without it, existing results (including hand-edited summaries) are kept, with or without `--no-input`
+- `--overwrite` — with `--analyze`, replace existing results. Without it, existing results (including hand-edited summaries) are kept, with or without `--no-input`
 - Exit status: a selection run (`-b`, `-l`, `-R`, …) exits 1 when it created nothing — missing source videos, an aborted reel, or a selection that matched no timestamps — and 0 once at least one output exists. A partly skipped run still exits 0; read the `Summary:` line for the skipped count.
 - `--viewer` — generate `clips_viewer.html` timeline viewer
-- `--transcribe` — generate transcript files alongside artifacts
-- `--titlecards` / `--no-titlecards` — prepend title card to each clip
+- `--transcribe [md|srt|vtt]` — write a transcript beside each clip (default `md`)
+- `--set TITLECARD_IMAGE=default|none` — prepend a title card to each clip, or none (`--set help` lists every setting)
 
 ## Video file naming convention
 
@@ -64,6 +64,6 @@ When the user wants to cut clips from existing Screenspace events or transcript 
 |-----------------|---------|
 | "clips of every change event in the dialog region" | `uv run clipgen.py --ss-clips --ss-clips-detector change --ss-clips-region dialog -i . -o ./clips` |
 | "clips for every segment marked as an insight" | `uv run clipgen.py --transcript-clips --transcript-clips-mark insight -i . -o ./clips` |
-| "clips wherever P01 said 'checkout flow'" | `uv run clipgen.py --transcript-clips --transcript-clips-participant P01 --transcript-clips-text "checkout flow" -i . -o ./clips` |
+| "clips wherever P01 said 'checkout flow'" | `uv run clipgen.py --transcript-clips --participants P01 --transcript-clips-text "checkout flow" -i . -o ./clips` |
 
 See `agents/skills/screenspace/SKILL.md` and `agents/skills/transcribe/SKILL.md` for the full filter and clustering reference.

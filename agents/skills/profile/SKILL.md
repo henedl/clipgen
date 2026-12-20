@@ -279,7 +279,7 @@ project without touching it, point `-i` at the media, copy only the sheet and
 
 ```bash
 mkdir -p /tmp/proj/out && cp study.xlsx /tmp/proj/ && cp clipgen.json /tmp/proj/out/
-BROWSER=/usr/bin/true uv run clipgen.py --studio -s /tmp/proj/study.xlsx \
+BROWSER=/usr/bin/true uv run clipgen.py --open -s /tmp/proj/study.xlsx \
     -i /path/to/real/media -o /tmp/proj/out --no-input --profile-sample &
 curl -s "http://127.0.0.1:8089/api/profile?reset=1" > /dev/null   # open a window
 # ...load a page, run a job...
@@ -383,7 +383,7 @@ so every clip takes the two-pass encode). Neither setting has a CLI flag, so
 `run_clipgen(overrides=)` sets `config` before `cli.main` runs.
 
 **Transcription has one too** — `tests/perf/transcribe_bench.py` runs
-`--pre-transcribe` (`whisper`, then `speakers` with `--speakers`) on a speech
+`--transcribe-sources` (`whisper`, then `speakers` with `--set TRANSCRIBE_SPEAKERS=4`) on a speech
 fixture and reports the profiler's own `whisper_xrt`, the PCM decode, the speaker
 pass split (`speakers.decode` / `embed` / `cluster`) and `peak_rss_mb`, which
 grows with the recording: the whole track is held as 16 kHz float32. The
@@ -523,8 +523,7 @@ CLIPGEN_UI_CHECK=1 uv run --extra ui python tests/ui/shot.py transcripts \
 ## Step 4 — Interpret
 
 - `scan.decode_wait` dominates → the scan is decode-bound: look at the decode
-  knobs (`SCREENSPACE_REFERENCE_FRAMES_ONLY`, `SCREENSPACE_FAST_SCAN_SKIP_NONKEY`,
-  GOP/interval) in [PERFORMANCE.md](../../PERFORMANCE.md), not the callback.
+  knobs (`SCREENSPACE_DECODE_SKIP`, GOP/interval) in [PERFORMANCE.md](../../PERFORMANCE.md), not the callback.
   Check `scan.decode_mode.*` first: `full` on H.264 means the reference probe
   refused (span under 120 s, no droppable frames, or a gap over 15% of the
   interval). **A scan's wall time is the larger of ffmpeg's pipeline and the

@@ -3290,13 +3290,13 @@
   function syncInlineControls() {
     updateArtifactFormatLabels();
     if (!state.settingsData) return;
-    var tcEnabled = _findSetting("TITLECARDS_ENABLED");
+    var tcImage = _findSetting("TITLECARD_IMAGE");
     var tcDuration = _findSetting("TITLECARD_DURATION_SECONDS");
     var hlDuration = _findSetting("HIGHLIGHTS_REEL_DURATION_SECONDS");
 
-    if (tcEnabled) {
+    if (tcImage) {
       var cb = qs("#titlecardEnabled");
-      if (cb) cb.checked = !!tcEnabled.value;
+      if (cb) cb.checked = tcImage.value !== CLIPGEN_CONFIG.cardImageNone;
     }
     if (tcDuration) {
       var dur = qs("#titlecardDuration");
@@ -3346,24 +3346,57 @@
     return out;
   }
 
+  // The checkbox turns the titlecard setting off ("none") or back to its last pick.
+  var TITLECARD_LAST_KEY = "clipgen-titlecard-last";
+
+  // Settings load only when the modal opens; the card pick needs them.
+  function loadStudioSettings() {
+    if (state.settingsData) return Promise.resolve();
+    return apiGet("api/settings").then(function (data) {
+      if (data.ok) state.settingsData = data.settings;
+    });
+  }
+
   function persistTitlecardSettings() {
     if (!qs("#titlecardEnabled") || !qs("#titlecardDuration")) return;
     var tc = readTitlecardControls();
-    var payload = {
-      TITLECARDS_ENABLED: tc.titlecards_enabled,
-      TITLECARD_DURATION_SECONDS: tc.titlecard_duration,
-    };
-
-    apiPut("api/settings", { settings: payload })
-      .then(function (data) {
-        if (data.ok && state.settingsData) {
-          var tcE = _findSetting("TITLECARDS_ENABLED");
-          var tcD = _findSetting("TITLECARD_DURATION_SECONDS");
-          if (tcE) tcE.value = tc.titlecards_enabled;
-          if (tcD) tcD.value = tc.titlecard_duration;
+    var none = CLIPGEN_CONFIG.cardImageNone;
+    loadStudioSettings()
+      .then(function () {
+        var tcI = _findSetting("TITLECARD_IMAGE");
+        if (!tcI) return;
+        var current = tcI.value;
+        var payload = { TITLECARD_DURATION_SECONDS: tc.titlecard_duration };
+        // A duration change leaves the card pick alone.
+        if (tc.titlecards_enabled !== (current !== none)) {
+          if (tc.titlecards_enabled) {
+            payload.TITLECARD_IMAGE = window.localStorage.getItem(TITLECARD_LAST_KEY) || "";
+          } else {
+            window.localStorage.setItem(TITLECARD_LAST_KEY, current);
+            payload.TITLECARD_IMAGE = none;
+          }
         }
+        var send = function (body) {
+          return apiPut("api/settings", { settings: body }).then(function (data) {
+            if (!data.ok) return;
+            var tcD = _findSetting("TITLECARD_DURATION_SECONDS");
+            if ("TITLECARD_IMAGE" in body) tcI.value = body.TITLECARD_IMAGE;
+            if (tcD) tcD.value = body.TITLECARD_DURATION_SECONDS;
+          });
+        };
+        return send(payload).catch(function (err) {
+          // A remembered upload may be gone; fall back to the default card.
+          var img = payload.TITLECARD_IMAGE;
+          if (!img || img === none) throw err;
+          window.localStorage.removeItem(TITLECARD_LAST_KEY);
+          payload.TITLECARD_IMAGE = "";
+          return send(payload);
+        });
       })
-      .catch(function () {});
+      .catch(function () {
+        // Saving failed: show the setting as it stands.
+        syncInlineControls();
+      });
   }
 
   // ---- Init ----

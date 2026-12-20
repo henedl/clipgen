@@ -279,6 +279,32 @@
   font-family: var(--font-mono);
 }
 
+/* Multi-select row: one chip per option, accent-filled when chosen. */
+.settings-multi {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-width: 22rem;
+}
+
+.settings-multi-chip {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-input);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.settings-multi-chip[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
 .settings-toggle {
   position: relative;
   width: 36px;

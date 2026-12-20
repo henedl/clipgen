@@ -1134,7 +1134,7 @@ def run_interactive_mode(worksheet: Any, gspread_client: Any = None) -> None:
             "No CLI mode flag provided; cannot enter interactive mode under --no-input.",
             [
                 "Pass one of: -b, -l, -r, -c, -p, -k, -S, -M, -R, -T, -H, --highlights",
-                "Or a UI flag: --studio, --screenspace, --transcripts",
+                "Or open a page: --open [PAGE]",
             ],
         )
         sys.exit(2)

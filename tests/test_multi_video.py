@@ -300,7 +300,7 @@ def test_multi_video_titlecard_wraps_at_clip_resolution(monkeypatch, make_clip):
     """
     clip = _multi_clip(make_clip, [("2:04", "2:10")])  # global 124-130 -> video2 @44s
 
-    monkeypatch.setattr(pipeline.config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(pipeline.config, "TITLECARD_IMAGE", "")
     monkeypatch.setattr(pipeline.config, "REENCODING", False)
     monkeypatch.setattr(pipeline.config, "DEBUGGING", False)
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_k: True)

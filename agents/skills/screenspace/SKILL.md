@@ -3,7 +3,7 @@
 ## Launch the UI
 
 ```
-uv run clipgen.py --screenspace -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --open screenspace -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 UI available at `http://127.0.0.1:8089/screenspace/`
@@ -50,7 +50,7 @@ absolute paths; relative ones resolve against the repo root.
 - **template**, **shape**: `--ss-min-matches N --ss-max-matches N` keep only frames whose match count is in range (max `0` = no limit)
 - **timelapse**: `--ss-speedup FACTOR` (required), optional `--ss-output-format mp4|gif`
 - **attention**: optional `--ss-threshold FLOAT` (shift distance)
-- **any tool**: `--ss-interval SECONDS`, `--ss-start SECONDS`, `--ss-end SECONDS`, `--ss-event-label STR`
+- **any tool**: `--ss-interval SECONDS`, `--ss-span START-END` (seconds or M:SS; either side may be blank, and an open start needs `=`: `--ss-span=-1:30`), `--ss-event-label STR`
 - **scene**: `--ss-scene-ref NAME:TIMESTAMP[:THRESHOLD]` (repeatable; TIMESTAMP in seconds, NAME has no `:`). Each reference frame is cropped from the region at TIMESTAMP. Optional per-scene THRESHOLD overrides `--ss-threshold`.
 
 ```
@@ -60,12 +60,12 @@ uv run clipgen.py --ss-task scene P01 myregion \
 
 ### Re-run a saved task (multitool, scene, any type)
 
-Multitool chains and complex scene setups are easiest to build in the `--screenspace`
+Multitool chains and complex scene setups are easiest to build in the `--open screenspace`
 UI. Once saved to the manifest, re-run any task headlessly by id. Reference frames are
 re-extracted from the source video:
 
 ```
-uv run clipgen.py --ss-list-tasks -i INPUT -o OUTPUT     # find the task id
+uv run clipgen.py --ss-list tasks -i INPUT -o OUTPUT      # find the task id
 uv run clipgen.py --ss-run-task ss_abcd1234 -i INPUT -o OUTPUT
 ```
 
@@ -76,10 +76,10 @@ saved to re-extract from). The CLI reports this and exits.
 ### List operations
 
 ```
-uv run clipgen.py --ss-list-regions -i INPUT_DIR          # show defined regions
-uv run clipgen.py --ss-list-tasks -i INPUT_DIR             # all tasks
-uv run clipgen.py --ss-list-tasks completed -i INPUT_DIR   # filter by status
-uv run clipgen.py --ss-list-stashes -i INPUT_DIR           # saved region stashes
+uv run clipgen.py --ss-list regions -i INPUT_DIR           # show defined regions
+uv run clipgen.py --ss-list tasks -i INPUT_DIR             # all tasks
+uv run clipgen.py --ss-list tasks:completed -i INPUT_DIR   # filter by status
+uv run clipgen.py --ss-list stashes -i INPUT_DIR           # saved region stashes
 ```
 
 ## Cut clips from events
@@ -87,19 +87,19 @@ uv run clipgen.py --ss-list-stashes -i INPUT_DIR           # saved region stashe
 Turn the events you generated above into video clips, no UI required:
 
 ```
-uv run clipgen.py --ss-clips [filters] [--cluster-gap N] [--clip-pre N --clip-post N] -i INPUT_DIR -o OUTPUT_DIR
+uv run clipgen.py --ss-clips [filters] [--cluster-gap N] [--pad N[,N]] -i INPUT_DIR -o OUTPUT_DIR
 ```
 
 Filters (all optional, comma-separated where listed):
 - `--ss-clips-detector change,color` — restrict to specific tool types
 - `--ss-clips-region dialog,header` — restrict to specific regions
-- `--ss-clips-participant P01,P02` — restrict to specific participants
+- `--participants P01,P02` — restrict to specific participants
 - `--ss-clips-min-confidence 0.8` — drop low-confidence events
 - `--ss-clips-event-type "login"` — case-insensitive substring on `event_type`
 
 Clustering & padding (defaults shown):
 - `--cluster-gap 5.0` — merge events within N seconds into one clip; `0` = one clip per event
-- `--clip-pre 5.0 --clip-post 5.0` — pad each cluster's start/end with N seconds
+- `--pad 5` — pad each cluster's start and end by 5 seconds; `--pad 2,8` pads 2 before, 8 after
 - `--max-clip-duration 0` — when `>0`, split clusters longer than N seconds
 
 Examples:
@@ -112,7 +112,7 @@ uv run clipgen.py --ss-clips --ss-clips-detector change -i INPUT -o OUTPUT
 uv run clipgen.py --ss-clips --ss-clips-detector change --cluster-gap 0 -i INPUT -o OUTPUT
 
 # High-confidence dialog events for one participant
-uv run clipgen.py --ss-clips --ss-clips-region dialog --ss-clips-participant P01 \
+uv run clipgen.py --ss-clips --ss-clips-region dialog --participants P01 \
     --ss-clips-min-confidence 0.8 -i INPUT -o OUTPUT
 ```
 

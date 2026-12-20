@@ -3759,7 +3759,7 @@ def _agent_enabled(agent: thinking_agents.Agent) -> bool:
     """Return True if *agent* is enabled in the current config."""
     if utils.ai_blocked():
         return False
-    return bool(getattr(config, agent["enabled_config_key"]))
+    return agent["key"] in config.LLM_AUTO_RUN
 
 
 def _agent_dependencies_met(

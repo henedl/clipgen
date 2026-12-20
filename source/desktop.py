@@ -288,7 +288,7 @@ def _hide_own_console() -> None:
 
     A frozen Windows build stays a console app so ``clipgen.exe --gif …`` still
     prints (PyInstaller has no dual-mode build). Double-clicking from Explorer
-    therefore allocates a console we want gone — but launching ``--desktop`` from
+    therefore allocates a console we want gone — but launching ``--window desktop`` from
     an existing ``cmd.exe`` shares *the user's* console, and hiding that would be
     hostile. ``GetConsoleProcessList`` distinguishes the two: a console with only
     this process attached is ours to hide.

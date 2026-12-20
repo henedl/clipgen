@@ -368,7 +368,7 @@ NODE_TYPES: dict[str, NodeType] = {
             {
                 "name": "format",
                 "type": "enum",
-                "default": config.TRANSCRIBE_FORMAT,
+                "default": "md",
                 "choices": ["md", "srt", "vtt"],
                 "label": "Format",
             },
@@ -1579,7 +1579,7 @@ BUILTIN_STASHES: list[dict[str, Any]] = [
             {
                 "id": "s3",
                 "type": "transcript_export",
-                "params": {"format": config.TRANSCRIBE_FORMAT},
+                "params": {"format": "md"},
                 "position": {"x": 640, "y": 80},
             },
             {

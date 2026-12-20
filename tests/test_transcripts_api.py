@@ -20,6 +20,12 @@ import video
 import viewer
 
 
+def _auto_run(monkeypatch, kind, on):
+    """Add *kind* to, or drop it from, ``LLM_AUTO_RUN`` for one test."""
+    current = [k for k in config.LLM_AUTO_RUN if k != kind]
+    monkeypatch.setattr(config, "LLM_AUTO_RUN", current + ([kind] if on else []))
+
+
 @pytest.fixture(scope="module")
 def tr_app():
     """The Flask app, built once for the module.
@@ -2344,7 +2350,7 @@ def test_friction_regenerate_triggers(tr_client, _agent_state_clean, monkeypatch
     # The stub stores nothing, so the chain advances — without this the seeded
     # entry (summary, no citations) would spawn the REAL citations agent, a
     # live LLM generation leaking past the end of the test.
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", False)
+    _auto_run(monkeypatch, "citations", False)
     monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
     _seed_friction_entry(friction={"stale": False, "moments": []})
 
@@ -2393,16 +2399,16 @@ def test_report_regenerate_404_without_summary(tr_client, _agent_state_clean):
 def test_report_regenerate_runs_when_disabled(
     tr_client, _agent_state_clean, monkeypatch
 ):
-    """Manual-trigger contract: LLM_REPORT_ENABLED=False keeps report out of
+    """Manual-trigger contract: report missing from LLM_AUTO_RUN keeps it out of
     the auto-chain, but the regenerate route runs it anyway (force=True). The
     orchestrator's snapshot must also carry the participant id for the report
     agent's injected getters."""
-    monkeypatch.setattr(config, "LLM_REPORT_ENABLED", False)
+    _auto_run(monkeypatch, "report", False)
     # The seeded entry has no citations, and the post-run chain advance would
     # otherwise spawn the REAL citations agent (enabled by default) — a live
     # LLM call in a daemon thread that outlives this test and corrupts the
     # shared orchestrator for whichever chain test runs next.
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", False)
+    _auto_run(monkeypatch, "citations", False)
     monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
     _seed_friction_entry()
 
@@ -2476,7 +2482,7 @@ def test_agent_stop_unknown_key_404(tr_client, _agent_state_clean):
 def test_friction_not_eligible_when_disabled(
     tr_client, _agent_state_clean, monkeypatch
 ):
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", False)
+    _auto_run(monkeypatch, "friction", False)
     # summary + citations present so those passes are skipped; friction is the
     # only remaining candidate.
     _seed_friction_entry(citations=[{"sentence": "s", "refs": []}])
@@ -2484,7 +2490,7 @@ def test_friction_not_eligible_when_disabled(
 
 
 def test_friction_eligible_when_enabled(tr_client, _agent_state_clean, monkeypatch):
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", True)
+    _auto_run(monkeypatch, "friction", True)
     _seed_friction_entry(citations=[{"sentence": "s", "refs": []}])
     agent = transcripts_server._orchestrator.next_eligible("P01")
     assert agent is not None and agent["key"] == "friction"
@@ -2494,8 +2500,8 @@ def test_friction_eligible_without_citations(
     tr_client, _agent_state_clean, monkeypatch
 ):
     """Friction depends only on summary — it runs even when citations is off."""
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", True)
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", False)
+    _auto_run(monkeypatch, "friction", True)
+    _auto_run(monkeypatch, "citations", False)
     _seed_friction_entry()  # summary present, no citations
     agent = transcripts_server._orchestrator.next_eligible("P01")
     assert agent is not None and agent["key"] == "friction"
@@ -2504,9 +2510,9 @@ def test_friction_eligible_without_citations(
 def test_friction_force_eligible_regardless_of_flag(
     tr_client, _agent_state_clean, monkeypatch
 ):
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", False)
-    monkeypatch.setattr(config, "LLM_SUMMARY_ENABLED", False)
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", False)
+    _auto_run(monkeypatch, "friction", False)
+    _auto_run(monkeypatch, "summary", False)
+    _auto_run(monkeypatch, "citations", False)
     _seed_friction_entry(citations=[{"sentence": "s", "refs": []}])
     agent = transcripts_server._orchestrator.next_eligible("P01", force=True)
     assert agent is not None and agent["key"] == "friction"
@@ -2518,8 +2524,8 @@ def test_next_eligible_honors_skip(tr_client, _agent_state_clean, monkeypatch):
     Its manifest field is still empty, so without skip it is picked straight
     back and the chain spins on it instead of reaching its siblings.
     """
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", True)
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", True)
+    _auto_run(monkeypatch, "friction", True)
+    _auto_run(monkeypatch, "citations", True)
     _seed_friction_entry()  # summary present; citations + friction both pending
 
     agent = transcripts_server._orchestrator.next_eligible("P01")
@@ -2538,8 +2544,8 @@ def test_failed_citations_still_chains_to_friction(
     committed. Friction depends only on the summary, so the chain has to carry
     on past the failure rather than stopping at the uncommitted step.
     """
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", True)
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", True)
+    _auto_run(monkeypatch, "friction", True)
+    _auto_run(monkeypatch, "citations", True)
     monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
     _seed_friction_entry()
 
@@ -2574,8 +2580,8 @@ def test_raising_agent_still_chains_past_it(tr_client, _agent_state_clean, monke
     Same stall as the uncommitted-result path — friction depends only on the
     summary and would otherwise never start after a citations exception.
     """
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", True)
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", True)
+    _auto_run(monkeypatch, "friction", True)
+    _auto_run(monkeypatch, "citations", True)
     monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
     _seed_friction_entry()
 
@@ -2623,8 +2629,8 @@ def test_chain_terminates_when_every_agent_stores_nothing(
     them take turns indefinitely — one live model call per lap. The skip set
     accumulates across the chain to make each agent run at most once.
     """
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", True)
-    monkeypatch.setattr(config, "LLM_CITATIONS_ENABLED", True)
+    _auto_run(monkeypatch, "friction", True)
+    _auto_run(monkeypatch, "citations", True)
     monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
     _seed_friction_entry()
 
@@ -3219,7 +3225,7 @@ def test_citations_regenerate_does_not_run_disabled_friction(
     """Regression (H1): a manual single-agent regenerate must not cascade into a
     disabled sibling. The post-success chain advance is force=False, so with
     friction off, regenerating citations recomputes only citations."""
-    monkeypatch.setattr(config, "LLM_FRICTION_ENABLED", False)
+    _auto_run(monkeypatch, "friction", False)
     monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
     # summary + citations present, friction absent — friction is the only empty field.
     _seed_friction_entry(citations=[{"sentence": "s", "refs": []}])
@@ -3280,7 +3286,7 @@ def test_on_task_complete_registers_summary_before_disk_write(
     runs — not only after it. Otherwise the frontend can observe the task as
     completed with no agent running and stop polling until a manual reload.
     """
-    monkeypatch.setattr(config, "LLM_SUMMARY_ENABLED", True)
+    _auto_run(monkeypatch, "summary", True)
 
     pid = "P01"
     completed_task = {

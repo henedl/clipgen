@@ -173,7 +173,7 @@ Shape:
   existing UI (region drawing, boolean region editing, calibration, params, results) appears
   inside Resolve unchanged.
 - The panel launches (or health-checks and reuses) the clipgen server as a child process:
-  `uv run clipgen.py --screenspace -i ... -o ...`. Needs a small settings surface for the
+  `uv run clipgen.py --open screenspace -i ... -o ...`. Needs a small settings surface for the
   input/output dirs, or it can read them from a config file.
 - `WorkflowIntegration.node` is used for Resolve-side niceties the browser can't do in
   phase 1: jump Resolve's playhead to a clicked event, react to the current timeline/clip,

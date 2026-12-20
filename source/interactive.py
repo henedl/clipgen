@@ -465,38 +465,10 @@ def set_program_settings() -> bool:
     if not new_raw:
         return False
 
-    current_type = type(current_value)
-    try:
-        if current_type is bool:
-            converted = utils.coerce_bool(new_raw)
-        elif current_type is int:
-            converted = int(new_raw)
-        elif current_type is float:
-            converted = float(new_raw)
-        else:
-            converted = new_raw
-    except (ValueError, TypeError):
-        utils.error_print(f"Invalid value '{new_raw}' for type {current_type.__name__}")
+    ok, converted, error = utils.parse_setting_text(setting_name, new_raw)
+    if not ok:
+        utils.error_print(str(error))
         return False
-
-    # Prompts are .format()-ed at agent runtime; validate here or the KeyError
-    # surfaces mid-run.
-    meta = config.STUDIO_SETTINGS.get(setting_name) or {}
-    if meta.get("type") == "prompt":
-        prompt_err = utils.validate_prompt(
-            str(converted), meta.get("placeholders") or []
-        )
-        if prompt_err is not None:
-            utils.error_print(f"Invalid prompt: {prompt_err}")
-            return False
-    # Same for the filename template: unvalidated, it surfaces as a broken
-    # participant list.
-    if setting_name == "SOURCE_FILENAME_PATTERN":
-        converted = str(converted).strip()
-        pattern_err = utils.validate_source_filename_pattern(converted)
-        if pattern_err is not None:
-            utils.error_print(f"Invalid pattern: {pattern_err}")
-            return False
 
     setattr(config, setting_name, converted)
     utils.info_print(f"  '{setting_name}' set to {converted!r}")

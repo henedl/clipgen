@@ -32,18 +32,15 @@ LICENSE: str = "MIT"
 REENCODING: bool = False
 AUDIO_NORMALIZE: bool = False
 FILEFORMAT: str = ".mp4"
-TITLECARDS_ENABLED: bool = (
-    False  # use --titlecards / --no-titlecards to override per run
-)
-FILMSTRIP_ENABLED: bool = False  # use --filmstrip / --no-filmstrip to override per run
+FILMSTRIP_ENABLED: bool = False  # --set FILMSTRIP_ENABLED=true overrides it per run
 TITLECARD_DURATION_SECONDS: int = (
     2  # duration in seconds; falls back to color fill when no source frame available
 )
-# Empty = bundled default; sentinels below = solid fill or no card; else uploaded filename.
-TITLECARD_IMAGE: str = ""
-ENDCARD_IMAGE: str = ""
 CARD_IMAGE_COLOR: str = "__color__"  # solid color fill, no background image
-CARD_IMAGE_NONE: str = "__none__"  # endcard only: append no endcard
+CARD_IMAGE_NONE: str = "__none__"  # no card; a titlecard of none drops both cards
+# Empty = bundled default; sentinels above = solid fill or no card; else uploaded filename.
+TITLECARD_IMAGE: str = CARD_IMAGE_NONE
+ENDCARD_IMAGE: str = ""
 TITLECARD_IMAGES_DIRNAME: str = "titlecard_images"  # upload pool under the output dir
 # Fill colors (#rrggbb) used when the corresponding card is set to a solid color.
 TITLECARD_COLOR: str = "#000000"
@@ -197,6 +194,15 @@ MANIFEST_FILENAME: str = "clipgen.json"  # one sectioned state file per output d
 SERVER_PORT: int = (
     8089  # port for the combined Studio/Screenspace/Transcripts Flask server
 )
+# Pages `--open PAGE` can land on; the first is the default.
+WEB_PAGES: tuple[str, ...] = (
+    "studio",
+    "screenspace",
+    "transcripts",
+    "workflows",
+    "composer",
+    "overview",
+)
 # Desktop chrome (desktop_chrome.py): AppKit and CSS share these via render_index_html() custom properties.
 DESKTOP_CHROME_BAR_HEIGHT: int = 48  # titlebar band height; drives --topnav-height
 # Traffic lights span 16 + 40 + 14 = 70px; remainder is gap before brand.
@@ -320,8 +326,8 @@ SCREENSPACE_CHANGE_HEATMAP_MIN_FRAC: float = (
 )
 SCREENSPACE_FAST_SCAN_INTERVAL_MULTIPLIER: float = 3.0
 SCREENSPACE_FAST_SCAN_PHASH_THRESHOLD: int = 12  # tighter than general 15
-SCREENSPACE_FAST_SCAN_SKIP_NONKEY: bool = True  # fast-scan decodes keyframes only; auto-off per video when the probed keyframe gap is too long
-SCREENSPACE_REFERENCE_FRAMES_ONLY: bool = True  # scans skip decoding frames nothing else references (bit-identical frames, large CPU saving)
+# "references" skips unreferenced frames; "keyframes" adds keyframe-only fast scans.
+SCREENSPACE_DECODE_SKIP: str = "keyframes"
 SCREENSPACE_REFERENCE_GAP_MARGIN: float = (
     0.1  # reference-only decode needs max reference gap <= interval * this
 )
@@ -410,21 +416,14 @@ SCREENSPACE_SHOW_CONFIDENCE_HISTOGRAM: bool = False  # show the per-detection co
 SCREENSPACE_GROUPED_TOOL_NAV: bool = (
     True  # group the analysis tools into category dropdowns instead of a flat tab row
 )
-SCREENSPACE_GENERATE_TEMPLATE_HEATMAP: bool = (
-    True  # generate detection heatmaps for Template tasks
-)
-SCREENSPACE_GENERATE_SHAPE_HEATMAP: bool = (
-    True  # generate detection heatmaps for Shape tasks
-)
-SCREENSPACE_GENERATE_FLOW_HEATMAP: bool = (
-    True  # generate motion heatmaps for Flow tasks
-)
-SCREENSPACE_GENERATE_CHANGE_HEATMAP: bool = (
-    True  # generate change heatmaps for Change tasks
-)
-SCREENSPACE_GENERATE_ATTENTION_HEATMAP: bool = (
-    True  # generate attention heatmaps for Attention tasks
-)
+# Tools whose tasks make heatmap images and animations.
+SCREENSPACE_HEATMAP_TOOLS: list[str] = [
+    "template",
+    "shape",
+    "flow",
+    "change",
+    "attention",
+]
 SCREENSPACE_MAX_PINS: int = 12  # soft cap on calibration pins per participant — keeps synchronous calibration interactive
 SCREENSPACE_MULTITOOL_MAX_OFFSET_SECONDS: float = 30.0  # bound (±) for a multitool step's offset window relative to the previous step's matched frame
 
@@ -490,23 +489,25 @@ MIN_VIDEO_BITRATE_KBPS: int = 100
 SOURCE_FILENAME_PATTERN: str = "{study}_{participant}"
 
 # ── Transcription ────────────────────────────────────────────────────
-TRANSCRIBE_ENABLED: bool = False  # use --transcribe CLI flag to enable per run
 TRANSCRIBE_MODEL: str = "base"  # tiny, base, small, medium, large-v3
 TRANSCRIBE_LANGUAGE: str | None = None  # None = auto-detect
 TRANSCRIBE_COMPUTE_TYPE: str = "int8"  # int8 (fastest), float16, float32
 # Device: auto, cpu, cuda. Frozen builds ship no CUDA, so auto means CPU
 # (transcripts._resolve_transcribe_device).
 TRANSCRIBE_DEVICE: str = "auto"
-TRANSCRIBE_FORMAT: str = "md"  # md, srt, vtt
+TRANSCRIBE_FORMAT: str = (
+    "off"  # clip transcripts: off, md, srt, vtt (--transcribe [FMT])
+)
 TRANSCRIBE_INITIAL_PROMPT: str = "This is a recorded user experience research session."  # biases Whisper toward UX research terminology
 TRANSCRIBE_BEAM_SIZE: int = (
     2  # beam search width (1 = greedy; higher = slower, marginally better)
 )
 # CTranslate2 CPU threads for the Whisper model; 0 = auto (os.cpu_count()).
 TRANSCRIBE_CPU_THREADS: int = 0
-TRANSCRIBE_VAD_FILTER: bool = True  # Silero VAD: transcribe speech spans only
-# VAD tuning, applied only when TRANSCRIBE_VAD_FILTER is on; recall-safe defaults keep quiet speech.
-TRANSCRIBE_VAD_THRESHOLD: float = 0.2  # Silero speech-probability cutoff (lower = more permissive; 0.3 missed quiet speech in testing)
+# Silero VAD transcribes speech spans only; recall-safe defaults keep quiet speech.
+TRANSCRIBE_VAD_THRESHOLD: float = (
+    0.2  # speech-probability cutoff; 0 turns VAD off (0.3 missed quiet speech)
+)
 TRANSCRIBE_VAD_SPEECH_PAD_MS: int = (
     400  # padding added to each speech span so word edges aren't clipped
 )
@@ -529,9 +530,9 @@ TRANSCRIBE_CONDITION_ON_PREVIOUS_TEXT: bool = (
 TRANSCRIBE_PREWARM: str = "queue_open"
 # Longer spans transcribe in windows; features cost ~1 MB per audio-second.
 TRANSCRIBE_WINDOW_SECONDS: int = 900
-# Speaker attribution: label segments by detected speaker after transcription.
-TRANSCRIBE_SPEAKERS: bool = False
-TRANSCRIBE_SPEAKER_MAX: int = 4  # cluster cap, 2..8
+# Speaker labels: 0 is off, 2..8 caps the speakers told apart.
+TRANSCRIBE_SPEAKERS: int = 0
+TRANSCRIBE_SPEAKER_FALLBACK_MAX: int = 4  # cap when a pill turns labels on
 SPEAKER_LABEL_MAX_LEN: int = 40  # speaker rename length; mirrored to JS
 # PII redaction: tag names, contacts and ids after transcription (opt-in download).
 TRANSCRIBE_REDACT: bool = False
@@ -554,15 +555,10 @@ MARK_CATEGORIES: dict[str, dict[str, str]] = {
 HOTKEY_OVERRIDES: dict[str, str] = {}
 
 # ── Local AI (llama.cpp) ────────────────────────────────────────────
-LLM_SUMMARY_ENABLED: bool = (
-    True  # auto-generate transcript summaries after transcription completes
-)
-LLM_CITATIONS_ENABLED: bool = (
-    True  # auto-generate citation links after the summary completes
-)
-LLM_FRICTION_ENABLED: bool = (
-    False  # auto-detect friction moments after the summary completes
-)
+LLM_AUTO_RUN: list[str] = [
+    "summary",
+    "citations",
+]  # agents that run on a new transcript
 LLM_SUMMARY_MODEL: str = (
     # HF ref (user/repo:QUANT) or a local GGUF stem; see llm_client.model_name().
     "unsloth/Qwen3.5-9B-GGUF:Q4_K_M"  # model for summaries, citations, and friction
@@ -570,7 +566,6 @@ LLM_SUMMARY_MODEL: str = (
 LLM_FRICTION_MODEL: str = (
     ""  # friction agent model; blank → use LLM_SUMMARY_MODEL, set to override
 )
-LLM_REPORT_ENABLED: bool = False  # mini-report is manual-only (Overview → Summary); True adds it to the auto-chain
 LLM_REPORT_MODEL: str = (
     ""  # report agent model; blank → use LLM_SUMMARY_MODEL, set to override
 )
@@ -717,21 +712,20 @@ FRICTION_CANDIDATE_LIMIT: int = 15  # top-N scored segments fed to the LLM stage
 FRICTION_MOMENT_LIMIT: int = 5  # number of moments the LLM returns
 
 # ── Rich Output ──────────────────────────────────────────────────────
-RICH_OUTPUT: bool = (
-    True  # Colors, panels and progress bars (set False for piped output)
-)
+RICH_OUTPUT: bool = True  # styling also needs a terminal and no NO_COLOR
 
 # ── Settings Metadata ────────────────────────────────────────────────
 # CLI-only settings; STUDIO_SETTINGS entries carry their own description.
 CLI_SETTING_DESCRIPTIONS: dict[str, str] = {
     "DEBUGGING": "Enable debug output via icecream and skip ffmpeg execution.",
+    "RICH_OUTPUT": "Colors, panels and progress bars in a terminal. Off by itself when piped or NO_COLOR is set.",
     "VERBOSITY": "Verbosity level: 0=quiet (CLI default), 1=standard (interactive default), 2=verbose (most detail).",
     "FILMSTRIP_ENABLED": "Show thumbnail images on timeline markers instead of solid colors (in the HTML viewer).",
     "GALLERY_BUNDLE_ENABLED": "Embed gallery images as base64 data URIs in the HTML file, making it fully self-contained.",
     "SCREENSPACE_OCR_MIN_CONFIDENCE": "Default minimum OCR per-detection confidence for Text/Numbers tasks. Raise to suppress noisy OCR misreads; lower if real hits are being dropped. Per-task slider overrides this default.",
 }
 
-# Studio settings by page (`tab`). `advanced` rows fold away; `terminal` rows hide in desktop.
+# Studio settings by page (`tab`). `advanced` rows fold away.
 STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
     # ── General ──
     "AI_ENABLED": {
@@ -778,14 +772,6 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "label": "Check for updates on launch",
         "type": "bool",
         "description": "Checks GitHub for new releases when the desktop app starts. Start → About checks anytime.",
-    },
-    "RICH_OUTPUT": {
-        "tab": "General",
-        "group": "System",
-        "label": "Rich terminal output",
-        "type": "bool",
-        "terminal": True,
-        "description": "Use colors, panels and progress bars in the terminal.",
     },
     # ── Display ──
     "CROSS_REFERENCES_ENABLED": {
@@ -959,13 +945,6 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "step": 10,
         "description": "Time budget for the highlights reel.",
     },
-    "TITLECARDS_ENABLED": {
-        "tab": "Video & Clips",
-        "group": "Titlecards",
-        "label": "Add titlecards",
-        "type": "bool",
-        "description": "Add a titlecard before each video clip.",
-    },
     "TITLECARD_DURATION_SECONDS": {
         "tab": "Video & Clips",
         "group": "Titlecards",
@@ -978,10 +957,10 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
     "TITLECARD_IMAGE": {
         "tab": "Video & Clips",
         "group": "Titlecards",
-        "label": "Titlecard background",
+        "label": "Titlecard",
         "type": "card_picker",
         "kind": "title",
-        "description": "The default, a solid color or your own image. The clip description goes on top.",
+        "description": "None, the default, a solid color or your own image under the clip description. None adds no endcard either.",
     },
     "ENDCARD_IMAGE": {
         "tab": "Video & Clips",
@@ -1024,19 +1003,18 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "step": 0.25,
         "description": "Scale region frames before analysis. Higher helps noisy video but runs slower. 1.0 is unchanged.",
     },
-    "SCREENSPACE_FAST_SCAN_SKIP_NONKEY": {
+    "SCREENSPACE_DECODE_SKIP": {
         "tab": "Screenspace",
         "group": "Analysis quality",
-        "label": "Keyframes only in fast scans",
-        "type": "bool",
-        "description": "Fast scans decode only H.264 and HEVC keyframes when that loses no samples.",
-    },
-    "SCREENSPACE_REFERENCE_FRAMES_ONLY": {
-        "tab": "Screenspace",
-        "group": "Analysis quality",
-        "label": "Skip B-frames",
-        "type": "bool",
-        "description": "Decode only frames others depend on. Halves scan CPU; samples may land slightly late.",
+        "label": "Decode shortcuts",
+        "type": "select",
+        "options": ["off", "references", "keyframes"],
+        "option_labels": {
+            "off": "Decode every frame",
+            "references": "Skip B-frames",
+            "keyframes": "Skip B-frames, keyframes in fast scans",
+        },
+        "description": "On H.264 and HEVC. Skipping B-frames halves scan CPU; samples may land slightly late. Fast scans may also decode only keyframes when that loses no samples.",
     },
     "SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD": {
         "tab": "Screenspace",
@@ -1069,40 +1047,20 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "bool",
         "description": "Show where detections cluster above the Results list, for tools that score confidence.",
     },
-    "SCREENSPACE_GENERATE_TEMPLATE_HEATMAP": {
+    "SCREENSPACE_HEATMAP_TOOLS": {
         "tab": "Screenspace",
         "group": "Heatmaps",
-        "label": "Template heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Template tasks. Off saves time on long videos.",
-    },
-    "SCREENSPACE_GENERATE_SHAPE_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Shape heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Shape tasks. Off saves time on long videos.",
-    },
-    "SCREENSPACE_GENERATE_FLOW_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Flow heatmaps",
-        "type": "bool",
-        "description": "Make motion heatmap images and animations for Flow tasks.",
-    },
-    "SCREENSPACE_GENERATE_CHANGE_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Change heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Change tasks. Off saves time on long videos.",
-    },
-    "SCREENSPACE_GENERATE_ATTENTION_HEATMAP": {
-        "tab": "Screenspace",
-        "group": "Heatmaps",
-        "label": "Attention heatmaps",
-        "type": "bool",
-        "description": "Make heatmap images and animations for Attention tasks. The rolling animation resembles a gaze replay.",
+        "label": "Heatmaps for",
+        "type": "multi_select",
+        "options": ["template", "shape", "flow", "change", "attention"],
+        "option_labels": {
+            "template": "Template",
+            "shape": "Shape",
+            "flow": "Flow",
+            "change": "Change",
+            "attention": "Attention",
+        },
+        "description": "Tasks of these tools make heatmap images and animations. Fewer saves time on long videos.",
     },
     "SCREENSPACE_BOUNDARY_MERGE_THRESHOLD": {
         "tab": "Screenspace",
@@ -1132,13 +1090,20 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "description": "Drop boundaries much weaker than the recording's typical scene change. Off keeps every boundary.",
     },
     # ── Transcription ──
-    "TRANSCRIBE_ENABLED": {
+    "TRANSCRIBE_FORMAT": {
         "tab": "Transcription",
         "ai": "transcription",
         "group": "Transcription",
-        "label": "Transcribe clips",
-        "type": "bool",
-        "description": "Write a transcript for each generated clip.",
+        "label": "Clip transcripts",
+        "type": "select",
+        "options": ["off", "md", "srt", "vtt"],
+        "option_labels": {
+            "off": "Off",
+            "md": "Markdown",
+            "srt": "SRT",
+            "vtt": "WebVTT",
+        },
+        "description": "Write a transcript file beside each generated clip, in this format.",
     },
     "TRANSCRIBE_MODEL": {
         "tab": "Transcription",
@@ -1148,15 +1113,6 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "type": "model_select",
         "provider": "whisper",
         "description": "Larger models are more accurate and slower.",
-    },
-    "TRANSCRIBE_FORMAT": {
-        "tab": "Transcription",
-        "group": "Transcription",
-        "label": "Transcript format",
-        "type": "select",
-        "options": ["md", "srt", "vtt"],
-        "option_labels": {"md": "Markdown", "srt": "SRT", "vtt": "WebVTT"},
-        "description": "File format for clip transcripts.",
     },
     "TRANSCRIBE_PREWARM": {
         "tab": "Transcription",
@@ -1202,19 +1158,10 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "ai": "ai",
         "group": "Speakers",
         "label": "Label speakers",
-        "type": "bool",
-        "description": "Label each line with who speaks. Each participant pill can override this.",
-    },
-    "TRANSCRIBE_SPEAKER_MAX": {
-        "tab": "Transcription",
-        "ai": "ai",
-        "group": "Speakers",
-        "label": "Max speakers",
-        "type": "int",
-        "min": 2,
-        "max": 8,
-        "step": 1,
-        "description": "Most speakers to tell apart per session, 2 to 8.",
+        "type": "select",
+        "options": [0, 2, 3, 4, 5, 6, 7, 8],
+        "option_labels": {0: "Off", **{n: f"Up to {n}" for n in range(2, 9)}},
+        "description": "Label each line with who speaks, telling apart up to this many. Each participant pill can override on or off.",
     },
     "MARK_CATEGORIES": {
         "tab": "Transcription",
@@ -1261,26 +1208,17 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "step": 1,
         "description": "1 is fastest. Higher is slower and slightly more accurate.",
     },
-    "TRANSCRIBE_VAD_FILTER": {
-        "tab": "Transcription",
-        "ai": "transcription",
-        "group": "Transcription quality",
-        "advanced": True,
-        "label": "Skip silence (VAD)",
-        "type": "bool",
-        "description": "Transcribe only the speech Silero VAD finds. Cuts invented text during long silences.",
-    },
     "TRANSCRIBE_VAD_THRESHOLD": {
         "tab": "Transcription",
         "ai": "transcription",
         "group": "Transcription quality",
         "advanced": True,
-        "label": "VAD threshold",
+        "label": "Skip silence (VAD threshold)",
         "type": "float",
         "min": 0.0,
         "max": 1.0,
         "step": 0.05,
-        "description": "Speech probability VAD needs. Lower catches quieter speech and drops fewer words.",
+        "description": "Transcribe only speech Silero VAD hears at this probability, cutting invented text in silences. Lower catches quieter speech; 0 turns VAD off.",
     },
     "TRANSCRIBE_VAD_SPEECH_PAD_MS": {
         "tab": "Transcription",
@@ -1390,37 +1328,20 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "description": "Click a shortcut to rebind it. An empty shortcut is turned off.",
     },
     # ── Summaries ──
-    "LLM_SUMMARY_ENABLED": {
+    "LLM_AUTO_RUN": {
         "tab": "Summaries",
         "ai": "ai",
         "group": "Automatic runs",
-        "label": "Summaries",
-        "type": "bool",
-        "description": "Summarize each transcript when transcription finishes. Off leaves it to the Regenerate button.",
-    },
-    "LLM_CITATIONS_ENABLED": {
-        "tab": "Summaries",
-        "ai": "ai",
-        "group": "Automatic runs",
-        "label": "Citations",
-        "type": "bool",
-        "description": "Link summary claims to transcript lines after each summary. Off leaves it to Regenerate.",
-    },
-    "LLM_FRICTION_ENABLED": {
-        "tab": "Summaries",
-        "ai": "ai",
-        "group": "Automatic runs",
-        "label": "Friction moments",
-        "type": "bool",
-        "description": "Find friction moments after each summary. Off leaves it to the Run button.",
-    },
-    "LLM_REPORT_ENABLED": {
-        "tab": "Summaries",
-        "ai": "ai",
-        "group": "Automatic runs",
-        "label": "Reports",
-        "type": "bool",
-        "description": "Write a mini-report after each summary. Off by default; use Overview → Reports instead.",
+        "label": "Run automatically",
+        "type": "multi_select",
+        "options": ["summary", "citations", "friction", "report"],
+        "option_labels": {
+            "summary": "Summaries",
+            "citations": "Citations",
+            "friction": "Friction moments",
+            "report": "Reports",
+        },
+        "description": "Run these when a transcript is ready; the rest wait for Regenerate. Citations, friction and reports need a summary.",
     },
     "LLM_SUMMARY_PROMPT": {
         "tab": "Summaries",
@@ -1510,6 +1431,8 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "label": "Friction",
         "type": "model_slot",
         "provider": "llm",
+        # Shown under Advanced unless set; most studies run one model.
+        "advanced": True,
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
         "emptyLabel": "Same as Summary",
         "description": "Model for friction moments.",
@@ -1521,6 +1444,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "label": "Report",
         "type": "model_slot",
         "provider": "llm",
+        "advanced": True,
         # Blank value inherits LLM_SUMMARY_MODEL; the tile shows this label.
         "emptyLabel": "Same as Summary",
         "description": "Model for mini-reports.",

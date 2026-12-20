@@ -55,7 +55,6 @@ import copy
 import functools
 import hashlib
 import json
-import math
 import os
 import queue
 import re
@@ -236,8 +235,6 @@ _settings_defaults: dict[str, Any] = {
 _pinned_saved: dict[str, Any] = {}
 # A saved "off" is already applied here; without this the next save drops it.
 _settings_defaults.update(config.AI_SWITCH_DEFAULTS)
-
-_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 # Structural validation only; the action catalog lives in assets/web/hotkeys.js, unknown ids never dispatch.
 _HOTKEY_ID_RE = re.compile(r"^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)+$")
@@ -745,7 +742,7 @@ def _sheet_common_fields() -> dict[str, Any]:
         # The subheader's cohort size; `participants` lists sheet columns only.
         "participantCount": _participant_count(),
         "highlightsDuration": config.HIGHLIGHTS_REEL_DURATION_SECONDS,
-        "titlecardsEnabled": config.TITLECARDS_ENABLED,
+        "titlecardsEnabled": titlecards.cards_enabled(),
         "titlecardDuration": config.TITLECARD_DURATION_SECONDS,
         "cellExpandHover": config.STUDIO_CELL_EXPAND_HOVER,
         "cardScrubberEnabled": config.STUDIO_CARD_SCRUBBER,
@@ -1306,11 +1303,6 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
     default = _settings_defaults.get(name)
     stype = meta.get("type")
 
-    if stype == "mark_categories":
-        cleaned = utils.coerce_mark_categories(value)
-        if cleaned is None:
-            return False, None, f"Invalid {name} payload"
-        return True, cleaned, None
     if stype == "hotkeys":
         cleaned_hotkeys = _coerce_hotkey_overrides(value)
         if cleaned_hotkeys is None:
@@ -1321,59 +1313,12 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
         if cleaned is None:
             return False, None, f"Invalid {name} payload"
         return True, cleaned, None
-    if stype == "prompt":
-        text = str(value)
-        err = utils.validate_prompt(text, meta.get("placeholders") or [])
-        if err is not None:
-            return False, None, f"Invalid {name}: {err}"
-        return True, text, None
     if stype == "folder_list":
         folders = _coerce_folder_list(value)
         if folders is None:
             return False, None, f"Invalid {name}: expected absolute folder paths"
         return True, folders, None
-    if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
-        color = str(value)
-        if not _HEX_COLOR_RE.match(color):
-            return False, None, f"Invalid {name}: expected a #rrggbb hex color"
-        return True, color, None
-    if name == "SOURCE_FILENAME_PATTERN":
-        text = str(value).strip()
-        err = utils.validate_source_filename_pattern(text)
-        if err is not None:
-            return False, None, f"Invalid {name}: {err}"
-        return True, text, None
-
-    expected_type = type(default) if default is not None else str
-    try:
-        if expected_type is bool:
-            coerced: Any = utils.coerce_bool(value)
-        elif expected_type is int:
-            coerced = int(value)
-        elif expected_type is float:
-            coerced = float(value)
-        else:
-            coerced = str(value)
-    except (ValueError, TypeError):
-        return False, None, None  # soft skip in both paths
-    # Bounds and options come from the setting's own STUDIO_SETTINGS entry.
-    options = meta.get("options")
-    if stype == "select" and options and coerced not in options:
-        return False, None, f"Invalid {name}: expected one of {', '.join(options)}"
-    if expected_type in (int, float) and isinstance(coerced, (int, float)):
-        if not math.isfinite(coerced):
-            return False, None, f"Invalid {name}: expected a number"
-        low, high = meta.get("min"), meta.get("max")
-        if low is not None and coerced < low:
-            return False, None, f"Invalid {name}: must be at least {low}"
-        if high is not None and coerced > high:
-            return False, None, f"Invalid {name}: must be at most {high}"
-    if meta.get("format") == "url" and isinstance(coerced, str):
-        coerced = coerced.strip()
-        parts = urlsplit(coerced)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            return False, None, f"Invalid {name}: expected an http:// address"
-    return True, coerced, None
+    return utils.coerce_setting(name, value, default, meta)
 
 
 def _load_studio_settings() -> dict[str, Any]:
@@ -1446,9 +1391,9 @@ def _revert_unsupported_formats() -> None:
             "GIF_FORMAT set to .webm but ffmpeg lacks libvpx-vp9; "
             "reverting to the default format."
         )
-    if config.TITLECARDS_ENABLED and not video.check_drawtext_support():
+    if titlecards.cards_enabled() and not video.check_drawtext_support():
         with config.SETTINGS_LOCK:
-            config.TITLECARDS_ENABLED = False
+            config.TITLECARD_IMAGE = config.CARD_IMAGE_NONE
         utils.warning_print(
             "Titlecards are enabled but ffmpeg lacks the drawtext filter; "
             "disabling titlecards for this run."
@@ -2501,9 +2446,6 @@ def _settings_records() -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for name, meta in config.STUDIO_SETTINGS.items():
         kind = meta.get("type", "str")
-        # A desktop window has no terminal to style.
-        if meta.get("terminal") and utils.GUI_LAUNCH:
-            kind = "hidden"
         records.append(
             {
                 "name": name,
@@ -2612,12 +2554,11 @@ def _apply_settings_payload(
                 {"setting": format_name},
             )
 
-    if "TITLECARDS_ENABLED" in settings_data:
-        raw_value = settings_data["TITLECARDS_ENABLED"]
-        new_enabled = utils.coerce_bool(raw_value)
+    if "TITLECARD_IMAGE" in settings_data:
+        new_enabled = settings_data["TITLECARD_IMAGE"] != config.CARD_IMAGE_NONE
         if (
             new_enabled
-            and not getattr(config, "TITLECARDS_ENABLED", False)
+            and not titlecards.cards_enabled()
             and not video.check_drawtext_support()
         ):
             return (
@@ -2626,7 +2567,7 @@ def _apply_settings_payload(
                     "Titlecards not available: ffmpeg lacks the drawtext filter "
                     "(requires libfreetype). Install an ffmpeg build with libfreetype to enable titlecards."
                 ),
-                {"setting": "TITLECARDS_ENABLED"},
+                {"setting": "TITLECARD_IMAGE"},
             )
 
     # Coerce every key before applying any, so one bad value changes nothing.
@@ -2729,7 +2670,7 @@ def _coerce_card_image(value: Any, kind: str) -> str | None:
 
     Returns the cleaned selection id, or None when the value is invalid. Accepts
     the sentinel ids (empty = bundled default, CARD_IMAGE_COLOR = solid color,
-    and — for endcards only — CARD_IMAGE_NONE) or the basename of an existing
+    and CARD_IMAGE_NONE) or the basename of an existing
     uploaded image. Rejects path separators / traversal so a setting can never
     point outside the titlecard_images pool (see titlecards.resolve_card_background).
     """
@@ -2737,7 +2678,7 @@ def _coerce_card_image(value: Any, kind: str) -> str | None:
         return None
     if value in ("", config.CARD_IMAGE_COLOR):
         return value
-    if kind == "end" and value == config.CARD_IMAGE_NONE:
+    if value == config.CARD_IMAGE_NONE:
         return value
     # Otherwise a bare basename with an allowed extension that exists in the pool.
     if Path(value).name != value:
@@ -2761,16 +2702,15 @@ def _card_picker_payload(kind: str) -> dict[str, Any]:
             "deletable": False,
         }
     ]
-    if kind == "end":
-        items.append(
-            {
-                "id": config.CARD_IMAGE_NONE,
-                "label": "None",
-                "kind": "none",
-                "url": None,
-                "deletable": False,
-            }
-        )
+    items.append(
+        {
+            "id": config.CARD_IMAGE_NONE,
+            "label": "None",
+            "kind": "none",
+            "url": None,
+            "deletable": False,
+        }
+    )
     items.append(
         {
             "id": config.CARD_IMAGE_COLOR,

@@ -3,8 +3,8 @@
 Prepends a short title card (first frame of source video + text overlay) and optionally
 appends an endcard (last frame, no text) to each generated clip via FFmpeg. Falls back
 to a color fill when no source frame is available. Duration is set by
-config.TITLECARD_DURATION_SECONDS (default 2s). Enabled via config.TITLECARDS_ENABLED
-or the --titlecards / --no-titlecards CLI flags.
+config.TITLECARD_DURATION_SECONDS (default 2s). Off while config.TITLECARD_IMAGE is
+CARD_IMAGE_NONE; --set TITLECARD_IMAGE=default turns cards on for one run.
 
 Key functions:
   build_titlecard_frame(clip, resolution) – build the title card FFmpeg segment
@@ -314,6 +314,11 @@ def _build_card_frame(
     return card_path
 
 
+def cards_enabled() -> bool:
+    """Whether the titlecard setting adds cards; its "none" drops both."""
+    return config.TITLECARD_IMAGE != config.CARD_IMAGE_NONE
+
+
 def resolve_card_background(kind: str) -> tuple[Path | None, bool, bool, str]:
     """Resolve the configured background for a card from config.
 
@@ -324,7 +329,7 @@ def resolve_card_background(kind: str) -> tuple[Path | None, bool, bool, str]:
     configured solid color, else "black" for the missing-image fallback.
 
     Selection ids (config.TITLECARD_IMAGE / config.ENDCARD_IMAGE): empty = bundled
-    default asset, CARD_IMAGE_COLOR = solid color, CARD_IMAGE_NONE = no endcard,
+    default asset, CARD_IMAGE_COLOR = solid color, CARD_IMAGE_NONE = no endcard (a titlecard uses the default),
     anything else an uploaded filename under TITLECARD_IMAGES_DIRNAME (falling back
     to the bundled default when absent). Title cards never skip — their text is the
     point.
@@ -341,8 +346,11 @@ def resolve_card_background(kind: str) -> tuple[Path | None, bool, bool, str]:
         default_allow_color = True
         solid_color = config.TITLECARD_COLOR
 
-    if kind == "end" and value == config.CARD_IMAGE_NONE:
-        return (None, False, True, "black")
+    if value == config.CARD_IMAGE_NONE:
+        if kind == "end":
+            return (None, False, True, "black")
+        # A run that asks for cards while the setting says none gets the default.
+        value = ""
     if value == config.CARD_IMAGE_COLOR:
         return (None, True, False, solid_color)
 
@@ -600,12 +608,8 @@ def wrap_clip_with_cards(
     A *cancel_flag* returning True mid-encode terminates ffmpeg and leaves the
     original clip untouched.
     """
-    cards_enabled = (
-        config.TITLECARDS_ENABLED
-        if titlecards_enabled is None
-        else bool(titlecards_enabled)
-    )
-    if not cards_enabled:
+    wanted = cards_enabled() if titlecards_enabled is None else bool(titlecards_enabled)
+    if not wanted:
         return (True, False)
 
     card_duration = (

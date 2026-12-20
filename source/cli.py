@@ -554,18 +554,17 @@ def _run_gallery_cli(args: argparse.Namespace) -> None:
     interval = getattr(args, "interval", None)
     if interval is None or interval <= 0:
         interval = config.GALLERY_INTERVAL_SECONDS
-    bundle = getattr(args, "bundle", False) or config.GALLERY_BUNDLE_ENABLED
     app._build_gallery(
         video_path,
         output_format,
         interval,
         config.GALLERY_GIF_DURATION_SECONDS,
-        bundle=bundle,
+        bundle=config.GALLERY_BUNDLE_ENABLED,
     )
 
 
-def _run_pre_transcribe(worksheet: Any, args: Any) -> None:
-    """Pre-transcribe source videos for specified participants."""
+def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
+    """Transcribe source videos for specified participants."""
     ctx = spreadsheet.build_sheet_context(worksheet)
     if ctx is None:
         utils.error_print("Cannot build sheet context.")
@@ -576,7 +575,7 @@ def _run_pre_transcribe(worksheet: Any, args: Any) -> None:
     )
 
     target_ids = _select_transcript_targets(
-        getattr(args, "pre_transcribe", []), available, "not found in spreadsheet."
+        _participant_ids(args), available, "not found in spreadsheet."
     )
 
     if not target_ids:
@@ -665,7 +664,7 @@ def _run_pre_transcribe(worksheet: Any, args: Any) -> None:
         utils.info_print(f"  {pid}: {len(result['segments'])} segments stored.")
 
     utils.info_print(
-        f"Pre-transcription complete: {transcribed} transcribed, {skipped} skipped."
+        f"Source transcription complete: {transcribed} transcribed, {skipped} skipped."
     )
 
 
@@ -681,6 +680,11 @@ def _redact_fresh_entry(entry: dict[str, Any], corrections: list[Any]) -> None:
 
 
 # ---- Thinking-agent CLI ----
+
+
+def _participant_ids(args: Any) -> list[str]:
+    """The ``--participants`` IDs; empty means every participant."""
+    return utils.split_selector_tokens(getattr(args, "participants", None) or "")
 
 
 def _select_transcript_targets(
@@ -704,30 +708,6 @@ def _select_transcript_targets(
     return targets
 
 
-class _AgentPass(NamedTuple):
-    """CLI wording for one thinking-agent pass; the registry supplies the rest."""
-
-    key: str  # thinking_agents.AGENTS key
-    args_attr: str  # argparse attribute holding the participant list
-    no_targets: str
-    start: str  # "{pid}" template
-    not_produced: str  # "{pid}" template
-    tally: str  # "{done}" / "{skipped}" template
-    report: Callable[[str, Any], None]  # per-participant success line
-
-
-# Flag that produces each agent's manifest field, for the prerequisite hint.
-_AGENT_FLAGS = {
-    "summary": "--summarize",
-    "citations": "--citations",
-    "friction": "--friction",
-}
-
-
-def _report_summary(pid: str, result: Any) -> None:
-    utils.info_print(f"  {pid}: summary stored ({len(result)} chars).")
-
-
 def _report_citations(pid: str, result: Any) -> None:
     total_refs = sum(len(c.get("refs") or []) for c in result)
     utils.info_print(f"  {pid}: {len(result)} claim(s), {total_refs} ref(s) stored.")
@@ -744,41 +724,40 @@ def _report_friction(pid: str, result: Any) -> None:
         )
 
 
-_SUMMARY_PASS = _AgentPass(
-    key="summary",
-    args_attr="summarize",
-    no_targets="No transcribed participants to summarize.",
-    start="Summarizing {pid}...",
-    not_produced="{pid}: summary not produced (transcript too short or AI server unavailable).",
-    tally="Summary complete: {done} summarized, {skipped} skipped.",
-    report=_report_summary,
-)
-_CITATIONS_PASS = _AgentPass(
-    key="citations",
-    args_attr="citations",
-    no_targets="No transcribed participants for citation generation.",
-    start="Finding citations for {pid}...",
-    not_produced="{pid}: no citations produced (AI server unavailable or empty summary).",
-    tally="Citations complete: {done} processed, {skipped} skipped.",
-    report=_report_citations,
-)
-_FRICTION_PASS = _AgentPass(
-    key="friction",
-    args_attr="friction",
-    no_targets="No transcribed participants for friction analysis.",
-    start="Scoring friction for {pid}...",
-    not_produced="{pid}: friction not produced (missing transcript or summary).",
-    tally="Friction complete: {done} processed, {skipped} skipped.",
-    report=_report_friction,
-)
+# Agents whose success line says more than "stored".
+_AGENT_REPORTS: dict[str, Callable[[str, Any], None]] = {
+    "citations": _report_citations,
+    "friction": _report_friction,
+}
 
 
-def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
+def _analysis_kinds(args: Any) -> list[str]:
+    """The ``--analyze`` kinds in registry order; exit on an unknown one."""
+    import thinking_agents
+
+    known = [agent["key"] for agent in thinking_agents.AGENTS]
+    asked = [k.lower() for k in utils.split_selector_tokens(args.analyze or "")]
+    unknown = [k for k in asked if k not in known]
+    if unknown or not asked:
+        utils.error_print(
+            f"--analyze takes {', '.join(known)}; got {args.analyze!r}.",
+        )
+        sys.exit(2)
+    return [k for k in known if k in asked]
+
+
+def _run_analyze(args: argparse.Namespace) -> None:
+    """Run each ``--analyze`` agent over the selected transcripts, deps first."""
+    for kind in _analysis_kinds(args):
+        _run_thinking_agent(args, kind)
+
+
+def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
     """Run one registry agent over the selected transcripts, storing its field."""
     import thinking_agents
 
-    agent = thinking_agents.get_agent(spec.key)
-    assert agent is not None  # registered in thinking_agents.AGENTS
+    agent = thinking_agents.get_agent(kind)
+    assert agent is not None  # _analysis_kinds checked the key
     field = agent["manifest_field"]
 
     manifest = transcripts.load_transcripts_manifest()
@@ -786,11 +765,9 @@ def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
     corrections = manifest["corrections"]
     marks = manifest.get("marks")
 
-    targets = _select_transcript_targets(
-        getattr(args, spec.args_attr), source_transcripts
-    )
+    targets = _select_transcript_targets(_participant_ids(args), source_transcripts)
     if not targets:
-        utils.error_print(spec.no_targets)
+        utils.error_print(f"No transcribed participants for {kind}.")
         return
 
     done = 0
@@ -803,9 +780,7 @@ def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
             continue
         missing = next((dep for dep in agent["depends_on"] if not entry.get(dep)), None)
         if missing:
-            utils.warning_print(
-                f"{pid}: no {missing} yet; run {_AGENT_FLAGS[missing]} first."
-            )
+            utils.warning_print(f"{pid}: no {missing} yet; run --analyze {missing}.")
             skipped += 1
             continue
         if entry.get(field) and not getattr(args, "overwrite", False):
@@ -814,30 +789,25 @@ def _run_thinking_agent(args: argparse.Namespace, spec: _AgentPass) -> None:
             )
             skipped += 1
             continue
-        utils.info_print(spec.start.format(pid=pid))
-        result = agent["run"](entry, None)
+        utils.info_print(f"Running {kind} for {pid}...")
+        # The report agent reads the id; manifest entries do not carry it.
+        result = agent["run"]({**entry, "participant": pid}, None)
         if not result:
-            utils.warning_print(spec.not_produced.format(pid=pid))
+            utils.warning_print(
+                f"{pid}: no {kind} produced (AI server down or input too short)."
+            )
             skipped += 1
             continue
         entry[field] = result
         transcripts.save_transcripts_manifest(source_transcripts, corrections, marks)
-        spec.report(pid, result)
+        report = _AGENT_REPORTS.get(kind)
+        if report is not None:
+            report(pid, result)
+        else:
+            utils.info_print(f"  {pid}: {field} stored.")
         done += 1
 
-    utils.info_print(spec.tally.format(done=done, skipped=skipped))
-
-
-def _run_summarize(args: argparse.Namespace) -> None:
-    _run_thinking_agent(args, _SUMMARY_PASS)
-
-
-def _run_citations(args: argparse.Namespace) -> None:
-    _run_thinking_agent(args, _CITATIONS_PASS)
-
-
-def _run_friction_agent(args: argparse.Namespace) -> None:
-    _run_thinking_agent(args, _FRICTION_PASS)
+    utils.info_print(f"{kind.capitalize()}: {done} done, {skipped} skipped.")
 
 
 def _run_timeline_viewer_mode(worksheet: Any, args: Any) -> None:
@@ -990,7 +960,7 @@ _BASE_SELECTOR_ATTRS = _SELECTION_ATTRS + ("screen", "gif", "viewer", "regenerat
 # Headless CLI modes additionally conflict with --highlights.
 _CLI_SELECTOR_ATTRS = _BASE_SELECTOR_ATTRS + ("highlights",)
 # Flags a served web page accepts, named in its conflict hint.
-_WEB_PAGE_FLAGS = "-s, -i/-o, -v, --desktop, --browser, --serve, --port, --host"
+_WEB_PAGE_FLAGS = "-s, -i/-o, -v, --window, --serve, --port, --host"
 
 
 class _ModeSpec(NamedTuple):
@@ -1024,52 +994,18 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         selector_attrs=_BASE_SELECTOR_ATTRS,
     ),
     _ModeSpec(
-        key="studio",
-        error="--studio cannot be combined with mode, format, or --viewer/--regenerate flags.",
-        hint=f"Allowed with --studio: {_WEB_PAGE_FLAGS}.",
+        key="open",
+        error="--open cannot be combined with mode, format, or --viewer/--regenerate flags.",
+        hint=f"Allowed with --open: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="screenspace",
-        error="--screenspace cannot be combined with mode, format, or --viewer/--regenerate/--studio flags.",
-        hint=f"Allowed with --screenspace: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="transcripts",
-        error="--transcripts cannot be combined with mode, format, or --viewer/--regenerate/--studio/--screenspace flags.",
-        hint=f"Allowed with --transcripts: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="workflows",
-        error="--workflows cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint=f"Allowed with --workflows: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="composer",
-        error="--composer cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint=f"Allowed with --composer: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
-        implies_cli_mode=False,
-    ),
-    _ModeSpec(
-        key="overview",
-        error="--overview cannot be combined with mode, format, or other web/CLI mode flags.",
-        hint=f"Allowed with --overview: {_WEB_PAGE_FLAGS}.",
-        selector_attrs=_BASE_SELECTOR_ATTRS,
+        is_value=True,
         implies_cli_mode=False,
     ),
     _ModeSpec(
         key="gallery",
         # `gallery` carries an optional VIDEO arg, so presence means active.
-        error="--gallery cannot be combined with selection modes, --viewer, --regenerate, --studio, or --timeline-viewer.",
-        hint="Only --gif, --interval, --bundle, -i/-o (directories), and -v (verbose) may be used alongside --gallery.",
+        error="--gallery cannot be combined with selection modes, --viewer, --regenerate, --open, or --timeline-viewer.",
+        hint="Only --gif, --interval, --set, -i/-o (directories), and -v (verbose) may be used alongside --gallery.",
         # Gallery permits --screen and --gif as output-format toggles.
         selector_attrs=tuple(
             a for a in _BASE_SELECTOR_ATTRS if a not in ("screen", "gif")
@@ -1078,11 +1014,9 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         implies_cli_mode=False,
     ),
     _ModeSpec(
-        key="pre_transcribe",
-        error="--pre-transcribe cannot be combined with mode, format, or --studio/--screenspace/--transcripts flags.",
-        hint="Only -s (spreadsheet), -i/-o (directories), and -v (verbose) may be used alongside --pre-transcribe.",
-        # pre-transcribe additionally conflicts with --highlights.
-        is_value=True,
+        key="transcribe_sources",
+        error="--transcribe-sources cannot be combined with mode, format, or --open.",
+        hint="Only -s, -i/-o, -v and --participants may be used alongside --transcribe-sources.",
     ),
     _ModeSpec(
         key="export",
@@ -1104,51 +1038,25 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         dispatch=cli_screenspace._run_ss_rerun_task,
     ),
     _ModeSpec(
-        key="ss_list_regions",
-        error="--ss-list-regions cannot be combined with other modes.",
-        hint="Use --ss-list-regions on its own (with -i/-o for directories).",
-        dispatch=cli_screenspace._run_ss_list_regions,
-    ),
-    _ModeSpec(
-        key="ss_list_stashes",
-        error="--ss-list-stashes cannot be combined with other modes.",
-        hint="Use --ss-list-stashes on its own (with -i/-o for directories).",
-        dispatch=cli_screenspace._run_ss_list_stashes,
-    ),
-    _ModeSpec(
-        key="ss_list_tasks",
-        error="--ss-list-tasks cannot be combined with other modes.",
-        hint="Use --ss-list-tasks on its own (with -i/-o for directories).",
+        key="ss_list",
+        error="--ss-list cannot be combined with other modes.",
+        hint="Use --ss-list on its own (with -i/-o for directories).",
         is_value=True,
-        dispatch=cli_screenspace._run_ss_list_tasks,
+        dispatch=cli_screenspace._run_ss_list,
     ),
     _ModeSpec(
-        key="summarize",
-        error="--summarize cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --summarize with -i/-o (directories), -v (verbose), and --llm-model.",
+        key="analyze",
+        error="--analyze cannot be combined with mode, format, or other standalone flags.",
+        hint="Use --analyze with -i/-o, -v, --participants, --overwrite and --set.",
         is_value=True,
-        dispatch=_run_summarize,
-    ),
-    _ModeSpec(
-        key="citations",
-        error="--citations cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --citations with -i/-o (directories), -v (verbose), and --llm-model.",
-        is_value=True,
-        dispatch=_run_citations,
-    ),
-    _ModeSpec(
-        key="friction",
-        error="--friction cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --friction with -i/-o (directories), -v (verbose), and --llm-model.",
-        is_value=True,
-        dispatch=_run_friction_agent,
+        dispatch=_run_analyze,
     ),
     _ModeSpec(
         key="ss_clips",
         error="--ss-clips cannot be combined with mode, format, or other standalone flags.",
         hint=(
             "Use --ss-clips with -i/-o (directories), -v (verbose), "
-            "--cluster-gap / --clip-pre / --clip-post / --max-clip-duration, "
+            "--cluster-gap / --pad / --max-clip-duration, "
             "and --ss-clips-* filters."
         ),
         dispatch=cli_event_clips._run_ss_clips,
@@ -1158,7 +1066,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         error="--transcript-clips cannot be combined with mode, format, or other standalone flags.",
         hint=(
             "Use --transcript-clips with -i/-o (directories), -v (verbose), "
-            "--cluster-gap / --clip-pre / --clip-post / --max-clip-duration, "
+            "--cluster-gap / --pad / --max-clip-duration, "
             "and --transcript-clips-* filters."
         ),
         dispatch=cli_event_clips._run_transcript_clips,
@@ -1169,7 +1077,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         hint=(
             "Use --transcript-mark with -i/-o (directories), -v (verbose), "
             "--transcript-mark-category, and optional "
-            "--transcript-mark-participant / --transcript-mark-label."
+            "--participants / --transcript-mark-label."
         ),
         is_value=True,
         dispatch=cli_event_clips._run_transcript_mark,
@@ -1202,9 +1110,8 @@ def _validate_mode_conflicts(args: Any) -> dict[str, Any]:
         if any(conflicts):
             utils.error_print(spec.error, [spec.hint])
             sys.exit(1)
-    agent_modes = (active[key] for key in ("summarize", "citations", "friction"))
-    if getattr(args, "overwrite", False) and not any(agent_modes):
-        utils.error_print("--overwrite needs --summarize, --citations or --friction.")
+    if getattr(args, "overwrite", False) and not active["analyze"]:
+        utils.error_print("--overwrite needs --analyze.")
         sys.exit(1)
 
     result: dict[str, Any] = dict(active)
@@ -1214,10 +1121,8 @@ def _validate_mode_conflicts(args: Any) -> dict[str, Any]:
 
 # (argparse attribute, switch kind, flag) for modes a switch blocks outright.
 _AI_GATED_FLAGS = (
-    ("pre_transcribe", "transcription", "--pre-transcribe"),
-    ("summarize", "ai", "--summarize"),
-    ("citations", "ai", "--citations"),
-    ("friction", "ai", "--friction"),
+    ("transcribe_sources", "transcription", "--transcribe-sources"),
+    ("analyze", "ai", "--analyze"),
 )
 
 
@@ -1230,12 +1135,10 @@ def _apply_ai_switches(args: Any) -> None:
 
     saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
     for name in ("AI_ENABLED", "AI_TRANSCRIPTION_ENABLED"):
-        if name in saved:
+        if name in saved and name not in config.CLI_PINNED:
             setattr(config, name, utils.coerce_bool(saved[name]))
     for attr, kind, flag in _AI_GATED_FLAGS:
-        # A bare flag parses to [], so test presence, not truth.
-        given = getattr(args, attr, None) not in (None, False)
-        if given and utils.ai_blocked(kind):
+        if getattr(args, attr, None) and utils.ai_blocked(kind):
             utils.error_print(f"{flag}: {utils.ai_off_message(kind)}")
             sys.exit(1)
 
@@ -1256,8 +1159,14 @@ def _apply_share_settings(args: Any) -> None:
         if not collab.is_loopback(host):
             config.COLLAB_FORCED = True
         return
-    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
-    if utils.coerce_bool(saved.get("COLLAB_ENABLED", False)):
+    if "COLLAB_ENABLED" in config.CLI_PINNED:
+        enabled = bool(config.COLLAB_ENABLED)
+    else:
+        saved = start_settings.load_config_json(
+            config.STUDIO_SETTINGS_FILENAME, default={}
+        )
+        enabled = utils.coerce_bool(saved.get("COLLAB_ENABLED", False))
+    if enabled:
         config.BIND_HOST = "0.0.0.0"
 
 
@@ -1265,6 +1174,42 @@ def _pin_setting(name: str, value: Any) -> None:
     """Set a studio setting from a flag; saved settings cannot replace it this run."""
     config.CLI_PINNED.setdefault(name, getattr(config, name))
     setattr(config, name, value)
+
+
+def _settable_names() -> list[str]:
+    """Settings ``--set`` accepts, in the order Settings lists them."""
+    studio = [
+        name
+        for name, meta in config.STUDIO_SETTINGS.items()
+        if meta.get("type") not in (*utils.TEXT_REFUSED_TYPES, "hidden")
+    ]
+    return studio + list(config.CLI_SETTING_DESCRIPTIONS)
+
+
+def _print_settings_help() -> None:
+    """List every ``--set`` key with its current value."""
+    for name in _settable_names():
+        meta = config.STUDIO_SETTINGS.get(name) or {}
+        description = meta.get("description") or config.CLI_SETTING_DESCRIPTIONS[name]
+        utils.info_print(f"{name} = {getattr(config, name)!r}\n    {description}")
+
+
+def _apply_set_pair(pair: str) -> None:
+    """Pin one ``--set KEY=VALUE`` for this run; exit on a bad key or value."""
+    key, sep, raw = pair.partition("=")
+    name = key.strip().upper()
+    if name == "HELP" and not sep:
+        _print_settings_help()
+        sys.exit(0)
+    if not sep or not name:
+        utils.error_print(f"--set needs KEY=VALUE, got {pair!r}.")
+        sys.exit(2)
+    ok, value, error = utils.parse_setting_text(name, raw)
+    if not ok:
+        hint = ["Try --set help."] if str(error).startswith("Unknown") else []
+        utils.error_print(str(error), hint)
+        sys.exit(2)
+    _pin_setting(name, value)
 
 
 def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
@@ -1288,10 +1233,6 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     if getattr(args, "profile_sample", None):
         profiling.sample_start(args.profile_sample)
 
-    if getattr(args, "titlecards", None) is not None:
-        _pin_setting("TITLECARDS_ENABLED", bool(args.titlecards))
-    if getattr(args, "filmstrip", None) is not None:
-        config.FILMSTRIP_ENABLED = bool(args.filmstrip)
     # Absolute before main() changes directory: relative paths mean the caller's cwd.
     if getattr(args, "input", None) is not None:
         config.INPUT_DIR = os.path.abspath(args.input)
@@ -1302,23 +1243,10 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
         args.spreadsheet = os.path.abspath(sheet_arg)
     if getattr(args, "serve", False):
         config.AGENT_ACCESS_FORCED = True
-    if getattr(args, "transcribe", False):
-        _pin_setting("TRANSCRIBE_ENABLED", True)
-    if getattr(args, "transcript_format", None):
-        _pin_setting("TRANSCRIBE_FORMAT", args.transcript_format)
-    if getattr(args, "whisper_model", None):
-        _pin_setting("TRANSCRIBE_MODEL", args.whisper_model)
-    if getattr(args, "no_whisper_vad", False):
-        _pin_setting("TRANSCRIBE_VAD_FILTER", False)
-    if getattr(args, "speakers", False):
-        _pin_setting("TRANSCRIBE_SPEAKERS", True)
-    if getattr(args, "whisper_hallucination_silence", None) is not None:
-        _pin_setting(
-            "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD",
-            args.whisper_hallucination_silence,
-        )
-    if getattr(args, "llm_model", None):
-        _pin_setting("LLM_SUMMARY_MODEL", args.llm_model)
+    if getattr(args, "transcribe", None):
+        _pin_setting("TRANSCRIBE_FORMAT", args.transcribe)
+    for pair in getattr(args, "set_pairs", None) or []:
+        _apply_set_pair(pair)
 
     return parse_cli_mode_args(args)
 
@@ -1344,37 +1272,23 @@ def _maybe_apply_persisted_dirs(args: Any) -> None:
             config.OUTPUT_DIR = last_output
 
 
-# Ordered so the first match wins, matching the mutually-exclusive frontend
-# flags validated by _validate_mode_conflicts.
-_WEB_MODES = (
-    "studio",
-    "screenspace",
-    "transcripts",
-    "workflows",
-    "composer",
-    "overview",
-)
-
-
 def _resolve_web_mode(args: Any) -> str | None:
-    """Return the web frontend requested by *args*, or None if none was."""
-    for mode in _WEB_MODES:
-        if getattr(args, mode, False):
-            return mode
-    return None
+    """Return the web page requested by *args*, or None if none was."""
+    return getattr(args, "open", None)
 
 
 def _use_desktop_window(args: Any) -> bool:
     """Decide whether a web frontend opens in a native window or the browser.
 
-    ``--browser`` always wins. Otherwise a window is used when asked for with
-    ``--desktop``, or when a frozen bundle was launched with no arguments at all
+    ``--window browser`` always wins. Otherwise a window is used when asked for
+    with ``--window desktop``, or when a frozen bundle was launched with no arguments at all
     — a Finder/Explorer double-click. Every other invocation, including every
     explicit CLI run of a frozen binary, keeps the browser behaviour.
     """
-    if getattr(args, "browser", False) or getattr(args, "serve", False):
+    window = getattr(args, "window", None)
+    if window == "browser" or getattr(args, "serve", False):
         return False
-    if getattr(args, "desktop", False):
+    if window == "desktop":
         return True
     return bool(getattr(sys, "frozen", False)) and not sys.argv[1:]
 
@@ -1591,16 +1505,11 @@ def main() -> None:
     profiling.mark("startup.args_parsed")
     _dispatch_agent_client(args)
 
-    # Frozen bundle with no args (Finder/Explorer double-click) lands in Studio.
-    if getattr(sys, "frozen", False) and not sys.argv[1:]:
-        args.studio = True
-
-    # --desktop / --browser / --serve name a surface, not a frontend; default to Studio.
-    surface_only = any(
-        getattr(args, flag, False) for flag in ("desktop", "browser", "serve")
-    )
-    if surface_only and _resolve_web_mode(args) is None:
-        args.studio = True
+    # A frozen double-click, --window or --serve name no page: land in Studio.
+    frozen_click = getattr(sys, "frozen", False) and not sys.argv[1:]
+    surface = getattr(args, "window", None) or getattr(args, "serve", False)
+    if (frozen_click or surface) and _resolve_web_mode(args) is None:
+        args.open = config.WEB_PAGES[0]
 
     utils.NO_INPUT_MODE = bool(getattr(args, "no_input", False))
 
@@ -1621,7 +1530,7 @@ def main() -> None:
     modes = _validate_mode_conflicts(args)
     timeline_viewer = modes["timeline_viewer"]
     gallery_arg = modes["gallery_arg"]
-    pre_transcribe_mode = modes["pre_transcribe"]
+    transcribe_sources_mode = modes["transcribe_sources"]
 
     # Headless modes set cli_mode via _ModeSpec.implies_cli_mode; web frontends,
     # gallery, and regenerate do not.
@@ -1693,7 +1602,9 @@ def main() -> None:
         )
         sys.exit(1)
 
-    if config.TITLECARDS_ENABLED and not video.check_drawtext_support():
+    if config.TITLECARD_IMAGE != config.CARD_IMAGE_NONE and not (
+        video.check_drawtext_support()
+    ):
         utils.error_print(
             "Titlecards are enabled but ffmpeg lacks the drawtext filter.",
             [
@@ -1702,7 +1613,7 @@ def main() -> None:
                 "Disabling titlecards for this run.",
             ],
         )
-        config.TITLECARDS_ENABLED = False
+        config.TITLECARD_IMAGE = config.CARD_IMAGE_NONE
 
     profiling.mark("startup.ffmpeg_checks")
     if _dispatch_standalone_mode(args, cli_mode, gallery_arg):
@@ -1786,8 +1697,8 @@ def main() -> None:
                 )
                 sys.exit(0)
 
-            if pre_transcribe_mode:
-                _run_pre_transcribe(worksheet, args)
+            if transcribe_sources_mode:
+                _run_transcribe_sources(worksheet, args)
                 sys.exit(0)
 
             # Execute based on mode

@@ -30,15 +30,10 @@ def _base_args(**overrides):
         "verbose": False,
         "spreadsheet": None,
         "viewer": False,
-        "titlecards": None,
-        "filmstrip": None,
-        "screenspace": False,
-        "transcripts": False,
-        "pre_transcribe": None,
+        "open": None,
+        "transcribe_sources": False,
         "ss_task": None,
-        "ss_list_regions": False,
-        "ss_list_stashes": False,
-        "ss_list_tasks": None,
+        "ss_list": None,
         "ss_target_color": None,
         "ss_tolerance": None,
         "ss_threshold": None,
@@ -51,12 +46,10 @@ def _base_args(**overrides):
         "ss_range_max": None,
         "ss_speedup": None,
         "ss_output_format": None,
-        "ss_start": None,
-        "ss_end": None,
+        "ss_span": None,
         "ss_interval": None,
         "ss_event_label": None,
-        "summarize": None,
-        "citations": None,
+        "analyze": None,
         "export": False,
     }
     args.update(overrides)
@@ -102,7 +95,7 @@ def test_export_dispatch_calls_run_cli_export(monkeypatch):
 
 
 def test_export_conflicts_with_studio(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--export", "--studio"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--export", "--open"])
     args = cli.parse_arguments()
     with pytest.raises(SystemExit) as exc:
         cli._validate_mode_conflicts(args)
@@ -113,8 +106,8 @@ def test_export_conflicts_with_studio(monkeypatch):
     "argv",
     [
         ["clipgen.py", "--profile", "--ss-task", "change", "P01"],
-        ["clipgen.py", "--profile", "--screenspace"],
-        ["clipgen.py", "--profile-output", "/tmp/p.json", "--screenspace"],
+        ["clipgen.py", "--profile", "--open", "screenspace"],
+        ["clipgen.py", "--profile-output", "/tmp/p.json", "--open", "screenspace"],
     ],
 )
 def test_profile_combines_with_modes(monkeypatch, argv):
@@ -139,16 +132,93 @@ def test_profile_flag_enables_profiling(monkeypatch):
     profiling.reset()
 
 
-def test_setting_flags_pin_config(monkeypatch):
+def test_set_flag_pins_config(monkeypatch):
     import config
 
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", True)
+    monkeypatch.setattr(config, "AUDIO_NORMALIZE", True)
     monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
-    args = _base_args(titlecards=False, whisper_model="small")
+    args = _base_args(set_pairs=["audio_normalize=false", "TRANSCRIBE_MODEL=small"])
     cli._apply_config_overrides(args, cli_mode=True)
-    assert config.TITLECARDS_ENABLED is False
+    assert config.AUDIO_NORMALIZE is False
     assert config.TRANSCRIBE_MODEL == "small"
-    assert config.CLI_PINNED == {"TITLECARDS_ENABLED": True, "TRANSCRIBE_MODEL": "base"}
+    assert config.CLI_PINNED == {"AUDIO_NORMALIZE": True, "TRANSCRIBE_MODEL": "base"}
+
+
+@pytest.mark.parametrize(
+    "pair,attr,expected",
+    [
+        ("TRANSCRIBE_VAD_THRESHOLD=0", "TRANSCRIBE_VAD_THRESHOLD", 0.0),
+        (
+            "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD=2.5",
+            "TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD",
+            2.5,
+        ),
+        ("LLM_SUMMARY_MODEL=gemma3:4b", "LLM_SUMMARY_MODEL", "gemma3:4b"),
+        ("TRANSCRIBE_FORMAT=vtt", "TRANSCRIBE_FORMAT", "vtt"),
+        ("FILMSTRIP_ENABLED=yes", "FILMSTRIP_ENABLED", True),
+        ("GALLERY_BUNDLE_ENABLED=1", "GALLERY_BUNDLE_ENABLED", True),
+        ("ENDCARD_IMAGE=none", "ENDCARD_IMAGE", "__none__"),
+        ("TRANSCRIBE_SPEAKERS=4", "TRANSCRIBE_SPEAKERS", 4),
+        ("TITLECARD_IMAGE=default", "TITLECARD_IMAGE", ""),
+        ("TITLECARD_IMAGE=off", "TITLECARD_IMAGE", "__none__"),
+        (
+            "SCREENSPACE_HEATMAP_TOOLS=change, flow",
+            "SCREENSPACE_HEATMAP_TOOLS",
+            ["flow", "change"],
+        ),
+        ("SCREENSPACE_HEATMAP_TOOLS=", "SCREENSPACE_HEATMAP_TOOLS", []),
+    ],
+)
+def test_set_flag_coerces_by_type(monkeypatch, pair, attr, expected):
+    import config
+
+    monkeypatch.setattr(config, attr, getattr(config, attr))
+    cli._apply_config_overrides(_base_args(set_pairs=[pair]), cli_mode=True)
+    assert getattr(config, attr) == expected
+
+
+@pytest.mark.parametrize(
+    "pair,message",
+    [
+        ("NOPE=1", "Unknown setting NOPE"),
+        ("TRANSCRIBE_FORMAT=docx", "expected one of off, md, srt, vtt"),
+        ("WEBP_QUALITY=500", "must be at most 100"),
+        ("TRANSCRIBE_SPEAKERS=1", "expected one of 0, 2, 3"),
+        ("HOTKEY_OVERRIDES=x", "in Settings"),
+        ("SCREENSPACE_HEATMAP_TOOLS=boundary", "expected some of template"),
+        ("TITLECARD_IMAGE=missing.png", "none, default, color or an upload"),
+        ("TRANSCRIBE_MODEL", "KEY=VALUE"),
+    ],
+)
+def test_set_flag_rejects_bad_pairs(monkeypatch, capsys, pair, message):
+    with pytest.raises(SystemExit) as exc:
+        cli._apply_config_overrides(_base_args(set_pairs=[pair]), cli_mode=True)
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv_extra,expected",
+    [([], None), (["--transcribe"], "md"), (["--transcribe", "vtt"], "vtt")],
+)
+def test_transcribe_flag_takes_a_format(monkeypatch, argv_extra, expected):
+    import config
+
+    monkeypatch.setattr(config, "TRANSCRIBE_FORMAT", "off")
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "-b", *argv_extra])
+    args = cli.parse_arguments()
+    assert args.transcribe == expected
+    cli._apply_config_overrides(args, cli_mode=True)
+    assert config.TRANSCRIBE_FORMAT == (expected or "off")
+
+
+def test_set_help_lists_settings(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli._apply_config_overrides(_base_args(set_pairs=["help"]), cli_mode=True)
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "TRANSCRIBE_MODEL" in out and "FILMSTRIP_ENABLED" in out
+    assert "HOTKEY_OVERRIDES" not in out
 
 
 def test_profile_output_enables_profiling(monkeypatch, tmp_path):
@@ -173,11 +243,11 @@ def test_profile_sample_parses_rate_and_starts_sampler(monkeypatch):
     import config
     import profiling
 
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--profile-sample", "--studio"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--profile-sample", "--open"])
     assert cli.parse_arguments().profile_sample == 100
     monkeypatch.setattr("sys.argv", ["clipgen.py", "--profile-sample", "250"])
     assert cli.parse_arguments().profile_sample == 250
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--studio"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open"])
     assert cli.parse_arguments().profile_sample is None
 
     started = []
@@ -214,7 +284,7 @@ def test_profile_flag_default_leaves_profiling_off(monkeypatch):
 def test_web_mode_without_spreadsheet_dispatches_standalone(
     monkeypatch, flag, expected_default_page
 ):
-    """--studio / --screenspace / --transcripts without -s launches the combined
+    """--open PAGE without -s launches the combined
     server with worksheet=None and the right default page."""
     import server
 
@@ -248,7 +318,7 @@ def test_web_mode_without_spreadsheet_dispatches_standalone(
 
     monkeypatch.setattr(cli, "_try_silent_google_auth", fail_silent_auth)
 
-    args = _base_args(**{flag: True})
+    args = _base_args(open=flag)
     result = cli._dispatch_standalone_mode(args, cli_mode=False, gallery_arg=None)
 
     assert result is True
@@ -332,23 +402,6 @@ def test_maybe_apply_persisted_dirs_skips_when_disabled(monkeypatch):
     assert config.OUTPUT_DIR == ""
 
 
-@pytest.mark.parametrize(
-    "argv_extra,attr,expected",
-    [
-        ([], "titlecards", None),
-        (["--titlecards"], "titlecards", True),
-        (["--no-titlecards"], "titlecards", False),
-        ([], "filmstrip", None),
-        (["--filmstrip"], "filmstrip", True),
-        (["--no-filmstrip"], "filmstrip", False),
-    ],
-)
-def test_three_state_bool_flags(monkeypatch, argv_extra, attr, expected):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", *argv_extra])
-    args = cli.parse_arguments()
-    assert getattr(args, attr, None) is expected
-
-
 def test_parse_cli_mode_args_parses_mixed_line_separators():
     args = _base_args(lines="1, 4+5")
     parsed = cli.parse_cli_mode_args(args)
@@ -413,7 +466,7 @@ def test_frozen_no_args_launches_studio(monkeypatch, tmp_path):
 def test_frozen_with_explicit_flag_is_respected(monkeypatch, tmp_path):
     """Frozen binary invoked with an explicit flag must not be overridden."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen", "--screenspace"])
+    monkeypatch.setattr("sys.argv", ["clipgen", "--open", "screenspace"])
     monkeypatch.setattr("sys.frozen", True, raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -427,9 +480,9 @@ def test_frozen_with_explicit_flag_is_respected(monkeypatch, tmp_path):
 
 
 def test_frozen_no_args_with_browser_flag_uses_browser(monkeypatch, tmp_path):
-    """--browser is the escape hatch out of the desktop window."""
+    """--window browser is the escape hatch out of the desktop window."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen", "--browser"])
+    monkeypatch.setattr("sys.argv", ["clipgen", "--window", "browser"])
     monkeypatch.setattr("sys.frozen", True, raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -440,9 +493,9 @@ def test_frozen_no_args_with_browser_flag_uses_browser(monkeypatch, tmp_path):
 
 
 def test_desktop_flag_from_source_opens_window(monkeypatch, tmp_path):
-    """--desktop alone means Studio in a window, mirroring a double-click."""
+    """--window desktop alone means Studio in a window, like a double-click."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--desktop"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--window", "desktop"])
     monkeypatch.delattr("sys.frozen", raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -456,7 +509,7 @@ def test_desktop_flag_from_source_opens_window(monkeypatch, tmp_path):
 def test_web_frontend_from_source_defaults_to_browser(monkeypatch, tmp_path):
     """A plain source-checkout launch keeps the pre-existing browser behaviour."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--composer"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open", "composer"])
     monkeypatch.delattr("sys.frozen", raising=False)
 
     with pytest.raises(SystemExit) as exc:
@@ -469,7 +522,7 @@ def test_web_frontend_from_source_defaults_to_browser(monkeypatch, tmp_path):
 
 def test_frozen_no_args_threads_into_standalone_branch(monkeypatch, tmp_path):
     """Frozen-no-argv must dispatch through the no-spreadsheet branch in
-    _dispatch_standalone_mode, not the later --studio + -s branch that goes
+    _dispatch_standalone_mode, not the later --open + -s branch that goes
     through worksheet selection."""
     import excel_io
 
@@ -713,21 +766,21 @@ def test_select_worksheet_cli_ambiguous_xlsx_still_exits(monkeypatch, capsys):
     assert "-s excel" in capsys.readouterr().out
 
 
-# ---- --pre-transcribe flag parsing ----
+# ---- --transcribe-sources flag parsing ----
 
 
 @pytest.mark.parametrize(
     "argv_extra,expected",
     [
-        ([], None),
-        (["--pre-transcribe"], []),
-        (["--pre-transcribe", "P01", "P03"], ["P01", "P03"]),
+        ([], (False, None)),
+        (["--transcribe-sources"], (True, None)),
+        (["--transcribe-sources", "--participants", "P01,P03"], (True, "P01,P03")),
     ],
 )
-def test_pre_transcribe_flag(monkeypatch, argv_extra, expected):
+def test_transcribe_sources_flag(monkeypatch, argv_extra, expected):
     monkeypatch.setattr("sys.argv", ["clipgen.py", *argv_extra])
     args = cli.parse_arguments()
-    assert args.pre_transcribe == expected
+    assert (args.transcribe_sources, args.participants) == expected
 
 
 # ---- --settings flag ----
@@ -838,73 +891,6 @@ def test_settings_rejected_with_no_input(monkeypatch, capsys):
     assert "--settings" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    "flag,attr,value",
-    [
-        ("--whisper-model", "whisper_model", "medium"),
-        ("--llm-model", "llm_model", "gemma3:4b"),
-    ],
-)
-def test_model_flag_parses(monkeypatch, flag, attr, value):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", flag, value])
-    args = cli.parse_arguments()
-    assert getattr(args, attr) == value
-
-
-def test_whisper_model_flag_rejects_invalid(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--whisper-model", "huge"])
-    with pytest.raises(SystemExit):
-        cli.parse_arguments()
-
-
-def test_no_whisper_vad_flag_disables_vad(monkeypatch):
-    import config
-
-    original = config.TRANSCRIBE_VAD_FILTER
-    try:
-        monkeypatch.setattr("sys.argv", ["clipgen.py", "--no-whisper-vad"])
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert config.TRANSCRIBE_VAD_FILTER is False
-    finally:
-        config.TRANSCRIBE_VAD_FILTER = original
-
-
-def test_whisper_hallucination_silence_flag_applies_to_config(monkeypatch):
-    import config
-
-    original = config.TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD
-    try:
-        monkeypatch.setattr(
-            "sys.argv", ["clipgen.py", "--whisper-hallucination-silence", "2.5"]
-        )
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert config.TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD == 2.5
-    finally:
-        config.TRANSCRIBE_HALLUCINATION_SILENCE_THRESHOLD = original
-
-
-@pytest.mark.parametrize(
-    "flag,value,config_attr",
-    [
-        ("--whisper-model", "small", "TRANSCRIBE_MODEL"),
-        ("--llm-model", "gemma3:4b", "LLM_SUMMARY_MODEL"),
-    ],
-)
-def test_model_flag_applies_to_config(monkeypatch, flag, value, config_attr):
-    import config
-
-    original = getattr(config, config_attr)
-    try:
-        monkeypatch.setattr("sys.argv", ["clipgen.py", flag, value])
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert getattr(config, config_attr) == value
-    finally:
-        setattr(config, config_attr, original)
-
-
 def test_run_gallery_cli_negative_interval_falls_back_to_default(tmp_path, monkeypatch):
     """A negative --interval must fall back to the default, mirroring the
     interactive gallery guard (a bare `or` would pass the truthy negative)."""
@@ -922,7 +908,7 @@ def test_run_gallery_cli_negative_interval_falls_back_to_default(tmp_path, monke
 
     monkeypatch.setattr(video, "generate_interval_captures", fake_captures)
 
-    args = Namespace(gallery=str(video_file), interval=-5, gif=False, bundle=False)
+    args = Namespace(gallery=str(video_file), interval=-5, gif=False)
     cli._run_gallery_cli(args)
     assert captured["interval"] == config.GALLERY_INTERVAL_SECONDS
 
@@ -1310,7 +1296,7 @@ class TestInstallGuidance:
 
 
 def test_desktop_with_spreadsheet_defers_auth_and_selection(monkeypatch, tmp_path):
-    """`-s` + --desktop must launch the window path immediately: no Google auth
+    """`-s` + --window desktop must launch the window path immediately: no Google auth
     and no worksheet selection on the main thread."""
     import desktop
 
@@ -1334,7 +1320,7 @@ def test_desktop_with_spreadsheet_defers_auth_and_selection(monkeypatch, tmp_pat
         ),
     )
     monkeypatch.setattr(
-        "sys.argv", ["clipgen.py", "--studio", "--desktop", "-s", "mystudy"]
+        "sys.argv", ["clipgen.py", "--open", "--window", "desktop", "-s", "mystudy"]
     )
 
     with pytest.raises(SystemExit) as exc:
@@ -1389,19 +1375,6 @@ def test_worksheet_factory_excel_needs_no_client(monkeypatch, tmp_path):
     assert seen["client"] is None
 
 
-def test_speakers_flag_enables_speaker_attribution(monkeypatch):
-    import config
-
-    original = config.TRANSCRIBE_SPEAKERS
-    try:
-        monkeypatch.setattr("sys.argv", ["clipgen.py", "--speakers"])
-        args = cli.parse_arguments()
-        cli._apply_config_overrides(args, cli_mode=True)
-        assert config.TRANSCRIBE_SPEAKERS is True
-    finally:
-        config.TRANSCRIBE_SPEAKERS = original
-
-
 def _capture_server_start(monkeypatch, tmp_path):
     """main() with every side effect mocked; returns the server-start kwargs."""
     import config
@@ -1449,7 +1422,7 @@ def test_serve_with_spreadsheet_defers_the_open(monkeypatch, tmp_path):
         lambda *_a, **_kw: pytest.fail("--serve must not prompt for a worksheet"),
     )
     monkeypatch.setattr(
-        "sys.argv", ["clipgen.py", "--screenspace", "--serve", "-s", "mystudy"]
+        "sys.argv", ["clipgen.py", "--open", "screenspace", "--serve", "-s", "mystudy"]
     )
 
     with pytest.raises(SystemExit) as exc:
@@ -1466,7 +1439,7 @@ def test_a_browser_launch_keeps_agent_access_off(monkeypatch, tmp_path):
     import config
 
     captured = _capture_server_start(monkeypatch, tmp_path)
-    monkeypatch.setattr("sys.argv", ["clipgen.py", "--composer"])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--open", "composer"])
     monkeypatch.delattr("sys.frozen", raising=False)
 
     with pytest.raises(SystemExit):
@@ -1609,3 +1582,37 @@ def test_a_plain_serve_waits_on_the_server_thread(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         cli.main()
     assert captured["until"] is None
+
+
+@pytest.mark.parametrize(
+    "name,typed,expected",
+    [
+        ("TRANSCRIBE_FORMAT", "srt", "srt"),
+        ("TITLECARD_IMAGE", "off", "__none__"),
+        ("SCREENSPACE_HEATMAP_TOOLS", "flow,change", ["flow", "change"]),
+    ],
+)
+def test_settings_grid_coerces_like_set(monkeypatch, name, typed, expected):
+    """The --settings grid shares --set's parser, so lists and pickers keep their shape."""
+    import config
+    import interactive
+
+    monkeypatch.setattr(config, name, getattr(config, name))
+    answers = iter([name, typed])
+    monkeypatch.setattr(interactive.utils, "read_user_input", lambda _p: next(answers))
+    assert interactive.set_program_settings() is True
+    assert getattr(config, name) == expected
+
+
+@pytest.mark.parametrize(
+    "name,typed", [("TRANSCRIBE_FORMAT", "false"), ("TITLECARD_IMAGE", "nope.png")]
+)
+def test_settings_grid_refuses_bad_text(monkeypatch, name, typed):
+    import config
+    import interactive
+
+    before = getattr(config, name)
+    answers = iter([name, typed])
+    monkeypatch.setattr(interactive.utils, "read_user_input", lambda _p: next(answers))
+    assert interactive.set_program_settings() is False
+    assert getattr(config, name) == before

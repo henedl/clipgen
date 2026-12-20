@@ -752,10 +752,13 @@
     }
   }
 
+  // An advanced slot that inherits the summary model waits for the Advanced toggle.
   function _paintModelSlots() {
     _mv.tiles.textContent = "";
     for (var i = 0; i < _mv.slots.length; i++) {
-      _mv.tiles.appendChild(_buildModelSlot(_mv.slots[i]));
+      var s = _mv.slots[i];
+      if (s.advanced && !s.value && !_advancedOpen[s.tab]) continue;
+      _mv.tiles.appendChild(_buildModelSlot(s));
     }
   }
 
@@ -1697,8 +1700,14 @@
         if (s.options[oi] === s.value) opt.selected = true;
         sel.appendChild(opt);
       }
-      sel.addEventListener("change", function () { commit(this.value); });
+      // Number options (speaker cap) keep their type.
+      var numeric = typeof s.default === "number";
+      sel.addEventListener("change", function () {
+        commit(numeric ? Number(this.value) : this.value);
+      });
       controlDiv.appendChild(sel);
+    } else if (s.type === "multi_select" && s.options) {
+      _renderMultiSelect(controlDiv, s, commit);
     } else if (s.type === "model_select") {
       var msel = document.createElement("select");
       msel.className = "settings-model-dropdown";
@@ -1800,6 +1809,28 @@
     if (s.ai && _aiBlocked(s.ai)) _lockRow(row, s.ai);
     if (s.hostOnly && _isGuest()) _guestLock(row, labelDiv);
     return row;
+  }
+
+  // One chip per option; the value lists the pressed ones in option order.
+  function _renderMultiSelect(container, s, commit) {
+    var wrap = el("div", "settings-multi");
+    var labels = s.optionLabels || {};
+    var chosen = (s.value || []).slice();
+    s.options.forEach(function (option) {
+      var chip = el("button", "settings-multi-chip", labels[option] || option);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", chosen.indexOf(option) !== -1 ? "true" : "false");
+      chip.addEventListener("click", function () {
+        var on = chip.getAttribute("aria-pressed") !== "true";
+        chip.setAttribute("aria-pressed", on ? "true" : "false");
+        chosen = s.options.filter(function (o) {
+          return o === option ? on : chosen.indexOf(o) !== -1;
+        });
+        commit(chosen.slice());
+      });
+      wrap.appendChild(chip);
+    });
+    container.appendChild(wrap);
   }
 
   // ---- Hotkeys editor ----
@@ -2152,7 +2183,8 @@
       img.loading = "lazy";
       preview.appendChild(img);
     } else if (item.kind === "none") {
-      preview.appendChild(el("span", "card-tile-placeholder", "No endcard"));
+      var noneText = kind === "title" ? "No cards" : "No endcard";
+      preview.appendChild(el("span", "card-tile-placeholder", noneText));
     } else if (item.kind === "color") {
       preview.style.background = _cardCurrentColor(kind);
     }
@@ -2485,9 +2517,11 @@
 
   function _setAdvancedOpen(wrap, open) {
     var toggle = wrap.querySelector(".settings-advanced-toggle");
-    _advancedOpen[toggle.getAttribute("data-advanced")] = open;
+    var tab = toggle.getAttribute("data-advanced");
+    _advancedOpen[tab] = open;
     toggle.setAttribute("aria-expanded", open ? "true" : "false");
     wrap.querySelector(".settings-advanced-body").classList.toggle("hidden", !open);
+    if (_mv && _mv.slots.length && _mv.slots[0].tab === tab) _paintModelSlots();
   }
 
   // "N changed" beside the toggle, so a closed block still shows edits.
@@ -2638,7 +2672,7 @@
     var cb = control.querySelector("input.settings-toggle");
     if (cb) { cb.checked = !cb.checked; _fireChange(cb); return; }
     var field = control.querySelector(
-      'input[type="text"], input[type="number"], textarea, select'
+      'input[type="text"], input[type="number"], textarea, select, .settings-multi-chip'
     );
     if (field) {
       field.focus();

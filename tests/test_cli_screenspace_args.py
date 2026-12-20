@@ -32,29 +32,20 @@ def _ss_args(**overrides):
         "viewer": False,
         "manifest": False,
         "regenerate": False,
-        "studio": False,
-        "screenspace": False,
-        "transcripts": False,
+        "open": None,
+        "participants": None,
         "timeline_viewer": False,
         "gallery": None,
         "interval": None,
         "bundle": False,
         "input": None,
         "output": None,
-        "titlecards": None,
-        "filmstrip": None,
         "transcribe": False,
-        "transcript_format": None,
-        "pre_transcribe": None,
-        "whisper_model": None,
-        "llm_model": None,
-        "summarize": None,
-        "citations": None,
+        "transcribe_sources": False,
+        "analyze": None,
         "ss_task": None,
         "ss_run_task": None,
-        "ss_list_regions": False,
-        "ss_list_stashes": False,
-        "ss_list_tasks": None,
+        "ss_list": None,
         "ss_target_color": None,
         "ss_tolerance": None,
         "ss_color_mode": "average",
@@ -78,27 +69,22 @@ def _ss_args(**overrides):
         "ss_range_max": None,
         "ss_speedup": None,
         "ss_output_format": None,
-        "ss_start": None,
-        "ss_end": None,
+        "ss_span": None,
         "ss_interval": None,
         "ss_event_label": None,
         "ss_clips": False,
         "transcript_clips": False,
         "ss_clips_detector": None,
         "ss_clips_region": None,
-        "ss_clips_participant": None,
         "ss_clips_min_confidence": None,
         "ss_clips_event_type": None,
-        "transcript_clips_participant": None,
         "transcript_clips_mark": None,
         "transcript_clips_text": None,
         "transcript_mark": None,
         "transcript_mark_category": None,
-        "transcript_mark_participant": None,
         "transcript_mark_label": None,
         "cluster_gap": 5.0,
-        "clip_pre": 5.0,
-        "clip_post": 5.0,
+        "pad": (5.0, 5.0),
         "max_clip_duration": 0.0,
         "export": False,
     }
@@ -141,14 +127,19 @@ def _ss_args(**overrides):
             id="color-presence",
         ),
         pytest.param(
-            "--ss-list-tasks completed",
-            {"ss_list_tasks": "completed"},
+            "--ss-list tasks:completed",
+            {"ss_list": "tasks:completed"},
             id="list-tasks-with-status",
         ),
         pytest.param(
-            "--ss-list-tasks",
-            {"ss_list_tasks": ""},  # const="" when no value
-            id="list-tasks-no-status",
+            "--ss-task timelapse P01 --ss-span 1:20-4:05",
+            {"ss_span": (80.0, 245.0)},
+            id="span-clock",
+        ),
+        pytest.param(
+            "--ss-task timelapse P01 --ss-span 12.5-",
+            {"ss_span": (12.5, None)},
+            id="span-open-end",
         ),
         pytest.param(
             "--ss-run-task ss_abc123", {"ss_run_task": "ss_abc123"}, id="run-task"
@@ -186,8 +177,11 @@ def test_parse_ss_flags(monkeypatch, argv, expected):
     "argv",
     [
         pytest.param(
-            "--ss-list-regions --ss-list-stashes", id="list-modes-mutually-exclusive"
+            "--ss-list regions --ss-run-task ss_abc",
+            id="list-and-run-mutually-exclusive",
         ),
+        pytest.param("--ss-task timelapse P01 --ss-span 5-2", id="span-backwards"),
+        pytest.param("--ss-task timelapse P01 --ss-span 1:2x", id="span-bad-time"),
         pytest.param(
             "--ss-run-task ss_abc --ss-task color P01 btn",
             id="run-task-and-task-mutually-exclusive",
@@ -287,16 +281,16 @@ def test_ss_build_params_color_average_omits_mode():
                 "ss_target_color": "#FF0000",
                 "ss_tolerance": "20,30,30",
                 "ss_threshold": 0.85,
-                "studio": True,
+                "open": "studio",
             },
             id="ss-task-vs-studio",
         ),
         pytest.param(
-            {"summarize": [], "pre_transcribe": ["P01"]},
-            id="summarize-vs-pre-transcribe",
+            {"analyze": "summary", "transcribe_sources": True},
+            id="analyze-vs-transcribe-sources",
         ),
         pytest.param(
-            {"ss_run_task": "ss_abc", "studio": True}, id="ss-run-task-vs-studio"
+            {"ss_run_task": "ss_abc", "open": "studio"}, id="ss-run-task-vs-studio"
         ),
     ],
 )
@@ -311,11 +305,11 @@ def test_ss_run_task_marks_cli_mode():
 
 
 def test_validate_returns_dict_shape():
-    args = _ss_args(ss_list_regions=True)
+    args = _ss_args(ss_list="regions")
     modes = cli._validate_mode_conflicts(args)
     assert isinstance(modes, dict)
-    assert modes["ss_list_regions"] is True
-    assert modes["studio"] is False
+    assert modes["ss_list"] is True
+    assert modes["open"] is False
     assert modes["gallery_arg"] is None
 
 
@@ -409,7 +403,7 @@ def test_ss_list_regions_outputs_names(capsys, monkeypatch):
     import screenspace
 
     monkeypatch.setattr(screenspace, "load_screenspace_manifest", lambda: fake_manifest)
-    cli_screenspace._run_ss_list_regions(_ss_args(ss_list_regions=True))
+    cli_screenspace._run_ss_list(_ss_args(ss_list="regions"))
     out = capsys.readouterr().out
     assert "btn" in out
     assert "viewport" in out
@@ -431,7 +425,7 @@ def test_ss_list_stashes_outputs_names(capsys, monkeypatch):
     import screenspace
 
     monkeypatch.setattr(screenspace, "load_screenspace_manifest", lambda: fake_manifest)
-    cli_screenspace._run_ss_list_stashes(_ss_args(ss_list_stashes=True))
+    cli_screenspace._run_ss_list(_ss_args(ss_list="stashes"))
     out = capsys.readouterr().out
     assert "saved_v1" in out
     assert "btn" in out
@@ -464,7 +458,7 @@ def test_ss_list_tasks_filters_by_status(capsys, monkeypatch):
     import screenspace
 
     monkeypatch.setattr(screenspace, "load_screenspace_manifest", lambda: fake_manifest)
-    cli_screenspace._run_ss_list_tasks(_ss_args(ss_list_tasks="completed"))
+    cli_screenspace._run_ss_list(_ss_args(ss_list="tasks:completed"))
     out = capsys.readouterr().out
     assert "ss_1" in out
     assert "ss_2" not in out
@@ -1291,3 +1285,24 @@ def test_ss_rehydrate_applies_shaped_capture_mask():
         "shape", parameters, lambda ts: frame, region, {"regions": {}}, (80, 80)
     )
     assert parameters["shape_mask"].shape == (40, 40)
+
+
+def test_ss_list_rejects_unknown_kind(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli_screenspace._run_ss_list(_ss_args(ss_list="events"))
+    assert exc.value.code == 2
+    assert "regions, stashes or tasks" in capsys.readouterr().out
+
+
+def test_ss_span_sets_task_window():
+    args = _ss_args(ss_threshold=0.5, ss_span=(80.0, None))
+    region = {"x": 0, "y": 0, "w": 10, "h": 10}
+    params = cli_screenspace._ss_build_params(args, "change", region, lambda _ts: None)
+    assert params["start_seconds"] == 80.0
+    assert "end_seconds" not in params
+
+
+def test_ss_span_open_start_parses_with_equals(monkeypatch):
+    argv = ["clipgen.py", "--ss-task", "timelapse", "P01", "--ss-span=-1:30"]
+    monkeypatch.setattr("sys.argv", argv)
+    assert cli.parse_arguments().ss_span == (None, 90.0)

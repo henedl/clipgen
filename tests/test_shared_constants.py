@@ -152,6 +152,7 @@ def test_clipgen_config_defaults_match_python():
     assert js_config["composerDoubleClickCuts"] == py_config["composerDoubleClickCuts"]
     assert js_config["crossReferences"] == py_config["crossReferences"]
     assert js_config["mediaContainerWarning"] == py_config["mediaContainerWarning"]
+    assert js_config["cardImageNone"] == py_config["cardImageNone"]
     assert js_config["transcribeSpeakers"] == py_config["transcribeSpeakers"]
     assert js_config["speakerLabelMaxLen"] == py_config["speakerLabelMaxLen"]
     assert js_config["transcribeRedact"] == py_config["transcribeRedact"]
@@ -216,6 +217,7 @@ def test_get_frontend_config_shape():
         "composerDoubleClickCuts",
         "crossReferences",
         "mediaContainerWarning",
+        "cardImageNone",
         "transcribeSpeakers",
         "speakerLabelMaxLen",
         "transcribeRedact",
@@ -270,7 +272,8 @@ def test_get_frontend_config_shape():
     assert cfg["clipFormat"] == config.FILEFORMAT
     assert cfg["screenshotFormat"] == config.SCREENSHOT_FORMAT
     assert cfg["gifFormat"] == config.GIF_FORMAT
-    assert cfg["transcribeSpeakers"] is config.TRANSCRIBE_SPEAKERS
+    assert cfg["cardImageNone"] == config.CARD_IMAGE_NONE
+    assert cfg["transcribeSpeakers"] is bool(config.TRANSCRIBE_SPEAKERS)
     assert cfg["speakerLabelMaxLen"] == config.SPEAKER_LABEL_MAX_LEN
     assert cfg["transcribeRedact"] is config.TRANSCRIBE_REDACT
     assert cfg["aiEnabled"] is config.AI_ENABLED

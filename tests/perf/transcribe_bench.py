@@ -2,7 +2,7 @@
 
 The scan and clip halves have their benches; this is the third cost every
 long session pays, and the one that grows with the *whole* recording rather
-than with clip count. Each scenario runs the real CLI (`--pre-transcribe`)
+than with clip count. Each scenario runs the real CLI (`--transcribe-sources`)
 against a speech fixture, reads the `--profile-output` JSON, and prints one
 row per scenario with the realtime factor and peak memory.
 
@@ -44,7 +44,7 @@ import bench_fixtures as bf
 STUDY = "tsbench"
 SCENARIOS: dict[str, list[str]] = {
     "whisper": [],
-    "speakers": ["--speakers"],
+    "speakers": ["--set", "TRANSCRIBE_SPEAKERS=4"],
 }
 METRICS = ("elapsed_s", "whisper_s", "cpu_s")
 
@@ -148,10 +148,11 @@ def run_scenario(
     args = [
         "-s",
         str(input_dir / f"{STUDY}.xlsx"),
-        "--pre-transcribe",
+        "--transcribe-sources",
+        "--participants",
         "P01",
-        "--whisper-model",
-        model,
+        "--set",
+        f"TRANSCRIBE_MODEL={model}",
         *SCENARIOS[scenario],
         "-i",
         str(input_dir),

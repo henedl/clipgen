@@ -344,7 +344,7 @@ Copyright (c) 2020-present Silero Team
 
 The voice activity detection model (assets/silero_vad_v6.onnx) bundled inside
 the faster-whisper wheel and collected into the build by build/clipgen.spec.
-clipgen uses it to skip silence before Whisper decoding (TRANSCRIBE_VAD_FILTER).
+clipgen uses it to skip silence before Whisper decoding (TRANSCRIBE_VAD_THRESHOLD).
 
 Source: https://github.com/snakers4/silero-vad
 

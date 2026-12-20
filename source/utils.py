@@ -19,6 +19,7 @@ from datetime import datetime
 from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, TypedDict, TypeVar
+from urllib.parse import urlsplit
 
 import config
 
@@ -213,8 +214,10 @@ console = Console(theme=_CLIPGEN_THEME, highlight=False) if RICH_AVAILABLE else 
 
 
 def _use_rich() -> bool:
-    """Check if Rich output should be used."""
-    return RICH_AVAILABLE and console is not None and config.RICH_OUTPUT
+    """Rich styling: on in a terminal unless NO_COLOR or ``RICH_OUTPUT`` says no."""
+    if not (RICH_AVAILABLE and console is not None and config.RICH_OUTPUT):
+        return False
+    return console.is_terminal and not os.environ.get("NO_COLOR")
 
 
 def use_progress() -> bool:
@@ -1167,7 +1170,8 @@ def get_frontend_config() -> dict[str, Any]:
         "composerScrubMaxAudioSeconds": config.COMPOSER_SCRUB_MAX_AUDIO_SECONDS,
         "composerDoubleClickCuts": config.COMPOSER_DOUBLE_CLICK_CUTS,
         "mediaContainerWarning": config.MEDIA_CONTAINER_WARNING,
-        "transcribeSpeakers": config.TRANSCRIBE_SPEAKERS,
+        "cardImageNone": config.CARD_IMAGE_NONE,
+        "transcribeSpeakers": bool(config.TRANSCRIBE_SPEAKERS),
         "speakerLabelMaxLen": config.SPEAKER_LABEL_MAX_LEN,
         "transcribeRedact": config.TRANSCRIBE_REDACT,
         "aiEnabled": config.AI_ENABLED,
@@ -2181,6 +2185,115 @@ def validate_source_filename_pattern(text: str) -> str | None:
     except (KeyError, IndexError, ValueError, re.error) as exc:
         return f"pattern does not compile ({exc})"
     return None
+
+
+_SETTING_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def coerce_setting(
+    name: str, value: Any, default: Any, meta: dict[str, Any]
+) -> tuple[bool, Any, str | None]:
+    """Coerce one setting value against its *meta*; the type follows *default*.
+
+    Returns ``(ok, coerced, error)``. A hard failure carries an error; a failed
+    number cast returns ``(False, None, None)``.
+    """
+    stype = meta.get("type")
+    if stype == "mark_categories":
+        cleaned = coerce_mark_categories(value)
+        if cleaned is None:
+            return False, None, f"Invalid {name} payload"
+        return True, cleaned, None
+    if stype == "prompt":
+        text = str(value)
+        err = validate_prompt(text, meta.get("placeholders") or [])
+        if err is not None:
+            return False, None, f"Invalid {name}: {err}"
+        return True, text, None
+    if stype == "multi_select":
+        options = meta.get("options") or []
+        picked = value.split(",") if isinstance(value, str) else value
+        if not isinstance(picked, list):
+            return False, None, f"Invalid {name}: expected a list"
+        picked = [str(v).strip() for v in picked if str(v).strip()]
+        bad = [v for v in picked if v not in options]
+        if bad:
+            return False, None, f"Invalid {name}: expected some of {', '.join(options)}"
+        return True, [o for o in options if o in picked], None
+    if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
+        color = str(value)
+        if not _SETTING_COLOR_RE.match(color):
+            return False, None, f"Invalid {name}: expected a #rrggbb hex color"
+        return True, color, None
+    if name == "SOURCE_FILENAME_PATTERN":
+        text = str(value).strip()
+        err = validate_source_filename_pattern(text)
+        if err is not None:
+            return False, None, f"Invalid {name}: {err}"
+        return True, text, None
+
+    expected_type = type(default) if default is not None else str
+    try:
+        if expected_type is bool:
+            coerced: Any = coerce_bool(value)
+        elif expected_type is int:
+            coerced = int(value)
+        elif expected_type is float:
+            coerced = float(value)
+        else:
+            coerced = str(value)
+    except (ValueError, TypeError):
+        return False, None, None
+    options = meta.get("options")
+    if stype == "select" and options and coerced not in options:
+        shown = ", ".join(str(o) for o in options)
+        return False, None, f"Invalid {name}: expected one of {shown}"
+    if expected_type in (int, float) and isinstance(coerced, (int, float)):
+        if not math.isfinite(coerced):
+            return False, None, f"Invalid {name}: expected a number"
+        low, high = meta.get("min"), meta.get("max")
+        if low is not None and coerced < low:
+            return False, None, f"Invalid {name}: must be at least {low}"
+        if high is not None and coerced > high:
+            return False, None, f"Invalid {name}: must be at most {high}"
+    if meta.get("format") == "url" and isinstance(coerced, str):
+        coerced = coerced.strip()
+        parts = urlsplit(coerced)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            return False, None, f"Invalid {name}: expected an http:// address"
+    return True, coerced, None
+
+
+# Typed-text shapes a single value cannot express; Settings edits them.
+TEXT_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
+
+
+def parse_setting_text(name: str, raw: str) -> tuple[bool, Any, str | None]:
+    """Coerce typed text (``--set``, the settings grid) to setting *name*'s value."""
+    meta = config.STUDIO_SETTINGS.get(name)
+    if meta is None and name not in config.CLI_SETTING_DESCRIPTIONS:
+        return False, None, f"Unknown setting {name}."
+    meta = meta or {}
+    if meta.get("type") in TEXT_REFUSED_TYPES:
+        return False, None, f"Change {name} in Settings."
+    if meta.get("type") == "card_picker":
+        words = {
+            "default": "",
+            "color": config.CARD_IMAGE_COLOR,
+            "none": config.CARD_IMAGE_NONE,
+            "off": config.CARD_IMAGE_NONE,
+        }
+        text = raw.strip()
+        if text.lower() in words:
+            return True, words[text.lower()], None
+        pool = get_effective_output_dir() / config.TITLECARD_IMAGES_DIRNAME
+        if Path(text).name != text or not (pool / text).is_file():
+            return False, None, f"Invalid {name}: none, default, color or an upload"
+        return True, text, None
+    ok, value, error = coerce_setting(name, raw, getattr(config, name), meta)
+    if not ok:
+        return False, None, error or f"Invalid {name}: {raw!r}."
+    return True, value, None
 
 
 @functools.lru_cache(maxsize=8)

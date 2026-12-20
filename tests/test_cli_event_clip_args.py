@@ -22,8 +22,7 @@ def test_parse_ss_clips_minimal(monkeypatch):
     assert args.transcript_clips is False
     # Defaults match the user-confirmed plan choices.
     assert args.cluster_gap == 5.0
-    assert args.clip_pre == 5.0
-    assert args.clip_post == 5.0
+    assert args.pad == (5.0, 5.0)
     assert args.max_clip_duration == 0.0
 
 
@@ -41,10 +40,8 @@ def test_parse_ss_clips_with_filters(monkeypatch):
             "dialog",
             "--cluster-gap",
             "3",
-            "--clip-pre",
-            "1",
-            "--clip-post",
-            "2",
+            "--pad",
+            "1,2",
         ],
     )
     args = cli.parse_arguments()
@@ -52,8 +49,7 @@ def test_parse_ss_clips_with_filters(monkeypatch):
     assert args.ss_clips_min_confidence == 0.7
     assert args.ss_clips_region == "dialog"
     assert args.cluster_gap == 3.0
-    assert args.clip_pre == 1.0
-    assert args.clip_post == 2.0
+    assert args.pad == (1.0, 2.0)
 
 
 def test_parse_transcript_clips_with_mark(monkeypatch):
@@ -81,7 +77,7 @@ def test_parse_transcript_clips_with_mark(monkeypatch):
     "args_overrides,expects_exit",
     [
         ({"ss_clips": True, "transcript_clips": True}, True),
-        ({"ss_clips": True, "studio": True}, True),
+        ({"ss_clips": True, "open": "studio"}, True),
         (
             {
                 "ss_clips": True,
@@ -92,7 +88,7 @@ def test_parse_transcript_clips_with_mark(monkeypatch):
             },
             True,
         ),
-        ({"transcript_clips": True, "screenspace": True}, True),
+        ({"transcript_clips": True, "open": "screenspace"}, True),
         # Previously-uncaught pairs: --ss-run-task was in no other mode's
         # conflict list and vice-versa. The all-pairs derivation closes the gap.
         ({"ss_run_task": "ss_1", "ss_clips": True}, True),
@@ -632,7 +628,7 @@ def test_run_transcript_clips_with_mark_filter_uses_mark_category(monkeypatch):
             {
                 "transcript_mark": "checkout",
                 "transcript_mark_category": "insight",
-                "transcript_mark_participant": None,
+                "participants": None,
                 "transcript_mark_label": None,
             },
         ),
@@ -642,7 +638,7 @@ def test_run_transcript_clips_with_mark_filter_uses_mark_category(monkeypatch):
                 "checkout flow",
                 "--transcript-mark-category",
                 "pain_point",
-                "--transcript-mark-participant",
+                "--participants",
                 "P01,P02",
                 "--transcript-mark-label",
                 "follow up",
@@ -650,7 +646,7 @@ def test_run_transcript_clips_with_mark_filter_uses_mark_category(monkeypatch):
             {
                 "transcript_mark": "checkout flow",
                 "transcript_mark_category": "pain_point",
-                "transcript_mark_participant": "P01,P02",
+                "participants": "P01,P02",
                 "transcript_mark_label": "follow up",
             },
         ),
@@ -671,7 +667,7 @@ def test_transcript_mark_conflicts_with_transcript_clips():
 
 
 def test_transcript_mark_conflicts_with_studio():
-    args = _ss_args(transcript_mark="x", studio=True)
+    args = _ss_args(transcript_mark="x", open="studio")
     with pytest.raises(SystemExit):
         cli._validate_mode_conflicts(args)
 
@@ -739,7 +735,7 @@ def _mark_manifest():
             {
                 "transcript_mark": "checkout",
                 "transcript_mark_category": "insight",
-                "transcript_mark_participant": "P01",
+                "participants": "P01",
             },
             ["P01:0"],
         ),
@@ -956,3 +952,30 @@ def test_run_transcript_mark_rejected_by_server_skips_disk(monkeypatch, capsys):
 
     assert saved["called"] is False
     assert "rejected" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, None),
+        ("", None),
+        ("P01, P02", {"P01", "P02"}),
+        ("P03+P04", {"P03", "P04"}),
+    ],
+)
+def test_participant_filter_reads_participants(value, expected):
+    """--ss-clips, --transcript-clips and --transcript-mark share --participants."""
+    assert cli_event_clips._participant_filter(_ss_args(participants=value)) == expected
+
+
+@pytest.mark.parametrize("value,expected", [("3", (3.0, 3.0)), ("0,7.5", (0.0, 7.5))])
+def test_pad_takes_one_or_two_numbers(monkeypatch, value, expected):
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--ss-clips", "--pad", value])
+    assert cli.parse_arguments().pad == expected
+
+
+@pytest.mark.parametrize("value", ["", "1,2,3", "-1", "x"])
+def test_pad_rejects_bad_values(monkeypatch, value):
+    monkeypatch.setattr("sys.argv", ["clipgen.py", "--ss-clips", "--pad", value])
+    with pytest.raises(SystemExit):
+        cli.parse_arguments()

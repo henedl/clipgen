@@ -52,7 +52,7 @@ def test_hub_wires_topnav_chrome():
 
 
 def test_start_overlay_treats_workflows_as_video_tool():
-    """Video-only --workflows launches must not auto-open the Start overlay
+    """Video-only --open workflows launches must not auto-open the Start overlay
     when videos are already present (parity with Screenspace/Transcripts)."""
     overlay = (_WEB / "start-overlay.js").read_text(encoding="utf-8")
     assert 'path.indexOf("/workflows/") === 0' in overlay

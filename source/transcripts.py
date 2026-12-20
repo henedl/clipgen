@@ -512,7 +512,7 @@ def _build_transcribe_kwargs(
         "beam_size": config.TRANSCRIBE_BEAM_SIZE,
         "language": language,
         "initial_prompt": initial_prompt,
-        "vad_filter": config.TRANSCRIBE_VAD_FILTER,
+        "vad_filter": config.TRANSCRIBE_VAD_THRESHOLD > 0,
         "no_speech_threshold": config.TRANSCRIBE_NO_SPEECH_THRESHOLD,
         "log_prob_threshold": config.TRANSCRIBE_LOG_PROB_THRESHOLD,
         "compression_ratio_threshold": config.TRANSCRIBE_COMPRESSION_RATIO_THRESHOLD,
@@ -521,7 +521,7 @@ def _build_transcribe_kwargs(
     if hotwords:
         kwargs["hotwords"] = hotwords
     # Recall-safe VAD: low threshold plus padding keeps quiet speech. faster-whisper fills the remaining VadOptions.
-    if config.TRANSCRIBE_VAD_FILTER:
+    if kwargs["vad_filter"]:
         kwargs["vad_parameters"] = {
             "threshold": config.TRANSCRIBE_VAD_THRESHOLD,
             "speech_pad_ms": config.TRANSCRIBE_VAD_SPEECH_PAD_MS,
@@ -700,7 +700,7 @@ def _flush_transcribe_profile(
     The realtime factor is computed against ``prepare + decode``, never decode
     alone. VAD shrinks decode and hides its own cost in prepare, so a
     decode-only ratio *improves* whenever VAD is enabled — it would endorse
-    ``TRANSCRIBE_VAD_FILTER`` no matter what the setting actually did.
+    VAD (``TRANSCRIBE_VAD_THRESHOLD``) no matter what the setting actually did.
 
     The numerator is the last segment's ``end``, not ``info.duration``, because
     it stays correct on the cancelled path: a run stopped ten minutes into an
@@ -1259,7 +1259,8 @@ def label_speakers(
         segments,
         resolved,
         timeline,
-        max_speakers=config.TRANSCRIBE_SPEAKER_MAX,
+        max_speakers=config.TRANSCRIBE_SPEAKERS
+        or config.TRANSCRIBE_SPEAKER_FALLBACK_MAX,
         cancel_flag=cancel_flag,
         on_progress=on_progress,
     )

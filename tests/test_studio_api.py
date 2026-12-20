@@ -139,7 +139,7 @@ def test_api_titlecards_list_synthetic_items(client, tmp_path, monkeypatch):
     title_kinds = [it["kind"] for it in data["title"]["items"]]
     assert "default" in title_kinds
     assert "color" in title_kinds
-    assert "none" not in title_kinds  # titlecards always render text
+    assert "none" in title_kinds  # none turns cards off
     end_kinds = [it["kind"] for it in data["end"]["items"]]
     assert "default" in end_kinds
     assert "none" in end_kinds
@@ -358,18 +358,10 @@ def test_settings_records_include_update_toggle(client):
     assert by_name["UPDATE_CHECK_ON_LAUNCH"]["group"] == "System"
 
 
-def test_settings_records_hide_terminal_rows_in_desktop(client, monkeypatch):
-    """The desktop app has no terminal, so its styling row ships hidden."""
+def test_settings_records_carry_option_labels(client):
     rows = {
         s["name"]: s for s in client.get("/studio/api/settings").get_json()["settings"]
     }
-    assert rows["RICH_OUTPUT"]["type"] == "bool"
-    assert rows["RICH_OUTPUT"]["label"] == "Rich terminal output"
-    monkeypatch.setattr(server.utils, "GUI_LAUNCH", True)
-    rows = {
-        s["name"]: s for s in client.get("/studio/api/settings").get_json()["settings"]
-    }
-    assert rows["RICH_OUTPUT"]["type"] == "hidden"
     # Select rows carry readable option names.
     assert (
         rows["TRANSCRIBE_PREWARM"]["optionLabels"]["queue_open"]
@@ -593,10 +585,8 @@ def test_settings_rejects_non_hex_card_color(client, tmp_path, monkeypatch):
     assert server.config.TITLECARD_COLOR == "#000000"  # unchanged
 
 
-def test_settings_put_endcard_accepts_none_title_rejects_none(
-    client, tmp_path, monkeypatch
-):
-    """`__none__` is valid only for endcards; titlecards always render."""
+def test_settings_put_cards_accept_none(client, tmp_path, monkeypatch):
+    """`__none__` is valid for both cards; a titlecard of none turns cards off."""
     monkeypatch.setattr(server.config, "OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server.config, "ENDCARD_IMAGE", "")
     monkeypatch.setattr(server.config, "TITLECARD_IMAGE", "")
@@ -608,12 +598,12 @@ def test_settings_put_endcard_accepts_none_title_rejects_none(
     assert ok.status_code == 200
     assert server.config.ENDCARD_IMAGE == server.config.CARD_IMAGE_NONE
 
-    bad = client.put(
+    off = client.put(
         "/studio/api/settings",
         json={"settings": {"TITLECARD_IMAGE": server.config.CARD_IMAGE_NONE}},
     )
-    assert bad.status_code == 400
-    assert server.config.TITLECARD_IMAGE == ""
+    assert off.status_code == 200
+    assert server.config.TITLECARD_IMAGE == server.config.CARD_IMAGE_NONE
 
 
 def test_settings_put_card_image_validates_against_pool(client, tmp_path, monkeypatch):
@@ -2491,7 +2481,9 @@ def test_api_sheet_returns_titlecard_defaults(client, monkeypatch):
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["ok"] is True
-    assert data["titlecardsEnabled"] == config.TITLECARDS_ENABLED
+    assert data["titlecardsEnabled"] == (
+        config.TITLECARD_IMAGE != config.CARD_IMAGE_NONE
+    )
     assert data["titlecardDuration"] == config.TITLECARD_DURATION_SECONDS
 
 
@@ -2957,7 +2949,7 @@ def test_api_generate_passes_titlecard_options_to_pipeline(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_worksheet", object())
-    original_enabled = config.TITLECARDS_ENABLED
+    original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
     captured = {}
 
@@ -3001,7 +2993,7 @@ def test_api_generate_passes_titlecard_options_to_pipeline(client, monkeypatch):
     # Per-cell workers must not purge the shared endcard cache; api_generate
     # clears it once after the stream finishes.
     assert captured["clear_titlecard_cache"] is False
-    assert config.TITLECARDS_ENABLED == original_enabled
+    assert config.TITLECARD_IMAGE == original_enabled
     assert config.TITLECARD_DURATION_SECONDS == original_duration
 
 
@@ -3012,7 +3004,7 @@ def test_api_generate_titlecard_options_on_pipeline_error(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_worksheet", object())
-    original_enabled = config.TITLECARDS_ENABLED
+    original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
 
     cell = types.SimpleNamespace(row=5, col=2, value="1:00")
@@ -3039,7 +3031,7 @@ def test_api_generate_titlecard_options_on_pipeline_error(client, monkeypatch):
     )
     _ = resp.data  # consume streaming response to trigger finally
     assert resp.status_code == 200  # streaming response still 200
-    assert config.TITLECARDS_ENABLED == original_enabled
+    assert config.TITLECARD_IMAGE == original_enabled
     assert config.TITLECARD_DURATION_SECONDS == original_duration
 
 
@@ -3050,7 +3042,7 @@ def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_worksheet", object())
-    original_enabled = config.TITLECARDS_ENABLED
+    original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
     captured = {}
 
@@ -3099,7 +3091,7 @@ def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
     resp.data
     assert captured["enabled"] is True
     assert captured["duration"] == 4
-    assert config.TITLECARDS_ENABLED == original_enabled
+    assert config.TITLECARD_IMAGE == original_enabled
     assert config.TITLECARD_DURATION_SECONDS == original_duration
 
 
@@ -3129,7 +3121,7 @@ def test_api_settings_get(client):
 
     names = {s["name"] for s in settings}
     assert "REENCODING" in names
-    assert "TITLECARDS_ENABLED" in names
+    assert "TITLECARD_IMAGE" in names
     assert "HIGHLIGHTS_REEL_DURATION_SECONDS" in names
 
     for s in settings:
@@ -3148,11 +3140,10 @@ def test_api_settings_includes_transcription_settings(client):
     data = resp.get_json()
     by_name = {s["name"]: s for s in data["settings"]}
     for name in (
-        "TRANSCRIBE_ENABLED",
         "TRANSCRIBE_MODEL",
         "TRANSCRIBE_FORMAT",
         "TRANSCRIBE_PREWARM",
-        "TRANSCRIBE_VAD_FILTER",
+        "TRANSCRIBE_VAD_THRESHOLD",
         "TRANSCRIBE_NO_SPEECH_THRESHOLD",
         "TRANSCRIBE_LOG_PROB_THRESHOLD",
         "TRANSCRIBE_COMPRESSION_RATIO_THRESHOLD",
@@ -3161,39 +3152,43 @@ def test_api_settings_includes_transcription_settings(client):
     ):
         assert name in by_name
         assert by_name[name]["tab"] == "Transcription"
-    quality = by_name["TRANSCRIBE_VAD_FILTER"]
+    quality = by_name["TRANSCRIBE_VAD_THRESHOLD"]
     assert quality["group"] == "Transcription quality"
-    assert quality["type"] == "bool"
+    assert quality["type"] == "float"
     speakers = by_name["TRANSCRIBE_SPEAKERS"]
     assert speakers["group"] == "Speakers"
-    assert speakers["type"] == "bool"
-    assert speakers["value"] is False
-    cap = by_name["TRANSCRIBE_SPEAKER_MAX"]
-    assert cap["group"] == "Speakers"
-    assert (cap["min"], cap["max"], cap["step"]) == (2, 8, 1)
-    for name in ("TRANSCRIBE_SPEAKERS", "TRANSCRIBE_SPEAKER_MAX"):
-        assert config.STUDIO_SETTINGS[name]["description"]
+    assert speakers["type"] == "select"
+    assert speakers["value"] == 0
+    assert speakers["options"] == [0, 2, 3, 4, 5, 6, 7, 8]
+    assert speakers["optionLabels"]["0"] == "Off"
+    assert config.STUDIO_SETTINGS["TRANSCRIBE_SPEAKERS"]["description"]
 
 
-def test_api_settings_has_one_terminal_toggle(client):
-    """One General toggle replaces the old CLI tab."""
-    resp = client.get("/studio/api/settings")
-    data = resp.get_json()
+def test_api_settings_has_no_terminal_rows(client):
+    """Terminal styling detects itself; the web settings carry no CLI rows."""
+    data = client.get("/studio/api/settings").get_json()
     by_name = {s["name"]: s for s in data["settings"]}
-    assert by_name["RICH_OUTPUT"]["tab"] == "General"
-    assert by_name["RICH_OUTPUT"]["type"] == "bool"
     assert not any(s["tab"] == "CLI" for s in data["settings"])
-    for name in ("RICH_COLORS", "RICH_PANELS", "RICH_PROGRESS"):
+    for name in ("RICH_OUTPUT", "RICH_COLORS", "RICH_PANELS", "RICH_PROGRESS"):
         assert name not in by_name
 
 
 def test_rich_output_gates_terminal_styling(monkeypatch):
-    """RICH_OUTPUT off disables Rich styling and progress bars."""
+    """Rich needs a terminal, no NO_COLOR, and RICH_OUTPUT left on."""
+    import types
+
     monkeypatch.setattr(utils, "RICH_AVAILABLE", True)
-    monkeypatch.setattr(utils, "console", object())
+    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=True))
+    monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(config, "RICH_OUTPUT", True)
     assert utils._use_rich()
     assert utils.use_progress()
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert not utils._use_rich()
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=False))
+    assert not utils._use_rich()
+    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=True))
     monkeypatch.setattr(config, "RICH_OUTPUT", False)
     assert not utils._use_rich()
     assert not utils.use_progress()
@@ -3318,6 +3313,25 @@ def test_api_settings_put_applies_values(client, monkeypatch):
     assert config.REENCODING is True
 
 
+def test_api_settings_put_multi_select(client, monkeypatch):
+    """A multi_select value keeps option order; an unknown option is refused."""
+    import config
+
+    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
+    monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", ["template"])
+    resp = client.put(
+        "/studio/api/settings",
+        json={"settings": {"SCREENSPACE_HEATMAP_TOOLS": ["change", "flow"]}},
+    )
+    assert resp.get_json()["applied"]["SCREENSPACE_HEATMAP_TOOLS"] == ["flow", "change"]
+    resp = client.put(
+        "/studio/api/settings",
+        json={"settings": {"SCREENSPACE_HEATMAP_TOOLS": ["boundary"]}},
+    )
+    assert resp.get_json()["ok"] is False
+    assert config.SCREENSPACE_HEATMAP_TOOLS == ["flow", "change"]
+
+
 def test_api_settings_put_ignores_unknown(client, monkeypatch):
     """Unknown setting names are silently ignored."""
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
@@ -3370,11 +3384,13 @@ def test_api_settings_reset_tab(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
-    original_enabled = config.TRANSCRIBE_ENABLED
+    original_enabled = config.TRANSCRIBE_WORD_TIMESTAMPS
     original_reenc = config.REENCODING
 
     # Move two settings off their defaults: one in the target tab, one outside.
-    config.TRANSCRIBE_ENABLED = not server._settings_defaults["TRANSCRIBE_ENABLED"]
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+        "TRANSCRIBE_WORD_TIMESTAMPS"
+    ]
     config.REENCODING = not server._settings_defaults["REENCODING"]
 
     try:
@@ -3389,18 +3405,19 @@ def test_api_settings_reset_tab(client, monkeypatch):
 
         # Target-tab settings are back to defaults.
         assert (
-            applied["TRANSCRIBE_ENABLED"]
-            == server._settings_defaults["TRANSCRIBE_ENABLED"]
+            applied["TRANSCRIBE_WORD_TIMESTAMPS"]
+            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
         assert (
-            config.TRANSCRIBE_ENABLED == server._settings_defaults["TRANSCRIBE_ENABLED"]
+            config.TRANSCRIBE_WORD_TIMESTAMPS
+            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
 
         # Settings outside that tab are not in applied and not reset.
         assert "REENCODING" not in applied
         assert config.REENCODING != server._settings_defaults["REENCODING"]
     finally:
-        config.TRANSCRIBE_ENABLED = original_enabled
+        config.TRANSCRIBE_WORD_TIMESTAMPS = original_enabled
         config.REENCODING = original_reenc
 
 
@@ -3410,10 +3427,12 @@ def test_api_settings_reset_all(client, monkeypatch):
 
     monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     original_reenc = config.REENCODING
-    original_enabled = config.TRANSCRIBE_ENABLED
+    original_enabled = config.TRANSCRIBE_WORD_TIMESTAMPS
 
     config.REENCODING = not server._settings_defaults["REENCODING"]
-    config.TRANSCRIBE_ENABLED = not server._settings_defaults["TRANSCRIBE_ENABLED"]
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+        "TRANSCRIBE_WORD_TIMESTAMPS"
+    ]
 
     try:
         resp = client.put("/studio/api/settings", json={"reset": "all"})
@@ -3431,7 +3450,7 @@ def test_api_settings_reset_all(client, monkeypatch):
             assert getattr(config, name) == default
     finally:
         config.REENCODING = original_reenc
-        config.TRANSCRIBE_ENABLED = original_enabled
+        config.TRANSCRIBE_WORD_TIMESTAMPS = original_enabled
 
 
 def test_api_settings_reset_unknown_tab(client, monkeypatch):
@@ -3461,7 +3480,7 @@ def test_load_studio_settings(monkeypatch, tmp_path):
 
 
 def _pin_model_flag(monkeypatch, saved):
-    """Fake `--whisper-model small` over a saved settings file."""
+    """Fake `--set TRANSCRIBE_MODEL=small` over a saved settings file."""
     import config
 
     monkeypatch.setattr(config, "CLI_PINNED", {"TRANSCRIBE_MODEL": "base"})
@@ -3667,12 +3686,12 @@ def test_settings_put_names_the_refused_ffmpeg_setting(client, monkeypatch):
     import config
 
     monkeypatch.setattr(server.video, "check_drawtext_support", lambda: False)
-    monkeypatch.setattr(config, "TITLECARDS_ENABLED", False)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
     resp = client.put(
-        "/studio/api/settings", json={"settings": {"TITLECARDS_ENABLED": True}}
+        "/studio/api/settings", json={"settings": {"TITLECARD_IMAGE": ""}}
     )
     assert resp.status_code == 400
-    assert resp.get_json()["setting"] == "TITLECARDS_ENABLED"
+    assert resp.get_json()["setting"] == "TITLECARD_IMAGE"
 
 
 def test_settings_reset_reports_what_it_kept(client, monkeypatch):

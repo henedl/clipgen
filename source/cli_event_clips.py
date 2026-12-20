@@ -26,6 +26,12 @@ _SS_CLIPS_CELL_COL = 1  # synthetic cell column for --ss-clips artifacts
 _TRANSCRIPT_CLIPS_CELL_COL = 2  # synthetic cell column for --transcript-clips
 
 
+def _participant_filter(args: Any) -> set[str] | None:
+    """The ``--participants`` IDs, normalized; None means every participant."""
+    ids = utils.split_selector_tokens(getattr(args, "participants", None) or "")
+    return {utils.normalize_participant_id(pid) for pid in ids} or None
+
+
 def _split_csv_set(value: str | None) -> set[str] | None:
     """Parse a comma-separated CLI value into a set of trimmed non-empty tokens.
 
@@ -374,7 +380,7 @@ def _run_ss_clips(args: argparse.Namespace) -> None:
             "No Screenspace events found.",
             [
                 (
-                    "Run --screenspace (UI) or --ss-task to generate events first, "
+                    "Run --open screenspace or --ss-task to generate events first, "
                     "or check your input/output directory."
                 )
             ],
@@ -385,7 +391,7 @@ def _run_ss_clips(args: argparse.Namespace) -> None:
         raw_events,
         detectors=_split_csv_set(args.ss_clips_detector),
         regions=_split_csv_set(args.ss_clips_region),
-        participants=_split_csv_set(args.ss_clips_participant),
+        participants=_participant_filter(args),
         min_confidence=args.ss_clips_min_confidence,
         event_type_substr=args.ss_clips_event_type,
     )
@@ -406,8 +412,8 @@ def _run_ss_clips(args: argparse.Namespace) -> None:
     clusters = _build_clusters_from_ss_events(
         filtered,
         gap=args.cluster_gap,
-        pad_pre=args.clip_pre,
-        pad_post=args.clip_post,
+        pad_pre=args.pad[0],
+        pad_post=args.pad[1],
         max_duration=args.max_clip_duration,
     )
     if not clusters:
@@ -437,7 +443,7 @@ def _run_transcript_clips(args: argparse.Namespace) -> None:
             "No transcripts found.",
             [
                 (
-                    "Run --transcribe (with a clip mode) or --pre-transcribe / --transcripts "
+                    "Run --transcribe (with a clip mode) or --transcribe-sources / --open transcripts "
                     "to generate transcripts first."
                 )
             ],
@@ -446,7 +452,7 @@ def _run_transcript_clips(args: argparse.Namespace) -> None:
 
     rows = _filter_transcript_segments(
         manifest,
-        participants=_split_csv_set(args.transcript_clips_participant),
+        participants=_participant_filter(args),
         mark_categories=_split_csv_set(args.transcript_clips_mark),
         text_substr=args.transcript_clips_text,
     )
@@ -458,8 +464,8 @@ def _run_transcript_clips(args: argparse.Namespace) -> None:
         rows,
         manifest,
         gap=args.cluster_gap,
-        pad_pre=args.clip_pre,
-        pad_post=args.clip_post,
+        pad_pre=args.pad[0],
+        pad_post=args.pad[1],
         max_duration=args.max_clip_duration,
     )
     if not clusters:
@@ -562,7 +568,7 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
         return
 
     label = args.transcript_mark_label
-    participants_filter = _split_csv_set(args.transcript_mark_participant)
+    participants_filter = _participant_filter(args)
 
     manifest = transcripts.load_transcripts_manifest()
     source_transcripts = manifest["source_transcripts"]
@@ -574,7 +580,7 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
             "No transcripts found.",
             [
                 (
-                    "Run --transcribe (with a clip mode) or --pre-transcribe / --transcripts "
+                    "Run --transcribe (with a clip mode) or --transcribe-sources / --open transcripts "
                     "to generate transcripts first."
                 )
             ],

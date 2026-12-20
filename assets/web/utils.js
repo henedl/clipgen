@@ -58,6 +58,7 @@ var CLIPGEN_CONFIG = {
   composerDoubleClickCuts: true,
   crossReferences: true,
   mediaContainerWarning: true,
+  cardImageNone: "__none__",
   transcribeSpeakers: false,
   speakerLabelMaxLen: 40,
   transcribeRedact: false,

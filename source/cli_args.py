@@ -53,6 +53,42 @@ class _LicensesAction(argparse.Action):
         parser.exit()
 
 
+def _pad_pair(text: str) -> tuple[float, float]:
+    """Parse ``--pad``: one number pads both sides, two give before and after."""
+    try:
+        values = [float(part) for part in text.split(",")]
+    except ValueError:
+        values = []
+    if len(values) not in (1, 2) or any(v < 0 for v in values):
+        raise argparse.ArgumentTypeError("use SECONDS or BEFORE,AFTER, not negative")
+    return (values[0], values[-1])
+
+
+def _span_side(text: str) -> float | None:
+    """One ``--ss-span`` side in seconds; blank means open."""
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        seconds = utils.timestamp_to_seconds(text)
+        if seconds is None:
+            raise argparse.ArgumentTypeError(f"bad time {text!r}") from None
+        return seconds
+
+
+def _span_pair(text: str) -> tuple[float | None, float | None]:
+    """Parse ``--ss-span START-END``; either side may be blank."""
+    start, sep, end = text.partition("-")
+    if not sep:
+        raise argparse.ArgumentTypeError("use START-END, e.g. 1:20-4:05")
+    pair = (_span_side(start), _span_side(end))
+    if pair[0] is not None and pair[1] is not None and pair[1] <= pair[0]:
+        raise argparse.ArgumentTypeError("END must come after START")
+    return pair
+
+
 def _add_selection_args(parser: argparse.ArgumentParser) -> None:
     selection = parser.add_argument_group("selection mode (choose at most one)")
     mode_group = selection.add_mutually_exclusive_group()
@@ -162,84 +198,28 @@ def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
     transcription = parser.add_argument_group("transcription")
     transcription.add_argument(
         "--transcribe",
-        action="store_true",
-        help="Generate transcript files alongside artifacts",
-    )
-    transcription.add_argument(
-        "--transcript-format",
-        type=str,
-        choices=["md", "srt", "vtt"],
+        nargs="?",
+        const="md",
+        choices=("md", "srt", "vtt"),
         metavar="FMT",
-        help="Transcript format: md (default), srt, or vtt",
+        help="Write a transcript beside each clip: md (default), srt or vtt",
     )
     transcription.add_argument(
-        "--pre-transcribe",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Pre-transcribe source videos. No IDs = all participants. Specify IDs to transcribe specific participants (e.g., P01 P03).",
-    )
-    transcription.add_argument(
-        "--whisper-model",
-        type=str,
-        choices=["tiny", "base", "small", "medium", "large-v3"],
-        metavar="MODEL",
-        help="Whisper model for transcription: tiny, base, small, medium, large-v3 (default: base)",
-    )
-    transcription.add_argument(
-        "--no-whisper-vad",
+        "--transcribe-sources",
         action="store_true",
-        help="Disable Silero VAD pre-filter (transcribe full audio including long silence)",
+        help="Transcribe the source videos of every participant, or of --participants",
     )
     transcription.add_argument(
-        "--whisper-hallucination-silence",
-        type=float,
-        metavar="SEC",
-        help="Enable hallucination silence skip when SEC > 0 (seconds; slower, uses word timestamps)",
-    )
-    transcription.add_argument(
-        "--speakers",
-        action="store_true",
-        help="Label transcript lines by detected speaker (bundled speaker model)",
-    )
-    transcription.add_argument(
-        "--summarize",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Run the summary thinking agent over already-transcribed participants. "
-        "No IDs = all transcribed. Existing summaries are kept unless --overwrite is passed.",
-    )
-    transcription.add_argument(
-        "--citations",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Run the citation thinking agent over participants that already have a summary. "
-        "No IDs = all eligible. Existing citations are kept unless --overwrite is passed.",
-    )
-    transcription.add_argument(
-        "--friction",
-        nargs="*",
-        metavar="ID",
-        default=None,
-        help="Run the friction thinking agent over participants that already have a summary. "
-        "No IDs = all eligible. Existing friction results are kept unless --overwrite is passed.",
+        "--analyze",
+        metavar="KINDS",
+        help="Run thinking agents over transcribed participants: comma-separated "
+        "summary, citations, friction, report. Existing results are kept unless "
+        "--overwrite is passed.",
     )
     transcription.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace existing --summarize, --citations or --friction results",
-    )
-
-
-def _add_ai_args(parser: argparse.ArgumentParser) -> None:
-    ai_opts = parser.add_argument_group("AI models")
-    ai_opts.add_argument(
-        "--llm-model",
-        type=str,
-        metavar="MODEL",
-        help="AI model for transcript summaries, citations, and friction (HF ref or downloaded name)",
+        help="Replace existing --analyze results",
     )
 
 
@@ -255,6 +235,12 @@ def _add_path_args(parser: argparse.ArgumentParser) -> None:
             f"path to a local .xlsx file, or keyword {config.COMMAND_EXCEL!r} to use the "
             "only .xlsx in the current directory (errors if there are zero or multiple files)"
         ),
+    )
+    paths.add_argument(
+        "--participants",
+        metavar="IDS",
+        help="Limit --transcribe-sources, --analyze, --ss-clips, --transcript-clips and "
+        "--transcript-mark to these participants (e.g. P01,P03)",
     )
     paths.add_argument(
         "-i",
@@ -295,49 +281,22 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         help="Regenerate all media artifacts from saved manifest (no spreadsheet needed)",
     )
     viewer_manifest.add_argument(
-        "--studio",
-        action="store_true",
-        help="Launch the Studio web interface for interactive artifact generation and reel building",
+        "--open",
+        nargs="?",
+        const="studio",
+        choices=config.WEB_PAGES,
+        metavar="PAGE",
+        help=f"Launch a web page: {', '.join(config.WEB_PAGES)} (default: studio)",
     )
     viewer_manifest.add_argument(
-        "--screenspace",
-        action="store_true",
-        help="Launch the Screenspace analysis interface for video frame analysis",
-    )
-    viewer_manifest.add_argument(
-        "--transcripts",
-        action="store_true",
-        help="Launch the Transcript workspace for viewing, editing, and managing transcriptions",
-    )
-    viewer_manifest.add_argument(
-        "--workflows",
-        action="store_true",
-        help="Launch the Workflows node-canvas for chaining clip, Screenspace, and transcript actions",
-    )
-    viewer_manifest.add_argument(
-        "--composer",
-        action="store_true",
-        help="Launch the Composer timeline for cutting source videos and reviewing markers",
-    )
-    viewer_manifest.add_argument(
-        "--overview",
-        action="store_true",
-        help="Launch the Overview frontend (Metadata, Convergence, Reports)",
-    )
-    viewer_manifest.add_argument(
-        "--desktop",
-        action="store_true",
-        help="Open the web frontend in a native window instead of a browser (implies --studio when no frontend is given)",
-    )
-    viewer_manifest.add_argument(
-        "--browser",
-        action="store_true",
-        help="Open the web frontend in the default browser; overrides --desktop (implies --studio when no frontend is given)",
+        "--window",
+        choices=("desktop", "browser"),
+        help="Open the page in a native window or the default browser (implies --open)",
     )
     viewer_manifest.add_argument(
         "--serve",
         action="store_true",
-        help="Serve the web frontend without opening a browser or window, with agent access on (implies --studio when no frontend is given)",
+        help="Serve the web page without opening a browser or window, with agent access on (implies --open)",
     )
     viewer_manifest.add_argument(
         "--port",
@@ -381,11 +340,6 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         metavar="SECONDS",
         help=f"Capture interval in seconds for gallery mode (default: {config.GALLERY_INTERVAL_SECONDS})",
     )
-    viewer_manifest.add_argument(
-        "--bundle",
-        action="store_true",
-        help="Embed gallery images as base64 data URIs in the HTML (makes it fully self-contained)",
-    )
 
 
 def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
@@ -402,8 +356,8 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
             "template, shape, flow, inactivity, scene, boundary, attention. REGION is optional "
             "and must "
             "already "
-            "exist in the active manifest or in a stash (use --ss-list-regions / "
-            "--ss-list-stashes); omit it (or pass 'full_frame') to scan the whole frame."
+            "exist in the active manifest or in a stash (use --ss-list regions / "
+            "--ss-list stashes); omit it (or pass 'full_frame') to scan the whole frame."
         ),
     )
     ss_modes.add_argument(
@@ -414,29 +368,17 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
         help=(
             "Re-run a saved Screenspace task from the manifest by id, re-extracting "
             "reference frames from the source video. The only headless path for "
-            "multitool tasks (build the chain in --screenspace, then run it here). "
-            "Find ids with --ss-list-tasks."
+            "multitool tasks (build the chain in --open screenspace, then run it here). "
+            "Find ids with --ss-list tasks."
         ),
     )
     ss_modes.add_argument(
-        "--ss-list-regions",
-        action="store_true",
-        help="List active Screenspace regions from the manifest and exit.",
-    )
-    ss_modes.add_argument(
-        "--ss-list-stashes",
-        action="store_true",
-        help="List Screenspace region stashes and exit.",
-    )
-    ss_modes.add_argument(
-        "--ss-list-tasks",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="STATUS",
+        "--ss-list",
+        metavar="KIND",
         help=(
-            "List Screenspace tasks from the manifest. Optional STATUS filter: "
-            "queued, running, completed, failed, cancelled, paused."
+            "List regions, stashes or tasks from the manifest and exit. "
+            "tasks:STATUS keeps one status: queued, running, completed, failed, "
+            "cancelled, paused."
         ),
     )
 
@@ -592,16 +534,11 @@ def _add_screenspace_args(parser: argparse.ArgumentParser) -> None:
         help="Output format (timelapse tool).",
     )
     screenspace_cli.add_argument(
-        "--ss-start",
-        type=float,
-        metavar="SECONDS",
-        help="Start time in seconds (timelapse and other range-aware tools).",
-    )
-    screenspace_cli.add_argument(
-        "--ss-end",
-        type=float,
-        metavar="SECONDS",
-        help="End time in seconds (timelapse and other range-aware tools).",
+        "--ss-span",
+        type=_span_pair,
+        metavar="START-END",
+        help="Scan only this span, in seconds or M:SS: 1:20-4:05, or 90- to the end. "
+        "An open start needs '=': --ss-span=-1:30.",
     )
     screenspace_cli.add_argument(
         "--ss-interval",
@@ -624,9 +561,9 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Cut clips from existing Screenspace events (reads the manifest). "
-            "Filter with --ss-clips-detector / --ss-clips-region / --ss-clips-participant / "
+            "Filter with --ss-clips-detector / --ss-clips-region / --participants / "
             "--ss-clips-min-confidence / --ss-clips-event-type. Cluster nearby events with "
-            "--cluster-gap and pad with --clip-pre / --clip-post."
+            "--cluster-gap and pad with --pad."
         ),
     )
     event_clips.add_argument(
@@ -634,7 +571,7 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Cut clips from transcript segments or marks (reads the manifest). "
-            "Filter with --transcript-clips-participant / --transcript-clips-mark / "
+            "Filter with --participants / --transcript-clips-mark / "
             "--transcript-clips-text. Cluster nearby segments with --cluster-gap."
         ),
     )
@@ -651,12 +588,6 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         help="Comma-separated region names to include.",
     )
     event_clips.add_argument(
-        "--ss-clips-participant",
-        type=str,
-        metavar="ID",
-        help="Comma-separated participant IDs to include (--ss-clips).",
-    )
-    event_clips.add_argument(
         "--ss-clips-min-confidence",
         type=float,
         metavar="FLOAT",
@@ -667,12 +598,6 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         type=str,
         metavar="STR",
         help="Substring match against event_type (case-insensitive).",
-    )
-    event_clips.add_argument(
-        "--transcript-clips-participant",
-        type=str,
-        metavar="ID",
-        help="Comma-separated participant IDs to include (--transcript-clips).",
     )
     event_clips.add_argument(
         "--transcript-clips-mark",
@@ -697,7 +622,7 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
             "Batch-mark transcript segments whose text contains TERM "
             "(case-insensitive substring, like the Transcripts UI search box). "
             "Quote multi-word terms. Requires --transcript-mark-category. "
-            "Filter with --transcript-mark-participant. Optionally tag created "
+            "Filter with --participants. Optionally tag created "
             "marks with --transcript-mark-label."
         ),
     )
@@ -709,12 +634,6 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
             "Mark category key to apply (e.g. 'pain_point', 'insight'), "
             "including custom categories saved in Settings."
         ),
-    )
-    event_clips.add_argument(
-        "--transcript-mark-participant",
-        type=str,
-        metavar="ID",
-        help="Comma-separated participant IDs to include (--transcript-mark). Omit to mark all.",
     )
     event_clips.add_argument(
         "--transcript-mark-label",
@@ -733,18 +652,11 @@ def _add_event_clip_args(parser: argparse.ArgumentParser) -> None:
         ),
     )
     event_clips.add_argument(
-        "--clip-pre",
-        type=float,
-        default=5.0,
-        metavar="SECONDS",
-        help="Pad each cluster's start by SECONDS (default: 5.0).",
-    )
-    event_clips.add_argument(
-        "--clip-post",
-        type=float,
-        default=5.0,
-        metavar="SECONDS",
-        help="Pad each cluster's end by SECONDS (default: 5.0).",
+        "--pad",
+        type=_pad_pair,
+        default=(5.0, 5.0),
+        metavar="SECONDS[,SECONDS]",
+        help="Pad each cluster by SECONDS, or by BEFORE,AFTER (default: 5).",
     )
     event_clips.add_argument(
         "--max-clip-duration",
@@ -799,6 +711,14 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
         "implies --profile): CPU per thread and function, memory timeline",
     )
     run_opts.add_argument(
+        "--set",
+        dest="set_pairs",
+        action="append",
+        metavar="KEY=VALUE",
+        help="Change one setting for this run, e.g. TRANSCRIBE_MODEL=small "
+        "or TITLECARD_IMAGE=none; repeatable. '--set help' lists them",
+    )
+    run_opts.add_argument(
         "--settings",
         action="store_true",
         help="Open the interactive settings editor before running "
@@ -815,43 +735,6 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
         action=_LicensesAction,
         help="Print third-party license notices for the bundled software and exit",
     )
-
-
-def _add_titlecard_args(parser: argparse.ArgumentParser) -> None:
-    titlecards_grp = parser.add_argument_group("title cards (choose at most one)")
-    titlecard_group = titlecards_grp.add_mutually_exclusive_group()
-    titlecard_group.add_argument(
-        "--titlecards",
-        dest="titlecards",
-        action="store_true",
-        help="Enable titlecards for generated video clips for this run",
-    )
-    titlecard_group.add_argument(
-        "--no-titlecards",
-        dest="titlecards",
-        action="store_false",
-        help="Disable titlecards for generated video clips for this run",
-    )
-
-    parser.set_defaults(titlecards=None)
-
-
-def _add_filmstrip_args(parser: argparse.ArgumentParser) -> None:
-    filmstrip_grp = parser.add_argument_group("filmstrip (choose at most one)")
-    filmstrip_group = filmstrip_grp.add_mutually_exclusive_group()
-    filmstrip_group.add_argument(
-        "--filmstrip",
-        dest="filmstrip",
-        action="store_true",
-        help="Default viewer filmstrip thumbnails to on; the viewer's saved toggle wins",
-    )
-    filmstrip_group.add_argument(
-        "--no-filmstrip",
-        dest="filmstrip",
-        action="store_false",
-        help="Default viewer filmstrip thumbnails to off; the viewer's saved toggle wins",
-    )
-    parser.set_defaults(filmstrip=None)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -894,15 +777,17 @@ Examples:
   python clipgen.py -l 5 --gif             Line mode GIF output (.gif)
   python clipgen.py --timeline-viewer      Generate per-participant timeline viewer
   python clipgen.py -b --transcribe        Batch with Markdown transcripts per clip
-  python clipgen.py -b --transcribe --transcript-format vtt
+  python clipgen.py -b --transcribe vtt     Batch with WebVTT transcripts per clip
   python clipgen.py -b --viewer            Timeline viewer after batch run
   python clipgen.py --viewer               Regenerate clips_viewer.html from saved manifest
   python clipgen.py --regenerate            Regenerate all media artifacts from saved manifest
-  python clipgen.py --studio                  Launch Studio web interface
-  python clipgen.py --studio -s "My Study"   Studio with specific spreadsheet
+  python clipgen.py --open                  Launch Studio web interface
+  python clipgen.py --open -s "My Study"    Studio with specific spreadsheet
+  python clipgen.py --open composer --window desktop
+                                           Composer in a native window
   python clipgen.py -b -i ./videos -o ./out   Custom input/output directories
-  python clipgen.py -b --titlecards        Enable titlecards for this run
-  python clipgen.py -b --no-titlecards     Disable titlecards for this run
+  python clipgen.py -b --set TITLECARD_IMAGE=default   Default titlecards this run
+  python clipgen.py --set help             List every setting --set accepts
 
 Note: Non-interactive mode (using -b, -l, -r, -C, -c, -p, -k, -S, -M, -R, -T, or -H) is silent by default,
       only showing errors and the final summary. Use -v for full output.
@@ -914,12 +799,9 @@ Exit status: 0 when a selection run created at least one output, 1 when it creat
     _add_selection_args(parser)
     _add_output_format_args(parser)
     _add_transcription_args(parser)
-    _add_ai_args(parser)
     _add_path_args(parser)
     _add_viewer_args(parser)
     _add_screenspace_args(parser)
     _add_event_clip_args(parser)
     _add_run_args(parser)
-    _add_titlecard_args(parser)
-    _add_filmstrip_args(parser)
     return parser.parse_args()
