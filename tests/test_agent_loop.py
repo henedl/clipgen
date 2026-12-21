@@ -14,10 +14,15 @@ import overview
 import server_utils
 import transcripts_server
 
+# Two tools without a view of their own, so results pass through as JSON.
 _CATALOG = [
-    {"name": "get_project", "description": "Start here.", "params": {"type": "object"}},
     {
-        "name": "search_transcript",
+        "name": "describe_detector",
+        "description": "Start here.",
+        "params": {"type": "object"},
+    },
+    {
+        "name": "read_frame",
         "description": "Finds.",
         "params": {"type": "object"},
     },
@@ -26,6 +31,17 @@ TOOLS = agent_loop.openai_tools(_CATALOG)
 SCAN_TOOLS = agent_loop.openai_tools(
     [{"name": "start_scan", "description": "Scans.", "params": {"type": "object"}}]
 )
+
+
+def _offer(tools=TOOLS, window=llm_client.MIN_CONTEXT, withheld=(), **args):
+    """What ``agent_tools.loop_offer`` returns, over a hand-made tool list."""
+    return {
+        "window": window,
+        "tools": tools,
+        "args": args,
+        "hidden": {},
+        "withheld": list(withheld),
+    }
 
 
 def _call(name, call_id="c1", **arguments):
@@ -40,29 +56,6 @@ def _finish(answer="Done.", **extra):
     return _turn(_call("finish", "f", answer=answer, **extra))
 
 
-@pytest.fixture(autouse=True)
-def window(monkeypatch):
-    """Every model gets the smallest window unless a test sets another."""
-    seen: list = []
-    size = {"tokens": llm_client.MIN_CONTEXT}
-
-    def fake_context(model):
-        seen.append(model)
-        return size["tokens"]
-
-    monkeypatch.setattr(agent_loop.llm_client, "context_tokens", fake_context)
-    return size, seen
-
-
-def _fits_smallest_window(tools) -> bool:
-    """Schemas plus the smallest window's history leave room for a reply."""
-    chars = (
-        len(json.dumps(tools)) + agent_loop.budgets(llm_client.MIN_CONTEXT)["history"]
-    )
-    tokens = chars / llm_client.CHARS_PER_TOKEN + agent_loop.REPLY_TOKENS
-    return tokens < llm_client.MIN_CONTEXT
-
-
 @pytest.fixture
 def model(monkeypatch):
     """Scripts ``llm_client.chat``: queue turns, read back what it was sent."""
@@ -70,9 +63,21 @@ def model(monkeypatch):
     sent: list = []
 
     def fake_chat(
-        messages, *, tools=None, model=None, cancel_event=None, on_token=None
+        messages,
+        *,
+        tools=None,
+        model=None,
+        cancel_event=None,
+        on_token=None,
+        must_call=False,
     ):
-        sent.append({"messages": json.loads(json.dumps(messages)), "tools": tools})
+        sent.append(
+            {
+                "messages": json.loads(json.dumps(messages)),
+                "tools": tools,
+                "must_call": must_call,
+            }
+        )
         turn = script.pop(0)
         if callable(turn):
             turn = turn()
@@ -85,7 +90,7 @@ def model(monkeypatch):
     return script, sent
 
 
-def _run(model, call_tool=None, tools=TOOLS, **kwargs):
+def _run(model, call_tool=None, offer=None, **kwargs):
     steps: list = []
 
     def default_tool(name, arguments, actor):
@@ -93,7 +98,7 @@ def _run(model, call_tool=None, tools=TOOLS, **kwargs):
 
     result = agent_loop.run_investigation(
         "What happened?",
-        tools,
+        offer or _offer(),
         call_tool or default_tool,
         on_step=steps.append,
         **kwargs,
@@ -106,11 +111,11 @@ def _run(model, call_tool=None, tools=TOOLS, **kwargs):
 
 def test_tools_reach_the_model_in_the_chat_shape_with_finish():
     names = [tool["function"]["name"] for tool in TOOLS]
-    assert names == ["get_project", "search_transcript", "finish"]
+    assert names == ["describe_detector", "read_frame", "finish"]
     assert TOOLS[0] == {
         "type": "function",
         "function": {
-            "name": "get_project",
+            "name": "describe_detector",
             "description": "Start here.",
             "parameters": {"type": "object"},
         },
@@ -118,24 +123,47 @@ def test_tools_reach_the_model_in_the_chat_shape_with_finish():
     assert TOOLS[-1]["function"]["parameters"]["required"] == ["answer"]
 
 
-def test_a_tool_it_was_not_offered_does_not_run(model):
+@pytest.mark.parametrize(
+    ("name", "told"),
+    [
+        ("list_findings", "list_findings needs a model with a larger window."),
+        ("make_reel", "Cuts are made by finish: list the moments and set make."),
+        ("save_finding", "No tool named save_finding here."),
+    ],
+)
+def test_a_tool_it_lacks_is_refused_with_what_to_do_instead(model, name, told):
     script, _sent = model
-    script += [_turn(_call("make_clips", participant="P01")), _finish()]
+    script += [_turn(_call(name)), _finish()]
     ran: list = []
 
-    result, steps = _run(model, lambda name, args, actor: ran.append(name))
+    result, steps = _run(
+        model, lambda *call: ran.append(call), _offer(withheld=["list_findings"])
+    )
 
-    assert result["status"] == "done"
-    assert ran == []
-    assert steps[0]["ok"] is False
-    assert "make_clips" in steps[0]["error"]
+    assert (result["status"], ran) == ("done", [])
+    assert (steps[0]["ok"], steps[0]["error"]) == (False, told)
+
+
+def test_the_prompt_says_whether_earlier_findings_can_be_read(model):
+    script, sent = model
+    reads = agent_loop.openai_tools(
+        [{"name": "list_findings", "description": "Reads.", "params": {}}]
+    )
+    script += [_finish()] * 3
+    _run(model, offer=_offer(withheld=["list_findings"]))
+    _run(model, offer=_offer(reads))
+    _run(model)
+    small, large, neither = (r["messages"][0]["content"] for r in sent)
+    assert agent_loop._NO_FINDINGS_NOTE in small
+    assert agent_loop._FINDINGS_NOTE in large
+    assert "earlier investigations" not in neither
 
 
 def test_a_run_calls_tools_then_finishes_with_evidence(model):
     script, sent = model
     script += [
-        _turn(_call("get_project")),
-        _turn(_call("search_transcript", "c2", query="export"), content="Looking."),
+        _turn(_call("describe_detector")),
+        _turn(_call("read_frame", "c2", query="export"), content="Looking."),
         _finish(
             "P01 could not find export.",
             evidence=[
@@ -159,22 +187,23 @@ def test_a_run_calls_tools_then_finishes_with_evidence(model):
         "error": "",
     }
     assert [(s["tool"], s["arguments"], s["ok"]) for s in steps] == [
-        ("get_project", {}, True),
-        ("search_transcript", {"query": "export"}, True),
+        ("describe_detector", {}, True),
+        ("read_frame", {"query": "export"}, True),
     ]
     # The first request: the system prompt and the question, with every tool.
     first = sent[0]["messages"]
-    assert first[0] == {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM}
+    assert first[0]["role"] == "system"
+    assert first[0]["content"].startswith(config.LLM_INVESTIGATE_SYSTEM)
     assert first[1] == {"role": "user", "content": "What happened?"}
     assert sent[0]["tools"] == TOOLS
     # The last request carries each call and its result, credited to the local agent.
     last = sent[-1]["messages"]
     assert last[2]["tool_calls"][0]["function"] == {
-        "name": "get_project",
+        "name": "describe_detector",
         "arguments": "{}",
     }
     assert json.loads(last[3]["content"]) == {
-        "tool": "get_project",
+        "tool": "describe_detector",
         "actor": "agent:local",
     }
     assert last[3]["tool_call_id"] == "c1"
@@ -236,8 +265,8 @@ def test_finish_without_evidence_cuts_nothing(model):
 def test_a_refused_tool_call_goes_back_to_the_model_as_an_error(model):
     script, sent = model
     script += [
-        _turn(_call("search_transcript", query="")),
-        _turn(_call("search_transcript", "c2", query=None) | {"arguments": None}),
+        _turn(_call("read_frame", query="")),
+        _turn(_call("read_frame", "c2", query=None) | {"arguments": None}),
         _finish(),
     ]
 
@@ -258,7 +287,10 @@ def test_a_refused_tool_call_goes_back_to_the_model_as_an_error(model):
 
 def test_a_tool_that_changes_its_arguments_leaves_the_step_as_asked(model):
     script, _sent = model
-    script += [_turn(_call("get_project", parameters={"threshold": 3})), _finish()]
+    script += [
+        _turn(_call("describe_detector", parameters={"threshold": 3})),
+        _finish(),
+    ]
 
     def call_tool(name, arguments, actor):
         # Screenspace handlers load reference images into the parameters.
@@ -273,7 +305,8 @@ def test_a_tool_that_changes_its_arguments_leaves_the_step_as_asked(model):
 def test_only_a_few_calls_per_turn_are_honoured(model):
     script, _sent = model
     many = [
-        _call("get_project", f"c{n}") for n in range(agent_loop.MAX_CALLS_PER_TURN + 3)
+        _call("describe_detector", f"c{n}")
+        for n in range(agent_loop.MAX_CALLS_PER_TURN + 3)
     ]
     script += [_turn(*many), _finish()]
     _result, steps = _run(model)
@@ -299,7 +332,7 @@ def test_a_prose_answer_is_asked_once_for_its_evidence(model):
         "content": "P01 struggled.",
     }
     assert "call finish" in follow_up["messages"][-1]["content"]
-    assert [t["function"]["name"] for t in follow_up["tools"]] == ["finish"]
+    assert follow_up["tools"] == TOOLS
 
 
 @pytest.mark.parametrize("second", [_turn(content="Still prose."), None])
@@ -312,30 +345,58 @@ def test_a_prose_answer_stands_when_the_follow_up_goes_nowhere(model, second):
     assert result["evidence"] == []
 
 
-def test_the_last_turn_offers_only_finish(model, monkeypatch):
+def test_the_last_step_asks_for_finish_with_the_same_tools(model, monkeypatch):
     monkeypatch.setattr(agent_loop, "MAX_TURNS", 3)
     script, sent = model
-    script += [
-        _turn(_call("get_project")),
-        _turn(_call("get_project")),
-        _finish("Late."),
-    ]
+    script += [_turn(_call("describe_detector"))] * 2 + [_finish("Late.")]
 
     result, _steps = _run(model)
 
     assert result["answer"] == "Late."
-    assert [t["function"]["name"] for t in sent[2]["tools"]] == ["finish"]
     assert "out of steps" in sent[2]["messages"][-1]["content"]
+    # A changed tool list would make the model read the whole prompt again.
+    assert all(request["tools"] == TOOLS for request in sent)
+    # Instead the reply must be a call, so an answer brings its evidence.
+    assert [request["must_call"] for request in sent] == [False, False, True]
 
-    script += [_turn(_call("get_project"))] * 3
-    wandering, _steps = _run(model)
+
+def test_a_stray_call_on_the_last_step_gets_one_more_try(model, monkeypatch):
+    monkeypatch.setattr(agent_loop, "MAX_TURNS", 2)
+    script, sent = model
+    ran: list = []
+
+    def call_tool(name, arguments, actor):
+        ran.append(name)
+        return {}
+
+    script += [_turn(_call("describe_detector"))] * 2 + [_finish("Late.")]
+    result, steps = _run(model, call_tool)
+    assert (result["answer"], ran) == ("Late.", ["describe_detector"])
+    assert [s["ok"] for s in steps] == [True, False]
+    assert "Call finish now" in sent[2]["messages"][-1]["content"]
+
+    script += [_turn(_call("describe_detector"))] * 3
+    wandering, _steps = _run(model, call_tool)
     assert wandering["status"] == "failed"
     assert "did not finish" in wandering["error"]
+    assert script == []
+
+
+def test_a_prose_answer_stands_when_the_model_keeps_calling_tools(model):
+    script, _sent = model
+    script += [_turn(content="P01 struggled.")]
+    script += [_turn(_call("describe_detector"))] * 2
+    ran: list = []
+
+    result, _steps = _run(model, lambda *call: ran.append(call))
+
+    assert (result["status"], result["answer"]) == ("done", "P01 struggled.")
+    assert (ran, script) == ([], [])
 
 
 def test_a_model_failure_ends_the_run_with_its_reason(model):
     script, _sent = model
-    script += [_turn(_call("get_project")), None]
+    script += [_turn(_call("describe_detector")), None]
     result, steps = _run(model)
     assert (result["status"], result["error"]) == ("failed", "model said no")
     assert len(steps) == 1
@@ -344,7 +405,10 @@ def test_a_model_failure_ends_the_run_with_its_reason(model):
 def test_stop_ends_the_run_between_tool_calls(model):
     script, _sent = model
     cancel = threading.Event()
-    script += [_turn(_call("get_project"), _call("get_project", "c2")), _finish()]
+    script += [
+        _turn(_call("describe_detector"), _call("describe_detector", "c2")),
+        _finish(),
+    ]
 
     def stopping(name, arguments, actor):
         cancel.set()
@@ -379,7 +443,7 @@ def test_stop_cancels_the_scans_the_turn_started(model):
     cancel = threading.Event()
     script += [_turn(_call("start_scan"), _call("start_scan", "c2")), _finish()]
     call_tool, calls = _scanning_tool(cancel, {"t1": "already_ended"})
-    result, steps = _run(model, call_tool, SCAN_TOOLS, cancel_event=cancel)
+    result, steps = _run(model, call_tool, _offer(SCAN_TOOLS), cancel_event=cancel)
     assert result["status"] == "cancelled"
     cancels = [c for c in calls if c[0] == "cancel_scan"]
     assert cancels == [
@@ -396,7 +460,7 @@ def test_a_failed_cancel_is_a_failed_step(model):
     cancel = threading.Event()
     script += [_turn(_call("start_scan"), _call("start_scan", "c2")), _finish()]
     call_tool, _calls = _scanning_tool(cancel, {"t1": "not_owner"})
-    _result, steps = _run(model, call_tool, SCAN_TOOLS, cancel_event=cancel)
+    _result, steps = _run(model, call_tool, _offer(SCAN_TOOLS), cancel_event=cancel)
     failed = [s for s in steps if s["tool"] == "cancel_scan" and not s["ok"]]
     assert [s["arguments"] for s in failed] == [{"task_id": "t1"}]
     assert failed[0]["error"] == "No"
@@ -406,7 +470,7 @@ def test_a_finished_turn_leaves_its_scans_running(model):
     script, _sent = model
     script += [_turn(_call("start_scan")), _finish()]
     call_tool, calls = _scanning_tool(threading.Event())
-    result, _steps = _run(model, call_tool, SCAN_TOOLS)
+    result, _steps = _run(model, call_tool, _offer(SCAN_TOOLS))
     assert result["status"] == "done"
     assert [c[0] for c in calls] == ["start_scan"]
 
@@ -417,8 +481,8 @@ def test_an_overfull_request_is_retried_with_older_results_dropped(model, monkey
     errors = iter([overflow, overflow, "x"])
     monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
     script += [
-        _turn(_call("get_project")),
-        _turn(_call("get_project", "c2")),
+        _turn(_call("describe_detector")),
+        _turn(_call("describe_detector", "c2")),
         None,
         None,
         _finish("Fits now."),
@@ -442,10 +506,10 @@ def test_an_overfull_request_first_keeps_half_the_history(model, monkeypatch):
     overflow = "request (9100 tokens) exceeds the available context size"
     errors = iter([overflow, "x"])
     monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
-    script += [_turn(_call("get_project", f"c{n}")) for n in range(4)]
+    script += [_turn(_call("describe_detector", f"c{n}")) for n in range(4)]
     script += [None, _finish("Fits now.")]
 
-    result, _steps = _run(model, lambda name, arguments, actor: {"text": "x" * 1000})
+    result, _steps = _run(model, lambda name, arguments, actor: {"text": "x" * 850})
 
     assert result["answer"] == "Fits now."
     results = [m["content"] for m in sent[5]["messages"] if m["role"] == "tool"]
@@ -453,73 +517,63 @@ def test_an_overfull_request_first_keeps_half_the_history(model, monkeypatch):
     assert ["dropped" in text for text in results] == [True, False, False, False]
 
 
-def test_results_are_rounded_and_cut_to_fit_the_window():
-    text = agent_loop._clip({"mean": {"h": 88.00911458333333}, "spans": [(1.23456, 2)]})
-    assert json.loads(text) == {"mean": {"h": 88.009}, "spans": [[1.235, 2]]}
-    long = agent_loop._clip({"rows": ["line"] * 2000})
-    assert len(long) < agent_loop.RESULT_CHARS + 80
-    assert "more characters cut; narrow the request" in long
-
-
 def test_budgets_grow_with_the_window():
     assert agent_loop.budgets(8192) == {"result": 3000, "history": 11000, "frames": 2}
-    # Extra tokens count as numeric JSON; a result is a quarter of history.
-    history = 11000 + int(1.4 * 8192)
-    assert agent_loop.budgets(16384) == {
-        "result": history // 4,
-        "history": history,
-        "frames": 4,
-    }
-    history = 11000 + int(1.4 * 24576)
-    assert agent_loop.budgets(32768) == {
-        "result": history // 4,
-        "history": history,
-        "frames": 6,
-    }
+    for window, frames in ((16384, 4), (32768, 6)):
+        history = 11000 + int(2.2 * (window - 8192))
+        assert agent_loop.budgets(window) == {
+            "result": history // 4,
+            "history": history,
+            "frames": frames,
+        }
 
 
-def test_history_fits_the_window_even_as_numeric_json():
-    # Event JSON measured 1.9 characters a token on the 2B tokenizer.
-    schemas = 10500 / 3.5
-    for context in (16384, 32768):
-        history = agent_loop.budgets(context)["history"]
-        assert history / 1.9 + schemas + agent_loop.REPLY_TOKENS < context
-
-
-def test_a_larger_window_keeps_more_of_each_result(model, window):
+def test_a_larger_window_keeps_more_of_each_result(model):
     script, sent = model
-    size, seen = window
-    size["tokens"] = 32768
-    script += [_turn(_call("get_project")), _finish()]
-    _run(model, lambda name, arguments, actor: {"rows": ["line"] * 3000})
+    script += [_turn(_call("describe_detector")), _finish()]
+    offer = _offer(window=32768)
+    _run(model, lambda name, arguments, actor: {"rows": ["line"] * 3000}, offer)
     result = sent[1]["messages"][-1]["content"]
     limit = agent_loop.budgets(32768)["result"]
     assert limit <= len(result) < limit + 80
-    # The investigate model sets the window when the run names none.
-    assert seen == [agent_loop.investigate_model()]
 
 
-def test_the_named_model_sets_the_window(model, window):
-    script, _sent = model
-    _size, seen = window
-    script += [_finish()]
-    agent_loop.run_investigation("Q?", TOOLS, lambda *_a: {}, model="acme/tiny:Q8_0")
-    assert seen == ["acme/tiny:Q8_0"]
+def _exchange(*sizes):
+    """One model turn and its results, of the given sizes."""
+    return [
+        {"role": "assistant", "content": ""},
+        *({"role": "tool", "tool_call_id": "c", "content": "x" * n} for n in sizes),
+    ]
 
 
-def test_history_compaction_drops_oldest_results_first():
-    def result(n):
-        return {"role": "tool", "tool_call_id": f"c{n}", "content": "x" * 5000}
+def _dropped(messages):
+    return [len(m["content"]) < 100 for m in messages if m["role"] == "tool"]
 
-    turn = {"role": "assistant", "content": ""}
-    messages = [{"role": "user", "content": "q"}, turn, result(1), result(2)]
-    messages += [dict(turn), result(3), result(4)]
-    tools = [m for m in messages if m["role"] == "tool"]
+
+def test_compaction_waits_for_the_budget_then_drops_to_half():
+    messages = [{"role": "user", "content": "q"}]
+    for _n in range(5):
+        messages += _exchange(2000)
+    agent_loop._compact(messages)
+    assert _dropped(messages) == [False] * 5
+    messages += _exchange(2000)
+    agent_loop._compact(messages)
+    # Down to half of 11000, so the next steps only add to the prompt.
+    assert _dropped(messages) == [True] * 4 + [False] * 2
+    before = json.dumps(messages)
+    messages += _exchange(2000)
+    agent_loop._compact(messages)
+    assert json.dumps(messages).startswith(before[:-1])
+
+
+def test_compaction_never_drops_unread_results():
+    messages = [{"role": "user", "content": "q"}, *_exchange(5000, 5000)]
+    messages += _exchange(5000, 5000)
     agent_loop._compact(messages)
     # Results 3 and 4 are unread: the model has not seen them yet.
-    assert [len(m["content"]) < 100 for m in tools] == [True, True, False, False]
+    assert _dropped(messages) == [True, True, False, False]
     agent_loop._compact(messages, 0)
-    assert [len(m["content"]) < 100 for m in tools] == [True, True, True, False]
+    assert _dropped(messages) == [True, True, True, False]
 
 
 # ---- Frames ----
@@ -530,6 +584,7 @@ FRAME_TOOLS = agent_loop.openai_tools(
         {"name": "get_frame", "description": "Looks.", "params": {"type": "object"}},
     ]
 )
+LOOKING = _offer(FRAME_TOOLS, get_frame={"width": agent_loop.FRAME_WIDTH})
 
 
 @pytest.fixture
@@ -566,7 +621,7 @@ def test_a_frame_follows_its_tool_result_as_an_image(model, frames):
     call_tool, calls = frames
     script += [_turn(_look()), _finish("A settings page.")]
 
-    result, steps = _run(model, call_tool, FRAME_TOOLS)
+    result, steps = _run(model, call_tool, LOOKING)
 
     assert result["answer"] == "A settings page."
     # The loop sets the width; the step keeps what the model asked for.
@@ -591,7 +646,9 @@ def test_a_model_that_cannot_see_is_not_told_about_frames(model):
     script, sent = model
     script += [_finish()]
     _run(model)
-    assert sent[0]["messages"][0]["content"] == config.LLM_INVESTIGATE_SYSTEM
+    system = sent[0]["messages"][0]["content"]
+    assert system.startswith(config.LLM_INVESTIGATE_SYSTEM)
+    assert config.LLM_INVESTIGATE_VISION not in system
 
 
 def test_a_zoom_reaches_the_tool_and_is_named(model, frames):
@@ -600,7 +657,7 @@ def test_a_zoom_reaches_the_tool_and_is_named(model, frames):
     rect = {"x": 0.5, "y": 0, "w": 0.5, "h": 0.5}
     script += [_turn(_look(rect=rect)), _finish()]
 
-    _run(model, call_tool, FRAME_TOOLS)
+    _run(model, call_tool, LOOKING)
 
     assert calls[0][1]["rect"] == rect
     assert calls[0][1]["width"] == agent_loop.FRAME_WIDTH
@@ -613,7 +670,7 @@ def test_a_step_looks_at_two_frames_at_most(model, frames):
     call_tool, calls = frames
     script += [_turn(_look("a"), _look("b"), _look("c")), _finish()]
 
-    _result, steps = _run(model, call_tool, FRAME_TOOLS)
+    _result, steps = _run(model, call_tool, LOOKING)
 
     assert len(calls) == agent_loop.MAX_IMAGES == 2
     assert [step["ok"] for step in steps] == [True, True, False]
@@ -621,19 +678,16 @@ def test_a_step_looks_at_two_frames_at_most(model, frames):
     assert len(_images(sent[1]["messages"])) == 2
 
 
-def test_only_the_newest_frames_stay_in_the_conversation(model, frames):
+def test_old_frames_go_in_batches(model, frames):
     script, sent = model
     call_tool, _calls = frames
-    script += [_turn(_look("a")), _turn(_look("b")), _turn(_look("c")), _finish()]
+    script += [_turn(_look(str(n))) for n in range(4)] + [_finish()]
 
-    _run(model, call_tool, FRAME_TOOLS)
+    _run(model, call_tool, LOOKING)
 
-    last = sent[3]["messages"]
-    assert _images(last) == [
-        "data:image/jpeg;base64,anBlZzI=",
-        "data:image/jpeg;base64,anBlZzM=",
-    ]
-    oldest = next(m for m in last if isinstance(m["content"], list))
+    # Two fit; the third drops both older ones, so the fourth changes nothing.
+    assert [len(_images(request["messages"])) for request in sent] == [0, 1, 2, 1, 2]
+    oldest = next(m for m in sent[4]["messages"] if isinstance(m["content"], list))
     assert oldest["content"][1] == {"type": "text", "text": agent_loop._FRAME_DROPPED}
 
 
@@ -661,7 +715,7 @@ def test_the_overflow_retry_keeps_only_the_newest_frame(model, frames, monkeypat
     monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
     script += [_turn(_look("a")), _turn(_look("b")), None, None, _finish("Fits now.")]
 
-    result, _steps = _run(model, call_tool, FRAME_TOOLS)
+    result, _steps = _run(model, call_tool, LOOKING)
 
     assert result["answer"] == "Fits now."
     assert len(_images(sent[2]["messages"])) == 2
@@ -675,23 +729,12 @@ def test_a_frame_that_cannot_be_read_is_an_error(model):
     def call_tool(name, arguments, actor):
         return {"path": "/nowhere/frame.jpg", "mime": "image/jpeg"}
 
-    _result, steps = _run(model, call_tool, FRAME_TOOLS)
+    _result, steps = _run(model, call_tool, LOOKING)
 
     assert steps[0]["ok"] is False
     assert steps[0]["error"] == "The frame could not be read."
     assert _images(sent[1]["messages"]) == []
     assert sent[1]["messages"][-1]["role"] == "tool"
-
-
-def test_the_local_model_never_picks_a_frame_width():
-    registry = next(t for t in agent_tools.list_tools() if t["name"] == "get_frame")
-    offered = agent_loop.local_tool(registry)
-    assert "width" in registry["params"]["properties"]
-    assert sorted(offered["params"]["properties"]) == [
-        "participant",
-        "rect",
-        "timestamp",
-    ]
 
 
 TRANSCRIBE_TOOLS = agent_loop.openai_tools(
@@ -747,12 +790,12 @@ def _transcribing_project(states):
 def test_the_turn_waits_for_a_transcription_it_started(
     model, monkeypatch, states, ready, not_ready
 ):
-    monkeypatch.setattr(agent_loop, "TRANSCRIBE_POLL_SECONDS", 0)
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
     call_tool, polls = _transcribing_project(states)
     script, sent = model
     script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
 
-    result, steps = _run(model, call_tool, tools=TRANSCRIBE_TOOLS)
+    result, steps = _run(model, call_tool, offer=_offer(TRANSCRIBE_TOOLS))
 
     assert result["status"] == "done"
     assert [s["tool"] for s in steps] == ["start_transcription"]
@@ -763,13 +806,13 @@ def test_the_turn_waits_for_a_transcription_it_started(
 
 
 def test_the_wait_gives_up_after_its_limit(model, monkeypatch):
-    monkeypatch.setattr(agent_loop, "TRANSCRIBE_POLL_SECONDS", 0)
-    monkeypatch.setattr(agent_loop, "TRANSCRIBE_WAIT_SECONDS", 0)
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
+    monkeypatch.setattr(agent_loop, "WAIT_SECONDS", 0)
     call_tool, _polls = _transcribing_project([{"transcribing": True}])
     script, sent = model
     script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
 
-    _run(model, call_tool, tools=TRANSCRIBE_TOOLS)
+    _run(model, call_tool, offer=_offer(TRANSCRIBE_TOOLS))
 
     told = json.loads(sent[1]["messages"][-1]["content"])
     assert told["not_ready"] == {"P03": "Still transcribing."}
@@ -788,7 +831,7 @@ def test_stop_ends_the_wait(model, monkeypatch):
     script += [_turn(_call("start_transcription", participants=["P03"]))]
 
     result, _steps = _run(
-        model, stop_on_poll, tools=TRANSCRIBE_TOOLS, cancel_event=cancel
+        model, stop_on_poll, offer=_offer(TRANSCRIBE_TOOLS), cancel_event=cancel
     )
 
     assert result["status"] == "cancelled"
@@ -802,19 +845,127 @@ def test_a_refused_transcription_is_not_waited_for(model):
     script, sent = model
     script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
 
-    _run(model, refuse, tools=TRANSCRIBE_TOOLS)
+    _run(model, refuse, offer=_offer(TRANSCRIBE_TOOLS))
 
     told = json.loads(sent[1]["messages"][-1]["content"])
     assert "Transcription is off" in told["error"]
 
 
-def test_the_local_model_is_offered_no_consent_flag(model):
-    tools = [agent_loop.local_tool(t) for t in agent_tools.list_tools()]
-    assert "allow_unredacted" not in json.dumps(tools)
+ANALYSIS_OFFER = _offer(
+    agent_loop.openai_tools(
+        [{"name": "run_analysis", "description": "Writes.", "params": {}}]
+    )
+)
+
+
+def _writing(states, cancel=None, **started):
+    """A call_tool whose get_analysis walks P02 through *states*, one per poll."""
+    calls: list = []
+
+    def call_tool(name, arguments, actor):
+        calls.append((name, arguments))
+        if name == "run_analysis" and arguments.get("cancel"):
+            return {"participant": "P02", "cancelled": ["friction"]}
+        if name == "run_analysis":
+            return {"participant": "P02", "status": "running", **started}
+        if cancel is not None:
+            cancel.set()
+        polls = sum(n == "get_analysis" for n, _a in calls)
+        return {"participant": "P02", "made_by": {}} | states[
+            min(polls, len(states)) - 1
+        ]
+
+    return call_tool, calls
+
+
+@pytest.mark.parametrize(
+    ("states", "written", "not_written"),
+    [
+        (
+            [
+                {"running": ["summary"], "queued": ["citations", "friction"]},
+                {"made_by": {"summary": "app"}, "running": ["friction"]},
+                {"made_by": {"summary": "app", "citations": "app", "friction": "app"}},
+            ],
+            ["citations", "friction", "summary"],
+            None,
+        ),
+        (
+            [
+                {
+                    "made_by": {"summary": "app", "friction": "app"},
+                    "failed": {"friction": "The model call failed."},
+                }
+            ],
+            ["summary"],
+            {"citations": "It was not written.", "friction": "The model call failed."},
+        ),
+    ],
+)
+def test_the_turn_waits_for_the_analyses_it_started(
+    model, monkeypatch, states, written, not_written
+):
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
+    call_tool, calls = _writing(
+        states, queued=["citations", "friction"], running=["summary"]
+    )
+    script, sent = model
+    script += [_turn(_call("run_analysis", participant="P02")), _finish()]
+
+    result, steps = _run(model, call_tool, ANALYSIS_OFFER)
+
+    assert (result["status"], len(steps)) == ("done", 1)
+    assert [n for n, _a in calls].count("get_analysis") == len(states)
+    told = json.loads(sent[1]["messages"][-1]["content"])
+    assert (told["written"], told.get("not_written")) == (written, not_written)
+
+
+def test_stored_analyses_are_not_waited_for(model):
+    def call_tool(name, arguments, actor):
+        assert name == "run_analysis"
+        return {"participant": "P02", "status": "done", "stored": ["summary"]}
+
+    script, _sent = model
+    script += [_turn(_call("run_analysis", participant="P02")), _finish()]
+    assert _run(model, call_tool, ANALYSIS_OFFER)[0]["status"] == "done"
+
+
+def test_a_refusal_during_the_wait_reaches_the_model(model):
+    def call_tool(name, arguments, actor):
+        if name == "get_analysis":
+            raise RuntimeError("Redact has not checked it.")
+        return {"participant": "P02", "status": "running", "queued": ["summary"]}
+
+    script, sent = model
+    script += [_turn(_call("run_analysis", participant="P02")), _finish()]
+    result, _steps = _run(model, call_tool, ANALYSIS_OFFER)
+    assert result["status"] == "done"
+    assert "has not checked" in sent[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("queued", [["friction"], []])
+def test_stop_cancels_only_the_analyses_the_turn_started(model, queued):
+    cancel = threading.Event()
+    call_tool, calls = _writing(
+        [{"running": ["summary"]}], cancel, queued=queued, running=["summary"]
+    )
+    script, _sent = model
+    script += [_turn(_call("run_analysis", participant="P02"))]
+
+    result, steps = _run(model, call_tool, ANALYSIS_OFFER, cancel_event=cancel)
+
+    assert result["status"] == "cancelled"
+    undo = ("run_analysis", {"participant": "P02", "cancel": True})
+    # A pass that was already running is not this turn's to stop.
+    assert (undo in calls) is bool(queued)
+    assert len(steps) == (2 if queued else 1)
+
+
+def test_an_invented_flag_reaches_the_registry(model):
     # An invented flag reaches the registry, which refuses it as unknown.
     script, _sent = model
     script += [
-        _turn(_call("search_transcript", query="save", allow_unredacted=True)),
+        _turn(_call("read_frame", query="save", allow_unredacted=True)),
         _finish(),
     ]
     seen: list = []
@@ -872,8 +1023,8 @@ def test_an_investigation_runs_on_a_thread_and_is_stored_when_done(study, monkey
     release = threading.Event()
     seen = {}
 
-    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
-        seen.update(question=question, tools=tools, model=model, history=history)
+    def fake_run(question, offer, call_tool, cancel, on_step, model, history):
+        seen.update(question=question, offer=offer, model=model, history=history)
         on_step({"tool": "get_project", "arguments": {}, "ok": True, "ms": 1})
         release.wait(timeout=10)
         return {"status": "done", "answer": "Yes.", "evidence": [], "error": ""}
@@ -882,12 +1033,12 @@ def test_an_investigation_runs_on_a_thread_and_is_stored_when_done(study, monkey
     monkeypatch.setattr(config, "LLM_INVESTIGATE_MODEL", "")
     monkeypatch.setattr(config, "LLM_SUMMARY_MODEL", "acme/tiny:Q8_0")
 
-    started = agent_loop.start_investigation(" Did it? ", TOOLS, lambda *_a: {})
+    started = agent_loop.start_investigation(" Did it? ", _offer(), lambda *_a: {})
     assert started is not None
     (turn,) = started["turns"]
     assert (turn["status"], turn["question"]) == ("running", "Did it?")
     # One at a time: the local model serves one conversation.
-    assert agent_loop.start_investigation("Another?", TOOLS, lambda *_a: {}) is None
+    assert agent_loop.start_investigation("Another?", _offer(), lambda *_a: {}) is None
     assert agent_loop.running_id() == started["id"]
     (live,) = agent_loop.list_investigations()
     (turn,) = live["turns"]
@@ -907,7 +1058,7 @@ def test_an_investigation_runs_on_a_thread_and_is_stored_when_done(study, monkey
     assert turn["finished_at"] and "created_by" not in turn
     assert seen == {
         "question": "Did it?",
-        "tools": TOOLS,
+        "offer": _offer(),
         "model": "acme/tiny:Q8_0",
         "history": [],
     }
@@ -916,7 +1067,7 @@ def test_an_investigation_runs_on_a_thread_and_is_stored_when_done(study, monkey
 def test_a_follow_up_continues_the_thread_with_its_history(study, monkeypatch):
     seen = []
 
-    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
+    def fake_run(question, offer, call_tool, cancel, on_step, model, history):
         seen.append([t["question"] for t in history])
         return {
             "status": "done",
@@ -929,7 +1080,7 @@ def test_a_follow_up_continues_the_thread_with_its_history(study, monkeypatch):
     first = agent_loop.save_finding("Who?", "P01.", None, "agent:scout")
     other = agent_loop.save_finding("Other?", "No.")
 
-    agent_loop.start_investigation("Why?", TOOLS, lambda *_a: {}, first["id"])
+    agent_loop.start_investigation("Why?", _offer(), lambda *_a: {}, first["id"])
     _wait_until_idle()
 
     stored = _saved(study)
@@ -940,17 +1091,17 @@ def test_a_follow_up_continues_the_thread_with_its_history(study, monkeypatch):
     assert (turns[1]["answer"], "created_by" in turns[1]) == ("A to Why?", False)
     assert seen == [["Who?"]]
     with pytest.raises(LookupError):
-        agent_loop.start_investigation("Q?", TOOLS, lambda *_a: {}, "inv_gone")
+        agent_loop.start_investigation("Q?", _offer(), lambda *_a: {}, "inv_gone")
 
 
 def test_a_stopped_empty_follow_up_leaves_the_thread_as_it_was(study, monkeypatch):
-    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
+    def fake_run(question, offer, call_tool, cancel, on_step, model, history):
         assert cancel.wait(timeout=10)
         return {"status": "cancelled", "answer": "", "evidence": [], "error": ""}
 
     monkeypatch.setattr(agent_loop, "run_investigation", fake_run)
     first = agent_loop.save_finding("Who?", "P01.")
-    agent_loop.start_investigation("Why?", TOOLS, lambda *_a: {}, first["id"])
+    agent_loop.start_investigation("Why?", _offer(), lambda *_a: {}, first["id"])
     agent_loop.stop_investigation()
     _wait_until_idle()
     assert _saved(study) == [first]
@@ -993,7 +1144,7 @@ def _wait_until_idle():
 def test_a_stopped_run_is_kept_only_if_it_did_something(
     study, monkeypatch, steps, kept
 ):
-    def fake_run(question, tools, call_tool, cancel, on_step, model, history):
+    def fake_run(question, offer, call_tool, cancel, on_step, model, history):
         for _ in range(steps):
             on_step({"tool": "get_project", "arguments": {}, "ok": True, "ms": 1})
         assert cancel.wait(timeout=10)
@@ -1001,7 +1152,7 @@ def test_a_stopped_run_is_kept_only_if_it_did_something(
 
     monkeypatch.setattr(agent_loop, "run_investigation", fake_run)
     assert agent_loop.stop_investigation() is False
-    agent_loop.start_investigation("Q?", TOOLS, lambda *_a: {})
+    agent_loop.start_investigation("Q?", _offer(), lambda *_a: {})
 
     assert agent_loop.stop_investigation() is True
     _wait_until_idle()
@@ -1017,7 +1168,7 @@ def test_a_crashing_run_is_recorded_as_failed(study, monkeypatch):
 
     monkeypatch.setattr(agent_loop, "run_investigation", boom)
     monkeypatch.setattr(agent_loop.utils, "warning_print", lambda *_a, **_k: None)
-    agent_loop.start_investigation("Q?", TOOLS, lambda *_a: {})
+    agent_loop.start_investigation("Q?", _offer(), lambda *_a: {})
     _wait_until_idle()
     (stored,) = _saved(study)
     (turn,) = stored["turns"]
@@ -1048,8 +1199,8 @@ def overview_app():
 def client(overview_app, study, monkeypatch):
     started = []
 
-    def fake_start(question, tools, call_tool, thread_id=""):
-        started.append((question, tools, call_tool, thread_id))
+    def fake_start(question, offer, call_tool, thread_id=""):
+        started.append((question, offer, call_tool, thread_id))
         if thread_id == "inv_gone":
             raise LookupError(thread_id)
         return {"id": "inv_1", "question": question, "status": "running"}
@@ -1058,36 +1209,18 @@ def client(overview_app, study, monkeypatch):
     return overview_app.test_client(), started
 
 
-def test_start_route_hands_the_local_model_the_core_tools(client):
+def test_start_route_hands_the_model_its_offer(client, monkeypatch):
     http, started = client
+    monkeypatch.setattr(config, "LLM_INVESTIGATE_MODEL", "acme/tiny:Q8_0")
+    monkeypatch.setattr(agent_tools, "loop_offer", lambda model: {"for": model})
     resp = http.post("/overview/api/investigations", json={"question": " Why? "})
     assert resp.get_json() == {
         "ok": True,
         "item": {"id": "inv_1", "question": "Why?", "status": "running"},
     }
-    _question, tools, call_tool, thread = started[0]
-    assert thread == ""
-    names = [tool["function"]["name"] for tool in tools]
-    assert names == [t["name"] for t in agent_tools.list_tools("core")] + ["finish"]
-    assert "get_frame" not in names and "save_analysis" not in names
-    assert {"exclude_events", "cancel_scan"} <= set(names)
-    assert "allow_unredacted" not in json.dumps(tools)
+    _question, offer, call_tool, thread = started[0]
+    assert (offer, thread) == ({"for": "acme/tiny:Q8_0"}, "")
     assert call_tool is agent_tools.call_tool
-    # The tool set must still fit the smallest window.
-    assert _fits_smallest_window(tools)
-
-
-def test_start_route_adds_frames_for_a_model_that_can_see(client, monkeypatch):
-    http, started = client
-    monkeypatch.setattr(overview.llm_client, "can_see", lambda model: True)
-    http.post("/overview/api/investigations", json={"question": "What is on screen?"})
-    tools = started[0][1]
-    names = [tool["function"]["name"] for tool in tools]
-    assert names[-2:] == ["get_frame", "finish"]
-    frame = tools[-2]["function"]["parameters"]["properties"]
-    assert "rect" in frame and "width" not in frame
-    # Schemas plus get_frame must still fit the smallest window.
-    assert _fits_smallest_window(tools)
 
 
 def test_start_route_refusals(client, monkeypatch):

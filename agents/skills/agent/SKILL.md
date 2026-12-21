@@ -102,12 +102,15 @@ An agent can write the analyses the app's local model would, so that model never
    `kind: "friction"` (`moments`, each with `segment_ids`, a `category` and a `rationale`),
    `kind: "report"` (`text`, Markdown).
 
-To have the app's local model write one instead, call `run_analysis` with the `kind`
-(`report` and the others need a summary first). It runs in the background and leaves a
-stored result alone unless you pass `regenerate`.
+To have the app's local model write them instead, call `run_analysis` with only the
+participant: it writes whichever of summary, citations and friction are missing, one after
+another, and the report too with `report: true`. It never replaces a stored result this way,
+and refuses a transcript you could not read. With a `kind` it runs that one pass (all but
+summary need a summary first) and leaves a stored result alone unless you pass `regenerate`.
+Both run in the background; `cancel: true` stops the passes you asked for.
 
-`get_analysis` returns what is stored, who made each part, and under `running` what is
-still being written. Pass `model` to `save_analysis` so the app can show which model wrote
+`get_analysis` returns what is stored, who made each part, what is still being written
+(`running`, then `queued`) and why a pass wrote nothing (`failed`). Pass `model` to `save_analysis` so the app can show which model wrote
 it. After an agent has written for a participant, the app's own chain leaves that
 participant alone; the researcher can still run any pass by hand.
 

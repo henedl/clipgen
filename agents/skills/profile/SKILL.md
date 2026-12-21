@@ -393,6 +393,14 @@ media, synthetic N, fastest-of-3 per size, a fitted exponent and `--project N`
 — it is how a cubic step shows up in seconds instead of a session that never
 finishes.
 
+**Investigate answers have one** — `tests/perf/investigate_bench.py` asks the
+in-app loop ten fixed questions about a generated study with the installed
+Qwen models (9B at 32k, 2B at 16k and capped to 8k) and scores each answer from
+the stored record. Run it before and after changing a tool's wording, a
+result's shape or `LLM_INVESTIGATE_SYSTEM`: `--save base.json`, then
+`--compare base.json`. A full pass takes most of an hour on a GPU; narrow it
+with `--setups` and `--questions`. It never runs in CI.
+
 **Tiers, scaling and rates.** Every media bench has `--tier smoke` (the
 default, the short regression gate; its fixture and workload meta are unchanged
 so old baselines still compare) and `--tier session`: an hour of OBS-like 1080p

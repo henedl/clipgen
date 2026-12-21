@@ -56,9 +56,16 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | P11. Local model reads stored analyses; Stop cancels its scans | Done |
 | P12. Tool parity: `list_findings`, local cancel and exclude, exclude filters | Done |
 | P13. One transcript setting; agent transcriptions get a Redact pass | Done |
+| P14. Leaner loop context: short schemas, column results, batched drops, tools by window, `run_analysis` | Done |
 
 ### Changed while building
 
+- P14, accuracy: `tests/perf/investigate_bench.py`, ten questions three times each, before → after on the pinned b10588: 9B at 32k 27 → 27 of 30, 2B at 16k 22 → 20, 2B capped to 8k 24 → 22. The 2B's two weakest questions over eight runs each: who had coupon trouble 5 → 4 (16k) and 2 → 2 (8k), cut a clip 2 → 1 and 1 → 0. New-tool questions (read a transcript in order, write an analysis, recall a finding; three runs each): 9B 9 of 9; 2B at 16k 2, 3 and 3; 2B at 8k 0, 3 and 0. At 8k the 2B stops after the first transcript page, and it makes up an earlier decision instead of saying it can't read one; a sterner note and a note beside the question changed nothing. Naming the new tools in `LLM_INVESTIGATE_SYSTEM` cost the 2B correct answers, so the prompt stayed as it was. Twelve large steps on the 9B read 61,000 prompt tokens in 208 s instead of 143,000 in 509 s; after `run_analysis` the loop's prompt was still cached. Schemas with their template: 2932 → 2233 tokens at 8k and 2297 at 16k and 32k, with vision. Not checked: the 4B (not installed), Gemma, Windows.
+- P14, `run_analysis` in the loop: `kind` is optional now. Without it one call writes whichever of summary, citations and friction are missing, plus the report with `report: true`, as separate passes in dependency order (one combined pass made the 2B miss every friction problem). The orchestrator keeps who asked for what (`note_asked`); the chain treats asked passes as enabled, also where an outside agent's work stops the automatic ones, and joins a summary already running. Only empty fields are filled, and a result someone saves while a pass runs stands. A pass a person restarts becomes theirs, so Stop leaves it; one waiting on a summary that is replaced runs on the new one. An unchecked transcript is refused up front while the redaction setting is on. `cancel: true` stops the caller's own passes. `get_analysis` adds `queued` and `failed`. The loop is offered `participant` and `report` only; the turn waits as it does for a transcription, reads `written` / `not_written`, and Stop cancels what it asked for. With a `kind` nothing changed for outside agents.
+- P14, tools by window: a `loop` block names the smallest window that gets the tool, checked against the same `llm_client.context_tokens` value that sets the budgets (`loop_offer` returns both). Every window: the earlier tools plus `get_transcript` and `run_analysis`. From 16k: `list_findings`. Never: `save_analysis`, `save_finding`, `make_clips`, `make_reel` (`finish`'s `make` cuts). At 8k the prompt says earlier findings can't be read there; calling a withheld tool answers that it needs a model with a larger window, and `make_clips` / `make_reel` point to `finish`.
+- P14, prompt cache: Qwen can rewind its cache only to saved points, so any change to an earlier message costs a full re-read. `_compact` now waits until the history budget is exceeded, then drops old results down to half of it at once; frames go in batches too. Every request of a turn lists the same tools: on the last step, or after a prose answer, anything but `finish` is refused with "Only finish is left", and the last step gets one more try. Those requests set `tool_choice: required` (`chat(must_call=True)`), which bars a second prose answer without changing the prompt: 26 tokens read, checked on b10588.
+- P14, results: `agent_view.render` turns a result into columns and rows for the loop only: values every row shares are said once, totals and paging come first, and a result too long loses whole rows from its longest table, with `not_shown` naming how many and from which second (a transcript page recomputes `next_offset`). `get_project` lists detectors before participants and drops the folder paths; `get_analysis` puts each claim's line ids beside it, so asking for citations or the summary brings both. The loop asks for up to 500 rows and lets the view cut. Qwen spends one token per digit, so `agent_view.cost` counts a digit as three characters, for results and history alike; with that, every result measured 2.4 to 4.2 characters a token and each extra token of window now buys 2.2 characters of history instead of 1.4. Tokens saved on a made-up study: events 66%, transcript lines 41%, search hits 51%, a 15-participant project 80%, an analysis 51%. It runs after redaction and only rearranges. Outside agents get the handler's result as before.
+- P14, schemas: a registry tool the loop may use carries a `loop` block (smallest `window`, short `description`, the `params` offered with their text, fixed `args`, `vision`). `agent_loop.local_tool` cuts the schema to type, enum, items, properties and required; `call_tool` still checks the full one, and outside agents see no change. `agent_tools.loop_offer(model)` is the one place that decides a model's tools, for the route, the budget test and the bench. Schemas with `get_frame`: 10144 → 6961 characters. `tier` in the catalog is derived from the block.
 - P13: `allow_unredacted` is gone; `REQUIRE_REDACTION_FOR_AGENTS` (Settings → General → Agents, "Agents read only redacted transcripts", on, host-only) alone decides, for the loop and outside agents alike, and an agent passing the flag gets `bad_args`. A transcript counts as checked only once the Redact pass ran (`pii_crc`); study terms still hide words but no longer unlock every transcript. A refusal says `redacting` while a pass is live, else `unredacted` with the cause (model missing, AI off). `get_project` adds `redacting` and `readable` per transcript. A transcription an agent started gets a Redact pass at merge while the setting is on (`transcripts_server._agent_transcribed`), unless the participant's switch is off, AI is off or the model is missing; `start_transcription`'s hint says which. The pass turns the participant's switch on, as any Redact run does. Off: placeholders for stored detections and terms still apply. Streaming partial segments was skipped: they carry no lasting ids, corrections or spans, and a second text path is where a leak would come from. `start_transcription` is core again: the first cut left it out, and a researcher's "Transcribe P03 and make a clip" then ended in "the researcher needs to transcribe". The turn now waits after it (`agent_loop._await_transcripts`, up to an hour, Stop ends the wait and leaves the transcription running) until each transcript is readable, the transcription failed, or Redact cannot check it; `get_project` adds `transcribing` so the wait can tell. The merge's pending-pass set counts as `redacting`, so the wait does not stop between the merge and the queued pass. Core schemas: 9321 characters, 10144 with `get_frame` (about 8072 of 8192 tokens). The Investigate tab says "Waiting for the transcript…" meanwhile.
 - P12: `start_transcription` left core to pay for `cancel_scan` and `exclude_events`; the loop's offers also drop `allow_unredacted` (`agent_loop.local_tool`), since a small model retried with it straight after the redaction refusal. Core schemas: 8821 → 8899 characters, 9644 → 9722 with `get_frame`. `exclude_events` and the bulk exclude route select by ids, scan, participant and time range through `screenspace_server.select_event_ids`. `LLM_INVESTIGATE_SYSTEM` names the two new tools and drops `start_transcription`.
 - P9: vision is an opt-in file per model. The three Qwen catalog models carry a `projector` (`mmproj-F16.gguf`, 637 to 876 MB) that Settings → Models downloads into the config dir's `projectors/`; `llm_client.start_server` writes `llama-presets.ini` with one `[stem]` section per installed projector (`mmproj`, `image-max-tokens = 400`) and passes `--models-preset`, and a changed preset restarts our router on the next request. The flat models dir is unchanged. `LLM_VISION_ENABLED` (Settings → Models) turns it all off: no frames are sent and no projector loads, and a settings reset leaves it off. A model that can see is offered the registry's `get_frame` without `width`; the loop sends every frame 768 px wide as one user message after the step's tool results, two frames a step, two kept in the conversation, each charged 1400 characters of the history budget. `get_frame` takes `rect` to zoom, for outside agents too, and the frame route takes `rect=x,y,w,h`. `LLM_INVESTIGATE_VISION` is the prompt line a seeing model gets. Investigate lists the frames a turn looked at; hover shows one, a click pins it, and a pinned zoom shows where it sits. The loop now hands handlers a copy of the arguments: `read_frame` and `start_scan` load reference images into theirs, which made the running turn unserializable.
@@ -78,18 +85,18 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 
 ## Coverage gaps
 
-Major actions a researcher can take that agents cannot, as of P12. "Local" is the Investigate model, which sees the core tools only: the tool schemas take about 1800 of its 8192 tokens. Close a gap by adding a tool (and a row change here), or record why it stays closed. Reasons cite this plan's cut list ([Tool set](#tool-set-v1)), the Decisions table's rule that agents never overwrite or delete what they did not make, `server._HOST_ONLY_PATH`, or the AI switches.
+Major actions a researcher can take that agents cannot, as of P12. "Local" is the Investigate model, which sees the tools whose `loop` block fits its window (P14). Close a gap by adding a tool (and a row change here), or record why it stays closed. Reasons cite this plan's cut list ([Tool set](#tool-set-v1)), the Decisions table's rule that agents never overwrite or delete what they did not make, `server._HOST_ONLY_PATH`, or the AI switches.
 
 | Action | Outside agents | Local model | Reason it is missing |
 |---|---|---|---|
 | Read stored analyses (`get_analysis`) | yes | yes (P11) | — |
-| Read transcript pages | yes | no | Token budget (extended tier) |
-| Save summary, citations, friction, report | yes | no | Token budget |
+| Read transcript pages | yes | yes (P14) | — |
+| Save summary, citations, friction, report | yes | no | It would only copy what `run_analysis` writes |
 | Grab a frame as an image, zoomed or whole | yes | yes, with vision added (P9) | — |
 | Cancel its own scan | yes | yes | — |
 | Exclude events, by ids, scan, participant or time range | yes | yes | — |
-| Transcribe a participant (`start_transcription`) | yes | no | Token budget; traded for cancel and exclude |
-| Run summary, citations, friction, report (`run_analysis`) | yes | no | Token budget |
+| Transcribe a participant (`start_transcription`) | yes | yes (P13) | — |
+| Run summary, citations, friction, report (`run_analysis`) | yes | yes (P14); it cannot replace a stored one | — |
 | Cut clips, screenshots, GIFs | yes | yes, through `finish` (P10) | — |
 | Build a reel from spans | yes (P10) | yes, through `finish` (P10) | — |
 | Clips, reels, highlights reel, viewer, gallery from sheet cells | no | no | Spreadsheet work cut from v1 |
@@ -108,12 +115,12 @@ Major actions a researcher can take that agents cannot, as of P12. "Local" is th
 | Write convergence offsets | no (read through `find_evidence`) | no | None recorded |
 | Data export bundle | no | no | None recorded |
 | Settings, folders, spreadsheet, model downloads, updates | no | no | Never exposed; host-only routes |
-| Read the Investigate tab | yes (`list_findings`) | the thread's own history | — |
+| Read the Investigate tab | yes (`list_findings`) | from a 16k window (P14); below that, the thread's own history | — |
 | Start, stop or delete an investigation | no (`save_finding` only) | n/a | The pages hold no agent token |
 
 ## Tool set (v1)
 
-Core, the only tools the local model sees:
+Core, the tools every local model sees:
 
 - `get_project`: participants, durations, transcript and redaction state, region names, detector names
 - `describe_detector`: one detector's param schema
@@ -123,12 +130,14 @@ Core, the only tools the local model sees:
 - `search_transcript` (participant filter, context lines)
 - `get_analysis` (P11): stored summary, citations, friction moments, report
 - `start_transcription` (P13): the loop waits for the transcript
+- `get_transcript` (P14): the lines in order, in pages
+- `run_analysis` (P14): the missing analyses; the loop waits for them
 - `add_marks`, `save_region`
 - `cancel_scan` (its own scans), `exclude_events` (by ids, scan, participant, time range)
 
 No tool takes a consent flag: whether unchecked text leaves is the researcher's setting (P13), so a refusal ends in `finish`.
 
-Extended, external agents only: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP; `rect` zooms; also offered to a local model that can see, P9), `get_transcript`, `run_analysis`, `save_analysis`, `make_clips`, `make_reel`, `save_finding` (P7) and `list_findings`, which reads the Investigate tab back.
+Extended, for outside agents: `get_frame` (MCP image content, or a JPEG path for CLI/HTTP; `rect` zooms; also offered to a local model that can see, P9), `save_analysis`, `make_clips`, `make_reel`, `save_finding` (P7) and `list_findings`, which reads the Investigate tab back (also offered to a local model with 16k or more, P14).
 
 Cut from v1: preview panels, pins and calibrate, multitool (`start_scan` refuses a detector without a schema), workflows, stashes, corrections, deletes. Transcription and thinking agents came later (`start_transcription`, `run_analysis`). Dirs, spreadsheet and settings switching are never exposed. What is still missing: [Coverage gaps](#coverage-gaps).
 

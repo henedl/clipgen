@@ -216,9 +216,10 @@
     if (turn.status === "running") {
       var row = el("div", "iv-running");
       var last = steps ? turn.steps[steps - 1] : null;
-      // The loop waits after starting a transcription; say so.
+      // The loop waits for the work it started; say so.
       var label = !steps ? "Starting…"
         : last.tool === "start_transcription" && last.ok ? "Waiting for the transcript…"
+        : last.tool === "run_analysis" && last.ok ? "Waiting for the analysis…"
         : "Working… " + clipgenPluralUnit(steps, "tool call", "tool calls");
       row.appendChild(el("span", "iv-status cg-shimmer", label));
       row.appendChild(window.ClipgenPrimitives.createBtn({

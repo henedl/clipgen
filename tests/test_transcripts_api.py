@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, cast
 
@@ -824,6 +825,9 @@ def _agent_state_clean():
             transcripts_server._orchestrator._started_at[key].clear()
         for key in transcripts_server._orchestrator._partial:
             transcripts_server._orchestrator._partial[key].clear()
+        transcripts_server._orchestrator._asked.clear()
+        for errors in transcripts_server._orchestrator._errors.values():
+            errors.clear()
         with transcripts_server._pending_model_unloads_lock:
             for timer in transcripts_server._pending_model_unloads.values():
                 timer.cancel()
@@ -5747,3 +5751,215 @@ def test_editing_an_agent_summary_makes_it_the_researchers(
             "P01", "summary", {"text": "again"}, "", "agent:scout"
         )
     assert raised.value.fields == {"reason": "not_owner"}
+
+
+# ---- Passes an agent asked for ----
+
+
+@pytest.fixture
+def passes(tr_client, _agent_state_clean, monkeypatch):
+    """P01 without analyses, and passes that record their order as they run.
+
+    ``hold[kind]`` is an Event a pass waits for; ``fail`` names passes that
+    store nothing.
+    """
+    monkeypatch.setattr(transcripts_server, "_persist_manifest", lambda: None)
+    monkeypatch.setattr(transcripts_server.llm_client, "is_model_installed", bool)
+    monkeypatch.setattr(config, "LLM_SUMMARY_MODEL", "some-model")
+    monkeypatch.setattr(config, "LLM_AUTO_RUN", [])
+    entry = _seed_friction_entry()
+    del entry["summary"]
+    ran: list[str] = []
+    hold: dict[str, threading.Event] = {}
+    fail: set[str] = set()
+
+    def fake(kind):
+        def run(snapshot, cancel_event, on_token=None):
+            ran.append(kind)
+            if kind in hold:
+                hold[kind].wait(5)
+            return None if kind in fail else f"a {kind}"
+
+        return run
+
+    for agent in thinking_agents.AGENTS:
+        monkeypatch.setitem(agent, "run", fake(agent["key"]))
+    orch = transcripts_server._orchestrator
+
+    def settle():
+        for _ in range(4):
+            _join_orchestrator_threads(orch)
+
+    return SimpleNamespace(
+        entry=entry, ran=ran, hold=hold, fail=fail, orch=orch, settle=settle
+    )
+
+
+_THREE = ["summary", "citations", "friction"]
+
+
+def _write_missing(kinds=_THREE, actor="agent:local"):
+    return transcripts_server.write_missing_analyses("P01", list(kinds), actor)
+
+
+def test_asked_passes_run_in_dependency_order(passes):
+    started = _write_missing(["friction", "report", "citations", "summary"])
+    assert started == {
+        "queued": ["summary", "citations", "friction", "report"],
+        "running": [],
+        "stored": [],
+    }
+    passes.settle()
+    assert passes.ran == ["summary", "citations", "friction", "report"]
+    assert passes.entry["report"] == "a report"
+    assert passes.orch.queued("P01") == []
+
+
+def test_asking_fills_gaps_and_leaves_stored_results(passes):
+    passes.entry["summary"] = "A person's edit."
+    # An outside agent's work stops the automatic chain, not a request.
+    passes.entry["agent_analyses"] = {"summary": {"created_by": "agent:scout"}}
+    assert _write_missing()["stored"] == ["summary"]
+    passes.settle()
+    assert passes.ran == ["citations", "friction"]
+    assert passes.entry["summary"] == "A person's edit."
+    assert _write_missing() == {"queued": [], "running": [], "stored": _THREE}
+
+
+def test_asking_joins_a_summary_already_running(passes):
+    passes.hold["summary"] = threading.Event()
+    passes.orch.run_agent("summary", "P01", force=True)
+    started = _write_missing()
+    assert started["running"] == ["summary"]
+    assert started["queued"] == passes.orch.queued("P01") == ["citations", "friction"]
+    passes.hold["summary"].set()
+    passes.settle()
+    assert passes.ran == ["summary", "citations", "friction"]
+
+
+def test_a_failed_pass_does_not_hold_the_others(passes):
+    passes.fail.add("citations")
+    _write_missing()
+    passes.settle()
+    assert passes.ran == ["summary", "citations", "friction"]
+    assert "citations" in passes.orch.errors_for("P01")
+
+    # Without a summary nothing after it can run, and nothing stays queued.
+    del passes.entry["summary"], passes.entry["friction"]
+    passes.fail.add("summary")
+    passes.ran.clear()
+    _write_missing()
+    passes.settle()
+    assert passes.ran == ["summary"]
+    assert passes.orch.queued("P01") == []
+
+
+def test_a_result_saved_while_the_pass_ran_stands(passes):
+    passes.hold["summary"] = threading.Event()
+    _write_missing(["summary"])
+    passes.entry["summary"] = "Typed by a person."
+    passes.hold["summary"].set()
+    passes.settle()
+    assert passes.entry["summary"] == "Typed by a person."
+
+
+def test_stop_ends_what_was_asked_for(passes):
+    passes.hold["summary"] = threading.Event()
+    _write_missing()
+    assert passes.orch.stop("summary", "P01") is True
+    passes.hold["summary"].set()
+    passes.settle()
+    assert passes.ran == ["summary"]
+    assert passes.orch.queued("P01") == [] and "summary" not in passes.entry
+
+
+def test_an_agent_stops_only_what_it_asked_for(passes):
+    passes.hold["summary"] = threading.Event()
+    # The app's own run: the agent only joined it.
+    passes.orch.run_agent("summary", "P01", force=True)
+    _write_missing(["summary", "citations"])
+    _write_missing(["friction"], "agent:scout")
+    assert passes.orch.stop_asked("P01", "agent:local") == ["citations"]
+    assert passes.orch.is_generating("P01", "summary")
+    passes.hold["summary"].set()
+    passes.settle()
+    assert passes.ran == ["summary", "friction"]
+    assert passes.orch.stop_asked("P01", "agent:local") == []
+
+
+def test_a_study_switch_forgets_requests_and_failures(passes):
+    passes.fail.add("summary")
+    _write_missing(["summary"])
+    passes.settle()
+    passes.orch.note_asked("P01", ["report"], "agent:local")
+    passes.orch.stop_all()
+    assert passes.orch.errors_for("P01") == {}
+    assert passes.orch.queued("P01") == []
+
+
+def test_a_person_restarting_a_pass_takes_it_over(passes):
+    passes.entry["summary"] = "A summary."
+    passes.hold["citations"] = passes.hold["friction"] = threading.Event()
+    _write_missing()
+    transcripts_server.start_analysis("friction", "P01")
+    assert passes.orch.is_generating("P01", "friction")
+    assert passes.orch.stop_asked("P01", "agent:local") == ["citations"]
+    assert passes.orch.is_generating("P01", "friction")
+    passes.hold["friction"].set()
+    passes.settle()
+    assert passes.entry["friction"] == "a friction"
+
+
+def test_a_new_summary_does_not_lose_what_waited_on_it(passes):
+    passes.entry["summary"] = "Old."
+    passes.entry["agent_analyses"] = {"summary": {"created_by": "agent:scout"}}
+    passes.hold.update(summary=threading.Event(), citations=threading.Event())
+    transcripts_server.start_analysis("summary", "P01", "agent:scout")
+    _write_missing()
+    # The new summary commits while citations still reads the old one.
+    passes.hold["summary"].set()
+    for _ in range(100):
+        if passes.entry["summary"] == "a summary":
+            break
+        time.sleep(0.02)
+    passes.hold["citations"].set()
+    passes.settle()
+    assert passes.entry["citations"] == "a citations"
+    assert passes.entry["friction"] == "a friction"
+
+
+def test_a_saved_result_clears_the_old_failure(passes):
+    passes.fail.add("summary")
+    _write_missing(["summary"])
+    passes.settle()
+    assert "summary" in passes.orch.errors_for("P01")
+    transcripts_server.save_analysis(
+        "P01", "summary", {"text": "Fine."}, "", "agent:scout"
+    )
+    assert passes.orch.errors_for("P01") == {}
+
+
+def test_a_request_with_ai_off_does_not_linger(passes, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    _write_missing()
+    assert passes.orch.queued("P01") == []
+    monkeypatch.setattr(config, "AI_ENABLED", True)
+    assert _write_missing()["queued"] == _THREE
+    passes.settle()
+    assert passes.ran == _THREE
+
+
+def test_a_request_made_as_a_run_ends_still_starts(passes, monkeypatch):
+    """The ending run has already looked for the next pass, yet still holds its slot."""
+    run_chain = passes.orch.run_chain
+    asked = []
+
+    def late(participant, force=False, skip=None):
+        run_chain(participant, force=force, skip=skip)
+        if not asked:
+            asked.append(passes.orch.note_asked("P01", ["friction"], "agent:local"))
+
+    monkeypatch.setattr(passes.orch, "run_chain", late)
+    passes.orch.run_agent("summary", "P01", force=True)
+    passes.settle()
+    assert passes.ran == ["summary", "friction"]

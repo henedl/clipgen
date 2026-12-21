@@ -1,6 +1,7 @@
 """Agent tool registry: catalog shape, argument checks, and the read tools."""
 
 import json
+import re
 import os
 from pathlib import Path
 import types
@@ -12,6 +13,7 @@ from werkzeug.exceptions import HTTPException
 import agent_server
 import agent_loop
 import agent_tools
+import agent_view
 import config
 import llm_client
 import manifest
@@ -161,15 +163,13 @@ def test_catalog_is_well_formed():
     names = [tool["name"] for tool in agent_tools.TOOLS]
     assert len(names) == len(set(names))
     for tool in agent_tools.TOOLS:
-        assert set(tool) == {
+        assert set(tool) - {"loop"} == {
             "name",
             "description",
             "params",
             "handler",
             "writes",
-            "tier",
         }
-        assert tool["tier"] in ("core", "extended")
         assert tool["description"].endswith(".")
         params = tool["params"]
         assert params["type"] == "object"
@@ -189,7 +189,7 @@ def test_list_tools_is_json_and_filters_by_tier():
     assert "get_frame" in {tool["name"] for tool in everything}
 
 
-def test_the_local_model_sees_the_core_loop_only():
+def test_core_and_writing_tools_are_the_ones_named_here():
     core = [tool["name"] for tool in agent_tools.list_tools("core")]
     assert core == [
         "get_project",
@@ -201,17 +201,13 @@ def test_the_local_model_sees_the_core_loop_only():
         "search_transcript",
         "get_analysis",
         "start_transcription",
+        "get_transcript",
+        "run_analysis",
         "add_marks",
         "save_region",
         "cancel_scan",
         "exclude_events",
     ]
-    # Schemas plus history must still fit the smallest window, with a reply.
-    offered = [agent_loop.local_tool(t) for t in agent_tools.list_tools("core")]
-    schemas = len(json.dumps(agent_loop.openai_tools(offered)))
-    history = agent_loop.budgets(llm_client.MIN_CONTEXT)["history"]
-    tokens = (schemas + history) / llm_client.CHARS_PER_TOKEN + agent_loop.REPLY_TOKENS
-    assert tokens < llm_client.MIN_CONTEXT
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
         "start_scan",
@@ -226,6 +222,105 @@ def test_the_local_model_sees_the_core_loop_only():
         "start_transcription",
         "run_analysis",
     }
+
+
+# ---- What the in-app loop is offered ----
+
+# The chat template's own text around the tool list, measured on Qwen 3.5.
+_TEMPLATE_TOKENS = 197
+
+
+@pytest.fixture
+def offer(monkeypatch):
+    """The loop's offer for a model with a given window, sighted or not."""
+
+    def build(window=llm_client.MIN_CONTEXT, sees=False):
+        monkeypatch.setattr(llm_client, "context_tokens", lambda _model: window)
+        monkeypatch.setattr(llm_client, "can_see", lambda _model: sees)
+        return agent_tools.loop_offer("some-model")
+
+    return build
+
+
+def _names(offered):
+    return [tool["function"]["name"] for tool in offered["tools"]]
+
+
+@pytest.mark.parametrize("sees", [False, True])
+@pytest.mark.parametrize("window", [8192, 16384, 32768])
+def test_the_offer_leaves_room_for_history_and_a_reply(offer, window, sees):
+    offered = offer(window, sees)
+    assert offered["window"] == window
+    schemas = len(json.dumps(offered["tools"]))
+    history = agent_loop.budgets(window)["history"]
+    fixed = _TEMPLATE_TOKENS + agent_loop.REPLY_TOKENS
+    assert (schemas + history) / llm_client.CHARS_PER_TOKEN + fixed < window
+    # Measured worst case: all history is event tables; schemas read 3.7 a token.
+    assert schemas / 3.5 + history / 2.4 + fixed < window
+
+
+@pytest.mark.parametrize("window", [8192, 16384, 32768])
+def test_a_larger_window_brings_more_tools(offer, window):
+    offered = offer(window)
+    names = _names(offered)
+    assert {"get_project", "get_transcript", "exclude_events", "finish"} <= set(names)
+    assert ("list_findings" in names) is (window >= 16384)
+    assert offered["withheld"] == ([] if window >= 16384 else ["list_findings"])
+    # finish cuts and the turn is stored, so these would only cost room.
+    never = {"save_analysis", "save_finding", "make_clips", "make_reel"}
+    assert not never & {*names, *offered["withheld"]}
+
+
+def test_the_loop_block_cuts_the_schema_and_leaves_the_registry_alone(offer):
+    for tool in agent_tools.TOOLS:
+        if loop := tool.get("loop"):
+            assert set(loop) <= {"window", "description", "params", "args", "vision"}
+            # A required parameter must be offered or fixed.
+            given = set(loop["params"]) | set(loop.get("args", {}))
+            assert (
+                set(tool["params"]["required"])
+                <= given
+                <= set(tool["params"]["properties"])
+            )
+    offered = offer(sees=True)
+    text = json.dumps(offered["tools"])
+    for keyword in ("minimum", "minLength", "maxItems", "additionalProperties"):
+        assert keyword not in text
+        assert keyword in json.dumps(agent_tools.list_tools())
+    functions = {t["function"]["name"]: t["function"] for t in offered["tools"]}
+    kinds = functions["find_evidence"]["parameters"]["properties"]["kinds"]
+    assert kinds["items"] == {"type": "string", "enum": list(agent_tools._KINDS)}
+
+
+def test_a_parameter_the_loop_hides_is_dropped_and_an_invented_one_refused(offer):
+    offered = offer()
+    assert offered["hidden"]["run_analysis"] == ["cancel", "kind", "regenerate"]
+    seen: list = []
+
+    def call_tool(name, args, actor):
+        seen.append(args)
+        return {}
+
+    sent = {"participant": "P01", "kind": "summary", "made_up": 1}
+    hidden = offered["hidden"]["run_analysis"]
+    agent_loop._run_tool("run_analysis", sent, call_tool, [], {}, hidden)
+    # The registry still sees, and refuses, a name it does not know.
+    assert seen == [{"participant": "P01", "made_up": 1}]
+
+
+def test_frames_go_only_to_a_model_that_sees_at_a_fixed_width(offer):
+    assert "get_frame" not in _names(offer())
+    offered = offer(sees=True)
+    assert _names(offered)[-1] == "finish" and "get_frame" in _names(offered)
+    frame = next(
+        t["function"] for t in offered["tools"] if t["function"]["name"] == "get_frame"
+    )
+    assert set(frame["parameters"]["properties"]) == {
+        "participant",
+        "timestamp",
+        "rect",
+    }
+    assert offered["args"]["get_frame"] == {"width": agent_loop.FRAME_WIDTH}
 
 
 # ---- Argument checks ----
@@ -900,6 +995,13 @@ def test_exclude_events_records_the_agent_and_keeps_others_off(scan):
     assert "excluded_by" not in event and "ev_1" not in _excluded()
 
 
+def test_exclude_events_says_when_nothing_matched(scan):
+    invented = _call("exclude_events", event_ids=["P01#30"])
+    assert invented["updated"] == 0
+    assert invented["hint"].startswith("No event matched.")
+    assert "hint" not in _call("exclude_events", event_ids=["ev_1"])
+
+
 def test_exclude_events_needs_a_selector(scan):
     everything = _refusal("exclude_events", start=0, end=100)
     assert everything.fields == {"reason": "bad_args"}
@@ -1217,6 +1319,23 @@ _TEXT_READS = [
 ]
 
 
+@pytest.mark.parametrize(("tool", "args"), [*_TEXT_READS, ("get_project", {})])
+def test_the_loops_view_shows_only_what_the_handler_returned(analyses, tool, args):
+    transcripts_server._manifest["redact_terms"] = ["acme", "hidden"]
+    analyses["summary"] = _SUMMARY
+    analyses["friction"] = {
+        "moments": [{"segment_ids": ["P01:1"], "rationale": "Hidden button"}]
+    }
+    result = _call(tool, **args)
+    text = agent_view.render(tool, args, result, 3000)
+    assert "acme" not in text.lower() and "hidden" not in text.lower()
+    # A quoted placeholder came from the handler, never from the view.
+    said = json.dumps(result)
+    assert all(found in said for found in re.findall(r"\[REDACTED_\d+\]", text))
+    if tool != "get_project":
+        assert "[REDACTED_" in text
+
+
 def _set_state(state, monkeypatch):
     """Put P01's transcript in *state*: checked, unchecked, terms or redacting."""
     if state == "checked":
@@ -1239,7 +1358,7 @@ def _set_state(state, monkeypatch):
 def _read_as(agent, tool, args):
     """``(reason, message)`` of a refusal, or ``(None, result)``, as *agent* reads."""
     if agent == "local":
-        result = agent_loop._run_tool(tool, args, agent_tools.call_tool, [])
+        result = agent_loop._run_tool(tool, args, agent_tools.call_tool, [], {}, [])
         if isinstance(result, dict) and set(result) == {"error"}:
             return "refused", result["error"]
         return None, result
@@ -1500,8 +1619,8 @@ def test_save_citations_points_claims_at_lines(analyses):
     assert read["made_by"] == {"summary": "agent:test", "citations": "agent:test"}
     assert read["claims"][2] == "Found it late"
     assert read["citations"] == [
-        {"claim": 1, "segment_ids": ["P01:1", "P01:2"]},
-        {"claim": 3, "segment_ids": ["P01:2"]},
+        {"claim": 1, "segment_ids": ["P01:1", "P01:2"], "starts": [10, 20]},
+        {"claim": 3, "segment_ids": ["P01:2"], "starts": [20]},
     ]
     json.dumps(read)
 
@@ -1825,8 +1944,10 @@ def runs(analyses, monkeypatch):
     monkeypatch.setattr(
         transcripts_server._orchestrator,
         "run_agent",
-        lambda key, pid, force=False: started.append((key, pid, force)),
+        lambda key, pid, force=False, skip=None: started.append((key, pid, force)),
     )
+    # Nothing really runs here, so asked passes would look stranded.
+    monkeypatch.setattr(transcripts_server._orchestrator, "_asked", {})
     monkeypatch.setattr(transcripts_server.llm_client, "is_model_installed", bool)
     monkeypatch.setattr(config, "LLM_SUMMARY_MODEL", "some-model")
     return started
@@ -1884,6 +2005,89 @@ def test_run_analysis_refusals(analyses, runs, monkeypatch):
     off = _refusal("run_analysis", participant="P01", kind="summary")
     assert (off.code, off.fields) == (403, {"reason": "ai_disabled"})
     assert runs == []
+
+
+def test_run_analysis_without_a_kind_writes_what_is_missing(analyses, runs):
+    result = _call("run_analysis", participant="P01")
+    assert (result["status"], result["queued"]) == (
+        "running",
+        ["summary", "citations", "friction"],
+    )
+    # The first pass starts now; the chain brings the rest.
+    assert runs == [("summary", "P01", True)]
+    writes = agent_tools.recent_activity()[-1]["writes"]
+    assert [w["id"] for w in writes] == ["summary", "citations", "friction"]
+    assert _call("get_analysis", participant="P01")["queued"] == result["queued"]
+
+    stopped = _call("run_analysis", participant="P01", cancel=True)
+    assert stopped["cancelled"] == ["summary", "citations", "friction"]
+    assert "queued" not in _call("get_analysis", participant="P01")
+
+
+def test_run_analysis_adds_the_report_only_when_told(analyses, runs):
+    analyses.update(summary=_SUMMARY, citations=[], friction={"moments": []})
+    analyses["citations"] = [{"sentence": "", "refs": []}]
+    done = _call("run_analysis", participant="P01")
+    assert (done["status"], done["stored"], runs) == (
+        "done",
+        ["summary", "citations", "friction"],
+        [],
+    )
+    more = _call("run_analysis", participant="P01", report=True)
+    assert (more["queued"], runs) == (["report"], [("report", "P01", True)])
+
+
+def test_run_analysis_without_a_kind_refusals(analyses, runs, monkeypatch):
+    vague = _refusal("run_analysis", participant="P01", regenerate=True)
+    assert vague.fields == {"reason": "bad_args"}
+    # An unchecked transcript: the caller could not read the result.
+    _unscreen()
+    unread = _refusal("run_analysis", participant="P01")
+    assert unread.fields == {"reason": "unredacted"}
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    off = _refusal("run_analysis", participant="P01")
+    assert off.fields == {"reason": "ai_disabled"}
+    # Stop still works after the switch went off.
+    assert _call("run_analysis", participant="P01", cancel=True)["cancelled"] == []
+    assert runs == []
+
+
+def test_get_analysis_never_misses_a_pass_that_ends_meanwhile(analyses, monkeypatch):
+    analyses["summary"] = _SUMMARY
+    states = transcripts_server.transcript_states
+    orch = transcripts_server._orchestrator
+    monkeypatch.setitem(orch._in_flight, "friction", {"P01"})
+
+    def ending():
+        # The pass commits once the reader has looked at what runs.
+        analyses["friction"] = {"moments": []}
+        orch._in_flight["friction"].clear()
+        return states()
+
+    monkeypatch.setattr(transcripts_server, "transcript_states", ending)
+    read = _call("get_analysis", participant="P01")
+    assert read["running"] == ["friction"] and "friction" in read["made_by"]
+
+
+def test_get_analysis_says_why_a_pass_failed(analyses, monkeypatch):
+    transcripts_server._manifest["redact_terms"] = ["acme"]
+    analyses["summary"] = _SUMMARY
+    analyses["friction"] = {"moments": [], "llm_ok": False}
+    errors = {"citations": "No answer about Acme."}
+    monkeypatch.setattr(
+        transcripts_server._orchestrator, "errors_for", lambda _pid: dict(errors)
+    )
+    failed = _call("get_analysis", participant="P01")["failed"]
+    assert failed == {
+        "citations": "No answer about [REDACTED_1].",
+        "friction": "The model call failed; no moments were picked.",
+    }
+    only = _call("get_analysis", participant="P01", kind="friction")
+    assert list(only["failed"]) == ["friction"]
+    # Never run is not a failure.
+    errors.clear()
+    del analyses["friction"]
+    assert "failed" not in _call("get_analysis", participant="P01")
 
 
 def test_get_analysis_names_what_is_still_running(analyses, monkeypatch):

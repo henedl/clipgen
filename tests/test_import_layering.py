@@ -120,6 +120,7 @@ _TREE_LAYERS = {
     "updater": 4,
     "workflows_runner": 4,
     "agent_client": 4,
+    "agent_view": 0,
     "titlecards": 5,
     "transcripts": 5,
     "viewer": 5,

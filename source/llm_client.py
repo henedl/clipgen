@@ -1340,6 +1340,7 @@ def chat(
     model: str | None = None,
     cancel_event: threading.Event | None = None,
     on_token: Callable[[str], None] | None = None,
+    must_call: bool = False,
 ) -> dict[str, Any] | None:
     """One model turn over a full conversation, with optional tool calling.
 
@@ -1347,11 +1348,14 @@ def chat(
     (``{"type": "function", "function": {name, description, parameters}}``).
     Returns ``{"content", "tool_calls"}``; each call is ``{id, name,
     arguments}`` with ``arguments`` parsed to a dict, or ``None`` when the
-    model wrote JSON that does not parse to an object. ``None`` on failure or
+    model wrote JSON that does not parse to an object. *must_call* rules out a
+    prose answer. ``None`` on failure or
     cancellation, exactly like :func:`generate`.
     """
     collected: list[dict[str, Any]] = []
-    text = _request(messages, model, cancel_event, on_token, tools, collected)
+    text = _request(
+        messages, model, cancel_event, on_token, tools, collected, must_call
+    )
     if text is None:
         return None
     for call in collected:
@@ -1370,6 +1374,7 @@ def _request(
     on_token: Callable[[str], None] | None,
     tools: list[dict[str, Any]] | None = None,
     tool_calls: list[dict[str, Any]] | None = None,
+    must_call: bool = False,
 ) -> str | None:
     """The request behind :func:`generate` and :func:`chat`.
 
@@ -1395,6 +1400,9 @@ def _request(
     }
     if tools:
         body["tools"] = tools
+        if must_call:
+            # Constrains the reply only; the prompt, and its cache, stay the same.
+            body["tool_choice"] = "required"
 
     # Whatever an earlier call on this thread left is not this call's reason.
     take_last_error()

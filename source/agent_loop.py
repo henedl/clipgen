@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import agent_view
 import collab
 import config
 import llm_client
@@ -38,12 +39,12 @@ ACTOR = "agent:local"
 # Model turns per investigation, and tool calls honoured per turn.
 MAX_TURNS = 12
 MAX_CALLS_PER_TURN = 4
-# One result's share of the smallest window, in characters.
+# One result's share of the smallest window, as agent_view.cost counts it.
 RESULT_CHARS = 3000
-# Conversation budget at the smallest window; the tool schemas take 1800 tokens more.
+# Conversation budget at the smallest window; tool schemas come on top.
 HISTORY_CHARS = 11000
-# Characters per token for history beyond the smallest window: event JSON measured 1.9.
-HISTORY_CHARS_PER_TOKEN = 1.4
+# History each extra token of window buys; event tables measured 2.4 a token.
+HISTORY_CHARS_PER_TOKEN = 2.2
 # Tokens left for the model's reply.
 REPLY_TOKENS = 1024
 # Most frames kept, however large the window.
@@ -61,10 +62,23 @@ FRAME_WIDTH = 768
 MAX_IMAGES = 2
 # What one frame costs in history; the router caps a frame at 400 tokens.
 IMAGE_CHARS = 1400
+# How to read agent_view's tables.
+_TABLES_NOTE = (
+    "Tool results are tables: each row follows cols, every_row holds values "
+    "all rows share, and not_shown counts rows left out, from the first one."
+)
+# Only one of these is true of a model, depending on its window.
+_FINDINGS_NOTE = "list_findings shows what earlier investigations found."
+_NO_FINDINGS_NOTE = (
+    "You cannot read earlier investigations or findings here. If the question "
+    "needs them, say so in finish."
+)
+# Small models forget the cut they were asked for once they have the answer.
+_MAKE_REMINDER = " If the researcher asked for clips or images, set make."
 _FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
-# How long a turn waits for transcripts it started, and how often it looks.
-TRANSCRIBE_WAIT_SECONDS = 3600
-TRANSCRIBE_POLL_SECONDS = 5.0
+# How long a turn waits for work it started, and how often it looks.
+WAIT_SECONDS = 3600
+POLL_SECONDS = 5.0
 # llama.cpp's wording when a request does not fit the window.
 _OVERFLOW = "exceeds the available context size"
 
@@ -72,8 +86,8 @@ _OVERFLOW = "exceeds the available context size"
 def budgets(context: int) -> dict[str, int]:
     """Result, history and kept-frame limits for a *context*-token window.
 
-    Extra tokens go to history, counted like numeric JSON. A step's unread
-    results must fit in history together, so one result gets a quarter.
+    Extra tokens go to history. A step's unread results must fit in history
+    together, so one result gets a quarter. Sizes are ``agent_view.cost``.
     """
     scale = context / llm_client.MIN_CONTEXT
     extra = max(0, context - llm_client.MIN_CONTEXT)
@@ -120,8 +134,9 @@ _FINISH_TOOL: dict[str, Any] = {
                     "type": "array",
                     "items": {"type": "string", "enum": list(MAKE_KINDS)},
                     "description": (
-                        "Only when the researcher asks for clips, screenshots, "
-                        "GIFs or a reel: cut the evidence moments into these."
+                        "Cuts the evidence moments into these. Set it whenever the "
+                        "researcher asks for clips, screenshots, GIFs or a reel, "
+                        "and never otherwise."
                     ),
                 },
             },
@@ -147,18 +162,37 @@ def openai_tools(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*tools, _FINISH_TOOL]
 
 
-# Params the loop sets itself.
-_LOOP_PARAMS = ("width",)
+# What a schema keeps for the local model; call_tool still checks the rest.
+_SCHEMA_KEYS = ("type", "enum", "items", "properties", "required")
+
+
+def _trimmed(schema: dict[str, Any], text: str = "") -> dict[str, Any]:
+    """*schema* without limits, defaults and long text; *text* describes it."""
+    kept = {key: schema[key] for key in _SCHEMA_KEYS if schema.get(key) is not None}
+    if "items" in kept:
+        kept["items"] = _trimmed(kept["items"])
+    if "properties" in kept:
+        kept["properties"] = {k: _trimmed(v) for k, v in kept["properties"].items()}
+    if not kept.get("required", True):
+        del kept["required"]
+    if text:
+        kept["description"] = text
+    return kept
 
 
 def local_tool(tool: dict[str, Any]) -> dict[str, Any]:
-    """A registry tool as the local model is offered it, without ``_LOOP_PARAMS``."""
-    properties = {
-        key: value
-        for key, value in tool["params"]["properties"].items()
-        if key not in _LOOP_PARAMS
+    """A registry tool as the local model is offered it, cut by its ``loop`` block."""
+    loop = tool["loop"]
+    known = tool["params"]["properties"]
+    params = _trimmed({**tool["params"], "properties": {}})
+    params["properties"] = {
+        name: _trimmed(known[name], text) for name, text in loop["params"].items()
     }
-    return {**tool, "params": {**tool["params"], "properties": properties}}
+    return {
+        "name": tool["name"],
+        "description": loop["description"],
+        "params": params,
+    }
 
 
 def investigate_model() -> str:
@@ -166,32 +200,12 @@ def investigate_model() -> str:
     return config.LLM_INVESTIGATE_MODEL or config.LLM_SUMMARY_MODEL
 
 
-def _rounded(value: Any) -> Any:
-    """*value* with floats cut to three decimals: long digit runs cost tokens."""
-    if isinstance(value, float):
-        return round(value, 3)
-    if isinstance(value, dict):
-        return {key: _rounded(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_rounded(item) for item in value]
-    return value
-
-
-def _clip(result: Any, limit: int = RESULT_CHARS) -> str:
-    """A tool result as JSON in at most *limit* characters."""
-    text = json.dumps(_rounded(result), ensure_ascii=False, default=str)
-    if len(text) <= limit:
-        return text
-    cut = len(text) - limit
-    return text[:limit] + f"… [{cut} more characters cut; narrow the request]"
-
-
 def _is_image(part: Any) -> bool:
     return isinstance(part, dict) and part.get("type") == "image_url"
 
 
 def _chars(messages: list[dict[str, Any]]) -> int:
-    """The conversation's size as JSON, each frame counted as ``IMAGE_CHARS``."""
+    """The conversation's cost as JSON, each frame counted as ``IMAGE_CHARS``."""
     total = 2 * len(messages)
     for message in messages:
         content = message.get("content")
@@ -199,8 +213,22 @@ def _chars(messages: list[dict[str, Any]]) -> int:
             text = [part for part in content if not _is_image(part)]
             total += IMAGE_CHARS * (len(content) - len(text))
             message = {**message, "content": text}
-        total += len(json.dumps(message, ensure_ascii=False))
+        total += agent_view.cost(json.dumps(message, ensure_ascii=False))
     return total
+
+
+def _last_turn(messages: list[dict[str, Any]]) -> int:
+    """Index of the newest assistant message; what follows is unread."""
+    return max(
+        (i for i, m in enumerate(messages) if m.get("role") == "assistant"),
+        default=-1,
+    )
+
+
+def _images(messages: list[dict[str, Any]]) -> int:
+    """How many frames *messages* carry."""
+    parts = [m["content"] for m in messages if isinstance(m.get("content"), list)]
+    return sum(_is_image(part) for content in parts for part in content)
 
 
 def _drop_frames(messages: list[dict[str, Any]], keep: int) -> None:
@@ -222,24 +250,28 @@ def _compact(
     messages: list[dict[str, Any]],
     budget: int = HISTORY_CHARS,
     frames: int = MAX_IMAGES,
+    target: int | None = None,
 ) -> None:
-    """Drop the oldest tool results until the conversation fits *budget*.
+    """Once the conversation outgrows *budget*, drop old results down to *target*.
 
-    Results after the last model turn are unread, so they stay; only the
-    overflow retry (budget 0) drops them. The newest result always stays.
-    Frames go first: *frames* stay, one on the overflow retry.
+    Any change to an earlier message makes llama.cpp read the prompt again
+    from there (Qwen can rewind only to saved points), so results go rarely
+    and many at once: *target* is half the budget unless given. Frames
+    likewise: past *frames*, half of them stay. Unread results and frames
+    stay; only the overflow retry (budget 0) drops those, down to the newest.
     """
-    _drop_frames(messages, frames if budget else 1)
+    unread = messages[_last_turn(messages) + 1 :]
+    if not budget:
+        _drop_frames(messages, 1)
+    elif _images(messages) > frames:
+        _drop_frames(messages, max(frames // 2, _images(unread)))
+    if _chars(messages) <= budget:
+        return
+    target = budget // 2 if target is None else target
     results = [m for m in messages if m.get("role") == "tool"]
-    keep = 1
-    if budget:
-        last = max(
-            (i for i, m in enumerate(messages) if m.get("role") == "assistant"),
-            default=-1,
-        )
-        keep = max(1, sum(1 for m in messages[last + 1 :] if m.get("role") == "tool"))
+    keep = max(1, sum(m.get("role") == "tool" for m in unread)) if budget else 1
     for message in results[: len(results) - keep]:
-        if _chars(messages) <= budget:
+        if _chars(messages) <= target:
             return
         if not message.get("dropped"):
             message["content"] = '{"note": "older result dropped to save space"}'
@@ -269,8 +301,13 @@ def _run_tool(
     arguments: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     frames: list[dict[str, Any]],
+    fixed: dict[str, Any],
+    hidden: list[str],
 ) -> Any:
     """Run one offered tool; a refusal comes back as ``{"error": ...}``.
+
+    *fixed* holds arguments the loop sets, such as a frame's width; *hidden*
+    names parameters it does not offer, dropped when the model sends one anyway.
 
     A frame ``get_frame`` grabbed joins *frames* as a label and an image part,
     and the model reads a short note in its place.
@@ -279,9 +316,9 @@ def _run_tool(
     if looking and len(frames) >= 2 * MAX_IMAGES:
         return {"error": f"Only {MAX_IMAGES} frames per step."}
     # A copy: handlers load media into their arguments, the step must not.
-    sent = json.loads(json.dumps(arguments))
-    if looking:
-        sent["width"] = FRAME_WIDTH
+    offered = {k: v for k, v in arguments.items() if k not in hidden}
+    asked = agent_view.sent_args(name, offered)
+    sent = {**json.loads(json.dumps(asked)), **fixed}
     try:
         result = call_tool(name, sent, ACTOR)
     except Exception as exc:
@@ -297,28 +334,32 @@ def _run_tool(
     return {"frame": label, "note": "The image follows."}
 
 
+def _wait(done: Callable[[], bool], cancel_event: threading.Event | None) -> None:
+    """Poll *done* until it is true, the wait is too long, or Stop."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not done() and time.monotonic() < deadline:
+        if cancel_event is None:
+            time.sleep(POLL_SECONDS)
+        elif cancel_event.wait(POLL_SECONDS):
+            return
+
+
 def _await_transcripts(
-    name: str,
-    started: Any,
+    started: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     cancel_event: threading.Event | None,
 ) -> dict[str, Any]:
-    """After *name* queued transcripts, *started* plus how each one ended.
+    """*started* plus how each transcript it queued ended.
 
-    Any other result passes through. The step shows on the page meanwhile.
-
-    A transcript stops the wait once it is readable, or once nothing more is
-    coming: no transcription or Redact pass left to run.
+    The step shows on the page meanwhile. A transcript stops the wait once it
+    is readable, or once nothing more is coming: no transcription or Redact
+    pass left to run.
     """
-    queued = isinstance(started, dict) and started.get("queued")
-    if name != "start_transcription" or not queued:
-        return started
-    pids = list(queued)
-    deadline = time.monotonic() + TRANSCRIBE_WAIT_SECONDS
-    waiting = list(pids)
+    waiting = list(started["queued"])
     ready: list[str] = []
     stuck: dict[str, str] = {}
-    while waiting:
+
+    def done() -> bool:
         rows = {p["id"]: p for p in call_tool("get_project", {}, ACTOR)["participants"]}
         for pid in list(waiting):
             row = rows.get(pid) or {}
@@ -332,15 +373,10 @@ def _await_transcripts(
             else:
                 stuck[pid] = "Transcription did not finish."
             waiting.remove(pid)
-        if not waiting:
-            break
-        if time.monotonic() >= deadline:
-            stuck.update(dict.fromkeys(waiting, "Still transcribing."))
-            break
-        if cancel_event is not None and cancel_event.wait(TRANSCRIBE_POLL_SECONDS):
-            break
-        if cancel_event is None:
-            time.sleep(TRANSCRIBE_POLL_SECONDS)
+        return not waiting
+
+    _wait(done, cancel_event)
+    stuck.update(dict.fromkeys(waiting, "Still transcribing."))
     answer: dict[str, Any] = {**started, "ready": ready}
     if stuck:
         answer["not_ready"] = stuck
@@ -351,6 +387,65 @@ def _await_transcripts(
         hints.append("Tell the researcher which ones are not ready.")
     answer["hint"] = " ".join(hints)
     return answer
+
+
+def _await_analyses(
+    started: dict[str, Any],
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    cancel_event: threading.Event | None,
+) -> dict[str, Any]:
+    """How each pass ``run_analysis`` *started*, or found running, ended."""
+    pid = started["participant"]
+    asked = [*started.get("queued", []), *started.get("running", [])]
+    seen: dict[str, Any] = {}
+
+    def left() -> list[str]:
+        live = [*seen.get("running", []), *seen.get("queued", [])]
+        return [kind for kind in asked if kind in live]
+
+    def done() -> bool:
+        seen.clear()
+        seen.update(call_tool("get_analysis", {"participant": pid}, ACTOR))
+        return not left()
+
+    _wait(done, cancel_event)
+    failed = seen.get("failed", {})
+    unwritten = {
+        kind: failed.get(kind)
+        or ("Still being written." if kind in left() else "It was not written.")
+        for kind in asked
+        if kind in failed or kind not in seen["made_by"]
+    }
+    written = [kind for kind in asked if kind not in unwritten]
+    answer: dict[str, Any] = {"participant": pid, "written": written}
+    hints = []
+    if written:
+        hints.append("Read them with get_analysis now.")
+    if unwritten:
+        answer["not_written"] = unwritten
+        hints.append("Tell the researcher what was not written, and why.")
+    answer["hint"] = " ".join(hints)
+    return answer
+
+
+def _await_work(
+    name: str,
+    result: Any,
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    cancel_event: threading.Event | None,
+) -> Any:
+    """*result*, once the work the tool *name* started has ended."""
+    if not isinstance(result, dict):
+        return result
+    try:
+        if name == "start_transcription" and result.get("queued"):
+            return _await_transcripts(result, call_tool, cancel_event)
+        if name == "run_analysis" and result.get("status") == "running":
+            return _await_analyses(result, call_tool, cancel_event)
+    except Exception as exc:
+        # The study changed meanwhile, such as a setting that now refuses.
+        return {"error": str(getattr(exc, "message", exc))}
+    return result
 
 
 def _evidence(raw: Any) -> list[dict[str, Any]]:
@@ -435,18 +530,23 @@ def _ask(
     model: str | None,
     cancel_event: threading.Event | None,
     history: int = HISTORY_CHARS,
+    must_call: bool = False,
 ) -> dict[str, Any] | str:
-    """One model turn, or the reason there was none.
+    """One model turn, or the reason there was none; *must_call* bars prose.
 
     A request the window cannot hold is retried at half the *history* budget,
     then with every older result dropped: token counts vary by model and text.
     """
     for budget in (None, history // 2, 0):
         if budget is not None:
-            _compact(messages, budget)
+            _compact(messages, budget, target=budget)
         sent = [{k: v for k, v in m.items() if k != "dropped"} for m in messages]
         turn = llm_client.chat(
-            sent, tools=tools, model=model, cancel_event=cancel_event
+            sent,
+            tools=tools,
+            model=model,
+            cancel_event=cancel_event,
+            must_call=must_call,
         )
         if turn is not None:
             return turn
@@ -478,32 +578,111 @@ def _history(
     return messages
 
 
+def _cancel_started(
+    started: list[tuple[str, dict[str, Any]]],
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    on_step: Callable[[dict[str, Any]], None] | None,
+) -> None:
+    """Cancel the scans and analyses a stopped turn *started*.
+
+    Each is the call that cancels it. One that already ended leaves no step.
+    """
+    for name, arguments in started:
+        step: dict[str, Any] = {"tool": name, "arguments": arguments, "ok": True}
+        began = time.monotonic()
+        try:
+            result = call_tool(name, arguments, ACTOR)
+        except Exception as exc:
+            if getattr(exc, "fields", {}).get("reason") == "already_ended":
+                continue
+            step.update(ok=False, error=str(getattr(exc, "message", exc)))
+        else:
+            if isinstance(result, dict) and result.get("cancelled") == []:
+                continue
+        step["ms"] = round((time.monotonic() - began) * 1000)
+        if on_step is not None:
+            on_step(step)
+
+
+def _cancel_call(name: str, result: Any) -> tuple[str, dict[str, Any]] | None:
+    """The call that cancels what *name* just started; None when nothing runs on."""
+    if not isinstance(result, dict):
+        return None
+    if name == "start_scan" and result.get("task_id"):
+        return "cancel_scan", {"task_id": result["task_id"]}
+    if name == "run_analysis" and result.get("queued"):
+        return name, {"participant": result["participant"], "cancel": True}
+    return None
+
+
+def _call_message(turn: dict[str, Any], calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """The model's turn as the assistant message the next request carries."""
+    return {
+        "role": "assistant",
+        "content": turn["content"],
+        "tool_calls": [
+            {
+                "id": call["id"],
+                "type": "function",
+                "function": {
+                    "name": call["name"],
+                    "arguments": json.dumps(call["arguments"] or {}),
+                },
+            }
+            for call in calls
+        ],
+    }
+
+
+def _system(offered: set[str], withheld: list[str]) -> str:
+    """The system prompt, with a line for each thing only some models can do."""
+    lines = [config.LLM_INVESTIGATE_SYSTEM, _TABLES_NOTE]
+    if "list_findings" in offered:
+        lines.append(_FINDINGS_NOTE)
+    elif "list_findings" in withheld:
+        lines.append(_NO_FINDINGS_NOTE)
+    if "get_frame" in offered:
+        # Only a model that can see is told about looking.
+        lines.append(config.LLM_INVESTIGATE_VISION)
+    return "\n".join(lines)
+
+
+def _refusal(name: str, withheld: list[str]) -> str:
+    """Why a tool the model was not offered will not run; small models invent some."""
+    if name in withheld:
+        return f"{name} needs a model with a larger window."
+    if name in ("make_clips", "make_reel"):
+        return "Cuts are made by finish: list the moments and set make."
+    return f"No tool named {name} here."
+
+
 def run_investigation(
     question: str,
-    tools: list[dict[str, Any]],
+    offer: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     cancel_event: threading.Event | None = None,
     on_step: Callable[[dict[str, Any]], None] | None = None,
     model: str | None = None,
     history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Let the local model work *question* out with *tools*.
+    """Let the local model work *question* out with the tools in *offer*.
 
-    *tools* is ``openai_tools(...)`` output; *call_tool* runs one by name and
-    raises on refusal (its message goes back to the model). *on_step* receives
-    each tool call as it finishes. *history* is the thread's earlier turns.
+    *offer* is ``agent_tools.loop_offer``'s answer: the model's ``window``, its
+    ``tools`` in the chat shape, the ``args`` the loop adds to a call, the
+    ``hidden`` parameters it drops from one, and the ``withheld`` tools that need a larger window. *call_tool* runs one by name
+    and raises on refusal (its message goes back to the model). *on_step*
+    receives each tool call as it finishes. *history* is the thread's earlier
+    turns.
     Returns ``{status, answer, evidence, artifacts, error}`` with status
     ``done``, ``failed`` or ``cancelled``. ``finish`` may ask for the evidence
     to be cut into clips, stills or a reel; ``artifacts`` names them. A
-    cancelled turn cancels the scans it started.
+    cancelled turn cancels the scans and analyses it started.
     """
-    limits = budgets(llm_client.context_tokens(model or investigate_model()))
-    system = config.LLM_INVESTIGATE_SYSTEM
-    if any(tool["function"]["name"] == "get_frame" for tool in tools):
-        # Only a model that can see is told about looking.
-        system += "\n" + config.LLM_INVESTIGATE_VISION
+    tools = offer["tools"]
+    limits = budgets(offer["window"])
+    offered = {tool["function"]["name"] for tool in tools}
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system},
+        {"role": "system", "content": _system(offered, offer["withheld"])},
         *_history(history, limits["result"]),
         {"role": "user", "content": question},
     ]
@@ -517,38 +696,26 @@ def run_investigation(
             "error": error,
         }
 
-    # Scans this turn queued; Stop cancels the ones still running.
-    scans: list[str] = []
+    # Calls that cancel what this turn started; Stop makes them.
+    undo: list[tuple[str, dict[str, Any]]] = []
 
     def cancelled() -> dict[str, Any]:
-        for task_id in scans:
-            arguments = {"task_id": task_id}
-            step: dict[str, Any] = {"tool": "cancel_scan", "arguments": arguments}
-            started = time.monotonic()
-            try:
-                call_tool("cancel_scan", arguments, ACTOR)
-                step["ok"] = True
-            except Exception as exc:
-                if getattr(exc, "fields", {}).get("reason") == "already_ended":
-                    continue
-                step.update(ok=False, error=str(getattr(exc, "message", exc)))
-            step["ms"] = round((time.monotonic() - started) * 1000)
-            if on_step is not None:
-                on_step(step)
+        _cancel_started(undo, call_tool, on_step)
         return outcome("cancelled")
 
     # A prose answer the model gave before being asked to call finish.
     prose = ""
-    for turn_number in range(1, MAX_TURNS + 1):
-        offered = [_FINISH_TOOL] if prose else tools
+    # Calls other than finish, made once only finish is left.
+    strays = 0
+    # One extra try after the last step. A changed tool list would empty the cache.
+    for turn_number in range(1, MAX_TURNS + 2):
         if turn_number == MAX_TURNS:
-            # Out of turns: the only move left is to answer.
-            offered = [_FINISH_TOOL]
             nudge = "You are out of steps. Call finish now with what you found."
+            nudge += _MAKE_REMINDER
             messages.append({"role": "user", "content": nudge})
-        offered_names = {tool["function"]["name"] for tool in offered}
+        closing = bool(prose) or turn_number >= MAX_TURNS
         _compact(messages, limits["history"], limits["frames"])
-        turn = _ask(messages, offered, model, cancel_event, limits["history"])
+        turn = _ask(messages, tools, model, cancel_event, limits["history"], closing)
         if cancel_event is not None and cancel_event.is_set():
             return cancelled()
         if isinstance(turn, str):
@@ -556,32 +723,17 @@ def run_investigation(
             return outcome("done", prose) if prose else outcome("failed", error=turn)
         calls = turn["tool_calls"][:MAX_CALLS_PER_TURN]
         if not calls:
-            if prose or turn_number == MAX_TURNS:
+            if closing:
                 # Plain text again: take it as the answer, without evidence.
                 return outcome("done", turn["content"] or prose)
             # Small models often answer in prose; ask once for the evidence.
             prose = turn["content"]
             messages.append({"role": "assistant", "content": prose})
             nudge = "Now call finish with that answer and the moments that support it."
+            nudge += _MAKE_REMINDER
             messages.append({"role": "user", "content": nudge})
             continue
-        messages.append(
-            {
-                "role": "assistant",
-                "content": turn["content"],
-                "tool_calls": [
-                    {
-                        "id": call["id"],
-                        "type": "function",
-                        "function": {
-                            "name": call["name"],
-                            "arguments": json.dumps(call["arguments"] or {}),
-                        },
-                    }
-                    for call in calls
-                ],
-            }
-        )
+        messages.append(_call_message(turn, calls))
         # Frames this step grabbed; they follow the tool results as one message.
         frames: list[dict[str, Any]] = []
         for call in calls:
@@ -601,22 +753,29 @@ def run_investigation(
             started = time.monotonic()
             if arguments is None:
                 result: Any = {"error": "The arguments were not a JSON object."}
-            elif call["name"] not in offered_names:
-                # Small models invent tools; only the offered ones may run.
-                result = {"error": f"No tool named {call['name']} here."}
+            elif closing:
+                result = {"error": "Only finish is left. Call finish now."}
+            elif call["name"] not in offered:
+                result = {"error": _refusal(call["name"], offer["withheld"])}
             else:
-                result = _run_tool(call["name"], arguments, call_tool, frames)
+                result = _run_tool(
+                    call["name"],
+                    arguments,
+                    call_tool,
+                    frames,
+                    offer["args"].get(call["name"], {}),
+                    offer["hidden"].get(call["name"], []),
+                )
             step["ok"] = not (isinstance(result, dict) and "error" in result)
-            started_scan = call["name"] == "start_scan" and step["ok"]
-            if started_scan and isinstance(result, dict) and result.get("task_id"):
-                scans.append(result["task_id"])
+            if step["ok"] and (cancel := _cancel_call(call["name"], result)):
+                undo.append(cancel)
             if not step["ok"]:
                 step["error"] = str(result["error"])
             step["ms"] = round((time.monotonic() - started) * 1000)
             if on_step is not None:
                 on_step(step)
-            result = _await_transcripts(call["name"], result, call_tool, cancel_event)
-            text = _clip(result, limits["result"])
+            result = _await_work(call["name"], result, call_tool, cancel_event)
+            text = agent_view.render(call["name"], arguments, result, limits["result"])
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": text}
             )
@@ -624,6 +783,9 @@ def run_investigation(
                 return cancelled()
         if frames:
             messages.append({"role": "user", "content": frames})
+        strays += closing
+        if strays > 1:
+            break
     if prose:
         return outcome("done", prose)
     return outcome("failed", error="The model did not finish within its steps.")
@@ -727,7 +889,7 @@ def delete_investigation(investigation_id: str) -> bool:
 
 def start_investigation(
     question: str,
-    tools: list[dict[str, Any]],
+    offer: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     thread_id: str = "",
 ) -> dict[str, Any] | None:
@@ -772,7 +934,7 @@ def start_investigation(
         try:
             result = run_investigation(
                 turn["question"],
-                tools,
+                offer,
                 call_tool,
                 cancel,
                 turn["steps"].append,
