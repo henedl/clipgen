@@ -57,9 +57,21 @@ def model(monkeypatch):
     sent: list = []
 
     def fake_chat(
-        messages, *, tools=None, model=None, cancel_event=None, on_token=None
+        messages,
+        *,
+        tools=None,
+        model=None,
+        cancel_event=None,
+        on_token=None,
+        must_call=False,
     ):
-        sent.append({"messages": json.loads(json.dumps(messages)), "tools": tools})
+        sent.append(
+            {
+                "messages": json.loads(json.dumps(messages)),
+                "tools": tools,
+                "must_call": must_call,
+            }
+        )
         turn = script.pop(0)
         if callable(turn):
             turn = turn()
@@ -338,6 +350,8 @@ def test_the_last_step_asks_for_finish_with_the_same_tools(model, monkeypatch):
     assert "out of steps" in sent[2]["messages"][-1]["content"]
     # A changed tool list would make the model read the whole prompt again.
     assert all(request["tools"] == TOOLS for request in sent)
+    # Instead the reply must be a call, so an answer brings its evidence.
+    assert [request["must_call"] for request in sent] == [False, False, True]
 
 
 def test_a_stray_call_on_the_last_step_gets_one_more_try(model, monkeypatch):
@@ -489,7 +503,7 @@ def test_an_overfull_request_first_keeps_half_the_history(model, monkeypatch):
     script += [_turn(_call("describe_detector", f"c{n}")) for n in range(4)]
     script += [None, _finish("Fits now.")]
 
-    result, _steps = _run(model, lambda name, arguments, actor: {"text": "x" * 900})
+    result, _steps = _run(model, lambda name, arguments, actor: {"text": "x" * 850})
 
     assert result["answer"] == "Fits now."
     results = [m["content"] for m in sent[5]["messages"] if m["role"] == "tool"]

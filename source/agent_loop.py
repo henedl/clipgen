@@ -65,7 +65,8 @@ IMAGE_CHARS = 1400
 # How to read agent_view's tables.
 _TABLES_NOTE = (
     "Tool results are tables: each row follows cols, every_row holds values "
-    "all rows share, and not_shown counts rows left out, from the first one."
+    "all rows share, and not_shown counts rows left out, from the first one. "
+    "A line_id such as P01#12 names a line; its time is in start."
 )
 # Only one of these is true of a model, depending on its window.
 _FINDINGS_NOTE = "list_findings shows what earlier investigations found."
@@ -73,6 +74,8 @@ _NO_FINDINGS_NOTE = (
     "You cannot read earlier investigations or findings here. If the question "
     "needs them, say so in finish."
 )
+# Small models forget the cut they were asked for once they have the answer.
+_MAKE_REMINDER = " If the researcher asked for clips or images, set make."
 _FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
 # How long a turn waits for work it started, and how often it looks.
 WAIT_SECONDS = 3600
@@ -132,8 +135,9 @@ _FINISH_TOOL: dict[str, Any] = {
                     "type": "array",
                     "items": {"type": "string", "enum": list(MAKE_KINDS)},
                     "description": (
-                        "Only when the researcher asks for clips, screenshots, "
-                        "GIFs or a reel: cut the evidence moments into these."
+                        "Cuts the evidence moments into these. Set it whenever the "
+                        "researcher asks for clips, screenshots, GIFs or a reel, "
+                        "and never otherwise."
                     ),
                 },
             },
@@ -524,8 +528,9 @@ def _ask(
     model: str | None,
     cancel_event: threading.Event | None,
     history: int = HISTORY_CHARS,
+    must_call: bool = False,
 ) -> dict[str, Any] | str:
-    """One model turn, or the reason there was none.
+    """One model turn, or the reason there was none; *must_call* bars prose.
 
     A request the window cannot hold is retried at half the *history* budget,
     then with every older result dropped: token counts vary by model and text.
@@ -535,7 +540,11 @@ def _ask(
             _compact(messages, budget, target=budget)
         sent = [{k: v for k, v in m.items() if k != "dropped"} for m in messages]
         turn = llm_client.chat(
-            sent, tools=tools, model=model, cancel_event=cancel_event
+            sent,
+            tools=tools,
+            model=model,
+            cancel_event=cancel_event,
+            must_call=must_call,
         )
         if turn is not None:
             return turn
@@ -700,10 +709,11 @@ def run_investigation(
     for turn_number in range(1, MAX_TURNS + 2):
         if turn_number == MAX_TURNS:
             nudge = "You are out of steps. Call finish now with what you found."
+            nudge += _MAKE_REMINDER
             messages.append({"role": "user", "content": nudge})
         closing = bool(prose) or turn_number >= MAX_TURNS
         _compact(messages, limits["history"], limits["frames"])
-        turn = _ask(messages, tools, model, cancel_event, limits["history"])
+        turn = _ask(messages, tools, model, cancel_event, limits["history"], closing)
         if cancel_event is not None and cancel_event.is_set():
             return cancelled()
         if isinstance(turn, str):
@@ -718,6 +728,7 @@ def run_investigation(
             prose = turn["content"]
             messages.append({"role": "assistant", "content": prose})
             nudge = "Now call finish with that answer and the moments that support it."
+            nudge += _MAKE_REMINDER
             messages.append({"role": "user", "content": nudge})
             continue
         messages.append(_call_message(turn, calls))

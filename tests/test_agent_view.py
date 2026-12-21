@@ -167,7 +167,7 @@ def test_evidence_becomes_columns_with_shared_values_said_once():
         ["ev_1", 10, 12.5],
     )
     assert _rows(shown["transcript"])[1] == {
-        "id": "P01:1",
+        "line_id": "P01#1",
         "start": 4,
         "end": 7.812,
         "text": "I am looking for the export button.",
@@ -205,8 +205,8 @@ def test_a_transcript_page_names_the_line_after_the_last_one_shown():
     }
     shown = _render("get_transcript", page, participant="P01", offset=100)
     kept = len(shown["segments"]["rows"])
-    assert list(shown)[:2] == ["total", "next_offset"]
-    assert shown["next_offset"] == 100 + kept
+    assert list(shown)[:3] == ["total", "next_offset", "rows_left"]
+    assert (shown["next_offset"], shown["rows_left"]) == (100 + kept, 600 - kept)
     assert shown["segments"]["every_row"] == {"speaker": "Speaker 1"}
     last = {**page, "segments": page["segments"][-5:], "total": 700}
     assert "next_offset" not in _render("get_transcript", last, offset=695)
@@ -225,7 +225,11 @@ def test_search_hits_keep_their_neighbours_as_text():
     shown = _render("search_transcript", result)
     assert shown["unchecked"] == ["P02"]
     (row,) = _rows(shown["results"])
-    assert (row["participant"], row["id"], row["before"]) == ("P01", "P01:5", ["Hm."])
+    assert (row["participant"], row["line_id"], row["before"]) == (
+        "P01",
+        "P01#5",
+        ["Hm."],
+    )
     empty = {**result, "total_count": 0, "counts_by_participant": {}, "results": []}
     assert _render("search_transcript", empty) == {
         "total_count": 0,
@@ -257,7 +261,7 @@ _ANALYSIS = {
     "made_by": {"summary": "app", "citations": "agent:scout", "friction": "app"},
     "summary": "They got lost. They gave up.",
     "claims": ["They got lost.", "They gave up."],
-    "citations": [{"claim": 2, "segment_ids": ["P01:7"]}],
+    "citations": [{"claim": 2, "segment_ids": ["P01:7"], "starts": [28.0]}],
     "friction": {
         "moments": [
             {
@@ -278,17 +282,17 @@ _ANALYSIS = {
 def test_an_analysis_puts_each_claims_lines_beside_it():
     shown = _render("get_analysis", _ANALYSIS, participant="P01")
     assert _rows(shown["summary"]) == [
-        {"claim": "They got lost.", "lines": []},
-        {"claim": "They gave up.", "lines": ["P01:7"]},
+        {"claim": "They got lost.", "said_at": [], "line_ids": []},
+        {"claim": "They gave up.", "said_at": [28], "line_ids": ["P01#7"]},
     ]
     assert json.dumps(shown).count("They gave up.") == 1
     assert shown["made_by"] == {"citations": "agent:scout"}
     assert shown["friction_is_older_than_the_summary"] is True
     (moment,) = _rows(shown["friction"])
-    assert (moment["start"], moment["why"], moment["lines"]) == (
+    assert (moment["start"], moment["why"], moment["line_ids"]) == (
         28,
         "Gave up",
-        ["P01:7"],
+        ["P01#7"],
     )
     # The report takes what is left.
     assert shown["report"].startswith("## Overview")
@@ -305,6 +309,16 @@ def test_asking_for_citations_brings_the_claims_they_support():
     # The registry still sees, and refuses, a kind it does not know.
     odd = {"participant": "P01", "kind": "observations"}
     assert agent_view.sent_args("get_analysis", odd) == odd
+
+
+def test_a_line_id_never_looks_like_a_time_and_marks_still_find_it():
+    text = agent_view.render("find_evidence", {}, _evidence(), LIMIT)
+    assert "P01#1" in text and "P01:" not in text
+    asked = {"segment_ids": ["P01#1", "P01:2"], "label": "lost #1"}
+    assert agent_view.sent_args("add_marks", asked) == {
+        "segment_ids": ["P01:1", "P01:2"],
+        "label": "lost #1",
+    }
 
 
 def test_an_analysis_names_what_is_not_stored():

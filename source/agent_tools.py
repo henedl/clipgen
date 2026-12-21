@@ -578,6 +578,7 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
             {
                 "claim": n,
                 "segment_ids": [ids[ref["segment_index"]] for ref in claim["refs"]],
+                "starts": [ref["start"] for ref in claim["refs"]],
             }
             for n, claim in enumerate(stored["citations"], start=1)
             if claim["refs"]
@@ -1094,7 +1095,7 @@ TOOLS: list[dict[str, Any]] = [
         "writes": False,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": ("One detector's parameters with defaults and limits."),
+            "description": "One detector's parameters with defaults and limits.",
             "params": {
                 "detector": "Name from get_project.",
             },
@@ -1203,7 +1204,7 @@ TOOLS: list[dict[str, Any]] = [
         "writes": False,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": ("A scan's status, and its events once it completes."),
+            "description": "A scan's status, and its events once it completes.",
             "params": {
                 "task_id": "",
                 "wait_seconds": "Wait for the end, up to 25.",
@@ -1274,7 +1275,9 @@ TOOLS: list[dict[str, Any]] = [
         "writes": False,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": ("Finds transcript lines that contain a phrase."),
+            "description": (
+                "Finds the lines with a word or phrase, in every transcript."
+            ),
             "params": {
                 "query": "",
                 "participant": "Omit to search everyone.",
@@ -1334,7 +1337,7 @@ TOOLS: list[dict[str, Any]] = [
         "writes": True,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": ("Transcribes participants that have no transcript yet."),
+            "description": "Transcribes participants that have no transcript yet.",
             "params": {
                 "participants": "",
             },
@@ -1610,9 +1613,9 @@ TOOLS: list[dict[str, Any]] = [
         "writes": True,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": ("Marks transcript lines as evidence."),
+            "description": "Marks transcript lines as evidence.",
             "params": {
-                "segment_ids": "Line ids, such as P01:12.",
+                "segment_ids": "Line ids, such as P01#12.",
                 "category": "Key from get_project's mark_categories.",
                 "label": "Short note.",
             },
@@ -1645,7 +1648,7 @@ TOOLS: list[dict[str, Any]] = [
         "loop": {
             "window": llm_client.MIN_CONTEXT,
             "vision": True,
-            "description": ("Shows you one video frame."),
+            "description": "Shows you one video frame.",
             "params": {
                 "participant": "",
                 "timestamp": "",
@@ -1681,7 +1684,7 @@ TOOLS: list[dict[str, Any]] = [
         "writes": True,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": ("Saves a named screen region for scans."),
+            "description": "Saves a named screen region for scans.",
             "params": {
                 "name": "",
                 "participant": "Whose video it was read on.",
@@ -1697,7 +1700,7 @@ TOOLS: list[dict[str, Any]] = [
         "writes": True,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": ("Stops a scan you started."),
+            "description": "Stops a scan you started.",
             "params": {
                 "task_id": "",
             },

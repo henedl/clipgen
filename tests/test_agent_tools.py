@@ -1596,8 +1596,8 @@ def test_save_citations_points_claims_at_lines(analyses):
     assert read["made_by"] == {"summary": "agent:test", "citations": "agent:test"}
     assert read["claims"][2] == "Found it late"
     assert read["citations"] == [
-        {"claim": 1, "segment_ids": ["P01:1", "P01:2"]},
-        {"claim": 3, "segment_ids": ["P01:2"]},
+        {"claim": 1, "segment_ids": ["P01:1", "P01:2"], "starts": [10, 20]},
+        {"claim": 3, "segment_ids": ["P01:2"], "starts": [20]},
     ]
     json.dumps(read)
 

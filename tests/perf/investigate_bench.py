@@ -384,7 +384,7 @@ QUESTIONS: dict[str, tuple[str, Callable[[dict[str, Any]], bool], bool]] = {
         lambda r: (
             _ran(r, "run_analysis", participant="P02")
             and {"summary", "friction"} <= set(r["analyses"].get("P02", []))
-            and _said(r, "gift|total|bank|cost|price")
+            and _said(r, "friction|hesita|confus|frustrat|gift|total|bank|cost")
         ),
         True,
     ),

@@ -24,23 +24,24 @@ _EVENT = {
     "region": "region",
     "task_id": "task_id",
 }
+# Times lead and line ids close a row: small models take P01:40 for a time.
 _LINE = {
-    "id": "segment_id",
     "start": "start",
     "end": "end",
     "speaker": "speaker_name",
     "text": "text",
+    "line_id": "segment_id",
 }
 _HIT = {"participant": "participant", **_LINE, "before": "before", "after": "after"}
 _MARK = {
-    "id": "id",
-    "line": "segment_id",
     "start": "start",
     "end": "end",
     "category": "category",
     "severity": "severity",
     "label": "label",
     "text": "text",
+    "line_id": "segment_id",
+    "id": "id",
 }
 _OBSERVATION = {
     "row": "row",
@@ -55,7 +56,7 @@ _MOMENT = {
     "category": "category",
     "why": "rationale",
     "score": "score",
-    "lines": "segment_ids",
+    "line_ids": "segment_ids",
 }
 _PASSES = ("summary", "citations", "friction")
 
@@ -100,7 +101,7 @@ def _table(rows: list[dict[str, Any]], columns: dict[str, str]) -> dict[str, Any
         name: column[0]
         for name, column in cells.items()
         if len(rows) > 1
-        and name not in ("id", "start", "text")
+        and name not in ("id", "line_id", "start", "text")
         and all(value == column[0] for value in column)
     }
     shown = [name for name in cells if name not in same]
@@ -149,6 +150,7 @@ def _fit(
             if offset is not None:
                 # Always moves on, even past a line too long to show.
                 answer["next_offset"] = offset + max(kept, 1)
+                answer["rows_left"] = total - max(kept, 1)
             else:
                 missing[name] = _missing(table, kept, total)
         if missing:
@@ -180,6 +182,16 @@ def _cut(text: str, limit: int) -> str:
         return text
     more = len(text) - len(shown)
     return f"{shown}… [{more} more characters cut; narrow the request]"
+
+
+def _line_names(ids: list[str]) -> list[str]:
+    """Line ids as the model sees them: ``P01:40`` reads as a time, ``P01#40`` not."""
+    return [line_id.replace(":", "#") for line_id in ids]
+
+
+def _named(row: dict[str, Any]) -> dict[str, Any]:
+    """*row* with its line id as the model sees it."""
+    return {**row, "segment_id": str(row.get("segment_id") or "").replace(":", "#")}
 
 
 def _picked(result: dict[str, Any], *keys: str) -> dict[str, Any]:
@@ -241,7 +253,12 @@ def _evidence(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
         "observations": _OBSERVATION,
     }
     tables = {
-        kind: _table(result[kind], columns[kind])
+        kind: _table(
+            [_named(row) for row in result[kind]]
+            if kind in ("transcript", "marks")
+            else result[kind],
+            columns[kind],
+        )
         for kind in columns
         if result.get(kind)
     }
@@ -258,7 +275,7 @@ def _search(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
     }
     hits = [
         {
-            **hit,
+            **_named(hit),
             **{
                 side: [line["text"] for line in hit[side]]
                 for side in ("before", "after")
@@ -288,7 +305,7 @@ def _transcript(result: dict[str, Any], args: dict[str, Any], limit: int) -> str
     offset = args.get("offset") or 0
     return _fit(
         {"total": result["total"]},
-        {"segments": _table(result["segments"], _LINE)},
+        {"segments": _table([_named(row) for row in result["segments"]], _LINE)},
         limit,
         {"segments": max(0, result["total"] - offset)},
         offset,
@@ -308,14 +325,23 @@ def _analysis(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
     head.update(_picked(result, "running", "queued", "failed"))
     tables: dict[str, dict[str, Any]] = {}
     if result.get("claims"):
-        cited = {c["claim"]: c["segment_ids"] for c in result.get("citations") or []}
+        cited = {c["claim"]: c for c in result.get("citations") or []}
         claims = [
-            {"claim": claim, "lines": cited.get(n, [])}
+            {
+                "claim": claim,
+                "said_at": cited.get(n, {}).get("starts", []),
+                "line_ids": _line_names(cited.get(n, {}).get("segment_ids", [])),
+            }
             for n, claim in enumerate(result["claims"], start=1)
         ]
-        tables["summary"] = _table(claims, {"claim": "claim", "lines": "lines"})
+        columns = {key: key for key in ("claim", "said_at", "line_ids")}
+        tables["summary"] = _table(claims, columns)
     if friction := result.get("friction"):
-        tables["friction"] = _table(friction["moments"], _MOMENT)
+        moments = [
+            {**moment, "segment_ids": _line_names(moment.get("segment_ids") or [])}
+            for moment in friction["moments"]
+        ]
+        tables["friction"] = _table(moments, _MOMENT)
         if friction["stale"]:
             head["friction_is_older_than_the_summary"] = True
     report = result.get("report")
@@ -381,8 +407,11 @@ def sent_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
     """*args* as the handler gets them.
 
     A summary and its citations are read together, so asking for one fetches
-    both; the view then shows only those.
+    both; the view then shows only those. Line ids go back to their real form.
     """
+    if name == "add_marks" and isinstance(args.get("segment_ids"), list):
+        ids = [str(line_id).replace("#", ":") for line_id in args["segment_ids"]]
+        return {**args, "segment_ids": ids}
     if name == "get_analysis" and args.get("kind") in ("summary", "citations"):
         return {key: value for key, value in args.items() if key != "kind"}
     return dict(args)

@@ -722,6 +722,18 @@ class TestChat:
         assert body["model"] == "acme--tiny--Q8_0"
         assert body["stream"] is True
 
+    @pytest.mark.parametrize("must_call", [False, True])
+    @patch("llm_client.urllib.request.urlopen")
+    def test_a_required_call_changes_only_the_reply(self, mock_urlopen, must_call):
+        mock_urlopen.return_value = _make_streaming_resp(
+            _sse_lines(_chunk("done", "stop"))
+        )
+        messages = [{"role": "user", "content": "q"}]
+        llm_client.chat(messages, tools=_TOOLS, must_call=must_call)
+        body = json.loads(mock_urlopen.call_args[0][0].data.decode())
+        assert body.get("tool_choice") == ("required" if must_call else None)
+        assert (body["messages"], body["tools"]) == (messages, _TOOLS)
+
     @patch("llm_client.urllib.request.urlopen")
     def test_text_beside_a_call_is_kept(self, mock_urlopen):
         mock_urlopen.return_value = _make_streaming_resp(
