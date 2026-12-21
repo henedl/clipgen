@@ -96,6 +96,7 @@ _TREE_LAYERS = {
     "friction": 1,
     "composer_render": 1,
     "tflite_numpy": 1,
+    "ocr_engine": 1,
     "utils": 2,
     "hardware": 2,
     "files": 3,

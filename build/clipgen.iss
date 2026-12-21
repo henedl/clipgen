@@ -47,8 +47,8 @@ Source: "..\dist\clipgen\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversi
 
 [InstallDelete]
 ; Inno overlays {app} and does not remove files the new payload no longer
-; ships. Upgrades from before the RapidOCR / no-PyAV / in-tree-pHash work
-; would otherwise keep ~110 MB of imagehash/skimage/scipy plus easyocr/torch/av.
+; ships. Upgrades would otherwise keep packages later replaced by in-tree code
+; (imagehash/skimage/scipy, easyocr/torch/av, rapidocr/shapely, rich, ...).
 Type: filesandordirs; Name: "{app}\lib\imagehash*"
 Type: filesandordirs; Name: "{app}\lib\skimage*"
 Type: filesandordirs; Name: "{app}\lib\scikit_image*"
@@ -58,6 +58,24 @@ Type: filesandordirs; Name: "{app}\lib\PyWavelets*"
 Type: filesandordirs; Name: "{app}\lib\easyocr*"
 Type: filesandordirs; Name: "{app}\lib\torch*"
 Type: filesandordirs; Name: "{app}\lib\av*"
+Type: filesandordirs; Name: "{app}\lib\rapidocr*"
+Type: filesandordirs; Name: "{app}\lib\shapely*"
+Type: filesandordirs; Name: "{app}\lib\pyclipper*"
+Type: filesandordirs; Name: "{app}\lib\omegaconf*"
+Type: filesandordirs; Name: "{app}\lib\antlr4*"
+Type: filesandordirs; Name: "{app}\lib\colorlog*"
+Type: filesandordirs; Name: "{app}\lib\six*"
+Type: filesandordirs; Name: "{app}\lib\rich*"
+Type: filesandordirs; Name: "{app}\lib\typer*"
+Type: filesandordirs; Name: "{app}\lib\shellingham*"
+Type: filesandordirs; Name: "{app}\lib\markdown_it*"
+Type: filesandordirs; Name: "{app}\lib\mdurl*"
+Type: filesandordirs; Name: "{app}\lib\pygments*"
+Type: filesandordirs; Name: "{app}\lib\icecream*"
+Type: filesandordirs; Name: "{app}\lib\executing*"
+Type: filesandordirs; Name: "{app}\lib\asttokens*"
+Type: filesandordirs; Name: "{app}\lib\simple_websocket*"
+Type: filesandordirs; Name: "{app}\lib\wsproto*"
 
 [Run]
 ; The in-app updater runs this installer silently with /RELAUNCH=1 and quits;

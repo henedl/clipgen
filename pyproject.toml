@@ -15,10 +15,8 @@ dependencies = [
     "opencv-python-headless>=4.14.0.94,<5",
     "numpy>=1.26.0",
     "Pillow>=10.0.0",
-    "rapidocr>=3.9,<4",
-    # Direct, not just transitive via faster-whisper: rapidocr runs its ONNX
-    # models on whatever onnxruntime is installed (the engine is decoupled
-    # from the package), so the Screenspace OCR tools depend on it directly.
+    # Direct, not just transitive via faster-whisper: ocr_engine.py and
+    # speakers.py run their ONNX models on it.
     "onnxruntime>=1.24",
     "pywebview>=6.2.1",
     # Direct: frozen builds point SSL_CERT_FILE at it (utils.use_bundled_certs).
@@ -58,7 +56,7 @@ py-modules = [
     "desktop", "desktop_chrome", "desktop_menu", "excel_io",
     "files", "friction", "google_api", "hardware", "interactive", "licenses", "mindnode",
     "llm_client", "manifest", "native_dialogs",
-    "overview", "pipeline", "profiling", "profiling_sampler", "remux_server",
+    "ocr_engine", "overview", "pipeline", "profiling", "profiling_sampler", "remux_server",
     "screenspace", "screenspace_frames", "screenspace_heatmap",
     "screenspace_manifest", "screenspace_multitool", "screenspace_ocr",
     "screenspace_preview", "screenspace_primitives", "screenspace_scans",
@@ -74,8 +72,6 @@ required-version = ">=0.11.0"
 default-groups = ["lint"]
 # Excluded, not marker-overridden: an override keeps both locked, and uv builds their sdists.
 exclude-dependencies = [
-    # rapidocr asks for it; opencv-python-headless already provides cv2.
-    "opencv-python",
     # faster-whisper asks for PyAV; clipgen stubs it (transcripts._ensure_av_stub).
     "av",
     # huggingface-hub asks for it for its CLI only; it would bring rich back.

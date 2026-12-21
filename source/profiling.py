@@ -110,7 +110,6 @@ _ENV_SETTINGS = (
 _ENV_PACKAGES = (
     "faster-whisper",
     "ctranslate2",
-    "rapidocr",
     "onnxruntime",
     "opencv-python-headless",
     "numpy",

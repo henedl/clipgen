@@ -8,7 +8,7 @@ clipgen is a self-contained Python CLI tool with no databases or Docker services
 
 - Dependencies are installed via `uv sync --locked --extra dev`, which also brings the pinned
   ruff and ty (the `lint` dependency group).
-- The dependency tree is CPU-only since the RapidOCR switch removed torch; there is no
+- The dependency tree is CPU-only since the OCR engine switch removed torch; there is no
   GPU-package trap to dodge anymore, so no install-flag ceremony is needed.
 
 ## Running commands

@@ -292,11 +292,11 @@ SCREENSPACE_MORPH_KERNEL: int = 3  # image preprocessing tuning for change detec
 SCREENSPACE_OCR_FUZZY_THRESHOLD: float = (
     0.75  # min fuzzy match score for Text/Numbers tool matches
 )
-SCREENSPACE_OCR_MIN_CONFIDENCE: float = 0.6  # min OCR confidence for Text/Numbers; calibrated on easyocr, unchecked against RapidOCR
+SCREENSPACE_OCR_MIN_CONFIDENCE: float = 0.6  # min OCR confidence for Text/Numbers; calibrated on easyocr, unchecked against PP-OCR
 SCREENSPACE_OCR_MIN_HEIGHT: int = (
     60  # target px height for upscaling small ROIs in opt-in OCR preprocessing
 )
-SCREENSPACE_OCR_POOL_SIZE: int = 0  # RapidOCR engines per rec model (0 = SCREENSPACE_PARALLEL_WORKERS); each holds ONNX sessions, so RAM scales
+SCREENSPACE_OCR_POOL_SIZE: int = 0  # OCR engines per rec model (0 = SCREENSPACE_PARALLEL_WORKERS); each holds ONNX sessions, so RAM scales
 SCREENSPACE_MASK_FALLBACK_TOOLS: tuple[str, ...] = (
     "similarity",
     "inactivity",

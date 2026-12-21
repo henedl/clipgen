@@ -166,7 +166,7 @@ file is invisible to the build and to every source-tree test.
 
 ## The bundle ships no CUDA runtime — mind libraries with their own GPU detection
 
-Nothing in the dependency tree pulls a CUDA runtime (torch left with the RapidOCR switch),
+Nothing in the dependency tree pulls a CUDA runtime (torch left with the move off EasyOCR),
 so no `nvidia-*` wheel is present and none is collected. OCR runs on CPU through the
 bundled onnxruntime.
 

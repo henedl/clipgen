@@ -16,8 +16,6 @@ openpyxl                                   MIT
 faster-whisper                             MIT
 CTranslate2                                MIT
 onnxruntime                                MIT
-colorlog                                   MIT
-six                                        MIT
 anyio                                      MIT
 blinker                                    MIT
 bottle                                     MIT
@@ -27,7 +25,6 @@ et-xmlfile                                 MIT
 filelock                                   MIT
 h11                                        MIT
 proxy-tools                                MIT
-pyclipper                                  MIT
 PyYAML                                     MIT
 setuptools                                 MIT
 urllib3                                    MIT
@@ -49,8 +46,6 @@ Flask                                      BSD-3-Clause
 Werkzeug                                   BSD-3-Clause
 Jinja2                                     BSD-3-Clause
 MarkupSafe                                 BSD-3-Clause
-omegaconf                                  BSD-3-Clause
-antlr4-python3-runtime                     BSD-3-Clause
 NumPy                                      BSD-3-Clause
 pywebview                                  BSD-3-Clause
 click                                      BSD-3-Clause
@@ -65,10 +60,8 @@ oauthlib                                   BSD-3-Clause
 protobuf                                   BSD-3-Clause
 pycparser                                  BSD-3-Clause
 sympy                                      BSD-3-Clause
-shapely                                    BSD-3-Clause
-  GEOS (in shapely)                        LGPL-2.1
 Pillow                                     MIT-CMU
-RapidOCR                                   Apache-2.0
+RapidOCR (pipeline in ocr_engine.py)       Apache-2.0
   PP-OCR models (bundled)                  Apache-2.0
 WeSpeaker CAM++ (bundled)                  Apache-2.0
 google-auth                                Apache-2.0
@@ -84,6 +77,7 @@ packaging                                  Apache-2.0 OR BSD-2-Clause
 pyasn1                                     BSD-2-Clause
 pyasn1-modules                             BSD-2-Clause
 requests-oauthlib                          ISC
+Clipper (offset in ocr_engine.py)          BSL-1.0
 Python (interpreter)                       PSF-2.0
 typing-extensions                          PSF-2.0
 certifi                                    MPL-2.0
@@ -98,12 +92,12 @@ MIT LICENSE
 
 The following components are licensed under the MIT License:
   gspread, openpyxl, faster-whisper, CTranslate2,
-  onnxruntime, colorlog, six, opencv-python-headless (Python bindings),
+  onnxruntime, opencv-python-headless (Python bindings),
   pyobjc-core, pyobjc-framework-Cocoa, Silero VAD, Heroicons, Octicons,
   llama.cpp (the bundled llama-server executable and its ggml/llama
   libraries; build/fetch_binaries.py names the pinned release),
   anyio, blinker, bottle, cffi, charset-normalizer, et-xmlfile, filelock,
-  h11, proxy-tools, pyclipper, PyYAML, setuptools, urllib3,
+  h11, proxy-tools, PyYAML, setuptools, urllib3,
   pyobjc-framework-Quartz / -Security /
   -UniformTypeIdentifiers / -WebKit (macOS only), pythonnet and clr-loader
   (Windows only)
@@ -212,20 +206,6 @@ SOFTWARE.
 
 onnxruntime
 Copyright (c) Microsoft Corporation
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
-colorlog
-Copyright (c) 2012 Sam Clements
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
-six
-Copyright (c) 2010-2024 Benjamin Peterson
 
 Licensed under the MIT License (same text as reproduced for gspread above).
 
@@ -376,15 +356,6 @@ Licensed under the MIT License (same text as reproduced for gspread above).
 
 ---
 
-pyclipper
-Copyright (c) 2015 Gregor Ratajc, Lukas Treyer, Maxime Chalton
-
-Wraps Angus Johnson's Clipper library (Boost Software License 1.0).
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
 PyYAML
 Copyright (c) 2017-2021 Ingy döt Net
 Copyright (c) 2006-2016 Kirill Simonov
@@ -506,10 +477,9 @@ BSD-3-CLAUSE LICENSE
 ===============================================================================
 
 The following components are licensed under the BSD 3-Clause License:
-  Flask, Werkzeug, Jinja2, MarkupSafe, NumPy, pywebview, omegaconf,
-  antlr4-python3-runtime, click, itsdangerous, colorama, fsspec,
-  httpcore, httpx, idna, mpmath, oauthlib, protobuf, pycparser, sympy,
-  shapely (the GEOS library it bundles is LGPL-2.1; see that section)
+  Flask, Werkzeug, Jinja2, MarkupSafe, NumPy, pywebview, click,
+  itsdangerous, colorama, fsspec, httpcore, httpx, idna, mpmath, oauthlib,
+  protobuf, pycparser, sympy
 
 ---
 
@@ -710,23 +680,6 @@ POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
-omegaconf
-Copyright (c) 2018, Omry Yadan
-All rights reserved.
-
-Licensed under the BSD 3-Clause License (same conditions text as reproduced
-for Flask above; substitute the copyright holder's name in clause 3).
-
----
-
-antlr4-python3-runtime
-Copyright (c) 2012-2022 The ANTLR Project. All rights reserved.
-
-Licensed under the BSD 3-Clause License (same conditions text as reproduced
-for Flask above; substitute the copyright holder's name in clause 3).
-
----
-
 click
 Copyright 2014 Pallets
 
@@ -821,20 +774,6 @@ Copyright (c) 2006-2023 SymPy Development Team
 Licensed under the BSD 3-Clause License (same conditions text as reproduced
 for Flask above; substitute the copyright holder's name in clause 3).
 
----
-
-shapely
-Copyright (c) 2007, Sean C. Gillies. 2019, Casper van der Wel.
-2007-2022, Shapely Contributors.
-
-A dependency of RapidOCR (text-box polygon geometry). The wheel bundles the
-GEOS C++ library (libgeos, libgeos_c) under LGPL-2.1; see the LGPL-2.1
-section below for that notice and source pointer.
-
-Licensed under the BSD 3-Clause License (same conditions text as reproduced
-for Flask above; substitute the copyright holder's name in clause 3).
-
-
 ===============================================================================
 MIT-CMU LICENSE
 ===============================================================================
@@ -874,19 +813,20 @@ APACHE LICENSE, VERSION 2.0
 ===============================================================================
 
 The following components are licensed under the Apache License, Version 2.0:
-  RapidOCR, the bundled PP-OCR ONNX models, the bundled WeSpeaker CAM++ speaker
-  model, google-auth, google-auth-oauthlib, OpenCV (the C++ library),
+  RapidOCR (source/ocr_engine.py ports its pipeline), the bundled PP-OCR
+  ONNX models, the bundled WeSpeaker CAM++ speaker model, google-auth, google-auth-oauthlib, OpenCV (the C++ library),
   flatbuffers, hf-xet, huggingface-hub, tokenizers, requests,
   cryptography and packaging (both dual-licensed; Apache-2.0 is the option
   clipgen relies on), and OpenSSL (statically linked into cryptography)
 
 Copyright notices:
-  RapidOCR: Copyright (c) RapidAI (https://github.com/RapidAI/RapidOCR)
+  RapidOCR: Copyright (c) RapidAI (https://github.com/RapidAI/RapidOCR);
+          source/ocr_engine.py is a port of its 3.9.2 detection, angle and
+          recognition pipeline
   PP-OCR models: Copyright (c) PaddlePaddle Authors (converted to ONNX by
-          RapidAI; the default detection/classification/recognition models
-          ship inside the rapidocr wheel, and the latin/japan/korean
-          recognition models are fetched at build time from the pinned,
-          SHA256-verified URLs in build/fetch_binaries.py OCR_MODEL_PINS)
+          RapidAI; every detection, classification and recognition model is
+          fetched at build time from the pinned, SHA256-verified URLs in
+          build/fetch_binaries.py OCR_MODEL_PINS)
   WeSpeaker CAM++ speaker model: Copyright (c) WeNet Open Source Community
           (https://github.com/wenet-e2e/wespeaker); ONNX export by
           k2-fsa/sherpa-onnx, fetched at build time from the pinned,
@@ -1157,6 +1097,43 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
 ===============================================================================
+BOOST SOFTWARE LICENSE 1.0
+===============================================================================
+
+The following components are licensed under the Boost Software License 1.0:
+  Clipper (source/ocr_engine.py ports its round-join polygon offset)
+
+---
+
+Clipper
+Copyright (c) 2010-2017 Angus Johnson (http://www.angusj.com)
+
+Boost Software License - Version 1.0 - August 17th, 2003
+
+Permission is hereby granted, free of charge, to any person or organization
+obtaining a copy of the software and accompanying documentation covered by
+this license (the "Software") to use, reproduce, display, distribute,
+execute, and transmit the Software, and to prepare derivative works of the
+Software, and to permit third-parties to whom the Software is furnished to
+do so, all subject to the following:
+
+The copyright notices in the Software and this entire statement, including
+the above license grant, this restriction and the following disclaimer,
+must be included in all copies of the Software, in whole or in part, and
+all derivative works of the Software, unless such copies or derivative
+works are solely in the form of machine-executable object code generated by
+a source language processor.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
+FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+===============================================================================
 PYTHON SOFTWARE FOUNDATION LICENSE 2.0
 ===============================================================================
 
@@ -1230,7 +1207,7 @@ Agreement.
 
 
 ===============================================================================
-LGPL-2.1 (bundled GEOS library and the Windows cv2 FFmpeg DLL)
+LGPL-2.1 (the Windows cv2 FFmpeg DLL)
 ===============================================================================
 
 The official opencv-python-headless Windows wheel ships a separately compiled
@@ -1251,14 +1228,6 @@ platform; video decoding uses the bundled ffmpeg executable via subprocess
 Source code for FFmpeg is available at: https://ffmpeg.org/download.html
 Build configuration for the wrapper DLL and for the opencv-python wheels:
 https://github.com/opencv/opencv-python
-
-GEOS (Geometry Engine, Open Source) ships on every platform: the shapely
-wheel, a dependency of RapidOCR, bundles libgeos and libgeos_c
-as shared libraries beside its extension module (shapely/.dylibs on macOS,
-shapely.libs in the Windows folder). They are unmodified upstream builds,
-loaded dynamically at import, so the LGPL's relinking requirement is met by
-replacing those files. GEOS source code: https://github.com/libgeos/geos
-(the wheel's own copy of the license is shapely's LICENSE_GEOS).
 
 The full text of the GNU Lesser General Public License version 2.1 follows.
 
@@ -2447,7 +2416,7 @@ The following components are licensed under the Mozilla Public License 2.0:
             The Mozilla CA certificate bundle. Frozen builds use it for
             HTTPS, including model downloads.
   tqdm      MPL-2.0 AND MIT
-            Progress bars, pulled in by huggingface-hub and RapidOCR.
+            Progress bars, pulled in by faster-whisper and huggingface-hub.
 
 MPL-2.0 is a file-level copyleft: it attaches to the covered files themselves,
 not to the larger work, and it explicitly permits distribution of the covered

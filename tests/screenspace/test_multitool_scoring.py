@@ -181,19 +181,11 @@ class TestCheckFrameForTool:
         frame = np.full((20, 60, 3), 128, dtype=np.uint8)
         region = {"x": 0, "y": 0, "w": 60, "h": 20}
 
-        from types import SimpleNamespace
-
-        # Callable RapidOCR engine stub emitting one "5" reading at conf 0.2.
+        # Callable OCR engine stub emitting one "5" reading at conf 0.2.
         monkeypatch.setattr(
             screenspace_ocr,
             "_build_ocr_reader",
-            lambda _m: (
-                lambda _px: SimpleNamespace(
-                    boxes=[[(0, 0), (10, 0), (10, 10), (0, 10)]],
-                    txts=("5",),
-                    scores=(0.2,),
-                )
-            ),
+            lambda _m: lambda _px: [([(0, 0), (10, 0), (10, 10), (0, 10)], "5", 0.2)],
         )
 
         passed, result = screenspace.check_frame_for_tool(
