@@ -509,7 +509,7 @@ MIN_VIDEO_BITRATE_KBPS: int = 100
 SOURCE_FILENAME_PATTERN: str = "{study}_{participant}"
 
 # ── Transcription ────────────────────────────────────────────────────
-TRANSCRIBE_MODEL: str = "base"  # tiny, base, small, medium, large-v3
+TRANSCRIBE_MODEL: str = "base"  # a transcripts.WHISPER_MODELS name or a HF repo id
 TRANSCRIBE_LANGUAGE: str | None = None  # None = auto-detect
 TRANSCRIBE_COMPUTE_TYPE: str = "int8"  # int8 (fastest), float16, float32
 # Device: auto, cpu, cuda. Frozen builds ship no CUDA, so auto means CPU
@@ -522,7 +522,7 @@ TRANSCRIBE_INITIAL_PROMPT: str = "This is a recorded user experience research se
 TRANSCRIBE_BEAM_SIZE: int = (
     2  # beam search width (1 = greedy; higher = slower, marginally better)
 )
-# CTranslate2 CPU threads for the Whisper model; 0 = auto (os.cpu_count()).
+# CTranslate2 CPU threads for Whisper; 0 = auto (performance cores on Apple Silicon, else all).
 TRANSCRIBE_CPU_THREADS: int = 0
 # Silero VAD transcribes speech spans only; recall-safe defaults keep quiet speech.
 TRANSCRIBE_VAD_THRESHOLD: float = (
@@ -1158,7 +1158,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "min": 0,
         "max": 64,
         "step": 1,
-        "description": "CPU threads for Whisper. 0 uses all cores.",
+        "description": "CPU threads for Whisper. 0 picks the fastest count.",
     },
     "TRANSCRIBE_DEVICE": {
         "tab": "Transcription",

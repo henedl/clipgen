@@ -14,6 +14,10 @@ Usage (from the repo root):
     uv run python tests/perf/transcribe_bench.py --tier session      # one hour
     uv run python tests/perf/transcribe_bench.py --source ~/rec/P07.mp4
     uv run python tests/perf/transcribe_bench.py --scale 300,900,1800
+    uv run python tests/perf/transcribe_bench.py --source P03.mp4 --model large-v3 \
+        --set TRANSCRIBE_BEAM_SIZE=5 --scenarios whisper --write-reference ref.txt
+    uv run python tests/perf/transcribe_bench.py --source P03.mp4 --reference ref.txt \
+        --set TRANSCRIBE_CPU_THREADS=8
 
 The fixture is real speech, not a sine: a two-voice dialogue rendered with
 macOS ``say`` and looped (``bench_fixtures.make_speech_audio``), so VAD,
@@ -33,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -111,7 +116,36 @@ def summarize(doc: dict[str, Any]) -> dict[str, Any]:
         "footprint_peak_mb": (doc.get("resources") or {}).get("peak_footprint_mb")
         or 0.0,
         "cpu_s": bc.cpu_seconds(doc),
+        **({"wer": doc["wer"]} if "wer" in doc else {}),
     }
+
+
+def stored_segments(out_dir: Path) -> list[dict[str, Any]]:
+    """P01's stored transcript segments, or an empty list."""
+    try:
+        manifest = json.loads((out_dir / "clipgen.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    stored = manifest.get("transcripts", {}).get("source_transcripts", {})
+    return stored.get("P01", {}).get("segments") or []
+
+
+def words_of(text: str) -> list[str]:
+    """Lowercased words with punctuation stripped; apostrophes stay inside words."""
+    return re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)*", text.lower())
+
+
+def word_error_rate(ref: list[str], hyp: list[str]) -> float:
+    """Word-level edit distance over the reference length, in percent."""
+    if not ref:
+        return 0.0 if not hyp else 100.0
+    prev = list(range(len(hyp) + 1))
+    for i, r in enumerate(ref, 1):
+        cur = [i]
+        for j, h in enumerate(hyp, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (r != h)))
+        prev = cur
+    return 100.0 * prev[-1] / len(ref)
 
 
 def check_work(scenario: str, doc: dict[str, Any], out_dir: Path) -> list[str]:
@@ -122,12 +156,7 @@ def check_work(scenario: str, doc: dict[str, Any], out_dir: Path) -> list[str]:
         reasons.append("no segments decoded (VAD found no speech?)")
     if scenario == "speakers" and "speakers.cluster" not in labels:
         reasons.append("speaker pass did not run (model missing?)")
-    try:
-        manifest = json.loads((out_dir / "clipgen.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        manifest = {}
-    stored = manifest.get("transcripts", {}).get("source_transcripts", {})
-    if not stored.get("P01", {}).get("segments"):
+    if not stored_segments(out_dir):
         reasons.append("no transcript stored for P01")
     return reasons
 
@@ -138,6 +167,7 @@ def run_scenario(
     out_root: Path,
     model: str,
     *,
+    settings: list[str] | None = None,
     timeout: float = 1800,
 ) -> dict[str, Any]:
     """One fresh-process run into a wiped output dir (a stored transcript is skipped)."""
@@ -153,6 +183,7 @@ def run_scenario(
         "P01",
         "--set",
         f"TRANSCRIBE_MODEL={model}",
+        *[arg for kv in settings or [] for arg in ("--set", kv)],
         *SCENARIOS[scenario],
         "-i",
         str(input_dir),
@@ -165,6 +196,8 @@ def run_scenario(
     if result["valid"]:
         result["reasons"].extend(check_work(scenario, result["doc"], out_dir))
         result["valid"] = not result["reasons"]
+        segments = stored_segments(out_dir)
+        result["text"] = " ".join(str(seg.get("text", "")) for seg in segments)
     if not result["valid"]:
         bc.print_failure(scenario, result)
     return result
@@ -180,12 +213,13 @@ def print_table(
     print(
         f"{'scenario':<10}{'elapsed':>9}{'min':>9}{'mad':>8}{'whisper':>10}"
         f"{'w-xrt':>8}{'segs':>6}{'load':>8}{'pcm':>8}{'speakers':>10}"
-        f"{'cluster':>9}{'rss':>9}{'footpr':>9}{'cpu':>9}{'xrt':>8}{delta_hdr}  status"
+        f"{'cluster':>9}{'rss':>9}{'footpr':>9}{'cpu':>9}{'xrt':>8}{'wer':>8}"
+        f"{delta_hdr}  status"
     )
     for name, row in rows.items():
         status = bc.status_of(name, findings)
         if not row["samples"]:
-            print(f"{name:<10}{'':>120}  {status}")
+            print(f"{name:<10}{'':>128}  {status}")
             continue
 
         def med(key: str, samples: list[dict[str, Any]] = row["samples"]) -> float:
@@ -202,6 +236,8 @@ def print_table(
             f"{med('footprint_peak_mb'):>7.0f}MB{med('cpu_s'):>8.1f}s"
             f"{med('xrt'):>7.1f}x"
         )
+        wers = [s["wer"] for s in row["samples"] if "wer" in s]
+        line += f"{sorted(wers)[len(wers) // 2]:>7.2f}%" if wers else f"{'-':>8}"
         if baseline:
             base = baseline.get(name)
             if base and base.get("samples"):
@@ -223,12 +259,27 @@ def sweep(
     rows: dict[str, Any] = {}
     env: dict[str, Any] = {}
     timeout = bc.timeout_for(media_s, args.timeout)
+    ref_words = (
+        words_of(args.reference.read_text(encoding="utf-8")) if args.reference else None
+    )
     for scenario in scenarios:
         results = []
         for _ in range(max(1, args.runs)):
             result = run_scenario(
-                scenario, input_dir, out_root, args.model, timeout=timeout
+                scenario,
+                input_dir,
+                out_root,
+                args.model,
+                settings=args.set,
+                timeout=timeout,
             )
+            if result["valid"] and ref_words is not None:
+                result["doc"]["wer"] = word_error_rate(
+                    ref_words, words_of(result["text"])
+                )
+            if result["valid"] and args.write_reference and not results:
+                args.write_reference.write_text(result["text"] + "\n", encoding="utf-8")
+                print(f"  reference written to {args.write_reference}")
             results.append(result)
             env = env or result["doc"].get("env", {})
             if not result["valid"]:
@@ -303,8 +354,35 @@ def main() -> int:
     ap.add_argument(
         "--model",
         default="base",
-        choices=("tiny", "base", "small", "medium", "large-v3"),
+        choices=(
+            "tiny",
+            "base",
+            "small",
+            "medium",
+            "large-v3",
+            "large-v3-turbo",
+            "distil-large-v3",
+        ),
         help="Whisper model (default: base, clipgen's default)",
+    )
+    ap.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VAL",
+        help="clipgen setting for every scenario, e.g. TRANSCRIBE_CPU_THREADS=8",
+    )
+    ap.add_argument(
+        "--reference",
+        type=Path,
+        default=None,
+        help="reference transcript text; adds a word error rate column",
+    )
+    ap.add_argument(
+        "--write-reference",
+        type=Path,
+        default=None,
+        help="save the first run's transcript text here",
     )
     bc.add_common_args(ap, "whisper")
     bc.add_long_args(ap, TIERS)
@@ -353,6 +431,8 @@ def main() -> int:
         "env": rows.pop("_env", {}),
         "runs": args.runs,
         "metric": args.fail_metric,
+        # Outside workload on purpose: comparing settings is the point.
+        "settings": sorted(args.set),
     }
     baseline = None
     findings: list[tuple[str, str, str]] = []

@@ -255,7 +255,15 @@ NODE_TYPES: dict[str, NodeType] = {
                 "name": "model",
                 "type": "enum",
                 "default": config.TRANSCRIBE_MODEL,
-                "choices": ["tiny", "base", "small", "medium", "large-v3"],
+                "choices": [
+                    "tiny",
+                    "base",
+                    "small",
+                    "medium",
+                    "large-v3-turbo",
+                    "distil-large-v3",
+                    "large-v3",
+                ],
                 "label": "Whisper model",
             },
             {

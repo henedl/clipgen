@@ -1988,19 +1988,24 @@ class TestLoadModelCpuThreads:
         transcripts._load_model("base")
         assert seen["kwargs"].get("cpu_threads") == 7
 
-    def test_cpu_threads_auto_resolves_to_cpu_count(self, monkeypatch):
-        seen = self._capture_model(monkeypatch)
-        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
-        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: 6)
-        transcripts._load_model("base")
-        assert seen["kwargs"].get("cpu_threads") == 6
+    @pytest.mark.parametrize(
+        ("perf_cores", "cpu_count", "expected"),
+        [(8, 12, 8), (0, 6, 6), (0, None, None)],
+    )
+    def test_cpu_threads_auto_prefers_performance_cores(
+        self, monkeypatch, perf_cores, cpu_count, expected
+    ):
+        """Auto skips Apple efficiency cores, else uses every core, else omits."""
+        import hardware
 
-    def test_cpu_threads_omitted_when_unresolvable(self, monkeypatch):
         seen = self._capture_model(monkeypatch)
         monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
-        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: None)
+        monkeypatch.setattr(
+            hardware, "profile", lambda: {"performance_cores": perf_cores}
+        )
+        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: cpu_count)
         transcripts._load_model("base")
-        assert "cpu_threads" not in seen["kwargs"]
+        assert seen["kwargs"].get("cpu_threads") == expected
 
     def test_changing_the_device_reloads_the_cached_model(self, monkeypatch):
         """TRANSCRIBE_DEVICE is a user-editable Studio setting, but device is
@@ -2160,9 +2165,9 @@ class TestIsWhisperModelCached:
         import faster_whisper.utils as fwu
 
         for m in transcripts.WHISPER_MODELS:
-            assert fwu._MODELS.get(m["name"]) == (
-                transcripts._WHISPER_REPO_PREFIX + m["name"]
-            ), f"faster_whisper remapped '{m['name']}'"
+            assert fwu._MODELS.get(m["name"]) == transcripts.whisper_repo(m["name"]), (
+                f"faster_whisper remapped '{m['name']}'"
+            )
         source = inspect.getsource(fwu.download_model)
         match = re.search(r"allow_patterns = \[(.*?)\]", source, re.DOTALL)
         assert match, "download_model no longer builds a literal allow_patterns"

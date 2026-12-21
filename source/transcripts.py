@@ -158,6 +158,20 @@ WHISPER_MODELS: list[dict[str, Any]] = [
         **_WHISPER_LICENSE,
     },
     {
+        "name": "large-v3-turbo",
+        "size_mb": 1600,
+        "description": "Near large-v3 accuracy, several times faster",
+        "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        **_WHISPER_LICENSE,
+    },
+    {
+        "name": "distil-large-v3",
+        "size_mb": 1500,
+        "description": "English only, near large-v3 accuracy, fast",
+        "repo": "Systran/faster-distil-whisper-large-v3",
+        **_WHISPER_LICENSE,
+    },
+    {
         "name": "large-v3",
         "size_mb": 2900,
         "description": "Best accuracy, requires significant RAM",
@@ -191,6 +205,17 @@ def is_transcription_model_loading() -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _auto_cpu_threads() -> int:
+    """Performance cores on Apple Silicon, else every core.
+
+    Efficiency cores stall CTranslate2's thread barriers: on an M4 Pro, 8 threads
+    beat 12 by 25-30% with identical text.
+    """
+    import hardware
+
+    return hardware.profile()["performance_cores"] or os.cpu_count() or 0
+
+
 def _model_load_key(model_name: str) -> tuple[Any, ...]:
     """The full signature ``_do_load`` would construct a WhisperModel from.
 
@@ -200,7 +225,7 @@ def _model_load_key(model_name: str) -> tuple[Any, ...]:
     ``"cpu"`` are the same model in a frozen build, and reloading between them
     would cost ~10s for nothing.
     """
-    threads = config.TRANSCRIBE_CPU_THREADS or (os.cpu_count() or 0)
+    threads = config.TRANSCRIBE_CPU_THREADS or _auto_cpu_threads()
     return (
         model_name,
         _resolve_transcribe_device(),
@@ -234,6 +259,16 @@ _WHISPER_ALLOW_PATTERNS = [
 ]
 
 
+def whisper_repo(name: str) -> str:
+    """Hugging Face repo id faster-whisper downloads *name* from."""
+    if "/" in name:
+        return name
+    for m in WHISPER_MODELS:
+        if m["name"] == name and m.get("repo"):
+            return str(m["repo"])
+    return _WHISPER_REPO_PREFIX + name
+
+
 def whisper_cache_dirs() -> list[Path]:
     """Hub cache folders of downloaded Whisper models: the catalog plus the configured one."""
     try:
@@ -243,7 +278,7 @@ def whisper_cache_dirs() -> list[Path]:
     names = {str(m["name"]) for m in WHISPER_MODELS} | {config.TRANSCRIBE_MODEL}
     found = []
     for name in sorted(names):
-        repo_id = name if "/" in name else _WHISPER_REPO_PREFIX + name
+        repo_id = whisper_repo(name)
         path = Path(HF_HUB_CACHE) / ("models--" + repo_id.replace("/", "--"))
         if path.is_dir():
             found.append(path)
@@ -284,7 +319,7 @@ def is_whisper_model_cached(model_name: str | None = None) -> bool:
     except ImportError:
         return False
     # download_model's rule: anything with a "/" is already a full repo id.
-    repo_id = model_name if "/" in model_name else _WHISPER_REPO_PREFIX + model_name
+    repo_id = whisper_repo(model_name)
     try:
         snapshot_download(
             repo_id,
