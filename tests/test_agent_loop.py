@@ -291,7 +291,7 @@ def test_a_prose_answer_is_asked_once_for_its_evidence(model):
         "content": "P01 struggled.",
     }
     assert "call finish" in follow_up["messages"][-1]["content"]
-    assert [t["function"]["name"] for t in follow_up["tools"]] == ["finish"]
+    assert follow_up["tools"] == TOOLS
 
 
 @pytest.mark.parametrize("second", [_turn(content="Still prose."), None])
@@ -304,25 +304,51 @@ def test_a_prose_answer_stands_when_the_follow_up_goes_nowhere(model, second):
     assert result["evidence"] == []
 
 
-def test_the_last_turn_offers_only_finish(model, monkeypatch):
+def test_the_last_step_asks_for_finish_with_the_same_tools(model, monkeypatch):
     monkeypatch.setattr(agent_loop, "MAX_TURNS", 3)
     script, sent = model
-    script += [
-        _turn(_call("describe_detector")),
-        _turn(_call("describe_detector")),
-        _finish("Late."),
-    ]
+    script += [_turn(_call("describe_detector"))] * 2 + [_finish("Late.")]
 
     result, _steps = _run(model)
 
     assert result["answer"] == "Late."
-    assert [t["function"]["name"] for t in sent[2]["tools"]] == ["finish"]
     assert "out of steps" in sent[2]["messages"][-1]["content"]
+    # A changed tool list would make the model read the whole prompt again.
+    assert all(request["tools"] == TOOLS for request in sent)
+
+
+def test_a_stray_call_on_the_last_step_gets_one_more_try(model, monkeypatch):
+    monkeypatch.setattr(agent_loop, "MAX_TURNS", 2)
+    script, sent = model
+    ran: list = []
+
+    def call_tool(name, arguments, actor):
+        ran.append(name)
+        return {}
+
+    script += [_turn(_call("describe_detector"))] * 2 + [_finish("Late.")]
+    result, steps = _run(model, call_tool)
+    assert (result["answer"], ran) == ("Late.", ["describe_detector"])
+    assert [s["ok"] for s in steps] == [True, False]
+    assert "Call finish now" in sent[2]["messages"][-1]["content"]
 
     script += [_turn(_call("describe_detector"))] * 3
-    wandering, _steps = _run(model)
+    wandering, _steps = _run(model, call_tool)
     assert wandering["status"] == "failed"
     assert "did not finish" in wandering["error"]
+    assert script == []
+
+
+def test_a_prose_answer_stands_when_the_model_keeps_calling_tools(model):
+    script, _sent = model
+    script += [_turn(content="P01 struggled.")]
+    script += [_turn(_call("describe_detector"))] * 2
+    ran: list = []
+
+    result, _steps = _run(model, lambda *call: ran.append(call))
+
+    assert (result["status"], result["answer"]) == ("done", "P01 struggled.")
+    assert (ran, script) == ([], [])
 
 
 def test_a_model_failure_ends_the_run_with_its_reason(model):
@@ -469,19 +495,42 @@ def test_a_larger_window_keeps_more_of_each_result(model):
     assert limit <= len(result) < limit + 80
 
 
-def test_history_compaction_drops_oldest_results_first():
-    def result(n):
-        return {"role": "tool", "tool_call_id": f"c{n}", "content": "x" * 5000}
+def _exchange(*sizes):
+    """One model turn and its results, of the given sizes."""
+    return [
+        {"role": "assistant", "content": ""},
+        *({"role": "tool", "tool_call_id": "c", "content": "x" * n} for n in sizes),
+    ]
 
-    turn = {"role": "assistant", "content": ""}
-    messages = [{"role": "user", "content": "q"}, turn, result(1), result(2)]
-    messages += [dict(turn), result(3), result(4)]
-    tools = [m for m in messages if m["role"] == "tool"]
+
+def _dropped(messages):
+    return [len(m["content"]) < 100 for m in messages if m["role"] == "tool"]
+
+
+def test_compaction_waits_for_the_budget_then_drops_to_half():
+    messages = [{"role": "user", "content": "q"}]
+    for _n in range(5):
+        messages += _exchange(2000)
+    agent_loop._compact(messages)
+    assert _dropped(messages) == [False] * 5
+    messages += _exchange(2000)
+    agent_loop._compact(messages)
+    # Down to half of 11000, so the next steps only add to the prompt.
+    assert _dropped(messages) == [True] * 4 + [False] * 2
+    before = json.dumps(messages)
+    messages += _exchange(2000)
+    agent_loop._compact(messages)
+    assert json.dumps(messages).startswith(before[:-1])
+
+
+def test_compaction_never_drops_unread_results():
+    messages = [{"role": "user", "content": "q"}, *_exchange(5000, 5000)]
+    messages += _exchange(5000, 5000)
     agent_loop._compact(messages)
     # Results 3 and 4 are unread: the model has not seen them yet.
-    assert [len(m["content"]) < 100 for m in tools] == [True, True, False, False]
+    assert _dropped(messages) == [True, True, False, False]
     agent_loop._compact(messages, 0)
-    assert [len(m["content"]) < 100 for m in tools] == [True, True, True, False]
+    assert _dropped(messages) == [True, True, True, False]
 
 
 # ---- Frames ----
@@ -586,19 +635,16 @@ def test_a_step_looks_at_two_frames_at_most(model, frames):
     assert len(_images(sent[1]["messages"])) == 2
 
 
-def test_only_the_newest_frames_stay_in_the_conversation(model, frames):
+def test_old_frames_go_in_batches(model, frames):
     script, sent = model
     call_tool, _calls = frames
-    script += [_turn(_look("a")), _turn(_look("b")), _turn(_look("c")), _finish()]
+    script += [_turn(_look(str(n))) for n in range(4)] + [_finish()]
 
     _run(model, call_tool, LOOKING)
 
-    last = sent[3]["messages"]
-    assert _images(last) == [
-        "data:image/jpeg;base64,anBlZzI=",
-        "data:image/jpeg;base64,anBlZzM=",
-    ]
-    oldest = next(m for m in last if isinstance(m["content"], list))
+    # Two fit; the third drops both older ones, so the fourth changes nothing.
+    assert [len(_images(request["messages"])) for request in sent] == [0, 1, 2, 1, 2]
+    oldest = next(m for m in sent[4]["messages"] if isinstance(m["content"], list))
     assert oldest["content"][1] == {"type": "text", "text": agent_loop._FRAME_DROPPED}
 
 

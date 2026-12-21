@@ -208,6 +208,20 @@ def _chars(messages: list[dict[str, Any]]) -> int:
     return total
 
 
+def _last_turn(messages: list[dict[str, Any]]) -> int:
+    """Index of the newest assistant message; what follows is unread."""
+    return max(
+        (i for i, m in enumerate(messages) if m.get("role") == "assistant"),
+        default=-1,
+    )
+
+
+def _images(messages: list[dict[str, Any]]) -> int:
+    """How many frames *messages* carry."""
+    parts = [m["content"] for m in messages if isinstance(m.get("content"), list)]
+    return sum(_is_image(part) for content in parts for part in content)
+
+
 def _drop_frames(messages: list[dict[str, Any]], keep: int) -> None:
     """Keep the newest *keep* frames; an older one becomes a short note."""
     for message in reversed(messages):
@@ -227,24 +241,28 @@ def _compact(
     messages: list[dict[str, Any]],
     budget: int = HISTORY_CHARS,
     frames: int = MAX_IMAGES,
+    target: int | None = None,
 ) -> None:
-    """Drop the oldest tool results until the conversation fits *budget*.
+    """Once the conversation outgrows *budget*, drop old results down to *target*.
 
-    Results after the last model turn are unread, so they stay; only the
-    overflow retry (budget 0) drops them. The newest result always stays.
-    Frames go first: *frames* stay, one on the overflow retry.
+    Any change to an earlier message makes llama.cpp read the prompt again
+    from there (Qwen can rewind only to saved points), so results go rarely
+    and many at once: *target* is half the budget unless given. Frames
+    likewise: past *frames*, half of them stay. Unread results and frames
+    stay; only the overflow retry (budget 0) drops those, down to the newest.
     """
-    _drop_frames(messages, frames if budget else 1)
+    unread = messages[_last_turn(messages) + 1 :]
+    if not budget:
+        _drop_frames(messages, 1)
+    elif _images(messages) > frames:
+        _drop_frames(messages, max(frames // 2, _images(unread)))
+    if _chars(messages) <= budget:
+        return
+    target = budget // 2 if target is None else target
     results = [m for m in messages if m.get("role") == "tool"]
-    keep = 1
-    if budget:
-        last = max(
-            (i for i, m in enumerate(messages) if m.get("role") == "assistant"),
-            default=-1,
-        )
-        keep = max(1, sum(1 for m in messages[last + 1 :] if m.get("role") == "tool"))
+    keep = max(1, sum(m.get("role") == "tool" for m in unread)) if budget else 1
     for message in results[: len(results) - keep]:
-        if _chars(messages) <= budget:
+        if _chars(messages) <= target:
             return
         if not message.get("dropped"):
             message["content"] = '{"note": "older result dropped to save space"}'
@@ -450,7 +468,7 @@ def _ask(
     """
     for budget in (None, history // 2, 0):
         if budget is not None:
-            _compact(messages, budget)
+            _compact(messages, budget, target=budget)
         sent = [{k: v for k, v in m.items() if k != "dropped"} for m in messages]
         turn = llm_client.chat(
             sent, tools=tools, model=model, cancel_event=cancel_event
@@ -507,6 +525,25 @@ def _cancel_scans(
             on_step(step)
 
 
+def _call_message(turn: dict[str, Any], calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """The model's turn as the assistant message the next request carries."""
+    return {
+        "role": "assistant",
+        "content": turn["content"],
+        "tool_calls": [
+            {
+                "id": call["id"],
+                "type": "function",
+                "function": {
+                    "name": call["name"],
+                    "arguments": json.dumps(call["arguments"] or {}),
+                },
+            }
+            for call in calls
+        ],
+    }
+
+
 def run_investigation(
     question: str,
     offer: dict[str, Any],
@@ -558,16 +595,17 @@ def run_investigation(
 
     # A prose answer the model gave before being asked to call finish.
     prose = ""
-    for turn_number in range(1, MAX_TURNS + 1):
-        offered = [_FINISH_TOOL] if prose else tools
+    offered = {tool["function"]["name"] for tool in tools}
+    # Calls other than finish, made once only finish is left.
+    strays = 0
+    # One extra try after the last step. A changed tool list would empty the cache.
+    for turn_number in range(1, MAX_TURNS + 2):
         if turn_number == MAX_TURNS:
-            # Out of turns: the only move left is to answer.
-            offered = [_FINISH_TOOL]
             nudge = "You are out of steps. Call finish now with what you found."
             messages.append({"role": "user", "content": nudge})
-        offered_names = {tool["function"]["name"] for tool in offered}
+        closing = bool(prose) or turn_number >= MAX_TURNS
         _compact(messages, limits["history"], limits["frames"])
-        turn = _ask(messages, offered, model, cancel_event, limits["history"])
+        turn = _ask(messages, tools, model, cancel_event, limits["history"])
         if cancel_event is not None and cancel_event.is_set():
             return cancelled()
         if isinstance(turn, str):
@@ -575,7 +613,7 @@ def run_investigation(
             return outcome("done", prose) if prose else outcome("failed", error=turn)
         calls = turn["tool_calls"][:MAX_CALLS_PER_TURN]
         if not calls:
-            if prose or turn_number == MAX_TURNS:
+            if closing:
                 # Plain text again: take it as the answer, without evidence.
                 return outcome("done", turn["content"] or prose)
             # Small models often answer in prose; ask once for the evidence.
@@ -584,23 +622,7 @@ def run_investigation(
             nudge = "Now call finish with that answer and the moments that support it."
             messages.append({"role": "user", "content": nudge})
             continue
-        messages.append(
-            {
-                "role": "assistant",
-                "content": turn["content"],
-                "tool_calls": [
-                    {
-                        "id": call["id"],
-                        "type": "function",
-                        "function": {
-                            "name": call["name"],
-                            "arguments": json.dumps(call["arguments"] or {}),
-                        },
-                    }
-                    for call in calls
-                ],
-            }
-        )
+        messages.append(_call_message(turn, calls))
         # Frames this step grabbed; they follow the tool results as one message.
         frames: list[dict[str, Any]] = []
         for call in calls:
@@ -620,7 +642,9 @@ def run_investigation(
             started = time.monotonic()
             if arguments is None:
                 result: Any = {"error": "The arguments were not a JSON object."}
-            elif call["name"] not in offered_names:
+            elif closing:
+                result = {"error": "Only finish is left. Call finish now."}
+            elif call["name"] not in offered:
                 # Small models invent tools; only the offered ones may run.
                 result = {"error": f"No tool named {call['name']} here."}
             else:
@@ -649,6 +673,9 @@ def run_investigation(
                 return cancelled()
         if frames:
             messages.append({"role": "user", "content": frames})
+        strays += closing
+        if strays > 1:
+            break
     if prose:
         return outcome("done", prose)
     return outcome("failed", error="The model did not finish within its steps.")
