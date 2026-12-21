@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import agent_view
 import collab
 import config
 import llm_client
@@ -38,12 +39,12 @@ ACTOR = "agent:local"
 # Model turns per investigation, and tool calls honoured per turn.
 MAX_TURNS = 12
 MAX_CALLS_PER_TURN = 4
-# One result's share of the smallest window, in characters.
+# One result's share of the smallest window, as agent_view.cost counts it.
 RESULT_CHARS = 3000
 # Conversation budget at the smallest window; tool schemas come on top.
 HISTORY_CHARS = 11000
-# Characters per token for history beyond the smallest window: event JSON measured 1.9.
-HISTORY_CHARS_PER_TOKEN = 1.4
+# History each extra token of window buys; event tables measured 2.4 a token.
+HISTORY_CHARS_PER_TOKEN = 2.2
 # Tokens left for the model's reply.
 REPLY_TOKENS = 1024
 # Most frames kept, however large the window.
@@ -61,6 +62,11 @@ FRAME_WIDTH = 768
 MAX_IMAGES = 2
 # What one frame costs in history; the router caps a frame at 400 tokens.
 IMAGE_CHARS = 1400
+# How to read agent_view's tables.
+_TABLES_NOTE = (
+    "Tool results are tables: each row follows cols, every_row holds values "
+    "all rows share, and not_shown counts rows left out, from the first one."
+)
 _FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
 # How long a turn waits for transcripts it started, and how often it looks.
 TRANSCRIBE_WAIT_SECONDS = 3600
@@ -72,8 +78,8 @@ _OVERFLOW = "exceeds the available context size"
 def budgets(context: int) -> dict[str, int]:
     """Result, history and kept-frame limits for a *context*-token window.
 
-    Extra tokens go to history, counted like numeric JSON. A step's unread
-    results must fit in history together, so one result gets a quarter.
+    Extra tokens go to history. A step's unread results must fit in history
+    together, so one result gets a quarter. Sizes are ``agent_view.cost``.
     """
     scale = context / llm_client.MIN_CONTEXT
     extra = max(0, context - llm_client.MIN_CONTEXT)
@@ -185,32 +191,12 @@ def investigate_model() -> str:
     return config.LLM_INVESTIGATE_MODEL or config.LLM_SUMMARY_MODEL
 
 
-def _rounded(value: Any) -> Any:
-    """*value* with floats cut to three decimals: long digit runs cost tokens."""
-    if isinstance(value, float):
-        return round(value, 3)
-    if isinstance(value, dict):
-        return {key: _rounded(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_rounded(item) for item in value]
-    return value
-
-
-def _clip(result: Any, limit: int = RESULT_CHARS) -> str:
-    """A tool result as JSON in at most *limit* characters."""
-    text = json.dumps(_rounded(result), ensure_ascii=False, default=str)
-    if len(text) <= limit:
-        return text
-    cut = len(text) - limit
-    return text[:limit] + f"… [{cut} more characters cut; narrow the request]"
-
-
 def _is_image(part: Any) -> bool:
     return isinstance(part, dict) and part.get("type") == "image_url"
 
 
 def _chars(messages: list[dict[str, Any]]) -> int:
-    """The conversation's size as JSON, each frame counted as ``IMAGE_CHARS``."""
+    """The conversation's cost as JSON, each frame counted as ``IMAGE_CHARS``."""
     total = 2 * len(messages)
     for message in messages:
         content = message.get("content")
@@ -218,7 +204,7 @@ def _chars(messages: list[dict[str, Any]]) -> int:
             text = [part for part in content if not _is_image(part)]
             total += IMAGE_CHARS * (len(content) - len(text))
             message = {**message, "content": text}
-        total += len(json.dumps(message, ensure_ascii=False))
+        total += agent_view.cost(json.dumps(message, ensure_ascii=False))
     return total
 
 
@@ -301,7 +287,8 @@ def _run_tool(
     if looking and len(frames) >= 2 * MAX_IMAGES:
         return {"error": f"Only {MAX_IMAGES} frames per step."}
     # A copy: handlers load media into their arguments, the step must not.
-    sent = {**json.loads(json.dumps(arguments)), **fixed}
+    asked = agent_view.sent_args(name, arguments)
+    sent = {**json.loads(json.dumps(asked)), **fixed}
     try:
         result = call_tool(name, sent, ACTOR)
     except Exception as exc:
@@ -543,7 +530,7 @@ def run_investigation(
     """
     tools = offer["tools"]
     limits = budgets(offer["window"])
-    system = config.LLM_INVESTIGATE_SYSTEM
+    system = config.LLM_INVESTIGATE_SYSTEM + "\n" + _TABLES_NOTE
     if any(tool["function"]["name"] == "get_frame" for tool in tools):
         # Only a model that can see is told about looking.
         system += "\n" + config.LLM_INVESTIGATE_VISION
@@ -654,7 +641,7 @@ def run_investigation(
             if on_step is not None:
                 on_step(step)
             result = _await_transcripts(call["name"], result, call_tool, cancel_event)
-            text = _clip(result, limits["result"])
+            text = agent_view.render(call["name"], arguments, result, limits["result"])
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": text}
             )

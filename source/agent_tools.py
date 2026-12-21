@@ -981,10 +981,12 @@ def _make_reel(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
 _PARTICIPANT = {"type": "string", "minLength": 1, "description": "Participant id."}
 _SECONDS = {"type": "number", "minimum": 0}
+# Rows a tool may return; the loop asks for all and agent_view cuts.
+_MAX_ROWS = 500
 _LIMIT = {
     "type": "integer",
     "minimum": 1,
-    "maximum": 500,
+    "maximum": _MAX_ROWS,
     "default": 50,
     "description": "Most rows returned per list.",
 }
@@ -1155,8 +1157,8 @@ TOOLS: list[dict[str, Any]] = [
             "params": {
                 "task_id": "",
                 "wait_seconds": "Wait for the end, up to 25.",
-                "limit": "",
             },
+            "args": {"limit": _MAX_ROWS},
         },
     },
     {
@@ -1193,8 +1195,8 @@ TOOLS: list[dict[str, Any]] = [
                 "start": "",
                 "end": "",
                 "kinds": "Only these kinds.",
-                "limit": "",
             },
+            "args": {"limit": _MAX_ROWS},
         },
     },
     {
@@ -1227,8 +1229,8 @@ TOOLS: list[dict[str, Any]] = [
                 "query": "",
                 "participant": "Omit to search everyone.",
                 "context": "Lines to add around each hit, 0 to 5.",
-                "limit": "",
             },
+            "args": {"limit": _MAX_ROWS},
         },
     },
     {

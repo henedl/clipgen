@@ -14,10 +14,15 @@ import overview
 import server_utils
 import transcripts_server
 
+# Two tools without a view of their own, so results pass through as JSON.
 _CATALOG = [
-    {"name": "get_project", "description": "Start here.", "params": {"type": "object"}},
     {
-        "name": "search_transcript",
+        "name": "describe_detector",
+        "description": "Start here.",
+        "params": {"type": "object"},
+    },
+    {
+        "name": "read_frame",
         "description": "Finds.",
         "params": {"type": "object"},
     },
@@ -88,11 +93,11 @@ def _run(model, call_tool=None, offer=None, **kwargs):
 
 def test_tools_reach_the_model_in_the_chat_shape_with_finish():
     names = [tool["function"]["name"] for tool in TOOLS]
-    assert names == ["get_project", "search_transcript", "finish"]
+    assert names == ["describe_detector", "read_frame", "finish"]
     assert TOOLS[0] == {
         "type": "function",
         "function": {
-            "name": "get_project",
+            "name": "describe_detector",
             "description": "Start here.",
             "parameters": {"type": "object"},
         },
@@ -116,8 +121,8 @@ def test_a_tool_it_was_not_offered_does_not_run(model):
 def test_a_run_calls_tools_then_finishes_with_evidence(model):
     script, sent = model
     script += [
-        _turn(_call("get_project")),
-        _turn(_call("search_transcript", "c2", query="export"), content="Looking."),
+        _turn(_call("describe_detector")),
+        _turn(_call("read_frame", "c2", query="export"), content="Looking."),
         _finish(
             "P01 could not find export.",
             evidence=[
@@ -141,22 +146,23 @@ def test_a_run_calls_tools_then_finishes_with_evidence(model):
         "error": "",
     }
     assert [(s["tool"], s["arguments"], s["ok"]) for s in steps] == [
-        ("get_project", {}, True),
-        ("search_transcript", {"query": "export"}, True),
+        ("describe_detector", {}, True),
+        ("read_frame", {"query": "export"}, True),
     ]
     # The first request: the system prompt and the question, with every tool.
     first = sent[0]["messages"]
-    assert first[0] == {"role": "system", "content": config.LLM_INVESTIGATE_SYSTEM}
+    assert first[0]["role"] == "system"
+    assert first[0]["content"].startswith(config.LLM_INVESTIGATE_SYSTEM)
     assert first[1] == {"role": "user", "content": "What happened?"}
     assert sent[0]["tools"] == TOOLS
     # The last request carries each call and its result, credited to the local agent.
     last = sent[-1]["messages"]
     assert last[2]["tool_calls"][0]["function"] == {
-        "name": "get_project",
+        "name": "describe_detector",
         "arguments": "{}",
     }
     assert json.loads(last[3]["content"]) == {
-        "tool": "get_project",
+        "tool": "describe_detector",
         "actor": "agent:local",
     }
     assert last[3]["tool_call_id"] == "c1"
@@ -218,8 +224,8 @@ def test_finish_without_evidence_cuts_nothing(model):
 def test_a_refused_tool_call_goes_back_to_the_model_as_an_error(model):
     script, sent = model
     script += [
-        _turn(_call("search_transcript", query="")),
-        _turn(_call("search_transcript", "c2", query=None) | {"arguments": None}),
+        _turn(_call("read_frame", query="")),
+        _turn(_call("read_frame", "c2", query=None) | {"arguments": None}),
         _finish(),
     ]
 
@@ -240,7 +246,10 @@ def test_a_refused_tool_call_goes_back_to_the_model_as_an_error(model):
 
 def test_a_tool_that_changes_its_arguments_leaves_the_step_as_asked(model):
     script, _sent = model
-    script += [_turn(_call("get_project", parameters={"threshold": 3})), _finish()]
+    script += [
+        _turn(_call("describe_detector", parameters={"threshold": 3})),
+        _finish(),
+    ]
 
     def call_tool(name, arguments, actor):
         # Screenspace handlers load reference images into the parameters.
@@ -255,7 +264,8 @@ def test_a_tool_that_changes_its_arguments_leaves_the_step_as_asked(model):
 def test_only_a_few_calls_per_turn_are_honoured(model):
     script, _sent = model
     many = [
-        _call("get_project", f"c{n}") for n in range(agent_loop.MAX_CALLS_PER_TURN + 3)
+        _call("describe_detector", f"c{n}")
+        for n in range(agent_loop.MAX_CALLS_PER_TURN + 3)
     ]
     script += [_turn(*many), _finish()]
     _result, steps = _run(model)
@@ -298,8 +308,8 @@ def test_the_last_turn_offers_only_finish(model, monkeypatch):
     monkeypatch.setattr(agent_loop, "MAX_TURNS", 3)
     script, sent = model
     script += [
-        _turn(_call("get_project")),
-        _turn(_call("get_project")),
+        _turn(_call("describe_detector")),
+        _turn(_call("describe_detector")),
         _finish("Late."),
     ]
 
@@ -309,7 +319,7 @@ def test_the_last_turn_offers_only_finish(model, monkeypatch):
     assert [t["function"]["name"] for t in sent[2]["tools"]] == ["finish"]
     assert "out of steps" in sent[2]["messages"][-1]["content"]
 
-    script += [_turn(_call("get_project"))] * 3
+    script += [_turn(_call("describe_detector"))] * 3
     wandering, _steps = _run(model)
     assert wandering["status"] == "failed"
     assert "did not finish" in wandering["error"]
@@ -317,7 +327,7 @@ def test_the_last_turn_offers_only_finish(model, monkeypatch):
 
 def test_a_model_failure_ends_the_run_with_its_reason(model):
     script, _sent = model
-    script += [_turn(_call("get_project")), None]
+    script += [_turn(_call("describe_detector")), None]
     result, steps = _run(model)
     assert (result["status"], result["error"]) == ("failed", "model said no")
     assert len(steps) == 1
@@ -326,7 +336,10 @@ def test_a_model_failure_ends_the_run_with_its_reason(model):
 def test_stop_ends_the_run_between_tool_calls(model):
     script, _sent = model
     cancel = threading.Event()
-    script += [_turn(_call("get_project"), _call("get_project", "c2")), _finish()]
+    script += [
+        _turn(_call("describe_detector"), _call("describe_detector", "c2")),
+        _finish(),
+    ]
 
     def stopping(name, arguments, actor):
         cancel.set()
@@ -399,8 +412,8 @@ def test_an_overfull_request_is_retried_with_older_results_dropped(model, monkey
     errors = iter([overflow, overflow, "x"])
     monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
     script += [
-        _turn(_call("get_project")),
-        _turn(_call("get_project", "c2")),
+        _turn(_call("describe_detector")),
+        _turn(_call("describe_detector", "c2")),
         None,
         None,
         _finish("Fits now."),
@@ -424,10 +437,10 @@ def test_an_overfull_request_first_keeps_half_the_history(model, monkeypatch):
     overflow = "request (9100 tokens) exceeds the available context size"
     errors = iter([overflow, "x"])
     monkeypatch.setattr(agent_loop.llm_client, "take_last_error", lambda: next(errors))
-    script += [_turn(_call("get_project", f"c{n}")) for n in range(4)]
+    script += [_turn(_call("describe_detector", f"c{n}")) for n in range(4)]
     script += [None, _finish("Fits now.")]
 
-    result, _steps = _run(model, lambda name, arguments, actor: {"text": "x" * 1000})
+    result, _steps = _run(model, lambda name, arguments, actor: {"text": "x" * 900})
 
     assert result["answer"] == "Fits now."
     results = [m["content"] for m in sent[5]["messages"] if m["role"] == "tool"]
@@ -435,42 +448,20 @@ def test_an_overfull_request_first_keeps_half_the_history(model, monkeypatch):
     assert ["dropped" in text for text in results] == [True, False, False, False]
 
 
-def test_results_are_rounded_and_cut_to_fit_the_window():
-    text = agent_loop._clip({"mean": {"h": 88.00911458333333}, "spans": [(1.23456, 2)]})
-    assert json.loads(text) == {"mean": {"h": 88.009}, "spans": [[1.235, 2]]}
-    long = agent_loop._clip({"rows": ["line"] * 2000})
-    assert len(long) < agent_loop.RESULT_CHARS + 80
-    assert "more characters cut; narrow the request" in long
-
-
 def test_budgets_grow_with_the_window():
     assert agent_loop.budgets(8192) == {"result": 3000, "history": 11000, "frames": 2}
-    # Extra tokens count as numeric JSON; a result is a quarter of history.
-    history = 11000 + int(1.4 * 8192)
-    assert agent_loop.budgets(16384) == {
-        "result": history // 4,
-        "history": history,
-        "frames": 4,
-    }
-    history = 11000 + int(1.4 * 24576)
-    assert agent_loop.budgets(32768) == {
-        "result": history // 4,
-        "history": history,
-        "frames": 6,
-    }
-
-
-def test_history_fits_the_window_even_as_numeric_json():
-    # Event JSON measured 1.9 characters a token on the 2B tokenizer.
-    schemas = 10500 / 3.5
-    for context in (16384, 32768):
-        history = agent_loop.budgets(context)["history"]
-        assert history / 1.9 + schemas + agent_loop.REPLY_TOKENS < context
+    for window, frames in ((16384, 4), (32768, 6)):
+        history = 11000 + int(2.2 * (window - 8192))
+        assert agent_loop.budgets(window) == {
+            "result": history // 4,
+            "history": history,
+            "frames": frames,
+        }
 
 
 def test_a_larger_window_keeps_more_of_each_result(model):
     script, sent = model
-    script += [_turn(_call("get_project")), _finish()]
+    script += [_turn(_call("describe_detector")), _finish()]
     offer = _offer(window=32768)
     _run(model, lambda name, arguments, actor: {"rows": ["line"] * 3000}, offer)
     result = sent[1]["messages"][-1]["content"]
@@ -563,7 +554,9 @@ def test_a_model_that_cannot_see_is_not_told_about_frames(model):
     script, sent = model
     script += [_finish()]
     _run(model)
-    assert sent[0]["messages"][0]["content"] == config.LLM_INVESTIGATE_SYSTEM
+    system = sent[0]["messages"][0]["content"]
+    assert system.startswith(config.LLM_INVESTIGATE_SYSTEM)
+    assert config.LLM_INVESTIGATE_VISION not in system
 
 
 def test_a_zoom_reaches_the_tool_and_is_named(model, frames):
@@ -773,7 +766,7 @@ def test_an_invented_flag_reaches_the_registry(model):
     # An invented flag reaches the registry, which refuses it as unknown.
     script, _sent = model
     script += [
-        _turn(_call("search_transcript", query="save", allow_unredacted=True)),
+        _turn(_call("read_frame", query="save", allow_unredacted=True)),
         _finish(),
     ]
     seen: list = []

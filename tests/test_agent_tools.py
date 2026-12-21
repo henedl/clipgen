@@ -1,6 +1,7 @@
 """Agent tool registry: catalog shape, argument checks, and the read tools."""
 
 import json
+import re
 import os
 from pathlib import Path
 import types
@@ -12,6 +13,7 @@ from werkzeug.exceptions import HTTPException
 import agent_server
 import agent_loop
 import agent_tools
+import agent_view
 import config
 import llm_client
 import manifest
@@ -247,12 +249,12 @@ def _names(offered):
 def test_the_offer_leaves_room_for_history_and_a_reply(offer, window, sees):
     offered = offer(window, sees)
     assert offered["window"] == window
+    schemas = len(json.dumps(offered["tools"]))
     history = agent_loop.budgets(window)["history"]
-    schemas = len(json.dumps(offered["tools"])) / llm_client.CHARS_PER_TOKEN
-    # Past the smallest window, history is counted at numeric JSON's rate.
-    rate = llm_client.CHARS_PER_TOKEN if window == llm_client.MIN_CONTEXT else 1.9
-    used = schemas + history / rate + _TEMPLATE_TOKENS + agent_loop.REPLY_TOKENS
-    assert used < window
+    fixed = _TEMPLATE_TOKENS + agent_loop.REPLY_TOKENS
+    assert (schemas + history) / llm_client.CHARS_PER_TOKEN + fixed < window
+    # Measured worst case: all history is event tables; schemas read 3.7 a token.
+    assert schemas / 3.5 + history / 2.4 + fixed < window
 
 
 def test_the_loop_block_cuts_the_schema_and_leaves_the_registry_alone(offer):
@@ -1278,6 +1280,23 @@ _TEXT_READS = [
     ("search_transcript", {"query": "button", "participant": "P01"}),
     ("get_analysis", {"participant": "P01"}),
 ]
+
+
+@pytest.mark.parametrize(("tool", "args"), [*_TEXT_READS, ("get_project", {})])
+def test_the_loops_view_shows_only_what_the_handler_returned(analyses, tool, args):
+    transcripts_server._manifest["redact_terms"] = ["acme", "hidden"]
+    analyses["summary"] = _SUMMARY
+    analyses["friction"] = {
+        "moments": [{"segment_ids": ["P01:1"], "rationale": "Hidden button"}]
+    }
+    result = _call(tool, **args)
+    text = agent_view.render(tool, args, result, 3000)
+    assert "acme" not in text.lower() and "hidden" not in text.lower()
+    # A quoted placeholder came from the handler, never from the view.
+    said = json.dumps(result)
+    assert all(found in said for found in re.findall(r"\[REDACTED_\d+\]", text))
+    if tool != "get_project":
+        assert "[REDACTED_" in text
 
 
 def _set_state(state, monkeypatch):
