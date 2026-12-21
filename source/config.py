@@ -524,6 +524,8 @@ TRANSCRIBE_BEAM_SIZE: int = (
 )
 # CTranslate2 CPU threads for Whisper; 0 = auto (performance cores on Apple Silicon, else all).
 TRANSCRIBE_CPU_THREADS: int = 0
+# Participants the Transcripts worker transcribes at once; 0 = auto (2 with 8+ fast cores).
+TRANSCRIBE_PARALLEL_JOBS: int = 0
 # Silero VAD transcribes speech spans only; recall-safe defaults keep quiet speech.
 TRANSCRIBE_VAD_THRESHOLD: float = (
     0.2  # speech-probability cutoff; 0 turns VAD off (0.3 missed quiet speech)
@@ -1159,6 +1161,17 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "max": 64,
         "step": 1,
         "description": "CPU threads for Whisper. 0 picks the fastest count.",
+    },
+    "TRANSCRIBE_PARALLEL_JOBS": {
+        "tab": "Transcription",
+        "ai": "transcription",
+        "group": "Transcription",
+        "label": "Parallel transcriptions",
+        "type": "int",
+        "min": 0,
+        "max": 4,
+        "step": 1,
+        "description": "Participants transcribed at once. 0 picks automatically.",
     },
     "TRANSCRIBE_DEVICE": {
         "tab": "Transcription",

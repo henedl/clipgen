@@ -1928,13 +1928,86 @@ class TestTranscriptWorker:
 
         release = threading.Event()
         worker = transcripts.TranscriptWorker()
-        worker._thread = threading.Thread(target=release.wait, daemon=True)
-        worker._thread.start()
+        worker._threads = [threading.Thread(target=release.wait, daemon=True)]
+        worker._threads[0].start()
         monkeypatch.setattr(transcripts, "_model_loading", True)
         started = time.monotonic()
         worker.stop(join_timeout=5)
         assert time.monotonic() - started < 1
         release.set()
+
+    def test_runs_participants_in_parallel_but_one_task_each(self, monkeypatch):
+        """Two participants overlap; a participant's second task waits its turn."""
+        import threading
+        import time
+
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 2)
+        gates = {}
+        started: list[str] = []
+        both_running = threading.Event()
+
+        def fake_execute(task):
+            started.append(task["id"])
+            if len(started) == 2:
+                both_running.set()
+            gates[task["id"]].wait(5)
+            task["status"] = transcripts.TASK_STATUS_COMPLETED
+
+        worker = transcripts.TranscriptWorker()
+        monkeypatch.setattr(worker, "_execute_task", fake_execute)
+        tasks = [
+            transcripts.create_redact_task(pid, []) for pid in ("P01", "P01", "P02")
+        ]
+        for i, task in enumerate(tasks):
+            task["created_at"] = f"2026-01-01T00:00:0{i}"
+            gates[task["id"]] = threading.Event()
+            worker.enqueue(task)
+        worker.start()
+        try:
+            assert both_running.wait(5)
+            # P01's first task and P02's run together; P01's second waits.
+            assert set(started) == {tasks[0]["id"], tasks[2]["id"]}
+            gates[tasks[0]["id"]].set()
+            deadline = time.monotonic() + 5
+            while tasks[1]["id"] not in started and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert started[-1] == tasks[1]["id"]
+        finally:
+            for gate in gates.values():
+                gate.set()
+            worker.stop()
+
+
+class TestParallelJobs:
+    @pytest.mark.parametrize(
+        ("setting", "threads", "device", "expected"),
+        [
+            (0, 8, "cpu", 2),
+            (0, 6, "cpu", 1),
+            (0, 8, "cuda", 1),
+            (3, 2, "cpu", 3),
+            (9, 8, "cpu", transcripts.MAX_PARALLEL_JOBS),
+        ],
+    )
+    def test_auto_and_clamp(self, monkeypatch, setting, threads, device, expected):
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", setting)
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
+        monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: threads)
+        monkeypatch.setattr(transcripts, "_resolve_transcribe_device", lambda: device)
+        assert transcripts.parallel_jobs() == expected
+
+    @pytest.mark.parametrize(
+        ("jobs", "threads_setting", "expected"),
+        [(1, 0, 8), (2, 0, 6), (2, 10, 5), (1, 7, 7)],
+    )
+    def test_threads_split_between_jobs(
+        self, monkeypatch, jobs, threads_setting, expected
+    ):
+        """One job keeps to fast cores; two split every core; a set count is the total."""
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", threads_setting)
+        monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: 8)
+        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: 12)
+        assert transcripts._threads_per_job(jobs) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -1967,6 +2040,7 @@ class TestLoadModelCpuThreads:
         monkeypatch.setattr(transcripts, "_cached_model", None)
         monkeypatch.setattr(transcripts, "_cached_model_name", None)
         monkeypatch.setattr(transcripts, "_cached_model_key", None)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 1)
         return seen
 
     def test_a_slow_cached_load_is_reported(self, monkeypatch):
@@ -2006,6 +2080,14 @@ class TestLoadModelCpuThreads:
         monkeypatch.setattr(transcripts.os, "cpu_count", lambda: cpu_count)
         transcripts._load_model("base")
         assert seen["kwargs"].get("cpu_threads") == expected
+
+    def test_parallel_jobs_load_replicas(self, monkeypatch):
+        seen = self._capture_model(monkeypatch)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 2)
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 12)
+        transcripts._load_model("base")
+        assert seen["kwargs"]["num_workers"] == 2
+        assert seen["kwargs"]["cpu_threads"] == 6
 
     def test_changing_the_device_reloads_the_cached_model(self, monkeypatch):
         """TRANSCRIBE_DEVICE is a user-editable Studio setting, but device is

@@ -216,6 +216,38 @@ def _auto_cpu_threads() -> int:
     return hardware.profile()["performance_cores"] or os.cpu_count() or 0
 
 
+# Upper bound for TRANSCRIBE_PARALLEL_JOBS; the worker keeps this many loops.
+MAX_PARALLEL_JOBS = 4
+
+
+def parallel_jobs() -> int:
+    """Transcriptions the worker runs at once.
+
+    Auto picks two on CPUs with 8+ fast threads: on an M4 Pro, two files at
+    6 threads each finish 30-55% sooner than one after the other at 8.
+    """
+    jobs = config.TRANSCRIBE_PARALLEL_JOBS
+    if jobs <= 0:
+        fast = config.TRANSCRIBE_CPU_THREADS or _auto_cpu_threads()
+        jobs = 2 if fast >= 8 and _resolve_transcribe_device() != "cuda" else 1
+    return max(1, min(jobs, MAX_PARALLEL_JOBS))
+
+
+def _threads_per_job(jobs: int) -> int:
+    """CPU threads each concurrent transcription gets; 0 lets CTranslate2 pick.
+
+    Two jobs split every core between them: each runs its own thread barrier,
+    so efficiency cores no longer stall the other job.
+    """
+    if config.TRANSCRIBE_CPU_THREADS:
+        total = config.TRANSCRIBE_CPU_THREADS
+    elif jobs == 1:
+        total = _auto_cpu_threads()
+    else:
+        total = os.cpu_count() or 0
+    return max(1, total // jobs) if total else 0
+
+
 def _model_load_key(model_name: str) -> tuple[Any, ...]:
     """The full signature ``_do_load`` would construct a WhisperModel from.
 
@@ -225,12 +257,13 @@ def _model_load_key(model_name: str) -> tuple[Any, ...]:
     ``"cpu"`` are the same model in a frozen build, and reloading between them
     would cost ~10s for nothing.
     """
-    threads = config.TRANSCRIBE_CPU_THREADS or _auto_cpu_threads()
+    jobs = parallel_jobs()
     return (
         model_name,
         _resolve_transcribe_device(),
         config.TRANSCRIBE_COMPUTE_TYPE,
-        threads,
+        _threads_per_job(jobs),
+        jobs,
     )
 
 
@@ -484,13 +517,16 @@ def _load_model(model_name: str | None = None) -> Any:
 
         def _do_load() -> Any:
             # Read load_key, not config: the cache key must match what was built.
-            _name, device, compute_type, threads = load_key
+            _name, device, compute_type, threads, jobs = load_key
             load_kwargs: dict[str, Any] = {
                 "compute_type": compute_type,
                 "device": device,
             }
             if threads > 0:
                 load_kwargs["cpu_threads"] = threads
+            # One replica per concurrent job; weights are shared, each adds ~250 MB.
+            if jobs > 1:
+                load_kwargs["num_workers"] = jobs
             # Spans the construction only, excluding _confirm_model_download's interactive wait. A cold HF cache includes the download.
             with profiling.span("transcribe.model_load"):
                 return WhisperModel(model_name, **load_kwargs)
@@ -1900,25 +1936,32 @@ def create_redact_task(
 
 
 class TranscriptWorker:
-    """Background thread that processes transcription tasks sequentially.
+    """Background threads that process transcription tasks.
 
-    Simplified version of ``ScreenspaceWorker`` — no pause/resume, no
-    reordering, no concurrent execution, no event generation.
+    Up to :func:`parallel_jobs` tasks run at once, never two for the same
+    participant, so a participant's tasks still run in enqueue order. No
+    pause/resume or event generation, unlike ``ScreenspaceWorker``.
     """
 
     def __init__(self) -> None:
         self._queue: queue.PriorityQueue[Any] = queue.PriorityQueue()
         self._tasks: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
+        # Running task id -> participant; guarded by _lock.
+        self._busy: dict[str, str] = {}
         self._running = False
         self.on_task_complete: Callable[[], None] | None = None
 
     def start(self) -> None:
-        """Start the worker thread."""
+        """Start the worker threads; parallel_jobs() caps how many work at once."""
         self._running = True
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        self._threads = [
+            threading.Thread(target=self._run, daemon=True)
+            for _ in range(MAX_PARALLEL_JOBS)
+        ]
+        for thread in self._threads:
+            thread.start()
 
     def stop(self, join_timeout: float = 15) -> None:
         """Signal the worker thread to stop.
@@ -1929,10 +1972,14 @@ class TranscriptWorker:
         it can only finish its current (cancelled) task and exit.
         """
         self._running = False
-        self._queue.put((0, "", _TRANSCRIPT_SENTINEL))
-        # A model load cannot be interrupted; the daemon thread dies with the process.
-        if self._thread is not None and not _model_loading:
-            self._thread.join(timeout=join_timeout)
+        for _ in self._threads:
+            self._queue.put((0, "", _TRANSCRIPT_SENTINEL))
+        # A model load cannot be interrupted; the daemon threads die with the process.
+        if _model_loading:
+            return
+        deadline = time.monotonic() + join_timeout
+        for thread in self._threads:
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def cancel_all(self) -> None:
         """Cancel every queued or running task (used when the worker is retired)."""
@@ -2031,27 +2078,56 @@ class TranscriptWorker:
 
     @property
     def is_alive(self) -> bool:
-        """Return whether the worker thread is alive."""
-        return self._thread is not None and self._thread.is_alive()
+        """Return whether the worker threads are alive."""
+        return bool(self._threads) and all(t.is_alive() for t in self._threads)
+
+    def _claim(self) -> dict[str, Any] | None:
+        """Take the first runnable task, or None on an empty queue or stop.
+
+        A task whose participant is already running, or any task while every
+        slot is busy, is set aside and put back afterwards, so the queue keeps
+        its order and later participants are not blocked behind it.
+        """
+        held: list[Any] = []
+        claimed: dict[str, Any] | None = None
+        try:
+            while claimed is None:
+                try:
+                    # Wait only when nothing is held; held items mean the queue was just scanned.
+                    item = (
+                        self._queue.get(timeout=0.5)
+                        if not held
+                        else self._queue.get_nowait()
+                    )
+                except queue.Empty:
+                    break
+                if item[2] is _TRANSCRIPT_SENTINEL:
+                    break
+                with self._lock:
+                    task = self._tasks.get(item[2])
+                    if task is None or task["status"] != TASK_STATUS_QUEUED:
+                        continue
+                    pid = task.get("participant", "")
+                    if len(self._busy) >= parallel_jobs() or pid in self._busy.values():
+                        held.append(item)
+                        continue
+                    task["status"] = TASK_STATUS_RUNNING
+                    self._busy[item[2]] = pid
+                    claimed = task
+        finally:
+            for item in held:
+                self._queue.put(item)
+        if claimed is None and held:
+            time.sleep(0.2)  # Every queued task is blocked; don't spin on them.
+        return claimed
 
     def _run(self) -> None:
-        """Worker loop: dequeue and execute tasks sequentially."""
+        """Worker loop: claim and execute tasks until stopped."""
         while self._running:
-            try:
-                item = self._queue.get(timeout=0.5)
-            except queue.Empty:
+            task = self._claim()
+            if task is None:
                 continue
-
-            _priority, _created, task_id = item
-            if task_id is _TRANSCRIPT_SENTINEL:
-                break
-
-            with self._lock:
-                task = self._tasks.get(task_id)
-                if task is None or task["status"] != TASK_STATUS_QUEUED:
-                    continue
-                task["status"] = TASK_STATUS_RUNNING
-
+            task_id = task["id"]
             # Nothing restarts this thread, so a death here wedges every later transcribe request.
             with profiling.op_run(task_id, kind=str(task.get("kind", "transcribe"))):
                 try:
@@ -2071,11 +2147,15 @@ class TranscriptWorker:
                     profiling.op_outcome(task_id, status)
                     profiling.op_work(task_id, len(result.get("segments") or []))
 
-            if self.on_task_complete:
-                try:
+            try:
+                if self.on_task_complete:
                     self.on_task_complete()
-                except Exception as exc:
-                    utils.warning_print(f"on_task_complete callback failed: {exc}")
+            except Exception as exc:
+                utils.warning_print(f"on_task_complete callback failed: {exc}")
+            finally:
+                # Freed after the merge, so the participant's next task sees its result.
+                with self._lock:
+                    self._busy.pop(task_id, None)
 
     def _fail(self, task: dict[str, Any], error: str) -> None:
         with self._lock:
