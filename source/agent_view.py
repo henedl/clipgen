@@ -305,7 +305,7 @@ def _analysis(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
     asked = _PASSES[:2] if pair else [kind] if kind else _PASSES
     if absent := [k for k in asked if k not in made_by]:
         head["not_stored"] = absent
-    head.update(_picked(result, "running"))
+    head.update(_picked(result, "running", "queued", "failed"))
     tables: dict[str, dict[str, Any]] = {}
     if result.get("claims"):
         cited = {c["claim"]: c["segment_ids"] for c in result.get("citations") or []}

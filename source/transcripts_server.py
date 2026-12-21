@@ -1779,7 +1779,44 @@ def start_analysis(
             _invalidate_dependents(entry, agent)
     if not agent_run:
         _persist_manifest()
+    else:
+        _orchestrator.note_asked(participant, [agent_key], created_by)
     _orchestrator.run_agent(agent_key, participant, force=True)
+
+
+def write_missing_analyses(
+    participant: str, kinds: list[str], created_by: str
+) -> dict[str, list[str]]:
+    """Have the local model write each of *kinds* that *participant* lacks.
+
+    The passes run one after another in dependency order, through the chain
+    every pass advances. A stored result is never replaced here, whoever made
+    it. Returns ``queued`` (asked for now), ``running`` (already under way) and
+    ``stored`` kinds. Raises ``ApiError`` without a transcript or a model.
+    """
+    agents = [a for a in thinking_agents.AGENTS if a["key"] in kinds]
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant)
+        if not entry or not entry.get("segments"):
+            raise ApiError(f"No transcript for {participant}", 404)
+        stored = [a["key"] for a in agents if entry.get(a["manifest_field"])]
+    missing = [a for a in agents if a["key"] not in stored]
+    for agent in missing:
+        if not llm_client.is_model_installed(thinking_agents.resolve_model(agent)):
+            raise ApiError(
+                f"No local model is installed for the {agent['key']}",
+                409,
+                reason="model_missing",
+            )
+    keys = [a["key"] for a in missing]
+    queued = _orchestrator.note_asked(participant, keys, created_by)
+    if queued:
+        _orchestrator.run_chain(participant)
+    return {
+        "queued": queued,
+        "running": [key for key in keys if key not in queued],
+        "stored": stored,
+    }
 
 
 @transcripts_bp.route("/api/agent/<agent_key>/<participant>/stop", methods=["POST"])
@@ -3867,6 +3904,8 @@ class AgentOrchestrator:
             a["key"]: {} for a in thinking_agents.AGENTS
         }
         self._partial_lock = threading.Lock()
+        # Passes an agent asked for, per participant: {key: who asked}.
+        self._asked: dict[str, dict[str, str]] = {}
         # Why the last run stored nothing; set on empty runs, read by status routes.
         self._errors: dict[str, dict[str, str]] = {
             a["key"]: {} for a in thinking_agents.AGENTS
@@ -3891,10 +3930,66 @@ class AgentOrchestrator:
                 if participant in per_pid
             }
 
-    def _record_error(self, agent_key: str, participant: str, message: str) -> None:
-        """Remember why a run stored nothing, for the next status poll."""
+    def _record_failure(self, agent_key: str, participant: str, message: str) -> None:
+        """Remember why a run stored nothing; it is no longer asked for."""
         with self._lock:
             self._errors.setdefault(agent_key, {})[participant] = message
+            self._drop_asked_locked(participant, agent_key)
+
+    def _drop_asked_locked(self, participant: str, agent_key: str) -> None:
+        """Forget one asked pass; caller holds the lock."""
+        asked = self._asked.get(participant, {})
+        asked.pop(agent_key, None)
+        if not asked:
+            self._asked.pop(participant, None)
+
+    def note_asked(self, participant: str, keys: list[str], actor: str) -> list[str]:
+        """Record that *actor* wants *keys*; returns those not already under way.
+
+        An asked pass runs even when it is not automatic, as soon as the chain
+        reaches it. The record goes when the pass ends or anything is stopped.
+        """
+        with self._lock:
+            asked = self._asked.setdefault(participant, {})
+            new = [
+                key
+                for key in keys
+                if key not in asked and participant not in self._in_flight[key]
+            ]
+            asked.update(dict.fromkeys(new, actor))
+            if not asked:
+                del self._asked[participant]
+        return new
+
+    def queued(self, participant: str) -> list[str]:
+        """Asked passes still waiting for their turn."""
+        with self._lock:
+            return [
+                key
+                for key in self._asked.get(participant, {})
+                if participant not in self._in_flight[key]
+            ]
+
+    def stop_asked(self, participant: str, actor: str) -> list[str]:
+        """Drop and stop the passes *actor* asked for; others keep running."""
+        with self._lock:
+            asked = self._asked.get(participant, {})
+            mine = [key for key, who in asked.items() if who == actor]
+            theirs = {key: who for key, who in asked.items() if who != actor}
+            for key in mine:
+                self.stop_locked(key, participant)
+            self._asked.pop(participant, None)
+            if theirs:
+                self._asked[participant] = theirs
+        if theirs:
+            # The stopped pass would have started the next one.
+            self.run_chain(participant)
+        return mine
+
+    def _drop_stranded_locked(self, participant: str) -> None:
+        """Forget asked passes no run is left to start; caller holds the lock."""
+        if not any(participant in pids for pids in self._in_flight.values()):
+            self._asked.pop(participant, None)
 
     def partial_text(self, participant: str, agent_key: str) -> str:
         """Return the tokens streamed so far for an in-flight run (``""`` if none)."""
@@ -3934,6 +4029,8 @@ class AgentOrchestrator:
         if participant not in self._in_flight.get(agent_key, set()):
             return False
         event = self._cancel_events.get(agent_key, {}).get(participant)
+        # Nothing advances the chain after a stop, so what waited goes too.
+        self._asked.pop(participant, None)
         self._in_flight[agent_key].discard(participant)
         self._started_at.get(agent_key, {}).pop(participant, None)
         with self._partial_lock:
@@ -3974,6 +4071,9 @@ class AgentOrchestrator:
                         events.append(event)
                 pids.clear()
                 self._started_at.get(agent_key, {}).clear()
+                # The next study reuses these participant ids.
+                self._errors.get(agent_key, {}).clear()
+            self._asked.clear()
         with self._partial_lock:
             for per_agent in self._partial.values():
                 per_agent.clear()
@@ -3989,7 +4089,7 @@ class AgentOrchestrator:
         """Find the first agent that should run next for *participant*.
 
         An agent is eligible when:
-          - it is enabled (unless *force* is True — manual triggers bypass this),
+          - it is enabled, or an agent asked for it (*force* bypasses this too),
           - its result is not already on the entry,
           - all of its dependencies are satisfied,
           - it is not already running for this participant,
@@ -4003,16 +4103,17 @@ class AgentOrchestrator:
             entry = _manifest.get("source_transcripts", {}).get(participant)
             if not entry or not entry.get("segments"):
                 return None
+            asked = self._asked.get(participant, {})
             # An outside agent wrote here: the local model runs only when asked.
-            if not force and any(
+            outside = any(
                 _agent_made(entry, agent["manifest_field"])
                 for agent in thinking_agents.AGENTS
-            ):
-                return None
+            )
             for agent in thinking_agents.AGENTS:
                 if skip and agent["key"] in skip:
                     continue
-                if not force and not _agent_enabled(agent):
+                wanted = force or agent["key"] in asked
+                if not wanted and (outside or not _agent_enabled(agent)):
                     continue
                 if entry.get(agent["manifest_field"]):
                     continue
@@ -4022,6 +4123,30 @@ class AgentOrchestrator:
                     continue
                 return agent
         return None
+
+    def _commit_locked(
+        self, agent: thinking_agents.Agent, snapshot: dict[str, Any], result: Any
+    ) -> bool:
+        """Store *result* over what the run's *snapshot* held; caller holds the lock.
+
+        A result someone saved while the pass ran stands instead. False when the
+        participant's transcript is gone.
+        """
+        participant, field = snapshot["participant"], agent["manifest_field"]
+        entry = _manifest.get("source_transcripts", {}).get(participant)
+        if entry is None:
+            return False
+        now = entry.get(field)
+        if now is not None and now != snapshot.get(field):
+            return True
+        # A kept old result is replaced only now; so are its dependents.
+        if now is not None:
+            self.stop_dependents_locked(agent["key"], participant)
+            _invalidate_dependents(entry, agent)
+        entry[field] = result
+        # The local model's now, not the outside agent's.
+        (entry.get("agent_analyses") or {}).pop(field, None)
+        return True
 
     def run_agent(
         self,
@@ -4108,18 +4233,8 @@ class AgentOrchestrator:
                         # commit wins.
                         if cancel_event.is_set():
                             return
-                        entry = _manifest.get("source_transcripts", {}).get(participant)
-                        if entry is not None:
-                            # A kept old result is replaced only now; so are its dependents.
-                            if entry.get(agent["manifest_field"]) is not None:
-                                self.stop_dependents_locked(agent_key, participant)
-                                _invalidate_dependents(entry, agent)
-                            entry[agent["manifest_field"]] = result
-                            # The local model's now, not the outside agent's.
-                            (entry.get("agent_analyses") or {}).pop(
-                                agent["manifest_field"], None
-                            )
-                            committed = True
+                        committed = self._commit_locked(agent, snapshot, result)
+                        self._drop_asked_locked(participant, agent_key)
                 if committed:
                     _persist_manifest()
                     collab.bump("transcripts.analysis")
@@ -4129,7 +4244,7 @@ class AgentOrchestrator:
                 else:
                     # Stored nothing; skip this agent so the chain advances instead
                     # of spinning on it.
-                    self._record_error(
+                    self._record_failure(
                         agent_key,
                         participant,
                         llm_client.take_last_error()
@@ -4142,7 +4257,7 @@ class AgentOrchestrator:
                 utils.warning_print(
                     f"{agent_key} generation failed for {participant}: {exc}"
                 )
-                self._record_error(agent_key, participant, str(exc))
+                self._record_failure(agent_key, participant, str(exc))
                 # A raising agent stores nothing either, so advance the chain; not
                 # after a Stop.
                 if not cancel_event.is_set():
@@ -4160,6 +4275,7 @@ class AgentOrchestrator:
                         self._started_at[agent_key].pop(participant, None)
                         with self._partial_lock:
                             self._partial.get(agent_key, {}).pop(participant, None)
+                        self._drop_stranded_locked(participant)
                     self._threads[agent_key].discard(t)
 
         t = threading.Thread(
@@ -4185,7 +4301,11 @@ class AgentOrchestrator:
         """
         agent = self.next_eligible(participant, force=force, skip=skip)
         if agent is not None:
+            force = force or agent["key"] in self._asked.get(participant, {})
             self.run_agent(agent["key"], participant, force=force, skip=skip)
+            return
+        with self._lock:
+            self._drop_stranded_locked(participant)
 
 
 _orchestrator = AgentOrchestrator(_manifest_lock)

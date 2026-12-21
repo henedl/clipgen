@@ -74,9 +74,9 @@ _NO_FINDINGS_NOTE = (
     "needs them, say so in finish."
 )
 _FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
-# How long a turn waits for transcripts it started, and how often it looks.
-TRANSCRIBE_WAIT_SECONDS = 3600
-TRANSCRIBE_POLL_SECONDS = 5.0
+# How long a turn waits for work it started, and how often it looks.
+WAIT_SECONDS = 3600
+POLL_SECONDS = 5.0
 # llama.cpp's wording when a request does not fit the window.
 _OVERFLOW = "exceeds the available context size"
 
@@ -328,28 +328,32 @@ def _run_tool(
     return {"frame": label, "note": "The image follows."}
 
 
+def _wait(done: Callable[[], bool], cancel_event: threading.Event | None) -> None:
+    """Poll *done* until it is true, the wait is too long, or Stop."""
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not done() and time.monotonic() < deadline:
+        if cancel_event is None:
+            time.sleep(POLL_SECONDS)
+        elif cancel_event.wait(POLL_SECONDS):
+            return
+
+
 def _await_transcripts(
-    name: str,
-    started: Any,
+    started: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     cancel_event: threading.Event | None,
 ) -> dict[str, Any]:
-    """After *name* queued transcripts, *started* plus how each one ended.
+    """*started* plus how each transcript it queued ended.
 
-    Any other result passes through. The step shows on the page meanwhile.
-
-    A transcript stops the wait once it is readable, or once nothing more is
-    coming: no transcription or Redact pass left to run.
+    The step shows on the page meanwhile. A transcript stops the wait once it
+    is readable, or once nothing more is coming: no transcription or Redact
+    pass left to run.
     """
-    queued = isinstance(started, dict) and started.get("queued")
-    if name != "start_transcription" or not queued:
-        return started
-    pids = list(queued)
-    deadline = time.monotonic() + TRANSCRIBE_WAIT_SECONDS
-    waiting = list(pids)
+    waiting = list(started["queued"])
     ready: list[str] = []
     stuck: dict[str, str] = {}
-    while waiting:
+
+    def done() -> bool:
         rows = {p["id"]: p for p in call_tool("get_project", {}, ACTOR)["participants"]}
         for pid in list(waiting):
             row = rows.get(pid) or {}
@@ -363,15 +367,10 @@ def _await_transcripts(
             else:
                 stuck[pid] = "Transcription did not finish."
             waiting.remove(pid)
-        if not waiting:
-            break
-        if time.monotonic() >= deadline:
-            stuck.update(dict.fromkeys(waiting, "Still transcribing."))
-            break
-        if cancel_event is not None and cancel_event.wait(TRANSCRIBE_POLL_SECONDS):
-            break
-        if cancel_event is None:
-            time.sleep(TRANSCRIBE_POLL_SECONDS)
+        return not waiting
+
+    _wait(done, cancel_event)
+    stuck.update(dict.fromkeys(waiting, "Still transcribing."))
     answer: dict[str, Any] = {**started, "ready": ready}
     if stuck:
         answer["not_ready"] = stuck
@@ -382,6 +381,65 @@ def _await_transcripts(
         hints.append("Tell the researcher which ones are not ready.")
     answer["hint"] = " ".join(hints)
     return answer
+
+
+def _await_analyses(
+    started: dict[str, Any],
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    cancel_event: threading.Event | None,
+) -> dict[str, Any]:
+    """How each pass ``run_analysis`` *started*, or found running, ended."""
+    pid = started["participant"]
+    asked = [*started.get("queued", []), *started.get("running", [])]
+    seen: dict[str, Any] = {}
+
+    def left() -> list[str]:
+        live = [*seen.get("running", []), *seen.get("queued", [])]
+        return [kind for kind in asked if kind in live]
+
+    def done() -> bool:
+        seen.clear()
+        seen.update(call_tool("get_analysis", {"participant": pid}, ACTOR))
+        return not left()
+
+    _wait(done, cancel_event)
+    failed = seen.get("failed", {})
+    unwritten = {
+        kind: failed.get(kind)
+        or ("Still being written." if kind in left() else "It was not written.")
+        for kind in asked
+        if kind in failed or kind not in seen["made_by"]
+    }
+    written = [kind for kind in asked if kind not in unwritten]
+    answer: dict[str, Any] = {"participant": pid, "written": written}
+    hints = []
+    if written:
+        hints.append("Read them with get_analysis now.")
+    if unwritten:
+        answer["not_written"] = unwritten
+        hints.append("Tell the researcher what was not written, and why.")
+    answer["hint"] = " ".join(hints)
+    return answer
+
+
+def _await_work(
+    name: str,
+    result: Any,
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    cancel_event: threading.Event | None,
+) -> Any:
+    """*result*, once the work the tool *name* started has ended."""
+    if not isinstance(result, dict):
+        return result
+    try:
+        if name == "start_transcription" and result.get("queued"):
+            return _await_transcripts(result, call_tool, cancel_event)
+        if name == "run_analysis" and result.get("status") == "running":
+            return _await_analyses(result, call_tool, cancel_event)
+    except Exception as exc:
+        # The study changed meanwhile, such as a setting that now refuses.
+        return {"error": str(getattr(exc, "message", exc))}
+    return result
 
 
 def _evidence(raw: Any) -> list[dict[str, Any]]:
@@ -509,26 +567,41 @@ def _history(
     return messages
 
 
-def _cancel_scans(
-    task_ids: list[str],
+def _cancel_started(
+    started: list[tuple[str, dict[str, Any]]],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     on_step: Callable[[dict[str, Any]], None] | None,
 ) -> None:
-    """Cancel the scans a stopped turn queued; each one still running is a step."""
-    for task_id in task_ids:
-        arguments = {"task_id": task_id}
-        step: dict[str, Any] = {"tool": "cancel_scan", "arguments": arguments}
-        started = time.monotonic()
+    """Cancel the scans and analyses a stopped turn *started*.
+
+    Each is the call that cancels it. One that already ended leaves no step.
+    """
+    for name, arguments in started:
+        step: dict[str, Any] = {"tool": name, "arguments": arguments, "ok": True}
+        began = time.monotonic()
         try:
-            call_tool("cancel_scan", arguments, ACTOR)
-            step["ok"] = True
+            result = call_tool(name, arguments, ACTOR)
         except Exception as exc:
             if getattr(exc, "fields", {}).get("reason") == "already_ended":
                 continue
             step.update(ok=False, error=str(getattr(exc, "message", exc)))
-        step["ms"] = round((time.monotonic() - started) * 1000)
+        else:
+            if isinstance(result, dict) and result.get("cancelled") == []:
+                continue
+        step["ms"] = round((time.monotonic() - began) * 1000)
         if on_step is not None:
             on_step(step)
+
+
+def _cancel_call(name: str, result: Any) -> tuple[str, dict[str, Any]] | None:
+    """The call that cancels what *name* just started; None when nothing runs on."""
+    if not isinstance(result, dict):
+        return None
+    if name == "start_scan" and result.get("task_id"):
+        return "cancel_scan", {"task_id": result["task_id"]}
+    if name == "run_analysis" and result.get("queued"):
+        return name, {"participant": result["participant"], "cancel": True}
+    return None
 
 
 def _call_message(turn: dict[str, Any], calls: list[dict[str, Any]]) -> dict[str, Any]:
@@ -592,7 +665,7 @@ def run_investigation(
     Returns ``{status, answer, evidence, artifacts, error}`` with status
     ``done``, ``failed`` or ``cancelled``. ``finish`` may ask for the evidence
     to be cut into clips, stills or a reel; ``artifacts`` names them. A
-    cancelled turn cancels the scans it started.
+    cancelled turn cancels the scans and analyses it started.
     """
     tools = offer["tools"]
     limits = budgets(offer["window"])
@@ -612,11 +685,11 @@ def run_investigation(
             "error": error,
         }
 
-    # Scans this turn queued; Stop cancels the ones still running.
-    scans: list[str] = []
+    # Calls that cancel what this turn started; Stop makes them.
+    undo: list[tuple[str, dict[str, Any]]] = []
 
     def cancelled() -> dict[str, Any]:
-        _cancel_scans(scans, call_tool, on_step)
+        _cancel_started(undo, call_tool, on_step)
         return outcome("cancelled")
 
     # A prose answer the model gave before being asked to call finish.
@@ -680,15 +753,14 @@ def run_investigation(
                     offer["args"].get(call["name"], {}),
                 )
             step["ok"] = not (isinstance(result, dict) and "error" in result)
-            started_scan = call["name"] == "start_scan" and step["ok"]
-            if started_scan and isinstance(result, dict) and result.get("task_id"):
-                scans.append(result["task_id"])
+            if step["ok"] and (cancel := _cancel_call(call["name"], result)):
+                undo.append(cancel)
             if not step["ok"]:
                 step["error"] = str(result["error"])
             step["ms"] = round((time.monotonic() - started) * 1000)
             if on_step is not None:
                 on_step(step)
-            result = _await_transcripts(call["name"], result, call_tool, cancel_event)
+            result = _await_work(call["name"], result, call_tool, cancel_event)
             text = agent_view.render(call["name"], arguments, result, limits["result"])
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": text}

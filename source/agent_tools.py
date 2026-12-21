@@ -597,25 +597,44 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
         }
     if stored.get("report"):
         result["report"] = stored["report"].get("text", "")
+    orchestrator = transcripts_server._orchestrator
     running = [
         agent["key"]
         for agent in thinking_agents.AGENTS
-        if transcripts_server._orchestrator.is_generating(pid, agent["key"])
+        if orchestrator.is_generating(pid, agent["key"])
     ]
-    if running:
-        result["running"] = running
+    queued = orchestrator.queued(pid)
+    failed = {
+        key: reason
+        for key, reason in orchestrator.errors_for(pid).items()
+        if key not in (*running, *queued) and args.get("kind") in (None, key)
+    }
+    if stored.get("friction") and stored["friction"].get("llm_ok") is False:
+        # The phrase scores are kept, so it counts as stored without moments.
+        failed.setdefault("friction", "The model call failed; no moments were picked.")
+    for key, found in (("running", running), ("queued", queued)):
+        if found:
+            result[key] = found
+    if failed:
+        result["failed"] = redact.scrub_value(failed, placeholders)
     return result
 
 
 def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import transcripts_server
 
+    pid, kind = args["participant"], args.get("kind")
+    if args.get("cancel"):
+        # Ahead of the AI check: switching AI off must not block a cancel.
+        stopped = transcripts_server._orchestrator.stop_asked(pid, actor)
+        return {"participant": pid, "cancelled": stopped, "writes": []}
     if utils.ai_blocked("ai"):
         raise ApiError(
             "AI is off in Settings; ask the researcher.", 403, reason="ai_disabled"
         )
-    pid, kind = args["participant"], args["kind"]
     state = _transcript_state(pid)
+    if kind is None:
+        return _write_missing(args, state, actor)
     answer: dict[str, Any] = {"participant": pid, "kind": kind}
     busy = transcripts_server._orchestrator.is_generating(pid, kind)
     # A stored result may be a person's edit; replace it only when asked.
@@ -628,6 +647,37 @@ def _run_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
         "status": "running",
         "hint": "The local model is writing it. Call get_analysis later.",
         "writes": [{"kind": "analysis", "id": kind, "participant": pid}],
+    }
+
+
+def _write_missing(
+    args: dict[str, Any], state: dict[str, Any], actor: str
+) -> dict[str, Any]:
+    """``run_analysis`` without a kind: every pass the participant lacks."""
+    import transcripts_server
+
+    pid = args["participant"]
+    if args.get("regenerate"):
+        raise ApiError("arguments.regenerate needs a kind", reason="bad_args")
+    # Minutes of model time for a result the caller may not read help nobody.
+    _require_screened(pid, state)
+    kinds = list(_ANALYSIS_KINDS if args.get("report") else _ANALYSIS_KINDS[:3])
+    passes = transcripts_server.write_missing_analyses(pid, kinds, actor)
+    busy = bool(passes["queued"] or passes["running"])
+    hint = (
+        "The local model writes them in turn. Call get_analysis later."
+        if busy
+        else "All stored. Read them with get_analysis."
+    )
+    return {
+        "participant": pid,
+        "status": "running" if busy else "done",
+        **{key: found for key, found in passes.items() if found},
+        "hint": hint,
+        "writes": [
+            {"kind": "analysis", "id": key, "participant": pid}
+            for key in passes["queued"]
+        ],
     }
 
 
@@ -1237,8 +1287,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_analysis",
         "description": (
             "Returns a participant's stored summary with numbered claims, "
-            "citations, friction moments and report, who made each, and what "
-            "run_analysis is still writing."
+            "citations, friction moments and report, who made each, what "
+            "run_analysis is still writing, and why a pass failed."
         ),
         "params": _params(
             {
@@ -1329,8 +1379,9 @@ TOOLS: list[dict[str, Any]] = [
         "name": "run_analysis",
         "description": (
             "Asks the app's local model to write a participant's summary, "
-            "citations, friction moments or report. Runs in the background; "
-            "read the result with get_analysis."
+            "citations, friction moments or report. Without a kind it writes "
+            "all of them that are missing. Runs in the background; read the "
+            "result with get_analysis."
         ),
         "params": _params(
             {
@@ -1338,7 +1389,21 @@ TOOLS: list[dict[str, Any]] = [
                 "kind": {
                     "type": "string",
                     "enum": list(_ANALYSIS_KINDS),
-                    "description": "What to write. All but summary need a summary.",
+                    "description": (
+                        "What to write; all but summary need a summary. Omit it "
+                        "to write a missing summary, citations and friction in "
+                        "one call."
+                    ),
+                },
+                "report": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Without a kind: write a missing report too.",
+                },
+                "cancel": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Stop the passes you asked for instead.",
                 },
                 "regenerate": {
                     "type": "boolean",
@@ -1347,10 +1412,17 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "participant",
-            "kind",
         ),
         "handler": _run_analysis,
         "writes": True,
+        "loop": {
+            "window": llm_client.MIN_CONTEXT,
+            "description": (
+                "Writes the summary, citations and friction moments a participant "
+                "lacks. Takes minutes."
+            ),
+            "params": {"participant": "", "report": "True for a report too."},
+        },
     },
     {
         "name": "save_analysis",

@@ -770,7 +770,7 @@ def _transcribing_project(states):
 def test_the_turn_waits_for_a_transcription_it_started(
     model, monkeypatch, states, ready, not_ready
 ):
-    monkeypatch.setattr(agent_loop, "TRANSCRIBE_POLL_SECONDS", 0)
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
     call_tool, polls = _transcribing_project(states)
     script, sent = model
     script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
@@ -786,8 +786,8 @@ def test_the_turn_waits_for_a_transcription_it_started(
 
 
 def test_the_wait_gives_up_after_its_limit(model, monkeypatch):
-    monkeypatch.setattr(agent_loop, "TRANSCRIBE_POLL_SECONDS", 0)
-    monkeypatch.setattr(agent_loop, "TRANSCRIBE_WAIT_SECONDS", 0)
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
+    monkeypatch.setattr(agent_loop, "WAIT_SECONDS", 0)
     call_tool, _polls = _transcribing_project([{"transcribing": True}])
     script, sent = model
     script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
@@ -829,6 +829,116 @@ def test_a_refused_transcription_is_not_waited_for(model):
 
     told = json.loads(sent[1]["messages"][-1]["content"])
     assert "Transcription is off" in told["error"]
+
+
+ANALYSIS_OFFER = _offer(
+    agent_loop.openai_tools(
+        [{"name": "run_analysis", "description": "Writes.", "params": {}}]
+    )
+)
+
+
+def _writing(states, cancel=None, **started):
+    """A call_tool whose get_analysis walks P02 through *states*, one per poll."""
+    calls: list = []
+
+    def call_tool(name, arguments, actor):
+        calls.append((name, arguments))
+        if name == "run_analysis" and arguments.get("cancel"):
+            return {"participant": "P02", "cancelled": ["friction"]}
+        if name == "run_analysis":
+            return {"participant": "P02", "status": "running", **started}
+        if cancel is not None:
+            cancel.set()
+        polls = sum(n == "get_analysis" for n, _a in calls)
+        return {"participant": "P02", "made_by": {}} | states[
+            min(polls, len(states)) - 1
+        ]
+
+    return call_tool, calls
+
+
+@pytest.mark.parametrize(
+    ("states", "written", "not_written"),
+    [
+        (
+            [
+                {"running": ["summary"], "queued": ["citations", "friction"]},
+                {"made_by": {"summary": "app"}, "running": ["friction"]},
+                {"made_by": {"summary": "app", "citations": "app", "friction": "app"}},
+            ],
+            ["citations", "friction", "summary"],
+            None,
+        ),
+        (
+            [
+                {
+                    "made_by": {"summary": "app", "friction": "app"},
+                    "failed": {"friction": "The model call failed."},
+                }
+            ],
+            ["summary"],
+            {"citations": "It was not written.", "friction": "The model call failed."},
+        ),
+    ],
+)
+def test_the_turn_waits_for_the_analyses_it_started(
+    model, monkeypatch, states, written, not_written
+):
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
+    call_tool, calls = _writing(
+        states, queued=["citations", "friction"], running=["summary"]
+    )
+    script, sent = model
+    script += [_turn(_call("run_analysis", participant="P02")), _finish()]
+
+    result, steps = _run(model, call_tool, ANALYSIS_OFFER)
+
+    assert (result["status"], len(steps)) == ("done", 1)
+    assert [n for n, _a in calls].count("get_analysis") == len(states)
+    told = json.loads(sent[1]["messages"][-1]["content"])
+    assert (told["written"], told.get("not_written")) == (written, not_written)
+
+
+def test_stored_analyses_are_not_waited_for(model):
+    def call_tool(name, arguments, actor):
+        assert name == "run_analysis"
+        return {"participant": "P02", "status": "done", "stored": ["summary"]}
+
+    script, _sent = model
+    script += [_turn(_call("run_analysis", participant="P02")), _finish()]
+    assert _run(model, call_tool, ANALYSIS_OFFER)[0]["status"] == "done"
+
+
+def test_a_refusal_during_the_wait_reaches_the_model(model):
+    def call_tool(name, arguments, actor):
+        if name == "get_analysis":
+            raise RuntimeError("Redact has not checked it.")
+        return {"participant": "P02", "status": "running", "queued": ["summary"]}
+
+    script, sent = model
+    script += [_turn(_call("run_analysis", participant="P02")), _finish()]
+    result, _steps = _run(model, call_tool, ANALYSIS_OFFER)
+    assert result["status"] == "done"
+    assert "has not checked" in sent[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("queued", [["friction"], []])
+def test_stop_cancels_only_the_analyses_the_turn_started(model, queued):
+    cancel = threading.Event()
+    call_tool, calls = _writing(
+        [{"running": ["summary"]}], cancel, queued=queued, running=["summary"]
+    )
+    script, _sent = model
+    script += [_turn(_call("run_analysis", participant="P02"))]
+
+    result, steps = _run(model, call_tool, ANALYSIS_OFFER, cancel_event=cancel)
+
+    assert result["status"] == "cancelled"
+    undo = ("run_analysis", {"participant": "P02", "cancel": True})
+    # A pass that was already running is not this turn's to stop.
+    assert (undo in calls) is bool(queued)
+    assert len(steps) == (2 if queued else 1)
 
 
 def test_an_invented_flag_reaches_the_registry(model):

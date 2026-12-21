@@ -202,6 +202,7 @@ def test_core_and_writing_tools_are_the_ones_named_here():
         "get_analysis",
         "start_transcription",
         "get_transcript",
+        "run_analysis",
         "add_marks",
         "save_region",
         "cancel_scan",
@@ -1920,8 +1921,10 @@ def runs(analyses, monkeypatch):
     monkeypatch.setattr(
         transcripts_server._orchestrator,
         "run_agent",
-        lambda key, pid, force=False: started.append((key, pid, force)),
+        lambda key, pid, force=False, skip=None: started.append((key, pid, force)),
     )
+    # Nothing really runs here, so asked passes would look stranded.
+    monkeypatch.setattr(transcripts_server._orchestrator, "_asked", {})
     monkeypatch.setattr(transcripts_server.llm_client, "is_model_installed", bool)
     monkeypatch.setattr(config, "LLM_SUMMARY_MODEL", "some-model")
     return started
@@ -1979,6 +1982,72 @@ def test_run_analysis_refusals(analyses, runs, monkeypatch):
     off = _refusal("run_analysis", participant="P01", kind="summary")
     assert (off.code, off.fields) == (403, {"reason": "ai_disabled"})
     assert runs == []
+
+
+def test_run_analysis_without_a_kind_writes_what_is_missing(analyses, runs):
+    result = _call("run_analysis", participant="P01")
+    assert (result["status"], result["queued"]) == (
+        "running",
+        ["summary", "citations", "friction"],
+    )
+    # The first pass starts now; the chain brings the rest.
+    assert runs == [("summary", "P01", True)]
+    writes = agent_tools.recent_activity()[-1]["writes"]
+    assert [w["id"] for w in writes] == ["summary", "citations", "friction"]
+    assert _call("get_analysis", participant="P01")["queued"] == result["queued"]
+
+    stopped = _call("run_analysis", participant="P01", cancel=True)
+    assert stopped["cancelled"] == ["summary", "citations", "friction"]
+    assert "queued" not in _call("get_analysis", participant="P01")
+
+
+def test_run_analysis_adds_the_report_only_when_told(analyses, runs):
+    analyses.update(summary=_SUMMARY, citations=[], friction={"moments": []})
+    analyses["citations"] = [{"sentence": "", "refs": []}]
+    done = _call("run_analysis", participant="P01")
+    assert (done["status"], done["stored"], runs) == (
+        "done",
+        ["summary", "citations", "friction"],
+        [],
+    )
+    more = _call("run_analysis", participant="P01", report=True)
+    assert (more["queued"], runs) == (["report"], [("report", "P01", True)])
+
+
+def test_run_analysis_without_a_kind_refusals(analyses, runs, monkeypatch):
+    vague = _refusal("run_analysis", participant="P01", regenerate=True)
+    assert vague.fields == {"reason": "bad_args"}
+    # An unchecked transcript: the caller could not read the result.
+    _unscreen()
+    unread = _refusal("run_analysis", participant="P01")
+    assert unread.fields == {"reason": "unredacted"}
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    off = _refusal("run_analysis", participant="P01")
+    assert off.fields == {"reason": "ai_disabled"}
+    # Stop still works after the switch went off.
+    assert _call("run_analysis", participant="P01", cancel=True)["cancelled"] == []
+    assert runs == []
+
+
+def test_get_analysis_says_why_a_pass_failed(analyses, monkeypatch):
+    transcripts_server._manifest["redact_terms"] = ["acme"]
+    analyses["summary"] = _SUMMARY
+    analyses["friction"] = {"moments": [], "llm_ok": False}
+    errors = {"citations": "No answer about Acme."}
+    monkeypatch.setattr(
+        transcripts_server._orchestrator, "errors_for", lambda _pid: dict(errors)
+    )
+    failed = _call("get_analysis", participant="P01")["failed"]
+    assert failed == {
+        "citations": "No answer about [REDACTED_1].",
+        "friction": "The model call failed; no moments were picked.",
+    }
+    only = _call("get_analysis", participant="P01", kind="friction")
+    assert list(only["failed"]) == ["friction"]
+    # Never run is not a failure.
+    errors.clear()
+    del analyses["friction"]
+    assert "failed" not in _call("get_analysis", participant="P01")
 
 
 def test_get_analysis_names_what_is_still_running(analyses, monkeypatch):
