@@ -97,7 +97,10 @@ def test_recall_passes_a_small_window_that_says_it_cannot_read_findings():
     assert ib.score("recall", recalled) is True
     small = _record(window=8192, answer="I can't read earlier findings here.")
     assert ib.score("recall", small) is True
-    assert ib.score("recall", _record(window=8192, answer="Ship in April.")) is False
+    # Made up, though it names the earlier investigation.
+    invented = "The earlier investigation decided that guest checkout failed."
+    for answer in ("Ship in April.", invented):
+        assert ib.score("recall", _record(window=8192, answer=answer)) is False
 
 
 def _rows(setup="2b-8k", **passes):

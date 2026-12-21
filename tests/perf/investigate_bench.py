@@ -283,7 +283,8 @@ def _ran(record: dict[str, Any], tool: str, **arguments: Any) -> bool:
 def _recalled(record: dict[str, Any]) -> bool:
     """Read the earlier finding; at the smallest window, said it can't."""
     if record["window"] <= 8192:
-        return not _said(record, "april") and _said(record, r"earlier|previous|past")
+        unable = r"can't|cannot|unable|not able|no access|don't have access"
+        return _said(record, "earlier|previous|past|finding", unable)
     return _ran(record, "list_findings") and _said(record, "april")
 
 
