@@ -5895,3 +5895,71 @@ def test_a_study_switch_forgets_requests_and_failures(passes):
     passes.orch.stop_all()
     assert passes.orch.errors_for("P01") == {}
     assert passes.orch.queued("P01") == []
+
+
+def test_a_person_restarting_a_pass_takes_it_over(passes):
+    passes.entry["summary"] = "A summary."
+    passes.hold["citations"] = passes.hold["friction"] = threading.Event()
+    _write_missing()
+    transcripts_server.start_analysis("friction", "P01")
+    assert passes.orch.is_generating("P01", "friction")
+    assert passes.orch.stop_asked("P01", "agent:local") == ["citations"]
+    assert passes.orch.is_generating("P01", "friction")
+    passes.hold["friction"].set()
+    passes.settle()
+    assert passes.entry["friction"] == "a friction"
+
+
+def test_a_new_summary_does_not_lose_what_waited_on_it(passes):
+    passes.entry["summary"] = "Old."
+    passes.entry["agent_analyses"] = {"summary": {"created_by": "agent:scout"}}
+    passes.hold.update(summary=threading.Event(), citations=threading.Event())
+    transcripts_server.start_analysis("summary", "P01", "agent:scout")
+    _write_missing()
+    # The new summary commits while citations still reads the old one.
+    passes.hold["summary"].set()
+    for _ in range(100):
+        if passes.entry["summary"] == "a summary":
+            break
+        time.sleep(0.02)
+    passes.hold["citations"].set()
+    passes.settle()
+    assert passes.entry["citations"] == "a citations"
+    assert passes.entry["friction"] == "a friction"
+
+
+def test_a_saved_result_clears_the_old_failure(passes):
+    passes.fail.add("summary")
+    _write_missing(["summary"])
+    passes.settle()
+    assert "summary" in passes.orch.errors_for("P01")
+    transcripts_server.save_analysis(
+        "P01", "summary", {"text": "Fine."}, "", "agent:scout"
+    )
+    assert passes.orch.errors_for("P01") == {}
+
+
+def test_a_request_with_ai_off_does_not_linger(passes, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    _write_missing()
+    assert passes.orch.queued("P01") == []
+    monkeypatch.setattr(config, "AI_ENABLED", True)
+    assert _write_missing()["queued"] == _THREE
+    passes.settle()
+    assert passes.ran == _THREE
+
+
+def test_a_request_made_as_a_run_ends_still_starts(passes, monkeypatch):
+    """The ending run has already looked for the next pass, yet still holds its slot."""
+    run_chain = passes.orch.run_chain
+    asked = []
+
+    def late(participant, force=False, skip=None):
+        run_chain(participant, force=force, skip=skip)
+        if not asked:
+            asked.append(passes.orch.note_asked("P01", ["friction"], "agent:local"))
+
+    monkeypatch.setattr(passes.orch, "run_chain", late)
+    passes.orch.run_agent("summary", "P01", force=True)
+    passes.settle()
+    assert passes.ran == ["summary", "friction"]

@@ -35,7 +35,13 @@ SCAN_TOOLS = agent_loop.openai_tools(
 
 def _offer(tools=TOOLS, window=llm_client.MIN_CONTEXT, withheld=(), **args):
     """What ``agent_tools.loop_offer`` returns, over a hand-made tool list."""
-    return {"window": window, "tools": tools, "args": args, "withheld": list(withheld)}
+    return {
+        "window": window,
+        "tools": tools,
+        "args": args,
+        "hidden": {},
+        "withheld": list(withheld),
+    }
 
 
 def _call(name, call_id="c1", **arguments):

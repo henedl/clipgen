@@ -302,10 +302,12 @@ def _run_tool(
     call_tool: Callable[[str, dict[str, Any], str], Any],
     frames: list[dict[str, Any]],
     fixed: dict[str, Any],
+    hidden: list[str],
 ) -> Any:
     """Run one offered tool; a refusal comes back as ``{"error": ...}``.
 
-    *fixed* holds arguments the model is not offered, such as a frame's width.
+    *fixed* holds arguments the loop sets, such as a frame's width; *hidden*
+    names parameters it does not offer, dropped when the model sends one anyway.
 
     A frame ``get_frame`` grabbed joins *frames* as a label and an image part,
     and the model reads a short note in its place.
@@ -314,7 +316,8 @@ def _run_tool(
     if looking and len(frames) >= 2 * MAX_IMAGES:
         return {"error": f"Only {MAX_IMAGES} frames per step."}
     # A copy: handlers load media into their arguments, the step must not.
-    asked = agent_view.sent_args(name, arguments)
+    offered = {k: v for k, v in arguments.items() if k not in hidden}
+    asked = agent_view.sent_args(name, offered)
     sent = {**json.loads(json.dumps(asked)), **fixed}
     try:
         result = call_tool(name, sent, ACTOR)
@@ -665,8 +668,8 @@ def run_investigation(
     """Let the local model work *question* out with the tools in *offer*.
 
     *offer* is ``agent_tools.loop_offer``'s answer: the model's ``window``, its
-    ``tools`` in the chat shape, the ``args`` the loop adds to a call, and the
-    ``withheld`` tools that need a larger window. *call_tool* runs one by name
+    ``tools`` in the chat shape, the ``args`` the loop adds to a call, the
+    ``hidden`` parameters it drops from one, and the ``withheld`` tools that need a larger window. *call_tool* runs one by name
     and raises on refusal (its message goes back to the model). *on_step*
     receives each tool call as it finishes. *history* is the thread's earlier
     turns.
@@ -761,6 +764,7 @@ def run_investigation(
                     call_tool,
                     frames,
                     offer["args"].get(call["name"], {}),
+                    offer["hidden"].get(call["name"], []),
                 )
             step["ok"] = not (isinstance(result, dict) and "error" in result)
             if step["ok"] and (cancel := _cancel_call(call["name"], result)):

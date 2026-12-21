@@ -292,6 +292,22 @@ def test_the_loop_block_cuts_the_schema_and_leaves_the_registry_alone(offer):
     assert kinds["items"] == {"type": "string", "enum": list(agent_tools._KINDS)}
 
 
+def test_a_parameter_the_loop_hides_is_dropped_and_an_invented_one_refused(offer):
+    offered = offer()
+    assert offered["hidden"]["run_analysis"] == ["cancel", "kind", "regenerate"]
+    seen: list = []
+
+    def call_tool(name, args, actor):
+        seen.append(args)
+        return {}
+
+    sent = {"participant": "P01", "kind": "summary", "made_up": 1}
+    hidden = offered["hidden"]["run_analysis"]
+    agent_loop._run_tool("run_analysis", sent, call_tool, [], {}, hidden)
+    # The registry still sees, and refuses, a name it does not know.
+    assert seen == [{"participant": "P01", "made_up": 1}]
+
+
 def test_frames_go_only_to_a_model_that_sees_at_a_fixed_width(offer):
     assert "get_frame" not in _names(offer())
     offered = offer(sees=True)
@@ -1342,7 +1358,7 @@ def _set_state(state, monkeypatch):
 def _read_as(agent, tool, args):
     """``(reason, message)`` of a refusal, or ``(None, result)``, as *agent* reads."""
     if agent == "local":
-        result = agent_loop._run_tool(tool, args, agent_tools.call_tool, [], {})
+        result = agent_loop._run_tool(tool, args, agent_tools.call_tool, [], {}, [])
         if isinstance(result, dict) and set(result) == {"error"}:
             return "refused", result["error"]
         return None, result
@@ -2034,6 +2050,23 @@ def test_run_analysis_without_a_kind_refusals(analyses, runs, monkeypatch):
     # Stop still works after the switch went off.
     assert _call("run_analysis", participant="P01", cancel=True)["cancelled"] == []
     assert runs == []
+
+
+def test_get_analysis_never_misses_a_pass_that_ends_meanwhile(analyses, monkeypatch):
+    analyses["summary"] = _SUMMARY
+    states = transcripts_server.transcript_states
+    orch = transcripts_server._orchestrator
+    monkeypatch.setitem(orch._in_flight, "friction", {"P01"})
+
+    def ending():
+        # The pass commits once the reader has looked at what runs.
+        analyses["friction"] = {"moments": []}
+        orch._in_flight["friction"].clear()
+        return states()
+
+    monkeypatch.setattr(transcripts_server, "transcript_states", ending)
+    read = _call("get_analysis", participant="P01")
+    assert read["running"] == ["friction"] and "friction" in read["made_by"]
 
 
 def test_get_analysis_says_why_a_pass_failed(analyses, monkeypatch):

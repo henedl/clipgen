@@ -286,7 +286,8 @@ def _search(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
     ]
     if not hits:
         return _cut(_text(head), limit)
-    return _fit(head, {"results": _table(hits, _HIT)}, limit)
+    totals = {"results": result["matching_lines"]}
+    return _fit(head, {"results": _table(hits, _HIT)}, limit, totals)
 
 
 def _scan(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
@@ -374,7 +375,9 @@ def _findings(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
         }
         for item in result["items"]
     ]
-    columns = {"id": "id", "date": "date", "turns": "turns"}
+    # A whole row that never fits would vanish from every page.
+    rows = [_shortened(row, limit * 3 // 4) for row in rows]
+    columns = {key: key for key in ("id", "date", "turns", "shortened")}
     return _fit(
         {"total": result["total"]},
         {"findings": _table(rows, columns)},
@@ -382,6 +385,23 @@ def _findings(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
         {"findings": max(0, result["total"] - offset)},
         offset,
     )
+
+
+def _shortened(thread: dict[str, Any], limit: int) -> dict[str, Any]:
+    """*thread* within *limit*: without its evidence, then with answers cut."""
+    if cost(_text(thread)) <= limit:
+        return thread
+    turns = [
+        {"question": turn["question"], "answer": turn["answer"]}
+        for turn in thread["turns"]
+    ]
+    room = limit // max(1, 2 * len(turns))
+    if cost(_text(turns)) > limit:
+        turns = [
+            {key: _head(text, room - 10) + "…" for key, text in turn.items()}
+            for turn in turns
+        ]
+    return {**thread, "turns": turns, "shortened": True}
 
 
 def _moments(turn: dict[str, Any]) -> list[str]:

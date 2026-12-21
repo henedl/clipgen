@@ -217,6 +217,7 @@ def test_search_hits_keep_their_neighbours_as_text():
     result = {
         "query": "export",
         "total_count": 1,
+        "matching_lines": 1,
         "counts_by_participant": {"P01": 1},
         "redacted": {"P01": False},
         "results": [{**hit, "before": [_line(4, "Hm.")], "after": []}],
@@ -370,6 +371,37 @@ def test_findings_keep_whole_threads_and_page_by_them():
     assert _rows(_render("list_findings", asking)["findings"]) == [
         {"id": "inv_1", "date": "2026-01-05"}
     ]
+
+
+def test_a_finding_too_long_for_a_page_is_shortened_not_skipped():
+    moment = {"participant": "P01", "start": 1.0, "end": 2.0, "note": "word " * 40}
+
+    def shown(answer):
+        turn = {"question": "Why?", "answer": answer, "evidence": [moment] * 20}
+        item = {"id": "inv_1", "created_at": "2026-01-05", "turns": [turn] * 3}
+        result = {"total": 1, "running": "", "items": [item]}
+        view = _render("list_findings", result)
+        assert "next_offset" not in view
+        (row,) = _rows(view["findings"])
+        assert row["shortened"] is True
+        return row["turns"]
+
+    assert shown("Guests.") == [{"question": "Why?", "answer": "Guests."}] * 3
+    cut = shown("Long. " * 900)
+    assert len(cut) == 3 and all(turn["answer"].endswith("…") for turn in cut)
+
+
+def test_search_counts_the_lines_the_handler_left_out():
+    hits = [{**_line(n), "participant": "P01"} for n in range(500)]
+    result = {
+        "total_count": 950,
+        "matching_lines": 900,
+        "counts_by_participant": {"P01": 950},
+        "results": hits,
+    }
+    shown = _render("search_transcript", result)
+    kept = len(shown["results"]["rows"])
+    assert shown["not_shown"]["results"]["rows"] == 900 - kept
 
 
 def test_other_results_pass_through_rounded_and_cut():

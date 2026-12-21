@@ -387,6 +387,7 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
         "total_count": sum(counts.values()),
         "counts_by_participant": counts,
         "redacted": {pid: bool(states.get(pid, {}).get("redacted")) for pid in counts},
+        "matching_lines": len(results),
         "results": results[: args.get("limit", 50)],
     }
     if unchecked:
@@ -554,6 +555,15 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
 
     del actor
     pid = args["participant"]
+    # Read ahead of the results: a pass ending meanwhile shows as both, never neither.
+    orchestrator = transcripts_server._orchestrator
+    queued = orchestrator.queued(pid)
+    running = [
+        agent["key"]
+        for agent in thinking_agents.AGENTS
+        if orchestrator.is_generating(pid, agent["key"])
+    ]
+    errors = orchestrator.errors_for(pid)
     state = _transcript_state(pid)
     # The local model wrote it from the real text.
     _require_screened(pid, state)
@@ -598,16 +608,9 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
         }
     if stored.get("report"):
         result["report"] = stored["report"].get("text", "")
-    orchestrator = transcripts_server._orchestrator
-    running = [
-        agent["key"]
-        for agent in thinking_agents.AGENTS
-        if orchestrator.is_generating(pid, agent["key"])
-    ]
-    queued = orchestrator.queued(pid)
     failed = {
         key: reason
-        for key, reason in orchestrator.errors_for(pid).items()
+        for key, reason in errors.items()
         if key not in (*running, *queued) and args.get("kind") in (None, key)
     }
     if stored.get("friction") and stored["friction"].get("llm_ok") is False:
@@ -1859,7 +1862,8 @@ def loop_offer(model: str) -> dict[str, Any]:
     """What the in-app loop hands *model*.
 
     ``window`` in tokens, the ``tools`` in chat shape, the ``args`` the loop
-    adds to each, and ``withheld``: tools that need a larger window.
+    adds to each, the ``hidden`` parameters each is offered without, and
+    ``withheld``: tools that need a larger window.
     """
     window = llm_client.context_tokens(model)
     sees = llm_client.can_see(model)
@@ -1873,6 +1877,10 @@ def loop_offer(model: str) -> dict[str, Any]:
         "window": window,
         "tools": agent_loop.openai_tools([agent_loop.local_tool(t) for t in offered]),
         "args": {t["name"]: t["loop"].get("args", {}) for t in offered},
+        "hidden": {
+            t["name"]: sorted(set(t["params"]["properties"]) - set(t["loop"]["params"]))
+            for t in offered
+        },
         "withheld": [t["name"] for t in fits if t["loop"]["window"] > window],
     }
 
