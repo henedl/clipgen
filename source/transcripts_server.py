@@ -135,6 +135,8 @@ _merged_task_ids: set[str] = set()
 # Merged participants whose completion side effects haven't run; _on_task_complete
 # drains it. Guarded by _manifest_lock.
 _pending_chain_pids: list[str] = []
+# Of those, the agent-transcribed ones; they get a Redact pass when agents need one.
+_agent_transcribed: set[str] = set()
 _transcript_model_warming = False
 _transcript_model_warming_lock = threading.Lock()
 # Thinking-agent orchestrator; routes call its methods, nothing reaches into its internals.
@@ -2903,11 +2905,15 @@ def transcript_states() -> dict[str, dict[str, Any]]:
     """What an outside agent meets per transcribed participant.
 
     ``redacted``: placeholders stand in for something in the strict view.
-    ``screened``: a detection pass or study terms have looked for personal
-    data at all. ``analyses``: who supplied each stored analysis, ``"app"``
-    for the local model or a person.
+    ``screened``: the Redact pass has checked it; study terms alone do not
+    count. ``redacting``: a Redact pass is queued or running. ``analyses``:
+    who supplied each stored analysis, ``"app"`` for the local model or a person.
     """
+    redacting = {t["participant"] for t in _active_tasks("redact")}
     with _manifest_lock:
+        # Merged agent transcriptions whose pass is not queued yet count too.
+        if config.REQUIRE_REDACTION_FOR_AGENTS:
+            redacting |= _agent_transcribed
         terms = _redact_terms()
         states: dict[str, dict[str, Any]] = {}
         for pid, entry in _manifest.get("source_transcripts", {}).items():
@@ -2918,7 +2924,8 @@ def transcript_states() -> dict[str, dict[str, Any]]:
                 "segments": len(segments),
                 "redacted": redact.entry_applied(_strict_entry(entry), segments, terms),
                 # Every scanned segment carries pii_crc, hits or not.
-                "screened": bool(terms) or any("pii_crc" in s for s in segments),
+                "screened": any("pii_crc" in s for s in segments),
+                "redacting": pid in redacting,
                 "analyses": {
                     agent["key"]: _agent_made(entry, agent["manifest_field"]).get(
                         "created_by", "app"
@@ -3635,6 +3642,10 @@ def _merge_completed_results_locked() -> list[str]:
                     if (c.get("segment_id") or "").split(":", 1)[0] != pid
                 ]
             retranscribed = bool(existing.get("segments"))
+            if str(task.get("created_by") or "").startswith("agent:"):
+                _agent_transcribed.add(pid)
+            else:
+                _agent_transcribed.discard(pid)
             existing.update(task["result"])
             src[pid] = existing
             _merged_task_ids.add(task["id"])
@@ -3771,8 +3782,13 @@ def _on_task_complete() -> None:
             for agent in thinking_agents.AGENTS:
                 entry.pop(agent["manifest_field"], None)
             # Fresh text carries no spans; queue the pass when wanted.
+            agent_needs = (
+                pid in _agent_transcribed and config.REQUIRE_REDACTION_FOR_AGENTS
+            )
+            _agent_transcribed.discard(pid)
             if (
-                redact.entry_wanted(entry)
+                (redact.entry_wanted(entry) or agent_needs)
+                and not _redact_off(entry)
                 and _redact_model_ready()
                 and not utils.ai_blocked()
             ):

@@ -694,19 +694,124 @@ def test_the_local_model_never_picks_a_frame_width():
     ]
 
 
-def test_the_local_model_cannot_consent_to_unredacted_text(model):
-    readers = [
-        t
-        for t in agent_tools.list_tools()
-        if "allow_unredacted" in t["params"]["properties"]
+TRANSCRIBE_TOOLS = agent_loop.openai_tools(
+    [
+        {
+            "name": "start_transcription",
+            "description": "Transcribes.",
+            "params": {"type": "object"},
+        }
     ]
-    assert readers
-    for tool in readers:
-        assert (
-            "allow_unredacted"
-            not in agent_loop.local_tool(tool)["params"]["properties"]
-        )
-    # An invented flag is dropped before the registry sees it.
+)
+
+
+def _transcribing_project(states):
+    """A call_tool whose get_project walks P03 through *states*, one per poll."""
+    polls: list = []
+
+    def call_tool(name, arguments, actor):
+        if name == "start_transcription":
+            return {"queued": ["P03"], "skipped": [], "hint": "It takes minutes."}
+        polls.append(actor)
+        return {
+            "participants": [{"id": "P03", **states[min(len(polls), len(states)) - 1]}]
+        }
+
+    return call_tool, polls
+
+
+@pytest.mark.parametrize(
+    ("states", "ready", "not_ready"),
+    [
+        (
+            [
+                {"transcript": None, "transcribing": True},
+                {"transcript": {"readable": False, "redacting": True}},
+                {"transcript": {"readable": True}},
+            ],
+            ["P03"],
+            None,
+        ),
+        (
+            [{"transcript": None, "transcribing": True}, {"transcript": None}],
+            [],
+            {"P03": "Transcription did not finish."},
+        ),
+        (
+            [{"transcript": {"readable": False, "redacting": False}}],
+            [],
+            {"P03": "Transcribed, but Redact has not checked it."},
+        ),
+    ],
+)
+def test_the_turn_waits_for_a_transcription_it_started(
+    model, monkeypatch, states, ready, not_ready
+):
+    monkeypatch.setattr(agent_loop, "TRANSCRIBE_POLL_SECONDS", 0)
+    call_tool, polls = _transcribing_project(states)
+    script, sent = model
+    script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
+
+    result, steps = _run(model, call_tool, tools=TRANSCRIBE_TOOLS)
+
+    assert result["status"] == "done"
+    assert [s["tool"] for s in steps] == ["start_transcription"]
+    assert len(polls) == len(states) and set(polls) == {agent_loop.ACTOR}
+    told = json.loads(sent[1]["messages"][-1]["content"])
+    assert told["ready"] == ready
+    assert told.get("not_ready") == not_ready
+
+
+def test_the_wait_gives_up_after_its_limit(model, monkeypatch):
+    monkeypatch.setattr(agent_loop, "TRANSCRIBE_POLL_SECONDS", 0)
+    monkeypatch.setattr(agent_loop, "TRANSCRIBE_WAIT_SECONDS", 0)
+    call_tool, _polls = _transcribing_project([{"transcribing": True}])
+    script, sent = model
+    script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
+
+    _run(model, call_tool, tools=TRANSCRIBE_TOOLS)
+
+    told = json.loads(sent[1]["messages"][-1]["content"])
+    assert told["not_ready"] == {"P03": "Still transcribing."}
+
+
+def test_stop_ends_the_wait(model, monkeypatch):
+    cancel = threading.Event()
+    call_tool, _polls = _transcribing_project([{"transcribing": True}])
+
+    def stop_on_poll(name, arguments, actor):
+        if name == "get_project":
+            cancel.set()
+        return call_tool(name, arguments, actor)
+
+    script, _sent = model
+    script += [_turn(_call("start_transcription", participants=["P03"]))]
+
+    result, _steps = _run(
+        model, stop_on_poll, tools=TRANSCRIBE_TOOLS, cancel_event=cancel
+    )
+
+    assert result["status"] == "cancelled"
+
+
+def test_a_refused_transcription_is_not_waited_for(model):
+    def refuse(name, arguments, actor):
+        assert name == "start_transcription"
+        raise RuntimeError("Transcription is off in Settings; ask the researcher.")
+
+    script, sent = model
+    script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
+
+    _run(model, refuse, tools=TRANSCRIBE_TOOLS)
+
+    told = json.loads(sent[1]["messages"][-1]["content"])
+    assert "Transcription is off" in told["error"]
+
+
+def test_the_local_model_is_offered_no_consent_flag(model):
+    tools = [agent_loop.local_tool(t) for t in agent_tools.list_tools()]
+    assert "allow_unredacted" not in json.dumps(tools)
+    # An invented flag reaches the registry, which refuses it as unknown.
     script, _sent = model
     script += [
         _turn(_call("search_transcript", query="save", allow_unredacted=True)),
@@ -716,7 +821,7 @@ def test_the_local_model_cannot_consent_to_unredacted_text(model):
 
     _run(model, lambda name, args, actor: seen.append(args) or {})
 
-    assert seen == [{"query": "save"}]
+    assert seen == [{"query": "save", "allow_unredacted": True}]
 
 
 # ---- Records ----

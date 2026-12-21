@@ -80,7 +80,10 @@ One JSON object on stdout, nothing else. `-o` may be left out when one server is
 5. `find_evidence` — events, transcript lines, marks and sheet observations for one
    time window. `search_transcript` finds a phrase. Both name participants with no
    transcript under `untranscribed`; `start_transcription` queues them (minutes per
-   video; `get_project` shows each transcript when done).
+   video). Read a transcript once `get_project` shows its `transcript.readable` true.
+   While the researcher requires redaction, the Redact pass runs after an agent's
+   transcription and `redacting` is true until it ends; the reply's `hint` says when
+   Redact cannot run (model not downloaded, AI off).
 6. `add_marks` on the lines that support the finding; `make_clips` to cut it into
    clips, screenshots or GIFs, `make_reel` to join spans into one reel.
    `exclude_events` hides false positives: name event ids, a scan's `task_id` or a
@@ -128,11 +131,13 @@ the investigation still going.
   placeholder (`[GIVEN_NAME_1]`), even where the researcher chose to see names. The same
   goes for speaker names and mark labels. Keep the placeholders in what you write. Frames,
   on-screen text and sheet text are not redacted.
-- `get_transcript`, `find_evidence`, `search_transcript` and `get_analysis` refuse text from
-  a transcript nothing has checked for personal data (a study-wide search lists them under
-  `unchecked`). Ask the researcher to run redaction, or to agree; only then pass
-  `allow_unredacted`. The researcher can drop this check with Require redaction for agents
-  in Settings → General.
+- The researcher decides in Settings → General whether agents may read a transcript the
+  Redact pass has not checked: **Agents read only redacted transcripts** (on by default).
+  While it is on, `get_transcript`, `find_evidence`, `search_transcript` and
+  `get_analysis` refuse such a transcript (`reason: "redacting"` while the pass runs,
+  `"unredacted"` otherwise; a study-wide search lists them under `unchecked`). Study terms
+  hide their words but do not count as a check. No argument gets past the refusal: tell
+  the researcher and do not retry.
 - An agent replaces only analyses it wrote itself. A researcher's edit or Regenerate makes
   the result theirs.
 - Do not run `--ss-task` against an output folder a server has open. The server holds the

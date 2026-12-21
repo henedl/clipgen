@@ -21,6 +21,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import redact
 
 ROOT = Path(__file__).resolve().parent.parent
 ACTOR = "agent:e2e-client"
@@ -56,6 +57,9 @@ _TRANSCRIPTS = {
     "marks": [{"id": "m_human", "segment_id": "P01:0", "category": "quote"}],
     "redact_terms": ["anna"],
 }
+# The Redact pass checked every line; agents read only checked transcripts.
+for _seg in _TRANSCRIPTS["source_transcripts"]["P01"]["segments"]:
+    _seg["pii_crc"] = redact.text_crc(str(_seg["text"]))
 
 
 def _ui_fixtures():
@@ -217,7 +221,9 @@ def test_agent_finds_supports_and_records_a_finding(served):
         "segments": 3,
         "redacted": True,
         "screened": True,
+        "redacting": False,
         "analyses": {},
+        "readable": True,
     }
 
     # 2. Tune a color query on one frame: read, then aim at the reading.

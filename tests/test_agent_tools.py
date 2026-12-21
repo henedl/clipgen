@@ -200,6 +200,7 @@ def test_the_local_model_sees_the_core_loop_only():
         "find_evidence",
         "search_transcript",
         "get_analysis",
+        "start_transcription",
         "add_marks",
         "save_region",
         "cancel_scan",
@@ -335,7 +336,9 @@ def test_get_project_describes_the_open_project(project, tmp_path):
                 "segments": 3,
                 "redacted": False,
                 "screened": True,
+                "redacting": False,
                 "analyses": {},
+                "readable": True,
             },
         },
         {"id": "P02", "has_video": False, "in_sheet": False, "transcript": None},
@@ -1204,32 +1207,142 @@ def _detected(text, name):
     return {"pii": [{**span, "text": name}], "pii_crc": redact.text_crc(text)}
 
 
-def test_every_text_read_asks_before_sending_unchecked_text(project):
+_WINDOW = {"participant": "P01", "start": 0, "end": 60}
+_TEXT_READS = [
+    ("get_transcript", {"participant": "P01"}),
+    ("find_evidence", _WINDOW),
+    ("find_evidence", {**_WINDOW, "kinds": ["marks"]}),
+    ("search_transcript", {"query": "button", "participant": "P01"}),
+    ("get_analysis", {"participant": "P01"}),
+]
+
+
+def _set_state(state, monkeypatch):
+    """Put P01's transcript in *state*: checked, unchecked, terms or redacting."""
+    if state == "checked":
+        return
     _unscreen()
-    window = {"participant": "P01", "start": 0, "end": 60}
-    for tool, args in (
-        ("find_evidence", window),
-        ("find_evidence", {**window, "kinds": ["marks"]}),
-        ("search_transcript", {"query": "button", "participant": "P01"}),
-        ("get_analysis", {"participant": "P01"}),
-    ):
-        assert _refusal(tool, **args).fields == {"reason": "unredacted"}, tool
-        assert _call(tool, **args, allow_unredacted=True), tool
-    events = _call("find_evidence", **window, kinds=["events"])
+    if state == "terms":
+        transcripts_server._manifest["redact_terms"] = ["acme"]
+    if state == "redacting":
+        monkeypatch.setattr(
+            transcripts_server,
+            "_active_tasks",
+            lambda kind, pid=None: (
+                [{"participant": "P01", "status": "running"}]
+                if kind == "redact"
+                else []
+            ),
+        )
+
+
+def _read_as(agent, tool, args):
+    """``(reason, message)`` of a refusal, or ``(None, result)``, as *agent* reads."""
+    if agent == "local":
+        result = agent_loop._run_tool(tool, args, agent_tools.call_tool, [])
+        if isinstance(result, dict) and set(result) == {"error"}:
+            return "refused", result["error"]
+        return None, result
+    try:
+        return None, _call(tool, **args)
+    except ApiError as exc:
+        return exc.fields.get("reason"), exc.message
+
+
+@pytest.mark.parametrize("agent", ["external", "local"])
+@pytest.mark.parametrize("state", ["checked", "unchecked", "terms", "redacting"])
+@pytest.mark.parametrize("required", [True, False])
+@pytest.mark.parametrize(("tool", "args"), _TEXT_READS)
+def test_the_setting_alone_decides_who_reads_what(
+    project, monkeypatch, agent, state, required, tool, args
+):
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    _set_state(state, monkeypatch)
+
+    reason, answer = _read_as(agent, tool, args)
+
+    if not required or state == "checked":
+        assert reason is None, answer
+        return
+    want = "redacting" if state == "redacting" else "unredacted"
+    if agent == "external":
+        assert reason == want
+    else:
+        assert reason == "refused"
+    # The agent is told who decides, never offered a way past.
+    hint = "try again" if want == "redacting" else "Ask the researcher"
+    assert hint in answer
+    assert "allow_unredacted" not in answer
+
+
+@pytest.mark.parametrize("agent", ["external", "local"])
+@pytest.mark.parametrize("required", [True, False])
+def test_a_study_wide_search_follows_the_setting(project, monkeypatch, agent, required):
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    _unscreen()
+    reason, wide = _read_as(agent, "search_transcript", {"query": "button"})
+    assert reason is None
+    if required:
+        assert (wide["results"], wide["unchecked"]) == ([], ["P01"])
+    else:
+        assert ("unchecked" not in wide, wide["total_count"]) == (True, 1)
+
+
+def test_events_need_no_transcript_check(project):
+    _unscreen()
+    events = _call("find_evidence", **_WINDOW, kinds=["events"])
     assert [e["id"] for e in events["events"]] == ["ev_1", "ev_2"]
-    # A study-wide search leaves unchecked transcripts out and names them.
-    wide = _call("search_transcript", query="button")
-    assert (wide["results"], wide["unchecked"]) == ([], ["P01"])
 
 
-def test_get_transcript_asks_before_sending_unchecked_text(project):
+@pytest.mark.parametrize(("tool", "args"), _TEXT_READS)
+def test_no_agent_can_pass_allow_unredacted(project, monkeypatch, tool, args):
     _unscreen()
-    refusal = _refusal("get_transcript", participant="P01")
-    assert refusal.code == 403
-    assert refusal.fields == {"reason": "unredacted"}
+    refusal = _refusal(tool, **args, allow_unredacted=True)
+    assert refusal.fields == {"reason": "bad_args"}
     assert "allow_unredacted" in refusal.message
+    assert all(
+        "allow_unredacted" not in t["params"]["properties"]
+        for t in agent_tools.list_tools()
+    )
 
-    agreed = _call("get_transcript", participant="P01", allow_unredacted=True)
+
+def test_the_refusal_names_why_redact_cannot_run(project, monkeypatch):
+    _unscreen()
+    monkeypatch.setattr(transcripts_server, "_redact_model_ready", lambda: False)
+    missing = _refusal("get_transcript", participant="P01")
+    assert "Redact model is not downloaded" in missing.message
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    off = _refusal("get_transcript", participant="P01")
+    assert "AI is off" in off.message
+
+
+@pytest.mark.parametrize(
+    ("required", "state", "readable"),
+    [
+        (True, "checked", True),
+        (True, "unchecked", False),
+        (True, "terms", False),
+        (True, "redacting", False),
+        (False, "unchecked", True),
+    ],
+)
+def test_get_project_says_when_a_transcript_is_readable(
+    project, monkeypatch, required, state, readable
+):
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    _set_state(state, monkeypatch)
+    (p01, _p02) = _call("get_project")["participants"]
+    assert p01["transcript"]["readable"] is readable
+    assert p01["transcript"]["redacting"] is (state == "redacting")
+
+
+def test_get_transcript_sends_unchecked_text_when_not_required(project, monkeypatch):
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", False)
+    _unscreen()
+    refusal = _refusal("get_transcript", participant="P09")
+    assert refusal.fields == {"reason": "not_found"}
+
+    agreed = _call("get_transcript", participant="P01")
     assert (agreed["total"], agreed["redacted"], agreed["screened"]) == (
         3,
         False,
@@ -1241,9 +1354,6 @@ def test_get_transcript_asks_before_sending_unchecked_text(project):
         "end": 4,
         "text": "Acme hired Bo",
         "speaker_name": "",
-    }
-    assert _refusal("get_transcript", participant="P09").fields == {
-        "reason": "not_found"
     }
 
 
@@ -1261,7 +1371,7 @@ def test_get_transcript_pages_and_windows(project):
     assert [s["segment_id"] for s in rest["segments"]] == ["P01:2"]
     assert "next_offset" not in rest
     assert [s["segment_id"] for s in late["segments"]] == ["P01:1", "P01:2"]
-    # A study term counts as a check, and hides the word.
+    # A study term hides the word.
     assert (first["screened"], first["redacted"]) == (True, True)
     assert first["segments"][0]["text"] == "[REDACTED_1] hired Bo"
     json.dumps(first)
@@ -1644,6 +1754,53 @@ def test_start_transcription_queues_tagged_tasks(project, monkeypatch):
     ]
 
 
+def test_get_project_names_a_running_transcription(project, monkeypatch):
+    monkeypatch.setattr(transcripts_server, "untranscribed", lambda: {"P02": "running"})
+    (p01, p02) = _call("get_project")["participants"]
+    assert (p02["transcribing"], "transcribing" in p01) == (True, False)
+
+
+@pytest.mark.parametrize(
+    ("required", "ai_on", "model", "redaction", "hint"),
+    [
+        (True, True, True, None, "Redact then checks each one"),
+        (True, True, False, None, "Redact model is not downloaded"),
+        (True, False, True, None, "AI is off"),
+        (True, True, True, {"enabled": False}, "Redaction is off for P02"),
+        (False, True, True, None, None),
+    ],
+)
+def test_start_transcription_says_when_the_agent_can_read(
+    project, monkeypatch, required, ai_on, model, redaction, hint
+):
+    monkeypatch.setattr(
+        transcripts_server,
+        "_worker",
+        types.SimpleNamespace(
+            enqueue=lambda task: None, get_all_tasks=lambda include_partials=False: []
+        ),
+    )
+    monkeypatch.setattr(
+        transcripts_server.transcripts, "is_whisper_model_cached", lambda m: True
+    )
+    monkeypatch.setattr(transcripts_server, "_diarize_wanted", lambda entry: False)
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    monkeypatch.setattr(config, "AI_ENABLED", ai_on)
+    monkeypatch.setattr(transcripts_server, "_redact_model_ready", lambda: model)
+    if redaction:
+        transcripts_server._manifest["source_transcripts"]["P02"] = {
+            "redaction": redaction
+        }
+
+    result = _call("start_transcription", participants=["P02"])
+
+    assert result["queued"] == ["P02"]
+    if hint is None:
+        assert "Redact" not in result["hint"]
+    else:
+        assert hint in result["hint"]
+
+
 def test_start_transcription_refusals(project, monkeypatch):
     monkeypatch.setattr(
         transcripts_server.transcripts, "is_whisper_model_cached", lambda m: False
@@ -1758,4 +1915,4 @@ def test_require_redaction_is_on_by_default_and_named_in_the_refusal(project):
     assert config.REQUIRE_REDACTION_FOR_AGENTS is True
     _unscreen()
     refusal = _refusal("get_transcript", participant="P01")
-    assert "Require redaction for agents" in refusal.message
+    assert "Agents read only redacted transcripts" in refusal.message

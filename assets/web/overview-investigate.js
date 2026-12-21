@@ -215,8 +215,12 @@
     var steps = (turn.steps || []).length;
     if (turn.status === "running") {
       var row = el("div", "iv-running");
-      row.appendChild(el("span", "iv-status cg-shimmer",
-        steps ? "Working… " + clipgenPluralUnit(steps, "tool call", "tool calls") : "Starting…"));
+      var last = steps ? turn.steps[steps - 1] : null;
+      // The loop waits after starting a transcription; say so.
+      var label = !steps ? "Starting…"
+        : last.tool === "start_transcription" && last.ok ? "Waiting for the transcript…"
+        : "Working… " + clipgenPluralUnit(steps, "tool call", "tool calls");
+      row.appendChild(el("span", "iv-status cg-shimmer", label));
       row.appendChild(window.ClipgenPrimitives.createBtn({
         label: "Stop", icon: "stop", size: "sm", onClick: stop,
       }));
