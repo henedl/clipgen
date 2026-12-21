@@ -72,11 +72,13 @@ def test_receive_times_out_quietly(pair):
 @pytest.mark.parametrize(
     ("frame", "code"),
     [
-        (wss.encode_frame(wss.TEXT, b"x"), wss.PROTOCOL_ERROR),  # unmasked
+        (wss.encode_frame(wss.TEXT, b"x"), wss.PROTOCOL_ERROR),
         (_frame(wss.TEXT, b"x" * 65), wss.TOO_BIG),
         (_frame(wss.TEXT, b"\xff\xfe"), wss.BAD_DATA),
         (_frame(wss.CONTINUATION, b"x"), wss.PROTOCOL_ERROR),
     ],
+    # Masks are random, so xdist workers need fixed ids to agree.
+    ids=["unmasked", "too_big", "bad_utf8", "stray_continuation"],
 )
 def test_bad_frames_close_with_a_status(pair, frame, code):
     server, client = pair
