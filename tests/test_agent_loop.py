@@ -33,9 +33,9 @@ SCAN_TOOLS = agent_loop.openai_tools(
 )
 
 
-def _offer(tools=TOOLS, window=llm_client.MIN_CONTEXT, **args):
+def _offer(tools=TOOLS, window=llm_client.MIN_CONTEXT, withheld=(), **args):
     """What ``agent_tools.loop_offer`` returns, over a hand-made tool list."""
-    return {"window": window, "tools": tools, "args": args}
+    return {"window": window, "tools": tools, "args": args, "withheld": list(withheld)}
 
 
 def _call(name, call_id="c1", **arguments):
@@ -105,17 +105,40 @@ def test_tools_reach_the_model_in_the_chat_shape_with_finish():
     assert TOOLS[-1]["function"]["parameters"]["required"] == ["answer"]
 
 
-def test_a_tool_it_was_not_offered_does_not_run(model):
+@pytest.mark.parametrize(
+    ("name", "told"),
+    [
+        ("list_findings", "list_findings needs a model with a larger window."),
+        ("make_reel", "Cuts are made by finish: list the moments and set make."),
+        ("save_finding", "No tool named save_finding here."),
+    ],
+)
+def test_a_tool_it_lacks_is_refused_with_what_to_do_instead(model, name, told):
     script, _sent = model
-    script += [_turn(_call("make_clips", participant="P01")), _finish()]
+    script += [_turn(_call(name)), _finish()]
     ran: list = []
 
-    result, steps = _run(model, lambda name, args, actor: ran.append(name))
+    result, steps = _run(
+        model, lambda *call: ran.append(call), _offer(withheld=["list_findings"])
+    )
 
-    assert result["status"] == "done"
-    assert ran == []
-    assert steps[0]["ok"] is False
-    assert "make_clips" in steps[0]["error"]
+    assert (result["status"], ran) == ("done", [])
+    assert (steps[0]["ok"], steps[0]["error"]) == (False, told)
+
+
+def test_the_prompt_says_whether_earlier_findings_can_be_read(model):
+    script, sent = model
+    reads = agent_loop.openai_tools(
+        [{"name": "list_findings", "description": "Reads.", "params": {}}]
+    )
+    script += [_finish()] * 3
+    _run(model, offer=_offer(withheld=["list_findings"]))
+    _run(model, offer=_offer(reads))
+    _run(model)
+    small, large, neither = (r["messages"][0]["content"] for r in sent)
+    assert agent_loop._NO_FINDINGS_NOTE in small
+    assert agent_loop._FINDINGS_NOTE in large
+    assert "earlier investigations" not in neither
 
 
 def test_a_run_calls_tools_then_finishes_with_evidence(model):

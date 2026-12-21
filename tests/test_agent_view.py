@@ -317,6 +317,47 @@ def test_an_analysis_names_what_is_not_stored():
     assert asked["not_stored"] == ["report"]
 
 
+def test_findings_keep_whole_threads_and_page_by_them():
+    def thread(n, answer="They want guest checkout"):
+        return {
+            "id": f"inv_{n}",
+            "created_at": "2026-01-05T12:00:00+00:00",
+            "turns": [
+                {
+                    "question": "Why?",
+                    "status": "done",
+                    "answer": answer,
+                    "evidence": [
+                        {"participant": "P01", "start": 4.0, "end": 9.5, "note": "asks"}
+                    ],
+                    "steps": 3,
+                }
+            ],
+        }
+
+    result = {"total": 40, "running": "", "items": []}
+    result["items"] = [thread(n, f"Answer {n}.") for n in range(20)]
+    shown = _render("list_findings", result, 1200, offset=10)
+    kept = _rows(shown["findings"])
+    assert 0 < len(kept) < 20 and shown["next_offset"] == 10 + len(kept)
+    assert kept[0] == {
+        "id": "inv_0",
+        "date": "2026-01-05",
+        "turns": [
+            {
+                "question": "Why?",
+                "answer": "Answer 0.",
+                "evidence": ["P01 4-9.5s asks"],
+            }
+        ],
+    }
+    # The running turn is the one asking, and has no answer yet.
+    asking = {"total": 1, "running": "inv_1", "items": [thread(1, "")]}
+    assert _rows(_render("list_findings", asking)["findings"]) == [
+        {"id": "inv_1", "date": "2026-01-05"}
+    ]
+
+
 def test_other_results_pass_through_rounded_and_cut():
     text = agent_view.render(
         "read_frame",

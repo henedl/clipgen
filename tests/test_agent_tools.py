@@ -201,6 +201,7 @@ def test_core_and_writing_tools_are_the_ones_named_here():
         "search_transcript",
         "get_analysis",
         "start_transcription",
+        "get_transcript",
         "add_marks",
         "save_region",
         "cancel_scan",
@@ -255,6 +256,18 @@ def test_the_offer_leaves_room_for_history_and_a_reply(offer, window, sees):
     assert (schemas + history) / llm_client.CHARS_PER_TOKEN + fixed < window
     # Measured worst case: all history is event tables; schemas read 3.7 a token.
     assert schemas / 3.5 + history / 2.4 + fixed < window
+
+
+@pytest.mark.parametrize("window", [8192, 16384, 32768])
+def test_a_larger_window_brings_more_tools(offer, window):
+    offered = offer(window)
+    names = _names(offered)
+    assert {"get_project", "get_transcript", "exclude_events", "finish"} <= set(names)
+    assert ("list_findings" in names) is (window >= 16384)
+    assert offered["withheld"] == ([] if window >= 16384 else ["list_findings"])
+    # finish cuts and the turn is stored, so these would only cost room.
+    never = {"save_analysis", "save_finding", "make_clips", "make_reel"}
+    assert not never & {*names, *offered["withheld"]}
 
 
 def test_the_loop_block_cuts_the_schema_and_leaves_the_registry_alone(offer):

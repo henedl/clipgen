@@ -329,6 +329,43 @@ def _analysis(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
     return body[:-1] + ',"report":' + _text(shown) + "}"
 
 
+def _findings(result: dict[str, Any], args: dict[str, Any], limit: int) -> str:
+    offset = args.get("offset") or 0
+    rows = [
+        {
+            "id": item["id"],
+            "date": item["created_at"][:10],
+            "turns": [
+                {
+                    "question": turn["question"],
+                    "answer": turn["answer"],
+                    **_picked({"evidence": _moments(turn)}, "evidence"),
+                }
+                for turn in item["turns"]
+                # The running turn is the one asking.
+                if turn.get("answer")
+            ],
+        }
+        for item in result["items"]
+    ]
+    columns = {"id": "id", "date": "date", "turns": "turns"}
+    return _fit(
+        {"total": result["total"]},
+        {"findings": _table(rows, columns)},
+        limit,
+        {"findings": max(0, result["total"] - offset)},
+        offset,
+    )
+
+
+def _moments(turn: dict[str, Any]) -> list[str]:
+    """A finding's evidence, one short line per moment."""
+    return [
+        f"{e['participant']} {e['start']:g}-{e['end']:g}s {e.get('note', '')}".strip()
+        for e in turn.get("evidence") or []
+    ]
+
+
 _VIEWS: dict[str, Callable[[dict[str, Any], dict[str, Any], int], str]] = {
     "get_project": _project,
     "find_evidence": _evidence,
@@ -336,6 +373,7 @@ _VIEWS: dict[str, Callable[[dict[str, Any], dict[str, Any], int], str]] = {
     "get_scan": _scan,
     "get_transcript": _transcript,
     "get_analysis": _analysis,
+    "list_findings": _findings,
 }
 
 

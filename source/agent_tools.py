@@ -1313,6 +1313,17 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "handler": _get_transcript,
         "writes": False,
+        "loop": {
+            "window": llm_client.MIN_CONTEXT,
+            "description": "Reads a participant's transcript in order, in pages.",
+            "params": {
+                "participant": "",
+                "start": "",
+                "end": "",
+                "offset": "next_offset of the page before.",
+            },
+            "args": {"limit": _MAX_ROWS},
+        },
     },
     {
         "name": "run_analysis",
@@ -1496,6 +1507,11 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "handler": _list_findings,
         "writes": False,
+        "loop": {
+            "window": 2 * llm_client.MIN_CONTEXT,
+            "description": "What earlier investigations found, newest first.",
+            "params": {"offset": "next_offset of the page before."},
+        },
     },
     {
         "name": "add_marks",
@@ -1763,20 +1779,24 @@ def list_tools(tier: str = "") -> list[dict[str, Any]]:
 
 
 def loop_offer(model: str) -> dict[str, Any]:
-    """What the in-app loop hands *model*: its window, tools and fixed arguments."""
+    """What the in-app loop hands *model*.
+
+    ``window`` in tokens, the ``tools`` in chat shape, the ``args`` the loop
+    adds to each, and ``withheld``: tools that need a larger window.
+    """
     window = llm_client.context_tokens(model)
     sees = llm_client.can_see(model)
-    offered = [
+    fits = [
         tool
         for tool in TOOLS
-        if tool.get("loop")
-        and tool["loop"]["window"] <= window
-        and (sees or not tool["loop"].get("vision"))
+        if tool.get("loop") and (sees or not tool["loop"].get("vision"))
     ]
+    offered = [tool for tool in fits if tool["loop"]["window"] <= window]
     return {
         "window": window,
         "tools": agent_loop.openai_tools([agent_loop.local_tool(t) for t in offered]),
         "args": {t["name"]: t["loop"].get("args", {}) for t in offered},
+        "withheld": [t["name"] for t in fits if t["loop"]["window"] > window],
     }
 
 

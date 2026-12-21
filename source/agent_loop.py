@@ -67,6 +67,12 @@ _TABLES_NOTE = (
     "Tool results are tables: each row follows cols, every_row holds values "
     "all rows share, and not_shown counts rows left out, from the first one."
 )
+# Only one of these is true of a model, depending on its window.
+_FINDINGS_NOTE = "list_findings shows what earlier investigations found."
+_NO_FINDINGS_NOTE = (
+    "You cannot read earlier investigations or findings here. If the question "
+    "needs them, say so in finish."
+)
 _FRAME_DROPPED = "(older frame dropped; call get_frame again to see it)"
 # How long a turn waits for transcripts it started, and how often it looks.
 TRANSCRIBE_WAIT_SECONDS = 3600
@@ -544,6 +550,28 @@ def _call_message(turn: dict[str, Any], calls: list[dict[str, Any]]) -> dict[str
     }
 
 
+def _system(offered: set[str], withheld: list[str]) -> str:
+    """The system prompt, with a line for each thing only some models can do."""
+    lines = [config.LLM_INVESTIGATE_SYSTEM, _TABLES_NOTE]
+    if "list_findings" in offered:
+        lines.append(_FINDINGS_NOTE)
+    elif "list_findings" in withheld:
+        lines.append(_NO_FINDINGS_NOTE)
+    if "get_frame" in offered:
+        # Only a model that can see is told about looking.
+        lines.append(config.LLM_INVESTIGATE_VISION)
+    return "\n".join(lines)
+
+
+def _refusal(name: str, withheld: list[str]) -> str:
+    """Why a tool the model was not offered will not run; small models invent some."""
+    if name in withheld:
+        return f"{name} needs a model with a larger window."
+    if name in ("make_clips", "make_reel"):
+        return "Cuts are made by finish: list the moments and set make."
+    return f"No tool named {name} here."
+
+
 def run_investigation(
     question: str,
     offer: dict[str, Any],
@@ -556,10 +584,11 @@ def run_investigation(
     """Let the local model work *question* out with the tools in *offer*.
 
     *offer* is ``agent_tools.loop_offer``'s answer: the model's ``window``, its
-    ``tools`` in the chat shape and the ``args`` the loop adds to a call.
-    *call_tool* runs one by name and raises on refusal (its message goes back
-    to the model). *on_step* receives
-    each tool call as it finishes. *history* is the thread's earlier turns.
+    ``tools`` in the chat shape, the ``args`` the loop adds to a call, and the
+    ``withheld`` tools that need a larger window. *call_tool* runs one by name
+    and raises on refusal (its message goes back to the model). *on_step*
+    receives each tool call as it finishes. *history* is the thread's earlier
+    turns.
     Returns ``{status, answer, evidence, artifacts, error}`` with status
     ``done``, ``failed`` or ``cancelled``. ``finish`` may ask for the evidence
     to be cut into clips, stills or a reel; ``artifacts`` names them. A
@@ -567,12 +596,9 @@ def run_investigation(
     """
     tools = offer["tools"]
     limits = budgets(offer["window"])
-    system = config.LLM_INVESTIGATE_SYSTEM + "\n" + _TABLES_NOTE
-    if any(tool["function"]["name"] == "get_frame" for tool in tools):
-        # Only a model that can see is told about looking.
-        system += "\n" + config.LLM_INVESTIGATE_VISION
+    offered = {tool["function"]["name"] for tool in tools}
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system},
+        {"role": "system", "content": _system(offered, offer["withheld"])},
         *_history(history, limits["result"]),
         {"role": "user", "content": question},
     ]
@@ -595,7 +621,6 @@ def run_investigation(
 
     # A prose answer the model gave before being asked to call finish.
     prose = ""
-    offered = {tool["function"]["name"] for tool in tools}
     # Calls other than finish, made once only finish is left.
     strays = 0
     # One extra try after the last step. A changed tool list would empty the cache.
@@ -645,8 +670,7 @@ def run_investigation(
             elif closing:
                 result = {"error": "Only finish is left. Call finish now."}
             elif call["name"] not in offered:
-                # Small models invent tools; only the offered ones may run.
-                result = {"error": f"No tool named {call['name']} here."}
+                result = {"error": _refusal(call["name"], offer["withheld"])}
             else:
                 result = _run_tool(
                     call["name"],
