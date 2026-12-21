@@ -40,7 +40,7 @@ MAX_TURNS = 12
 MAX_CALLS_PER_TURN = 4
 # One result's share of the smallest window, in characters.
 RESULT_CHARS = 3000
-# Conversation budget at the smallest window; the tool schemas take 1800 tokens more.
+# Conversation budget at the smallest window; tool schemas come on top.
 HISTORY_CHARS = 11000
 # Characters per token for history beyond the smallest window: event JSON measured 1.9.
 HISTORY_CHARS_PER_TOKEN = 1.4
@@ -147,18 +147,37 @@ def openai_tools(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*tools, _FINISH_TOOL]
 
 
-# Params the loop sets itself.
-_LOOP_PARAMS = ("width",)
+# What a schema keeps for the local model; call_tool still checks the rest.
+_SCHEMA_KEYS = ("type", "enum", "items", "properties", "required")
+
+
+def _trimmed(schema: dict[str, Any], text: str = "") -> dict[str, Any]:
+    """*schema* without limits, defaults and long text; *text* describes it."""
+    kept = {key: schema[key] for key in _SCHEMA_KEYS if schema.get(key) is not None}
+    if "items" in kept:
+        kept["items"] = _trimmed(kept["items"])
+    if "properties" in kept:
+        kept["properties"] = {k: _trimmed(v) for k, v in kept["properties"].items()}
+    if not kept.get("required", True):
+        del kept["required"]
+    if text:
+        kept["description"] = text
+    return kept
 
 
 def local_tool(tool: dict[str, Any]) -> dict[str, Any]:
-    """A registry tool as the local model is offered it, without ``_LOOP_PARAMS``."""
-    properties = {
-        key: value
-        for key, value in tool["params"]["properties"].items()
-        if key not in _LOOP_PARAMS
+    """A registry tool as the local model is offered it, cut by its ``loop`` block."""
+    loop = tool["loop"]
+    known = tool["params"]["properties"]
+    params = _trimmed({**tool["params"], "properties": {}})
+    params["properties"] = {
+        name: _trimmed(known[name], text) for name, text in loop["params"].items()
     }
-    return {**tool, "params": {**tool["params"], "properties": properties}}
+    return {
+        "name": tool["name"],
+        "description": loop["description"],
+        "params": params,
+    }
 
 
 def investigate_model() -> str:
@@ -269,8 +288,11 @@ def _run_tool(
     arguments: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     frames: list[dict[str, Any]],
+    fixed: dict[str, Any],
 ) -> Any:
     """Run one offered tool; a refusal comes back as ``{"error": ...}``.
+
+    *fixed* holds arguments the model is not offered, such as a frame's width.
 
     A frame ``get_frame`` grabbed joins *frames* as a label and an image part,
     and the model reads a short note in its place.
@@ -279,9 +301,7 @@ def _run_tool(
     if looking and len(frames) >= 2 * MAX_IMAGES:
         return {"error": f"Only {MAX_IMAGES} frames per step."}
     # A copy: handlers load media into their arguments, the step must not.
-    sent = json.loads(json.dumps(arguments))
-    if looking:
-        sent["width"] = FRAME_WIDTH
+    sent = {**json.loads(json.dumps(arguments)), **fixed}
     try:
         result = call_tool(name, sent, ACTOR)
     except Exception as exc:
@@ -478,26 +498,51 @@ def _history(
     return messages
 
 
+def _cancel_scans(
+    task_ids: list[str],
+    call_tool: Callable[[str, dict[str, Any], str], Any],
+    on_step: Callable[[dict[str, Any]], None] | None,
+) -> None:
+    """Cancel the scans a stopped turn queued; each one still running is a step."""
+    for task_id in task_ids:
+        arguments = {"task_id": task_id}
+        step: dict[str, Any] = {"tool": "cancel_scan", "arguments": arguments}
+        started = time.monotonic()
+        try:
+            call_tool("cancel_scan", arguments, ACTOR)
+            step["ok"] = True
+        except Exception as exc:
+            if getattr(exc, "fields", {}).get("reason") == "already_ended":
+                continue
+            step.update(ok=False, error=str(getattr(exc, "message", exc)))
+        step["ms"] = round((time.monotonic() - started) * 1000)
+        if on_step is not None:
+            on_step(step)
+
+
 def run_investigation(
     question: str,
-    tools: list[dict[str, Any]],
+    offer: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     cancel_event: threading.Event | None = None,
     on_step: Callable[[dict[str, Any]], None] | None = None,
     model: str | None = None,
     history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Let the local model work *question* out with *tools*.
+    """Let the local model work *question* out with the tools in *offer*.
 
-    *tools* is ``openai_tools(...)`` output; *call_tool* runs one by name and
-    raises on refusal (its message goes back to the model). *on_step* receives
+    *offer* is ``agent_tools.loop_offer``'s answer: the model's ``window``, its
+    ``tools`` in the chat shape and the ``args`` the loop adds to a call.
+    *call_tool* runs one by name and raises on refusal (its message goes back
+    to the model). *on_step* receives
     each tool call as it finishes. *history* is the thread's earlier turns.
     Returns ``{status, answer, evidence, artifacts, error}`` with status
     ``done``, ``failed`` or ``cancelled``. ``finish`` may ask for the evidence
     to be cut into clips, stills or a reel; ``artifacts`` names them. A
     cancelled turn cancels the scans it started.
     """
-    limits = budgets(llm_client.context_tokens(model or investigate_model()))
+    tools = offer["tools"]
+    limits = budgets(offer["window"])
     system = config.LLM_INVESTIGATE_SYSTEM
     if any(tool["function"]["name"] == "get_frame" for tool in tools):
         # Only a model that can see is told about looking.
@@ -521,20 +566,7 @@ def run_investigation(
     scans: list[str] = []
 
     def cancelled() -> dict[str, Any]:
-        for task_id in scans:
-            arguments = {"task_id": task_id}
-            step: dict[str, Any] = {"tool": "cancel_scan", "arguments": arguments}
-            started = time.monotonic()
-            try:
-                call_tool("cancel_scan", arguments, ACTOR)
-                step["ok"] = True
-            except Exception as exc:
-                if getattr(exc, "fields", {}).get("reason") == "already_ended":
-                    continue
-                step.update(ok=False, error=str(getattr(exc, "message", exc)))
-            step["ms"] = round((time.monotonic() - started) * 1000)
-            if on_step is not None:
-                on_step(step)
+        _cancel_scans(scans, call_tool, on_step)
         return outcome("cancelled")
 
     # A prose answer the model gave before being asked to call finish.
@@ -605,7 +637,13 @@ def run_investigation(
                 # Small models invent tools; only the offered ones may run.
                 result = {"error": f"No tool named {call['name']} here."}
             else:
-                result = _run_tool(call["name"], arguments, call_tool, frames)
+                result = _run_tool(
+                    call["name"],
+                    arguments,
+                    call_tool,
+                    frames,
+                    offer["args"].get(call["name"], {}),
+                )
             step["ok"] = not (isinstance(result, dict) and "error" in result)
             started_scan = call["name"] == "start_scan" and step["ok"]
             if started_scan and isinstance(result, dict) and result.get("task_id"):
@@ -727,7 +765,7 @@ def delete_investigation(investigation_id: str) -> bool:
 
 def start_investigation(
     question: str,
-    tools: list[dict[str, Any]],
+    offer: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     thread_id: str = "",
 ) -> dict[str, Any] | None:
@@ -772,7 +810,7 @@ def start_investigation(
         try:
             result = run_investigation(
                 turn["question"],
-                tools,
+                offer,
                 call_tool,
                 cancel,
                 turn["steps"].append,

@@ -161,15 +161,13 @@ def test_catalog_is_well_formed():
     names = [tool["name"] for tool in agent_tools.TOOLS]
     assert len(names) == len(set(names))
     for tool in agent_tools.TOOLS:
-        assert set(tool) == {
+        assert set(tool) - {"loop"} == {
             "name",
             "description",
             "params",
             "handler",
             "writes",
-            "tier",
         }
-        assert tool["tier"] in ("core", "extended")
         assert tool["description"].endswith(".")
         params = tool["params"]
         assert params["type"] == "object"
@@ -189,7 +187,7 @@ def test_list_tools_is_json_and_filters_by_tier():
     assert "get_frame" in {tool["name"] for tool in everything}
 
 
-def test_the_local_model_sees_the_core_loop_only():
+def test_core_and_writing_tools_are_the_ones_named_here():
     core = [tool["name"] for tool in agent_tools.list_tools("core")]
     assert core == [
         "get_project",
@@ -206,12 +204,6 @@ def test_the_local_model_sees_the_core_loop_only():
         "cancel_scan",
         "exclude_events",
     ]
-    # Schemas plus history must still fit the smallest window, with a reply.
-    offered = [agent_loop.local_tool(t) for t in agent_tools.list_tools("core")]
-    schemas = len(json.dumps(agent_loop.openai_tools(offered)))
-    history = agent_loop.budgets(llm_client.MIN_CONTEXT)["history"]
-    tokens = (schemas + history) / llm_client.CHARS_PER_TOKEN + agent_loop.REPLY_TOKENS
-    assert tokens < llm_client.MIN_CONTEXT
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
         "start_scan",
@@ -226,6 +218,77 @@ def test_the_local_model_sees_the_core_loop_only():
         "start_transcription",
         "run_analysis",
     }
+
+
+# ---- What the in-app loop is offered ----
+
+# The chat template's own text around the tool list, measured on Qwen 3.5.
+_TEMPLATE_TOKENS = 197
+
+
+@pytest.fixture
+def offer(monkeypatch):
+    """The loop's offer for a model with a given window, sighted or not."""
+
+    def build(window=llm_client.MIN_CONTEXT, sees=False):
+        monkeypatch.setattr(llm_client, "context_tokens", lambda _model: window)
+        monkeypatch.setattr(llm_client, "can_see", lambda _model: sees)
+        return agent_tools.loop_offer("some-model")
+
+    return build
+
+
+def _names(offered):
+    return [tool["function"]["name"] for tool in offered["tools"]]
+
+
+@pytest.mark.parametrize("sees", [False, True])
+@pytest.mark.parametrize("window", [8192, 16384, 32768])
+def test_the_offer_leaves_room_for_history_and_a_reply(offer, window, sees):
+    offered = offer(window, sees)
+    assert offered["window"] == window
+    history = agent_loop.budgets(window)["history"]
+    schemas = len(json.dumps(offered["tools"])) / llm_client.CHARS_PER_TOKEN
+    # Past the smallest window, history is counted at numeric JSON's rate.
+    rate = llm_client.CHARS_PER_TOKEN if window == llm_client.MIN_CONTEXT else 1.9
+    used = schemas + history / rate + _TEMPLATE_TOKENS + agent_loop.REPLY_TOKENS
+    assert used < window
+
+
+def test_the_loop_block_cuts_the_schema_and_leaves_the_registry_alone(offer):
+    for tool in agent_tools.TOOLS:
+        if loop := tool.get("loop"):
+            assert set(loop) <= {"window", "description", "params", "args", "vision"}
+            # A required parameter must be offered or fixed.
+            given = set(loop["params"]) | set(loop.get("args", {}))
+            assert (
+                set(tool["params"]["required"])
+                <= given
+                <= set(tool["params"]["properties"])
+            )
+    offered = offer(sees=True)
+    text = json.dumps(offered["tools"])
+    for keyword in ("minimum", "minLength", "maxItems", "additionalProperties"):
+        assert keyword not in text
+        assert keyword in json.dumps(agent_tools.list_tools())
+    functions = {t["function"]["name"]: t["function"] for t in offered["tools"]}
+    kinds = functions["find_evidence"]["parameters"]["properties"]["kinds"]
+    assert kinds["items"] == {"type": "string", "enum": list(agent_tools._KINDS)}
+
+
+def test_frames_go_only_to_a_model_that_sees_at_a_fixed_width(offer):
+    assert "get_frame" not in _names(offer())
+    offered = offer(sees=True)
+    assert _names(offered)[-1] == "finish" and "get_frame" in _names(offered)
+    frame = next(
+        t["function"] for t in offered["tools"] if t["function"]["name"] == "get_frame"
+    )
+    assert set(frame["parameters"]["properties"]) == {
+        "participant",
+        "timestamp",
+        "rect",
+    }
+    assert offered["args"]["get_frame"] == {"width": agent_loop.FRAME_WIDTH}
 
 
 # ---- Argument checks ----
@@ -1239,7 +1302,7 @@ def _set_state(state, monkeypatch):
 def _read_as(agent, tool, args):
     """``(reason, message)`` of a refusal, or ``(None, result)``, as *agent* reads."""
     if agent == "local":
-        result = agent_loop._run_tool(tool, args, agent_tools.call_tool, [])
+        result = agent_loop._run_tool(tool, args, agent_tools.call_tool, [], {})
         if isinstance(result, dict) and set(result) == {"error"}:
             return "refused", result["error"]
         return None, result

@@ -24,7 +24,6 @@ from server_utils import err, ok, require_ai
 import agent_loop
 import agent_tools
 import config
-import llm_client
 import manifest
 import server_utils
 
@@ -140,14 +139,10 @@ def api_investigations_start():
     question = str(data.get("question") or "").strip()
     if not question:
         return err("Ask a question first")
-    # The local model sees the core tools; one that can see also gets frames.
-    catalog = agent_tools.list_tools("core")
-    if llm_client.can_see(agent_loop.investigate_model()):
-        catalog += [t for t in agent_tools.list_tools() if t["name"] == "get_frame"]
-    tools = agent_loop.openai_tools([agent_loop.local_tool(t) for t in catalog])
+    offer = agent_tools.loop_offer(agent_loop.investigate_model())
     try:
         record = agent_loop.start_investigation(
-            question, tools, agent_tools.call_tool, str(data.get("thread") or "")
+            question, offer, agent_tools.call_tool, str(data.get("thread") or "")
         )
     except LookupError:
         return err("Investigation not found", 404)
