@@ -13,32 +13,23 @@ FFmpeg 9.1 (ffmpeg + ffprobe)              GPL-3.0-or-later
 llama.cpp (llama-server)                   MIT
 gspread                                    MIT
 openpyxl                                   MIT
-icecream                                   MIT
-rich                                       MIT
 faster-whisper                             MIT
 CTranslate2                                MIT
 onnxruntime                                MIT
 colorlog                                   MIT
 six                                        MIT
-annotated-doc                              MIT
 anyio                                      MIT
 blinker                                    MIT
 bottle                                     MIT
 cffi                                       MIT
 charset-normalizer                         MIT
 et-xmlfile                                 MIT
-executing                                  MIT
 filelock                                   MIT
 h11                                        MIT
-markdown-it-py                             MIT
-mdurl                                      MIT
 proxy-tools                                MIT
-simple-websocket                           MIT
-wsproto                                    MIT
 pyclipper                                  MIT
 PyYAML                                     MIT
 setuptools                                 MIT
-typer                                      MIT
 urllib3                                    MIT
 Silero VAD                                 MIT
 Heroicons                                  MIT
@@ -82,7 +73,6 @@ RapidOCR                                   Apache-2.0
 WeSpeaker CAM++ (bundled)                  Apache-2.0
 google-auth                                Apache-2.0
 google-auth-oauthlib                       Apache-2.0
-asttokens                                  Apache-2.0
 flatbuffers                                Apache-2.0
 hf-xet                                     Apache-2.0
 huggingface-hub                            Apache-2.0
@@ -93,8 +83,6 @@ cryptography                               Apache-2.0 OR BSD-3-Clause
 packaging                                  Apache-2.0 OR BSD-2-Clause
 pyasn1                                     BSD-2-Clause
 pyasn1-modules                             BSD-2-Clause
-Pygments                                   BSD-2-Clause
-shellingham                                ISC
 requests-oauthlib                          ISC
 Python (interpreter)                       PSF-2.0
 typing-extensions                          PSF-2.0
@@ -109,14 +97,13 @@ MIT LICENSE
 ===============================================================================
 
 The following components are licensed under the MIT License:
-  gspread, openpyxl, icecream, rich, faster-whisper, CTranslate2,
+  gspread, openpyxl, faster-whisper, CTranslate2,
   onnxruntime, colorlog, six, opencv-python-headless (Python bindings),
   pyobjc-core, pyobjc-framework-Cocoa, Silero VAD, Heroicons, Octicons,
   llama.cpp (the bundled llama-server executable and its ggml/llama
   libraries; build/fetch_binaries.py names the pinned release),
-  annotated-doc, anyio, blinker, bottle, cffi, charset-normalizer, et-xmlfile,
-  executing, filelock, h11, markdown-it-py, mdurl, proxy-tools, pyclipper,
-  PyYAML, setuptools, simple-websocket, typer, urllib3, wsproto,
+  anyio, blinker, bottle, cffi, charset-normalizer, et-xmlfile, filelock,
+  h11, proxy-tools, pyclipper, PyYAML, setuptools, urllib3,
   pyobjc-framework-Quartz / -Security /
   -UniformTypeIdentifiers / -WebKit (macOS only), pythonnet and clr-loader
   (Windows only)
@@ -174,51 +161,6 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
----
-
-icecream
-Copyright 2018 Ansgar Grunseid
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
----
-
-rich
-Copyright (c) 2020 Will McGugan
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 ---
 
@@ -368,13 +310,6 @@ SOFTWARE.
 
 ---
 
-annotated-doc
-Copyright (c) 2025 Sebastián Ramírez
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
 anyio
 Copyright (c) 2018 Alex Grönholm
 
@@ -417,13 +352,6 @@ Licensed under the MIT License (same text as reproduced for gspread above).
 
 ---
 
-executing
-Copyright (c) 2019 Alex Hall
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
 filelock
 Copyright (c) 2025 Bernát Gábor and contributors
 
@@ -433,22 +361,6 @@ Licensed under the MIT License (same text as reproduced for gspread above).
 
 h11
 Copyright (c) 2016 Nathaniel J. Smith and other contributors
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
-markdown-it-py
-Copyright (c) 2020 ExecutableBookProject
-Port of markdown-it: Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
-mdurl
-Copyright (c) 2015 Vitaly Puzrin, Alex Kocharin
-Copyright (c) 2021 Taneli Hukkinen
 
 Licensed under the MIT License (same text as reproduced for gspread above).
 
@@ -490,29 +402,8 @@ Licensed under the MIT License (same text as reproduced for gspread above).
 
 ---
 
-simple-websocket
-Copyright (c) 2021 Miguel Grinberg
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
-typer
-Copyright (c) 2019 Sebastián Ramírez
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
 urllib3
 Copyright (c) 2008-2020 Andrey Petrov and contributors
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
-wsproto
-Copyright (c) 2017 Benno Rice and contributors
 
 Licensed under the MIT License (same text as reproduced for gspread above).
 
@@ -985,7 +876,7 @@ APACHE LICENSE, VERSION 2.0
 The following components are licensed under the Apache License, Version 2.0:
   RapidOCR, the bundled PP-OCR ONNX models, the bundled WeSpeaker CAM++ speaker
   model, google-auth, google-auth-oauthlib, OpenCV (the C++ library),
-  asttokens, flatbuffers, hf-xet, huggingface-hub, tokenizers, requests,
+  flatbuffers, hf-xet, huggingface-hub, tokenizers, requests,
   cryptography and packaging (both dual-licensed; Apache-2.0 is the option
   clipgen relies on), and OpenSSL (statically linked into cryptography)
 
@@ -1002,7 +893,6 @@ Copyright notices:
           SHA256-verified URL in build/fetch_binaries.py SPEAKER_MODEL_PINS
   google-auth: Copyright Google LLC
   google-auth-oauthlib: Copyright Google LLC
-  asttokens: Copyright (c) Dmitry Sagalovskiy, Grist Labs
   flatbuffers: Copyright (c) Google Inc. (the wheel ships no license file;
           license per its package metadata, https://github.com/google/flatbuffers)
   hf-xet: Copyright (c) Hugging Face, Inc.
@@ -1210,8 +1100,8 @@ BSD-2-CLAUSE LICENSE
 ===============================================================================
 
 The following components are licensed under the BSD 2-Clause License:
-  pyasn1, pyasn1-modules, Pygments (packaging offers it as the alternative to
-  Apache-2.0; see the Apache section)
+  pyasn1, pyasn1-modules, and packaging (which offers it as the alternative
+  to Apache-2.0; see the Apache section)
 
 ---
 
@@ -1241,27 +1131,17 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
----
-
-Pygments
-Copyright (c) 2006-2022 by the respective authors (see the AUTHORS file in
-https://github.com/pygments/pygments). All rights reserved.
-
-Licensed under the BSD 2-Clause License (same conditions text as reproduced
-for pyasn1 above).
-
-
 ===============================================================================
 ISC LICENSE
 ===============================================================================
 
 The following components are licensed under the ISC License:
-  shellingham, requests-oauthlib
+  requests-oauthlib
 
 ---
 
-shellingham
-Copyright (c) 2018, Tzu-ping Chung
+requests-oauthlib
+Copyright (c) 2014 Kenneth Reitz.
 
 Permission to use, copy, modify, and distribute this software for any
 purpose with or without fee is hereby granted, provided that the above
@@ -1274,13 +1154,6 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
----
-
-requests-oauthlib
-Copyright (c) 2014 Kenneth Reitz.
-
-Licensed under the ISC License (same text as reproduced for shellingham above).
 
 
 ===============================================================================

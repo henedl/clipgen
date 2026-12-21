@@ -3174,23 +3174,25 @@ def test_api_settings_has_no_terminal_rows(client):
 
 
 def test_rich_output_gates_terminal_styling(monkeypatch):
-    """Rich needs a terminal, no NO_COLOR, and RICH_OUTPUT left on."""
+    """Styling needs a terminal, no NO_COLOR, and RICH_OUTPUT left on."""
     import types
 
-    monkeypatch.setattr(utils, "RICH_AVAILABLE", True)
-    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=True))
+    tty = types.SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(utils.sys, "stdout", tty)
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(config, "RICH_OUTPUT", True)
-    assert utils._use_rich()
+    assert utils.use_styling()
     assert utils.use_progress()
     monkeypatch.setenv("NO_COLOR", "1")
-    assert not utils._use_rich()
+    assert not utils.use_styling()
     monkeypatch.delenv("NO_COLOR")
-    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=False))
-    assert not utils._use_rich()
-    monkeypatch.setattr(utils, "console", types.SimpleNamespace(is_terminal=True))
+    monkeypatch.setattr(
+        utils.sys, "stdout", types.SimpleNamespace(isatty=lambda: False)
+    )
+    assert not utils.use_styling()
+    monkeypatch.setattr(utils.sys, "stdout", tty)
     monkeypatch.setattr(config, "RICH_OUTPUT", False)
-    assert not utils._use_rich()
+    assert not utils.use_styling()
     assert not utils.use_progress()
 
 

@@ -22,6 +22,7 @@ from typing import Any, TypedDict, TypeVar
 from urllib.parse import urlsplit
 
 import config
+import term
 
 
 # Set by cli.py for --no-input; guards fail fast instead of blocking on stdin.
@@ -140,89 +141,38 @@ class BrowseRow(TypedDict, total=False):
     timestamps: dict[str, str]
 
 
-# ---- Rich library integration with graceful fallback ----
-try:
-    from rich.console import Console
-    from rich.panel import Panel
-    from rich.progress import (
-        Progress,
-        BarColumn,
-        TextColumn,
-        TimeElapsedColumn,
-        MofNCompleteColumn,
-        SpinnerColumn,
-    )
-    from rich.table import Table
-    from rich.text import Text
-    from rich.theme import Theme
-
-    RICH_AVAILABLE = True
-except ImportError:
-    RICH_AVAILABLE = False
-    Progress = None  # type: ignore
-
-# ---- Custom theme for clipgen - only create if Rich is available ----
-_CLIPGEN_THEME = (
-    Theme(
-        {
-            "error": "bold red",
-            "error.prefix": "bold red",
-            "error.detail": "dim",
-            "warning": "bold yellow",
-            "warning.prefix": "bold yellow",
-            "warning.detail": "dim",
-            "success": "bold green",
-            "success.prefix": "bold green",
-            "info": "cyan",
-            "verbose": "dim",
-            "debug": "magenta",
-            "mode.spreadsheet": "bold blue",
-            "mode.selection": "bold cyan",
-            "mode.reel": "bold green",
-            "mode.reellate": "bold magenta",
-            "mode.format": "bold yellow",
-            "mode.chronologic": "bold green",
-            "mode.browse": "bold white",
-            "mode.batch": "bold purple",
-            "mode.range": "bold plum3",
-            "mode.category": "bold cyan",
-            "mode.line": "bold orange3",
-            "mode.cell": "bold light_pink3",
-            "mode.participant": "bold cyan",
-            "mode.keyword": "bold cyan",
-            "mode.severity": "bold #FF8C00",
-            "mode.regenerate": "bold green",
-            "severity.critical": "bold #8B0000",
-            "severity.high": "bold red",
-            "severity.medium": "bold #FF8C00",
-            "severity.low": "bold yellow",
-            "severity.na": "bold cyan",
-            "severity.positive": "bold #90EE90",
-            "severity.very_positive": "bold green",
-        }
-    )
-    if RICH_AVAILABLE
-    else None
-)
+# ---- Terminal styling ----
 
 
-# ---- Interactive decorations ----
-console = Console(theme=_CLIPGEN_THEME, highlight=False) if RICH_AVAILABLE else None
-
-
-# ---- Rich output helpers (defined before print functions that use them) ----
-
-
-def _use_rich() -> bool:
-    """Rich styling: on in a terminal unless NO_COLOR or ``RICH_OUTPUT`` says no."""
-    if not (RICH_AVAILABLE and console is not None and config.RICH_OUTPUT):
+def use_styling() -> bool:
+    """Colors and progress bars: on in a terminal unless NO_COLOR or ``RICH_OUTPUT`` says no."""
+    if not config.RICH_OUTPUT or os.environ.get("NO_COLOR"):
         return False
-    return console.is_terminal and not os.environ.get("NO_COLOR")
+    # A windowed frozen build has no stdout at all.
+    return sys.stdout is not None and sys.stdout.isatty()
 
 
 def use_progress() -> bool:
-    """Check if Rich progress bars should be used."""
-    return _use_rich()
+    """Check if live progress bars should be used."""
+    return use_styling()
+
+
+def style_print(text: str, style: str | None = None) -> None:
+    """Print *text* in a ``term.STYLES`` style when styling is on."""
+    if use_styling():
+        term.write(term.paint(text, style))
+    else:
+        print(text)
+
+
+def print_table(
+    columns: list[dict[str, Any]],
+    rows: list[list[str]],
+    title: str | None = None,
+    striped: bool = True,
+) -> None:
+    """Print rows as a ``term.table``; column keys are documented there."""
+    term.write(term.table(columns, rows, title=title, striped=striped))
 
 
 # ---- Print functions ----
@@ -231,10 +181,8 @@ def use_progress() -> bool:
 def debug_print(message: str) -> None:
     """Print debug messages when DEBUGGING is enabled."""
     if config.DEBUGGING:
-        if _use_rich():
-            c = console
-            if c is not None:
-                c.print(f"[debug]! DEBUG[/debug] {message}")
+        if use_styling():
+            term.write(f"{term.paint('! DEBUG', 'debug')} {message}")
         else:
             print(f"! DEBUG {message}")
 
@@ -242,19 +190,13 @@ def debug_print(message: str) -> None:
 def verbose_print(message: str) -> None:
     """Print informational messages when VERBOSITY is set to the highest level."""
     if config.VERBOSITY >= config.VERBOSE:
-        if _use_rich() and console is not None:
-            console.print(message, style="verbose")
-        else:
-            print(message)
+        style_print(message, "verbose")
 
 
 def standard_print(message: str) -> None:
     """Print informational messages for standard verbosity and above."""
     if config.VERBOSITY >= config.STANDARD:
-        if _use_rich() and console is not None:
-            console.print(message, style="verbose")
-        else:
-            print(message)
+        style_print(message, "verbose")
 
 
 def _styled_print(
@@ -267,21 +209,15 @@ def _styled_print(
     details_style: str | None = None,
     panel_border_style: str | None = None,
 ) -> None:
-    if _use_rich() and console is not None:
-        content = Text()
-        if prefix:
-            content.append(prefix, style=prefix_style)
-        content.append(message, style=message_style)
-        if details:
-            for detail in details:
-                content.append(f"\n  {detail}", style=details_style)
-
+    if use_styling():
+        lines = [(message, message_style)]
+        lines += [(f"  {d}", details_style) for d in details or []]
         if panel_border_style:
-            console.print(
-                Panel(content, border_style=panel_border_style, padding=(0, 1))
-            )
-        else:
-            console.print(content)
+            panel = term.panel(lines, panel_border_style, (prefix, prefix_style))
+            term.write(panel)
+            return
+        head = term.paint(prefix, prefix_style) + term.paint(message, message_style)
+        term.write("\n".join([head] + [term.paint(t, st) for t, st in lines[1:]]))
         return
 
     print(f"{prefix}{message}")
@@ -333,68 +269,34 @@ def info_print(message: str) -> None:
     _styled_print(message, message_style="info")
 
 
-# ---- Rich browse table and progress helpers ----
+# ---- Browse table and progress helpers ----
 
 
-def create_browse_table(
+def print_browse_table(
     rows_data: list[BrowseRow], participant_headers: list[str]
-) -> "Table | None":
-    """Create a Rich Table for browse mode display.
-
-    Args:
-        rows_data: List of dicts with keys: row_num, category, description, timestamps (dict)
-        participant_headers: List of participant IDs for column headers
-
-    Returns:
-        Rich Table object if Rich is available, None otherwise
-    """
-    if not _use_rich():
-        return None
-
-    table = Table(
-        show_header=True,
-        header_style="bold cyan",
-        border_style="dim",
-        row_styles=["", "dim"],
-        expand=False,
-    )
-
-    # Add fixed columns
-    table.add_column("Row", justify="right", style="bold", width=4)
-    table.add_column("Category", style="yellow", max_width=15, overflow="ellipsis")
-    table.add_column(
-        "Description",
-        max_width=config.BROWSE_DESCRIPTION_MAX_WIDTH,
-        overflow="ellipsis",
-    )
-
-    # Add participant columns
-    for p_id in participant_headers:
-        table.add_column(
-            p_id, max_width=config.BROWSE_TIMESTAMP_MAX_WIDTH, overflow="fold"
-        )
-
-    # Add data rows
-    for row in rows_data:
-        row_values = [
-            str(row["row_num"]),
-            row["category"],
-            row["description"],
-        ]
-        # Add timestamp values for each participant
-        for participant_id in participant_headers:
-            timestamp = row["timestamps"].get(participant_id, "-")
-            row_values.append(timestamp if timestamp else "-")
-
-        table.add_row(*row_values)
-
-    return table
+) -> None:
+    """Print browse rows as a styled table."""
+    columns: list[dict[str, Any]] = [
+        {"name": "Row", "justify": "right", "style": "bold", "width": 4},
+        {"name": "Category", "style": "yellow", "max_width": 15},
+        {"name": "Description", "max_width": config.BROWSE_DESCRIPTION_MAX_WIDTH},
+    ]
+    columns += [
+        {"name": p, "max_width": config.BROWSE_TIMESTAMP_MAX_WIDTH, "overflow": "fold"}
+        for p in participant_headers
+    ]
+    rows = [
+        [str(row["row_num"]), row["category"], row["description"]]
+        + [row["timestamps"].get(p) or "-" for p in participant_headers]
+        for row in rows_data
+    ]
+    print_table(columns, rows)
 
 
 def format_browse_rows_plain(
     rows_data: list[BrowseRow], participant_headers: list[str]
 ) -> str:
-    """Format browse rows as plain text (fallback when Rich unavailable).
+    """Format browse rows as plain text for a pipe or NO_COLOR terminal.
 
     Args:
         rows_data: List of dicts with keys: row_num, category, description, timestamps (dict)
@@ -431,19 +333,19 @@ def format_browse_rows_plain(
 class ProgressScope:
     """One progress task, or an inert stand-in when progress bars are off."""
 
-    def __init__(self, progress: Any, task: Any) -> None:
+    def __init__(self, progress: term.Progress | None, task: int | None) -> None:
         self.progress = progress
         self.task = task
         self.live = progress is not None
 
     def update(self, **kwargs: Any) -> None:
         if self.progress is not None:
-            self.progress.update(self.task, **kwargs)
+            self.progress.update(**kwargs)
 
 
 @contextlib.contextmanager
 def progress_scope(label: str, total: int) -> Iterator[ProgressScope]:
-    """Run a block under one progress task; callers never branch on Rich."""
+    """Run a block under one progress task; callers never branch on styling."""
     progress = create_progress_bar()
     if progress is None:
         yield ProgressScope(None, None)
@@ -452,60 +354,33 @@ def progress_scope(label: str, total: int) -> Iterator[ProgressScope]:
         yield ProgressScope(progress, progress.add_task(label, total=total))
 
 
-def create_progress_bar(description: str = "Processing"):
-    """Create a Rich Progress instance configured for clipgen, or None if unavailable.
-
-    Args:
-        description: Default task description
-
-    Returns:
-        Configured Progress instance if Rich is available and enabled, else None
-    """
-    if not use_progress():
-        return None
-
-    return Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(bar_width=40),
-        MofNCompleteColumn(),
-        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        TimeElapsedColumn(),
-        console=console,
-        transient=False,  # Keep progress visible after completion
-    )
+def create_progress_bar() -> term.Progress | None:
+    """A live progress bar, or None when progress bars are off."""
+    return term.Progress() if use_progress() else None
 
 
 T = TypeVar("T")
 
 
 def run_with_spinner(message: str, callback: Callable[[], T]) -> T:
-    """Run callback with an indeterminate Rich spinner; if progress disabled, run callback only."""
+    """Run callback under a spinner; if progress is off, run callback only."""
     if not use_progress():
         return callback()
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-        transient=False,
-    ) as progress:
-        progress.add_task(message, total=None)
+    with term.Progress() as progress:
+        progress.add_task(message)
         return callback()
 
 
 def print_mode_heading(label: str, style: str | None = None) -> None:
-    """Print a one-line mode heading (bold, optional color). Plain fallback when Rich unavailable.
+    """Print a one-line mode heading (bold, optional color); plain text when styling is off.
     style should be a theme key (e.g. 'mode.spreadsheet') so colors render correctly.
     No-op when VERBOSITY is below STANDARD (e.g. CLI mode without -v).
     """
     if config.VERBOSITY < config.STANDARD:
         return
-    if _use_rich() and console is not None and style:
-        console.print()
-        console.print(f"[{style}]{label}[/{style}]")
-    elif _use_rich() and console is not None:
-        console.print()
-        console.print(Text(label, style="bold"))
+    if use_styling():
+        term.write("")
+        term.write(term.paint(label, style or "bold"))
     else:
         print()
         print(f"=== {label} ===")
@@ -1083,7 +958,7 @@ def format_severity_display(severity_label: str) -> str:
 
 
 def get_severity_style(severity_label: str) -> str:
-    """Return the Rich theme style key for a severity label."""
+    """Return the `term.STYLES` key for a severity label."""
     _STYLE_MAP = {
         "critical": "severity.critical",
         "high": "severity.high",

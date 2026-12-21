@@ -24,8 +24,8 @@ reasons, both load-bearing:
 
 Stdlib-only apart from source/changelog.py, whose CHANGELOG parser is shared so the
 heading regex — which has silently mis-parsed the format once already — lives in
-exactly one place. That import is stdlib-clean (source/utils.py guards `rich` behind
-try/except and imports gspread lazily) and tests/test_release_notes.py pins the
+exactly one place. That import is stdlib-clean (source/utils.py imports only stdlib and
+project modules at top level, and gspread lazily) and tests/test_release_notes.py pins the
 property so a future heavy import fails in the suite rather than on a tag push.
 
 Commit subjects are emitted raw, not markdown-escaped. A subject with paired `_` or

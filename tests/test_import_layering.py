@@ -89,6 +89,8 @@ def test_redact_stays_import_light() -> None:
 _TREE_LAYERS = {
     "config": 0,
     "profiling_sampler": 0,
+    "term": 0,
+    "websocket_server": 0,
     "profiling": 1,
     "collab": 1,
     "friction": 1,

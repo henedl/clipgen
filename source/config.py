@@ -19,7 +19,9 @@ Sections
   Settings Metadata    Descriptions and Studio UI metadata
 """
 
-import importlib
+import linecache
+import re
+import sys
 import threading
 from typing import Any
 
@@ -56,7 +58,7 @@ WORKSHEET_PRIORITY: list[str] = [  # tried in order before falling back to first
     "Dataset",
 ]
 DEBUGGING: bool = (
-    False  # enables icecream output, skips ffmpeg execution, returns stub transcripts
+    False  # enables debug_ic output, skips ffmpeg execution, returns stub transcripts
 )
 PROFILING: bool = False  # opt-in perf instrumentation (--profile); never changes behavior, only measures
 PROFILE_DEEP: str = (
@@ -69,18 +71,35 @@ STANDARD: int = 1
 VERBOSE: int = 2
 VERBOSITY: int = STANDARD
 
-_ICECREAM_IC: Any | None = None
 
-
-def debug_ic(*args: Any, **kwargs: Any) -> Any:
-    """Lazy icecream debug printer; no import cost unless DEBUGGING is enabled."""
+def debug_ic(*args: Any) -> Any:
+    """Print each argument's source text and value to stderr while DEBUGGING."""
     if not DEBUGGING:
         return None
-    global _ICECREAM_IC
-    if _ICECREAM_IC is None:
-        _ICECREAM_IC = importlib.import_module("icecream").ic
-        _ICECREAM_IC.configureOutput(prefix="! DEBUG ic| ", includeContext=False)
-    return _ICECREAM_IC(*args, **kwargs)
+    caller = sys._getframe(1)
+    line = linecache.getline(caller.f_code.co_filename, caller.f_lineno)
+    match = re.search(r"debug_ic\((.*)\)", line)
+    names = _split_args(match.group(1)) if match else []
+    if len(names) != len(args):
+        names = [""] * len(args)
+    parts = [f"{n}: {a!r}" if n else repr(a) for n, a in zip(names, args, strict=True)]
+    sys.stderr.write("! DEBUG ic| " + ", ".join(parts) + "\n")
+    return args[0] if len(args) == 1 else args or None
+
+
+def _split_args(text: str) -> list[str]:
+    """Split call-argument text on top-level commas."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    parts.append(text[start:].strip())
+    return [p for p in parts if p]
 
 
 # Request-thread writers of this module hold it; readers snapshot attributes.
@@ -719,7 +738,7 @@ RICH_OUTPUT: bool = True  # styling also needs a terminal and no NO_COLOR
 # ── Settings Metadata ────────────────────────────────────────────────
 # CLI-only settings; STUDIO_SETTINGS entries carry their own description.
 CLI_SETTING_DESCRIPTIONS: dict[str, str] = {
-    "DEBUGGING": "Enable debug output via icecream and skip ffmpeg execution.",
+    "DEBUGGING": "Enable debug output and skip ffmpeg execution.",
     "RICH_OUTPUT": "Colors, panels and progress bars in a terminal. Off by itself when piped or NO_COLOR is set.",
     "VERBOSITY": "Verbosity level: 0=quiet (CLI default), 1=standard (interactive default), 2=verbose (most detail).",
     "FILMSTRIP_ENABLED": "Show thumbnail images on timeline markers instead of solid colors (in the HTML viewer).",

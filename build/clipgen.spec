@@ -25,7 +25,6 @@ _REPO_ROOT = Path(SPECPATH).parent  # noqa: F821 — SPECPATH is injected by PyI
 hiddenimports = []
 hiddenimports += collect_submodules("gspread")
 hiddenimports += collect_submodules("openpyxl")
-hiddenimports += collect_submodules("rich")
 # desktop.py imports webview lazily, so PyInstaller's static analysis never sees
 # the platform backend modules (WKWebView via pyobjc, WebView2 via clr).
 hiddenimports += collect_submodules("webview")
@@ -44,7 +43,6 @@ if sys.platform == "darwin":
 datas = []
 datas += collect_data_files("gspread")
 datas += collect_data_files("openpyxl")
-datas += collect_data_files("rich")
 # faster-whisper loads its bundled Silero VAD model (assets/silero_vad_v6.onnx
 # as of 1.2.1) via __file__ arithmetic, and PyInstaller ships no hook for it —
 # without this the frozen app computes the right path to a file that was never

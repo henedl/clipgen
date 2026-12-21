@@ -5,8 +5,6 @@ requires-python = ">=3.12"
 dependencies = [
     "gspread>=3.7.0",
     "openpyxl>=3.1.5",
-    "icecream>=2.1.10",
-    "rich>=13.0.0",
     "flask>=3.0.0",
     "werkzeug>=3.0.0",
     "faster-whisper>=1.2.0",
@@ -25,7 +23,6 @@ dependencies = [
     "pywebview>=6.2.1",
     # Direct: frozen builds point SSL_CERT_FILE at it (utils.use_bundled_certs).
     "certifi>=2026.10.18",
-    "simple-websocket>=1.1.0",
 ]
 
 [project.optional-dependencies]
@@ -67,9 +64,9 @@ py-modules = [
     "screenspace_preview", "screenspace_primitives", "screenspace_scans",
     "screenspace_server", "screenspace_tools", "screenspace_worker", "server",
     "server_utils", "speakers", "spreadsheet", "start_settings", "thinking_agents",
-    "redact", "tflite_numpy", "titlecards", "updater",
+    "redact", "term", "tflite_numpy", "titlecards", "updater",
     "transcripts", "transcripts_server", "utils", "video", "viewer",
-    "workflows", "workflows_catalog", "workflows_runner", "workflows_server",
+    "websocket_server", "workflows", "workflows_catalog", "workflows_runner", "workflows_server",
 ]
 
 [tool.uv]
@@ -81,6 +78,8 @@ exclude-dependencies = [
     "opencv-python",
     # faster-whisper asks for PyAV; clipgen stubs it (transcripts._ensure_av_stub).
     "av",
+    # huggingface-hub asks for it for its CLI only; it would bring rich back.
+    "typer",
 ]
 
 [tool.ty.environment]
@@ -130,7 +129,7 @@ ignore = [
 # Sanctioned bare-print sites (everything else routes through utils *_print):
 # utils.py     — the *_print helpers' own plain-terminal fallbacks.
 # profiling.py — profile report output, verbatim table rendering.
-# interactive.py — raw-terminal browse UI (rich fallback branches, key echo).
+# interactive.py — raw-terminal browse UI (plain-text branches, key echo).
 # cli_args.py  — verbatim license text; see the comment at the call site.
 # build/**     — standalone build scripts, no utils import.
 "source/utils.py" = ["T201"]

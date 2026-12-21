@@ -18,7 +18,7 @@ Solo users see no trace of it: no scripts, requests, prompts or DOM.
 |---|---|
 | Identity | Name + colour only, chosen in the browser. No passwords, accounts or roles. |
 | Switch | `COLLAB_ENABLED`, off by default, own Settings → Collaboration page. |
-| Transport | WebSocket. New deps: `simple-websocket`, `wsproto` (`h11` is already locked). |
+| Transport | WebSocket, served by the in-tree `source/websocket_server.py` (replaced `simple-websocket` + `wsproto`). |
 | Ghosts | Semantic ghosts and mouse cursors, with anchor-relative mapping. |
 | Study | One shared study. Anyone switches after a confirm naming connected users. |
 | Folders | Remote users open paths inside host-set shared folders only. |
@@ -321,7 +321,7 @@ and the `agents/ARCHITECTURE.md` table.
 
 ### Live channel
 
-`GET /collab/ws?tab=<tabId>` through `simple_websocket.Server.accept(request.environ)`, with
+`GET /collab/ws?tab=<tabId>` through `websocket_server.accept(request.environ)`, with
 an Origin check on the handshake (GET skips `_reject_cross_origin`) and a no-op WSGI response
 after the socket closes. One writer thread per socket drains a bounded queue; cursor frames
 are latest-wins. Hidden tabs stay connected and report `away`. Screenspace and Workflows SSE

@@ -47,8 +47,7 @@ class _LicensesAction(argparse.Action):
         text = utils.get_licenses_text()
         if text is None:
             parser.exit(1, "THIRD-PARTY-LICENSES is missing from this installation.\n")
-        # Bare print: standard_print() is verbosity-gated and Rich re-wraps verbatim
-        # license text.
+        # Bare print: standard_print() is verbosity-gated; license text prints always.
         print(text)
         parser.exit()
 

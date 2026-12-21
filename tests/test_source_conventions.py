@@ -77,7 +77,6 @@ def test_no_type_ignore_suppressions() -> None:
         "llm_client.py": 1,  # urllib3 private ._sock, no public spelling
         "server_utils.py": 1,  # untyped nested Flask generator
         "transcripts_server.py": 1,  # untyped nested Flask generator
-        "utils.py": 1,  # rich fallback rebinds Progress to None
     }
     _assert_frozen(_count_hits(r"#\s*type:\s*ignore"), baseline, "type: ignore")
 
