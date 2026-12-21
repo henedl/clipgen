@@ -65,8 +65,7 @@ IMAGE_CHARS = 1400
 # How to read agent_view's tables.
 _TABLES_NOTE = (
     "Tool results are tables: each row follows cols, every_row holds values "
-    "all rows share, and not_shown counts rows left out, from the first one. "
-    "A line_id such as P01#12 names a line; its time is in start."
+    "all rows share, and not_shown counts rows left out, from the first one."
 )
 # Only one of these is true of a model, depending on its window.
 _FINDINGS_NOTE = "list_findings shows what earlier investigations found."

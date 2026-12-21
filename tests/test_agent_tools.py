@@ -979,6 +979,13 @@ def test_exclude_events_records_the_agent_and_keeps_others_off(scan):
     assert "excluded_by" not in event and "ev_1" not in _excluded()
 
 
+def test_exclude_events_says_when_nothing_matched(scan):
+    invented = _call("exclude_events", event_ids=["P01#30"])
+    assert invented["updated"] == 0
+    assert invented["hint"].startswith("No event matched.")
+    assert "hint" not in _call("exclude_events", event_ids=["ev_1"])
+
+
 def test_exclude_events_needs_a_selector(scan):
     everything = _refusal("exclude_events", start=0, end=100)
     assert everything.fields == {"reason": "bad_args"}

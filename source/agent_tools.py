@@ -871,7 +871,9 @@ def _exclude_events(args: dict[str, Any], actor: str) -> dict[str, Any]:
         "updated": len(changed),
         "writes": [{"kind": "event", "id": event_id} for event_id in sorted(changed)],
     }
-    if len(changed) < len(picked):
+    if not picked:
+        result["hint"] = "No event matched. find_evidence and get_scan list ids."
+    elif len(changed) < len(picked):
         result["hint"] = "Someone else hid some of these; they were left alone."
     return result
 
@@ -1740,8 +1742,8 @@ TOOLS: list[dict[str, Any]] = [
                 "Hides false-positive events, or restores them. Pick them by event_ids, task_id or participant; start and end narrow it."
             ),
             "params": {
-                "event_ids": "",
-                "task_id": "",
+                "event_ids": "Ids from find_evidence or get_scan.",
+                "task_id": "A scan's task_id.",
                 "participant": "",
                 "start": "",
                 "end": "",
