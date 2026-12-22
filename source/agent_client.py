@@ -54,7 +54,7 @@ _MCP_INSTRUCTIONS = (
 def claim_stdout() -> TextIO:
     """Return the real stdout for JSON and point fd 1 at stderr for all else.
 
-    Rich output, stray prints and native libraries then land on stderr, so the
+    Styled output, stray prints and native libraries then land on stderr, so the
     protocol stream stays clean whatever the rest of the process prints.
     """
     sys.stdout.flush()

@@ -5,8 +5,6 @@ requires-python = ">=3.12"
 dependencies = [
     "gspread>=3.7.0",
     "openpyxl>=3.1.5",
-    "icecream>=2.1.10",
-    "rich>=13.0.0",
     "flask>=3.0.0",
     "werkzeug>=3.0.0",
     "faster-whisper>=1.2.0",
@@ -17,15 +15,12 @@ dependencies = [
     "opencv-python-headless>=4.14.0.94,<5",
     "numpy>=1.26.0",
     "Pillow>=10.0.0",
-    "rapidocr>=3.9,<4",
-    # Direct, not just transitive via faster-whisper: rapidocr runs its ONNX
-    # models on whatever onnxruntime is installed (the engine is decoupled
-    # from the package), so the Screenspace OCR tools depend on it directly.
+    # Direct, not just transitive via faster-whisper: ocr_engine.py and
+    # speakers.py run their ONNX models on it.
     "onnxruntime>=1.24",
     "pywebview>=6.2.1",
     # Direct: frozen builds point SSL_CERT_FILE at it (utils.use_bundled_certs).
     "certifi>=2026.10.18",
-    "simple-websocket>=1.1.0",
 ]
 
 [project.optional-dependencies]
@@ -61,15 +56,15 @@ py-modules = [
     "desktop", "desktop_chrome", "desktop_menu", "excel_io",
     "files", "friction", "google_api", "hardware", "interactive", "licenses", "mindnode",
     "llm_client", "manifest", "native_dialogs",
-    "overview", "pipeline", "profiling", "profiling_sampler", "remux_server",
+    "ocr_engine", "overview", "pipeline", "profiling", "profiling_sampler", "remux_server",
     "screenspace", "screenspace_frames", "screenspace_heatmap",
     "screenspace_manifest", "screenspace_multitool", "screenspace_ocr",
     "screenspace_preview", "screenspace_primitives", "screenspace_scans",
     "screenspace_server", "screenspace_tools", "screenspace_worker", "server",
     "server_utils", "speakers", "spreadsheet", "start_settings", "thinking_agents",
-    "redact", "tflite_numpy", "titlecards", "updater",
+    "redact", "term", "tflite_numpy", "titlecards", "updater",
     "transcripts", "transcripts_server", "utils", "video", "viewer",
-    "workflows", "workflows_catalog", "workflows_runner", "workflows_server",
+    "websocket_server", "workflows", "workflows_catalog", "workflows_runner", "workflows_server",
 ]
 
 [tool.uv]
@@ -77,10 +72,10 @@ required-version = ">=0.11.0"
 default-groups = ["lint"]
 # Excluded, not marker-overridden: an override keeps both locked, and uv builds their sdists.
 exclude-dependencies = [
-    # rapidocr asks for it; opencv-python-headless already provides cv2.
-    "opencv-python",
     # faster-whisper asks for PyAV; clipgen stubs it (transcripts._ensure_av_stub).
     "av",
+    # huggingface-hub asks for it for its CLI only; it would bring rich back.
+    "typer",
 ]
 
 [tool.ty.environment]
@@ -130,7 +125,7 @@ ignore = [
 # Sanctioned bare-print sites (everything else routes through utils *_print):
 # utils.py     — the *_print helpers' own plain-terminal fallbacks.
 # profiling.py — profile report output, verbatim table rendering.
-# interactive.py — raw-terminal browse UI (rich fallback branches, key echo).
+# interactive.py — raw-terminal browse UI (plain-text branches, key echo).
 # cli_args.py  — verbatim license text; see the comment at the call site.
 # build/**     — standalone build scripts, no utils import.
 "source/utils.py" = ["T201"]

@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import simple_websocket
 from flask import Blueprint, Response, request
 
 import agent_tools
@@ -27,6 +26,7 @@ import collab_comments
 import config
 import server_utils
 import start_settings
+import websocket_server
 from server_utils import ApiError, err, json_endpoint, ok
 
 collab_bp = Blueprint("collab", __name__)
@@ -89,7 +89,7 @@ def _coalesce(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _write(ws: simple_websocket.Server, outbox: queue.Queue) -> None:
+def _write(ws: websocket_server.Server, outbox: queue.Queue) -> None:
     """Writer thread: send queued frames until the sentinel or a closed socket."""
     while True:
         batch = [outbox.get()]
@@ -104,7 +104,7 @@ def _write(ws: simple_websocket.Server, outbox: queue.Queue) -> None:
                 ws.send(json.dumps(message, separators=(",", ":")))
                 if message.get("type") == "stop":
                     done = True
-        except (simple_websocket.ConnectionClosed, OSError):
+        except (websocket_server.Closed, OSError):
             return
         if done:
             return
@@ -315,12 +315,12 @@ def ws_channel() -> Any:
     if not collab.valid_tab(tab):
         return err("Bad tab id", 400)
     try:
-        ws = simple_websocket.Server.accept(
+        ws = websocket_server.accept(
             request.environ,
             ping_interval=_PING_SECONDS,
             max_message_size=_MAX_MESSAGE_BYTES,
         )
-    except (RuntimeError, simple_websocket.ConnectionError):
+    except websocket_server.HandshakeError:
         return err("Expected a WebSocket upgrade", 400)
 
     outbox: queue.Queue = queue.Queue(maxsize=_OUTBOX_SIZE)
@@ -335,20 +335,22 @@ def ws_channel() -> Any:
     try:
         while True:
             raw = ws.receive()
+            if raw is None:
+                continue
             try:
                 patch = json.loads(raw)
             except (TypeError, ValueError):
                 continue
             if isinstance(patch, dict):
                 collab.update(conn, patch)
-    except (simple_websocket.ConnectionClosed, OSError):
+    except (websocket_server.Closed, OSError):
         pass
     finally:
         collab.leave(conn)
         sink_done(outbox)
         try:
             ws.close()
-        except (simple_websocket.ConnectionClosed, OSError):
+        except (websocket_server.Closed, OSError):
             pass
     return _SocketDone()
 

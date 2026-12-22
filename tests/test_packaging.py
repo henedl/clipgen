@@ -157,23 +157,18 @@ def test_member_target_strips_dylib_minor_versions() -> None:
 
 
 def test_ocr_model_pins_match_the_ocr_module() -> None:
-    """The vendored rec models must cover every non-default family the OCR
-    module maps languages to, at the PP-OCR version its dev fallback asks for."""
+    """One detector, one angle model, and a rec model per language family."""
     import screenspace_ocr
 
     pins = _fetch_binaries_module().OCR_MODEL_PINS
-    families = {
-        model
-        for model in screenspace_ocr._OCR_LANG_TO_MODEL.values()
-        if model != screenspace_ocr._OCR_MODEL_DEFAULT
-    }
-    assert {pin["target"] for pin in pins} == {f"{m}_rec.onnx" for m in families}
+    families = set(screenspace_ocr._OCR_LANG_TO_MODEL.values())
+    expected = {"det.onnx", "cls.onnx"} | {f"{m}_rec.onnx" for m in families}
+    assert {pin["target"] for pin in pins} == expected
     for pin in pins:
-        family = pin["target"].removesuffix("_rec.onnx")
-        # Mirrors _build_ocr_reader: japan has no PP-OCRv5 ONNX model upstream.
-        version = "PP-OCRv4" if family == "japan" else "PP-OCRv5"
-        assert f"/{version}/" in pin["url"], pin["url"]
-        assert f"{family}_{version}_rec_mobile.onnx" in pin["url"], pin["url"]
+        assert pin["url"].startswith(
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/"
+        ), pin["url"]
+        assert re.fullmatch(r"[0-9a-f]{64}", pin["sha256"])
 
 
 def _pyproject() -> dict:
@@ -318,7 +313,7 @@ def test_spec_advertises_macos_14_minimum() -> None:
 
 
 def test_ci_verifies_all_vendored_ocr_models() -> None:
-    """Post-build smoke must require japan/korean rec, not only latin."""
+    """Post-build smoke must require every vendored OCR and speaker model."""
     yml = (_ROOT / ".github" / "workflows" / "build-binaries.yml").read_text(
         encoding="utf-8"
     )
@@ -575,7 +570,7 @@ def test_license_notice_is_tracked_and_bundled() -> None:
     # accidentally-regenerated notice would still look plausible without them.
     for heading in (
         "GPL-3.0-OR-LATER (bundled ffmpeg and ffprobe executables)",
-        "LGPL-2.1 (bundled GEOS library and the Windows cv2 FFmpeg DLL)",
+        "LGPL-2.1 (the Windows cv2 FFmpeg DLL)",
         "MOZILLA PUBLIC LICENSE 2.0",
     ):
         assert heading in text, f"THIRD-PARTY-LICENSES lost its {heading!r} section"

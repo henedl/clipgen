@@ -9,7 +9,8 @@ import urllib.error
 import urllib.request
 
 import pytest
-import simple_websocket
+
+import _ws_client
 
 import collab
 import config
@@ -41,7 +42,7 @@ def live(monkeypatch, tmp_path):
 
 
 def _connect(live, cookie, tab, **headers):
-    return simple_websocket.Client.connect(
+    return _ws_client.connect(
         f"ws://127.0.0.1:{live.port}/collab/ws?tab={tab}",
         headers={"Cookie": f"{collab.COOKIE}={cookie}", **headers},
     )
@@ -172,14 +173,14 @@ def test_a_request_names_its_tab_on_the_bump(live, monkeypatch):
     ],
 )
 def test_bad_handshakes_are_refused(live, cookie, tab, headers, status):
-    with pytest.raises(simple_websocket.ConnectionError) as caught:
+    with pytest.raises(_ws_client.Refused) as caught:
         _connect(live, cookie, tab, **headers)
     assert caught.value.status_code == status
 
 
 def test_channel_is_absent_while_off(live, monkeypatch):
     monkeypatch.setattr(config, "COLLAB_FORCED", False)
-    with pytest.raises(simple_websocket.ConnectionError) as caught:
+    with pytest.raises(_ws_client.Refused) as caught:
         _connect(live, ANNA, "tabanna1")
     assert caught.value.status_code == 404
 

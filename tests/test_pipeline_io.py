@@ -116,7 +116,7 @@ def output_dir(monkeypatch, source_dir, tmp_path):
     monkeypatch.setattr(config, "REENCODING", False)
     monkeypatch.setattr(config, "AUDIO_NORMALIZE", False)
     monkeypatch.setattr(config, "DEBUGGING", False)
-    # Keep Rich progress/spinner rendering out of the test output.
+    # Keep live progress/spinner rendering out of the test output.
     monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
     monkeypatch.setattr(pipeline.utils, "use_progress", lambda: False)
     return out

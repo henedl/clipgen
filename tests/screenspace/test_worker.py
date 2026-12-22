@@ -231,9 +231,6 @@ class TestScreenspaceWorker:
         finally:
             worker.stop()
 
-    def test_text_task_rapidocr_importable(self):
-        import rapidocr  # noqa: F401
-
     def test_reorder(self):
         worker = screenspace.ScreenspaceWorker()
         t1 = screenspace.create_task(

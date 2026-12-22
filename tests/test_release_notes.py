@@ -324,8 +324,8 @@ def test_body_render_is_deterministic() -> None:
 def test_changelog_import_needs_no_third_party_packages() -> None:
     """``build/release_notes.py`` imports ``source/changelog.py`` in a bare CI Python.
 
-    That only works while ``utils.py`` keeps ``rich`` behind a try/except and
-    ``gspread`` function-local. Without this test, adding a top-level heavy import
+    That only works while ``utils.py`` imports only the stdlib and project
+    modules at top level, with ``gspread`` function-local. Without this test, adding a top-level heavy import
     there would fail on a tag push instead of in the suite.
     """
     result = subprocess.run(

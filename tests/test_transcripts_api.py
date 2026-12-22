@@ -2148,7 +2148,20 @@ def _join_orchestrator_threads(orch, timeout=2.0):
     for _ in range(2):
         for key in list(orch._threads):
             for t in list(orch._threads[key]):
-                t.join(timeout)
+                _join_started(t, timeout)
+
+
+def _join_started(t, timeout):
+    """Join *t*, waiting first if it is registered but not yet started."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            t.join(max(0.0, deadline - time.monotonic()))
+            return
+        except RuntimeError:
+            if time.monotonic() > deadline:
+                return
+            time.sleep(0.001)
 
 
 def test_friction_get_deterministic_when_absent_and_idle(tr_client, _agent_state_clean):
