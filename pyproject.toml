@@ -8,10 +8,8 @@ dependencies = [
     "flask>=3.0.0",
     "werkzeug>=3.0.0",
     "faster-whisper>=1.2.0",
-    # 4.14.0.94 floor: the oldest 4.x that publishes an sdist, which the macOS
-    # CI leg builds with -DWITH_FFMPEG=OFF to keep GPL FFmpeg out of the DMG
-    # (plans/archive/OPENCV-SELF-COMPILE-PLAN.md). <5 keeps CascadeClassifier and the
-    # 4.x API this codebase is tested against.
+    # 4.14.0.94: the oldest 4.x sdist; CI builds a slim wheel from it.
+    # <5 keeps CascadeClassifier.
     "opencv-python-headless>=4.14.0.94,<5",
     "numpy>=1.26.0",
     "Pillow>=10.0.0",

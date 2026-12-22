@@ -4,6 +4,11 @@
 > (#711). Standing note: if upstream opencv-python#1260 ships a fixed wheel, the CI wheel-build
 > step can go; the inverted license guard stays.
 
+> **Extended 2026-12-22.** Both platforms now build OpenCV from the sdist, with only the modules
+> clipgen calls and only the PNG and JPEG codecs. The steps below describe the original
+> macOS-only build, so the wheel build must now stay even if #1260 is fixed. The current recipe
+> is the `opencv-wheel` job in `build-binaries.yml`; upkeep is in the bump-pins skill.
+
 **Status: researched, de-risked, and implemented 2026-08-16** (all steps in "Implementation
 steps" below are done). All findings were verified empirically on macOS arm64 (M4 Pro,
 macOS 15). This resolves the "needs research before anyone commits to it" open item in
