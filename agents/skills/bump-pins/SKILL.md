@@ -55,13 +55,15 @@ One pin per `build(deps):` PR. No `build/VERSION` bump.
 ## Procedure (OCR models)
 
 `source/ocr_engine.py` runs the models itself: a port of RapidOCR 3.9.2's pipeline,
-verified identical to it (text, scores and boxes) on 334 real and synthetic images.
+tuned for screen regions (smaller detection input, one line per recognition run), so its
+readings differ from RapidOCR's. Compare pins with `tests/perf/ocr_parity.py`.
 RapidOCR's `default_models.yaml` (in its GitHub repo, per release tag) lists each ONNX
 export's modelscope URL and SHA256; copy the new ones into `OCR_MODEL_PINS` (`--repin`
 works once the URL is known). A new model generation can change input size or
 normalization, so before merging, run every Text task you have on real media with the
 old and the new pins and compare the readings. RapidOCR's `config.yaml` for that tag
-shows whether any pipeline default moved; mirror a moved one in `ocr_engine.py`.
+shows whether any pipeline default moved; mirror a moved one in `ocr_engine.py`, but keep
+`DET_LIMIT_SIDE` and the one-line runs unless new measurements say otherwise.
 
 ## Procedure (Redact model)
 
