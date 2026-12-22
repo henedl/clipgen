@@ -283,26 +283,14 @@ def _print_ss_table(
     columns: list[tuple[str, dict[str, Any]]],
     rows: list[list[str]],
 ) -> None:
-    """Render a Rich table, else plain 'Col=value' lines.
+    """Render a styled table, else plain 'Col=value' lines.
 
-    columns holds (name, kwargs) tuples passed to Table.add_column.
+    columns holds (name, options) tuples; options are ``term.table`` column keys.
     """
-    if utils._use_rich() and utils.console is not None:
-        from rich.table import Table
-
-        table = Table(
-            title=title,
-            show_header=True,
-            header_style="bold cyan",
-            border_style="dim",
-            row_styles=["", "dim"],
-            expand=False,
+    if utils.use_styling():
+        utils.print_table(
+            [{"name": name, **kwargs} for name, kwargs in columns], rows, title=title
         )
-        for name, kwargs in columns:
-            table.add_column(name, **kwargs)
-        for row in rows:
-            table.add_row(*row)
-        utils.console.print(table)
     else:
         utils.info_print(f"{title}:")
         for row in rows:

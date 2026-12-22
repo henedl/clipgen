@@ -162,7 +162,7 @@ def test_prompt_category_selection_none_when_no_categories(monkeypatch):
 
 
 def test_prompt_severity_selection_happy(monkeypatch):
-    monkeypatch.setattr(utils, "_use_rich", lambda: False)
+    monkeypatch.setattr(utils, "use_styling", lambda: False)
     _scripted(monkeypatch, ["all"])
     result = interactive.prompt_severity_selection(_ctx())
     assert result is not None
@@ -170,7 +170,7 @@ def test_prompt_severity_selection_happy(monkeypatch):
 
 
 def test_prompt_severity_selection_by_name(monkeypatch):
-    monkeypatch.setattr(utils, "_use_rich", lambda: False)
+    monkeypatch.setattr(utils, "use_styling", lambda: False)
     _scripted(monkeypatch, ["high", "y"])
     assert interactive.prompt_severity_selection(_ctx()) == ["High"]
 
@@ -333,10 +333,10 @@ def _browse_sheet(url=None):
 
 
 def _browse_env(monkeypatch):
-    """Common patches so browse mode runs headless (no tty, no rich, no API)."""
+    """Common patches so browse mode runs headless (no tty, no styling, no API)."""
     monkeypatch.setattr(google_api, "get_sheet_values", lambda s: s.get_all_values())
     monkeypatch.setattr(utils, "use_progress", lambda: False)
-    monkeypatch.setattr(utils, "_use_rich", lambda: False)
+    monkeypatch.setattr(utils, "use_styling", lambda: False)
 
 
 def test_browse_spreadsheet_navigation_commands(monkeypatch):

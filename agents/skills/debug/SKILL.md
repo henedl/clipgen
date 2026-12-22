@@ -32,7 +32,7 @@
 ## Development / debugging
 
 10. **Enable debug mode** — set `config.DEBUGGING = True` to:
-   - Enable icecream (`ic()`) output
+   - Enable `config.debug_ic()` output (argument source text and value, on stderr)
    - Skip ffmpeg execution (video.py returns stubs)
    - Return stub transcript results without loading a Whisper model
 

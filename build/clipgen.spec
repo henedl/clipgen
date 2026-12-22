@@ -25,15 +25,9 @@ _REPO_ROOT = Path(SPECPATH).parent  # noqa: F821 — SPECPATH is injected by PyI
 hiddenimports = []
 hiddenimports += collect_submodules("gspread")
 hiddenimports += collect_submodules("openpyxl")
-hiddenimports += collect_submodules("rich")
 # desktop.py imports webview lazily, so PyInstaller's static analysis never sees
 # the platform backend modules (WKWebView via pyobjc, WebView2 via clr).
 hiddenimports += collect_submodules("webview")
-# rapidocr's public API is a lazy __getattr__ table (importlib.import_module
-# with computed names), invisible to static analysis. collect_submodules skips
-# the optional engines whose deps we don't ship (torch/paddle/openvino) with a
-# warning; the onnxruntime engine imports cleanly and is what clipgen uses.
-hiddenimports += collect_submodules("rapidocr")
 if sys.platform == "darwin":
     # desktop_chrome.py reaches these through importlib.import_module (a literal
     # `import AppKit` is an unresolved-import error on the Linux typecheck CI),
@@ -44,7 +38,6 @@ if sys.platform == "darwin":
 datas = []
 datas += collect_data_files("gspread")
 datas += collect_data_files("openpyxl")
-datas += collect_data_files("rich")
 # faster-whisper loads its bundled Silero VAD model (assets/silero_vad_v6.onnx
 # as of 1.2.1) via __file__ arithmetic, and PyInstaller ships no hook for it —
 # without this the frozen app computes the right path to a file that was never
@@ -57,18 +50,6 @@ if not any(src.endswith(".onnx") for src, _dest in _fw_datas):
         "would break at runtime. Inspect the installed package and update this spec."
     )
 datas += _fw_datas
-# rapidocr resolves its yaml configs and bundled default (ch/en) det/cls/rec
-# models via package-relative paths; no PyInstaller contrib hook exists for it.
-# Guarded like faster-whisper above: a wheel that stops shipping models would
-# otherwise freeze an app whose OCR downloads at runtime or dies.
-_rapidocr_datas = collect_data_files("rapidocr")
-if not any(src.endswith(".onnx") for src, _dest in _rapidocr_datas):
-    raise SystemExit(
-        "clipgen.spec: collect_data_files('rapidocr') found no bundled .onnx "
-        "models. rapidocr moved or stopped shipping its default models; frozen "
-        "OCR would break at runtime. Inspect the installed package."
-    )
-datas += _rapidocr_datas
 # The cv2 hook collects no cascades; the Attention face channel reads this one.
 _haar_datas = collect_data_files(
     "cv2", includes=["data/haarcascade_frontalface_default.xml"]
@@ -79,9 +60,9 @@ if not _haar_datas:
         "The face channel would find no faces; check the OpenCV wheel."
     )
 datas += _haar_datas
-# Vendored non-default recognition models (fetch_binaries.py OCR_MODEL_PINS),
-# guarded like ffmpeg below: a build that skipped the fetch must fail here.
-# "ocr_models" matches screenspace_ocr._vendored_rec_model's frozen lookup.
+# Vendored PP-OCR models (fetch_binaries.py OCR_MODEL_PINS), guarded like
+# ffmpeg below: a build that skipped the fetch must fail here.
+# "ocr_models" matches screenspace_ocr._vendored_model's frozen lookup.
 sys.path.insert(0, str(Path(SPECPATH)))  # noqa: F821
 from fetch_binaries import OCR_MODEL_PINS, PINS, SPEAKER_MODEL_PINS  # noqa: E402
 

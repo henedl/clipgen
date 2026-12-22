@@ -155,8 +155,8 @@ def prompt_severity_selection(ctx: SheetContext) -> list[str] | None:
         count_label = "1 row" if count == 1 else f"{count} rows"
         display = f"{utils.format_severity_display(sev)} \u2014 {count_label}"
         style = utils.get_severity_style(sev)
-        if utils._use_rich() and utils.console is not None and style:
-            utils.console.print(f"  {index}. [{style}]{display}[/{style}]")
+        if utils.use_styling() and style:
+            utils.style_print(f"  {index}. {display}", style)
         else:
             utils.info_print(f"  {index}. {display}")
 
@@ -409,27 +409,20 @@ def set_program_settings() -> bool:
     } | config.CLI_SETTING_DESCRIPTIONS
     settings_list = list(descriptions)
 
-    if utils._use_rich() and utils.console is not None:
-        from rich.table import Table
-
-        table = Table(
-            show_header=True,
-            header_style="bold cyan",
-            border_style="dim",
-            expand=False,
+    if utils.use_styling():
+        utils.print_table(
+            [
+                {"name": "#", "justify": "right", "style": "bold", "width": 3},
+                {"name": "Setting", "style": "yellow", "min_width": 12},
+                {"name": "Value", "style": "green", "min_width": 6},
+                {"name": "Description", "max_width": 60, "overflow": "fold"},
+            ],
+            [
+                [str(i), name, str(getattr(config, name, "?")), descriptions[name]]
+                for i, name in enumerate(settings_list, 1)
+            ],
+            striped=False,
         )
-        table.add_column("#", justify="right", style="bold", width=3)
-        table.add_column("Setting", style="yellow", min_width=12)
-        table.add_column("Value", style="green", min_width=6)
-        table.add_column("Description", max_width=60, overflow="fold")
-        for i, name in enumerate(settings_list, 1):
-            table.add_row(
-                str(i),
-                name,
-                str(getattr(config, name, "?")),
-                descriptions[name],
-            )
-        utils.console.print(table)
     else:
         for i, name in enumerate(settings_list, 1):
             val = getattr(config, name, "?")
@@ -629,10 +622,8 @@ def browse_spreadsheet(sheet: Any, *, process_fn=None) -> None:
                 }
             )
 
-        if utils._use_rich():
-            table = utils.create_browse_table(rows_data, participant_headers)
-            if table and utils.console is not None:
-                utils.console.print(table)
+        if utils.use_styling():
+            utils.print_browse_table(rows_data, participant_headers)
         else:
             output = utils.format_browse_rows_plain(rows_data, participant_headers)
             print(output)
@@ -655,10 +646,7 @@ def browse_spreadsheet(sheet: Any, *, process_fn=None) -> None:
         label = " Search or command "
         bar = "\u2500" * (w - 2 - len(label))
         top = f"{control_label}\n\n\u2500{label}{bar}\u2500"
-        if utils._use_rich() and utils.console is not None:
-            utils.console.print(f"[dim]{top}[/dim]")
-        else:
-            print(top)
+        utils.style_print(top, "dim")
 
     def _search_rows(query, *, fuzzy=False):
         query_lower = query.lower()

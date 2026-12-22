@@ -61,6 +61,7 @@ from screenspace_ocr import (
     _ocr_region_readings,
     _score_numbers_readings,
     _score_text_readings,
+    require_models,
 )
 from screenspace_frames import (
     _probe_video_meta,
@@ -560,17 +561,16 @@ def scan_text(
     on_result: Callable[[dict[str, Any]], None] | None = None,
     fast_opts: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Scan for text appearances in a region using RapidOCR.
+    """Scan for text appearances in a region with the PP-OCR engine.
 
-    RapidOCR is lazy-imported. Raises ``ImportError`` with install
-    instructions if missing.
+    Raises ``FileNotFoundError`` up front when the vendored models are missing.
     """
     if fuzzy_threshold <= 0:
         fuzzy_threshold = config.SCREENSPACE_OCR_FUZZY_THRESHOLD
     ocr_confidence_threshold = _effective_ocr_confidence_threshold(
         ocr_confidence_threshold
     )
-    utils.require_optional("rapidocr", "text scan")
+    require_models(languages)
     text_params: dict[str, Any] = {
         "search_string": search_string,
         "fuzzy_threshold": fuzzy_threshold,
@@ -619,7 +619,7 @@ def scan_numbers(
 ) -> list[dict[str, Any]]:
     """Scan for numeric values in a region and apply a comparison.
 
-    Uses RapidOCR to detect text, parses numbers from it, and returns
+    Uses the PP-OCR engine to read text, parses numbers from it, and returns
     timestamps where the detected number satisfies the comparison.
     """
     if operator not in _VALID_OPERATORS:
@@ -630,7 +630,7 @@ def scan_numbers(
     ocr_confidence_threshold = _effective_ocr_confidence_threshold(
         ocr_confidence_threshold
     )
-    utils.require_optional("rapidocr", "numbers scan")
+    require_models(languages)
     numbers_params: dict[str, Any] = {
         "operator": operator,
         "target_value": target_value,

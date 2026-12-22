@@ -1,7 +1,6 @@
 """Tests for OCR text/number scanning and confidence scoring."""
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -24,13 +23,10 @@ def _reset_ocr_pool(monkeypatch):
     """
     monkeypatch.setattr(config, "SCREENSPACE_OCR_POOL_SIZE", 1)
     screenspace_ocr._ocr_pools.clear()
-    # scan_text/scan_numbers call utils.require_optional("rapidocr") before the
-    # fake engine is ever used; stub it so this file stays runnable in an
-    # environment without the OCR stack. Production still fail-fasts; these
-    # tests patch the engine constructor.
-    import utils as _utils
+    # Scans check the model files first; these tests patch the engine instead.
+    import screenspace_scans
 
-    monkeypatch.setattr(_utils, "require_optional", lambda *_a, **_k: None)
+    monkeypatch.setattr(screenspace_scans, "require_models", lambda *_a: None)
     yield
     screenspace_ocr._ocr_pools.clear()
 
@@ -41,12 +37,10 @@ _BOX = [(0, 0), (10, 0), (10, 10), (0, 10)]
 
 
 class _FakeEngine:
-    """RapidOCR engine stub: a callable returning a RapidOCROutput-shaped result.
+    """OCR engine stub: a callable returning ``(bbox, text, conf)`` readings.
 
-    Built from ``(bbox, text, conf)`` reading tuples (empty by default — detects
-    nothing) so tests state detections in the same shape the adapter emits.
-    ``on_call`` lets input-inspecting tests capture the pixels handed to the
-    engine.
+    Empty by default (detects nothing). ``on_call`` lets input-inspecting tests
+    capture the pixels handed to the engine.
     """
 
     def __init__(self, readings=(), on_call=None):
@@ -56,13 +50,7 @@ class _FakeEngine:
     def __call__(self, pixels):
         if self._on_call is not None:
             self._on_call(pixels)
-        if not self._readings:
-            return SimpleNamespace(boxes=None, txts=None, scores=None)
-        return SimpleNamespace(
-            boxes=[r[0] for r in self._readings],
-            txts=tuple(r[1] for r in self._readings),
-            scores=tuple(r[2] for r in self._readings),
-        )
+        return list(self._readings)
 
 
 class TestOcrPreprocess:
@@ -486,8 +474,8 @@ class TestScanNumbers:
 
     def test_valid_operators_accepted(self, monkeypatch):
         # scan_numbers builds the OCR engine before opening the video, so a
-        # missing-video test would otherwise construct the real RapidOCR
-        # engine. Stub it out to stay fast and offline.
+        # missing-video test would otherwise load the real OCR models.
+        # Stub it out to stay fast and offline.
         monkeypatch.setattr(
             screenspace_ocr, "_build_ocr_reader", lambda _m: _FakeEngine()
         )
@@ -843,34 +831,6 @@ class TestFuzzyMatchRatio:
         passed, detail = screenspace._score_text_readings(readings, params)
         assert passed is False
         assert detail["fuzzy_ratio"] < 0.6
-
-
-class TestReadingsFromResult:
-    def test_empty_result_maps_to_no_readings(self):
-        empty = SimpleNamespace(boxes=None, txts=None, scores=None)
-        assert screenspace_ocr._readings_from_result(empty) == []
-        assert screenspace_ocr._readings_from_result(object()) == []
-
-    def test_ndarray_boxes_become_plain_float_points(self):
-        # RapidOCR emits boxes as a (N, 4, 2) ndarray; readings cross the
-        # server's pin OCR cache boundary, so nothing numpy may survive.
-        result = SimpleNamespace(
-            boxes=np.array([[[0, 0], [10, 0], [10, 10], [0, 10]]], dtype=np.float32),
-            txts=("hello",),
-            scores=(0.9,),
-        )
-        readings = screenspace_ocr._readings_from_result(result)
-        assert readings == [
-            ([(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)], "hello", 0.9)
-        ]
-        bbox, text, conf = readings[0]
-        assert all(isinstance(v, float) for point in bbox for v in point)
-        assert isinstance(text, str) and isinstance(conf, float)
-
-    def test_missing_scores_default_to_zero(self):
-        result = SimpleNamespace(boxes=[_BOX], txts=("hi",), scores=None)
-        readings = screenspace_ocr._readings_from_result(result)
-        assert readings[0][2] == 0.0
 
 
 class TestResolveOcrModel:

@@ -9,12 +9,14 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 
 import config
+import ocr_engine
 import profiling
 from utils import ai_blocked, ai_off_message, get_bundled_assets_root
 from screenspace_primitives import extract_region, point_in_mask_points
@@ -24,15 +26,14 @@ from screenspace_primitives import extract_region, point_in_mask_points
 # Engine pool
 # ---------------------------------------------------------------------------
 #
-# Per-model pool: RapidOCR engines aren't thread-safe; bounded against Flask
-# thread churn.
+# Per-model pool: engines aren't thread-safe; bounded against Flask thread churn.
 
 _ocr_pools: dict[str, queue.Queue] = {}
 _ocr_pool_lock = threading.Lock()  # guards _ocr_pools creation
 _ocr_build_lock = threading.Lock()  # serializes first-time engine construction
 
-# Language → recognition model; non-default families are vendored
-# (build/fetch_binaries.py). UI dropdown mirrors these keys.
+# Language → recognition model; all are vendored by build/fetch_binaries.py.
+# UI dropdown mirrors these keys.
 _OCR_MODEL_DEFAULT = "default"
 _OCR_LANG_TO_MODEL: dict[str, str] = {
     "en": _OCR_MODEL_DEFAULT,
@@ -65,55 +66,37 @@ def _resolve_ocr_model(languages: list[str] | None) -> str:
     raise ValueError(f"OCR languages {langs} need incompatible recognition models")
 
 
-def _vendored_rec_model(model: str) -> Any:
-    """Locate the build-time-vendored recognition model for a model family.
+def _vendored_model(name: str) -> Path:
+    """Locate a vendored PP-OCR model file (``det``, ``cls`` or ``<family>_rec``).
 
-    ONNX rec models embed their character dict in the model metadata, so a
-    single ``.onnx`` file is the whole vendored artifact. Frozen bundles carry
-    them under ``<_MEIPASS>/ocr_models/``; source checkouts that ran
-    ``build/fetch_binaries.py`` have them in ``build/vendor/ocr/``. Returns the
-    path, or ``None`` when absent (dev fallback: rapidocr's own pinned
-    download).
+    Frozen bundles carry them under ``<_MEIPASS>/ocr_models/``; source
+    checkouts get them from ``build/fetch_binaries.py`` in ``build/vendor/ocr/``.
     """
     root = get_bundled_assets_root()
     for base in (root / "ocr_models", root / "build" / "vendor" / "ocr"):
-        onnx = base / f"{model}_rec.onnx"
+        onnx = base / f"{name}.onnx"
         if onnx.is_file():
             return onnx
-    return None
+    raise FileNotFoundError("OCR models missing. Run build/fetch_binaries.py.")
 
 
-def _build_ocr_reader(model: str) -> Any:
-    """Construct one RapidOCR engine (the sole engine-construction site)."""
-    from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
+def require_models(languages: list[str] | None) -> None:
+    """Fail fast, before any frame is decoded, when a needed model file is missing."""
+    for name in ("det", "cls", f"{_resolve_ocr_model(languages)}_rec"):
+        _vendored_model(name)
 
-    params: dict[str, Any] = {
-        "Global.log_level": "error",
-        # RapidOCR pre-filters below text_score (default 0.5); near-zero makes
-        # ocr_confidence_threshold the single gate.
-        "Global.text_score": 0.05,
+
+def _build_ocr_reader(model: str) -> ocr_engine.Engine:
+    """Construct one OCR engine (the sole engine-construction site)."""
+    return ocr_engine.Engine(
+        _vendored_model("det"),
+        _vendored_model("cls"),
+        _vendored_model(f"{model}_rec"),
         # Cap intra-op threads so pool_size × threads cannot oversubscribe the CPU.
-        "EngineConfig.onnxruntime.intra_op_num_threads": max(
-            1, (os.cpu_count() or 4) // _ocr_pool_size()
-        ),
-    }
-    if model != _OCR_MODEL_DEFAULT:
-        vendored = _vendored_rec_model(model)
-        if vendored is not None:
-            params["Rec.model_path"] = str(vendored)
-        else:
-            # Dev-only fallback: rapidocr fetches its pinned model. v5 has no
-            # japan model, hence v4.
-            params["Rec.lang_type"] = {
-                "latin": LangRec.LATIN,
-                "japan": LangRec.JAPAN,
-                "korean": LangRec.KOREAN,
-            }[model]
-            params["Rec.ocr_version"] = (
-                OCRVersion.PPOCRV4 if model == "japan" else OCRVersion.PPOCRV5
-            )
-            params["Rec.model_type"] = ModelType.MOBILE
-    return RapidOCR(params=params)
+        threads=max(1, (os.cpu_count() or 4) // _ocr_pool_size()),
+        # Near zero, so ocr_confidence_threshold stays the single gate.
+        min_score=0.05,
+    )
 
 
 def _ocr_pool_size() -> int:
@@ -147,8 +130,8 @@ def _checkout_ocr_reader(languages: list[str]) -> Iterator[Any]:
     """Borrow an engine from the bounded per-model pool for one call.
 
     ``pool.get()`` blocks while every engine is busy, capping concurrency at the
-    pool size. ``None`` slots are built on first use under ``_ocr_build_lock`` so
-    a first-use model fetch (dev fallback) can't race. The slot always goes
+    pool size. ``None`` slots are built on first use under ``_ocr_build_lock``,
+    so two callers never load the same model twice at once. The slot always goes
     back — ``None`` again if construction raised — so the pool never shrinks.
     """
     # Every OCR read passes here, so a warm pool obeys the switch too.
@@ -171,34 +154,10 @@ def _checkout_ocr_reader(languages: list[str]) -> Iterator[Any]:
         pool.put(reader)
 
 
-def _readings_from_result(result: Any) -> list[Any]:
-    """Adapt a ``RapidOCROutput`` to raw ``[(bbox, text, conf)]`` readings.
-
-    ``bbox`` is a list of four ``(x, y)`` floats in pixel space — the same shape
-    EasyOCR produced, which every downstream consumer unpacks. Plain tuples,
-    not ndarrays: readings cross the server's per-pin OCR cache boundary and
-    nothing numpy may leak toward JSON. An empty result carries ``None`` fields.
-    """
-    boxes = getattr(result, "boxes", None)
-    txts = getattr(result, "txts", None)
-    if boxes is None or txts is None:
-        return []
-    scores = getattr(result, "scores", None)
-    if scores is None:
-        scores = [0.0] * len(txts)
-    readings: list[Any] = []
-    for box, text, score in zip(boxes, txts, scores, strict=False):
-        points = [
-            (float(x), float(y)) for x, y in np.asarray(box, dtype=float).reshape(-1, 2)
-        ]
-        readings.append((points, str(text), float(score)))
-    return readings
-
-
 def _ocr_readtext(languages: list[str], image: np.ndarray) -> list[Any]:
-    """Run a pooled RapidOCR engine over *image* for the given language set."""
+    """Run a pooled engine over *image*: ``[(corners, text, conf)]`` in pixels."""
     with _checkout_ocr_reader(languages) as reader:
-        return _readings_from_result(reader(image))
+        return reader(image)
 
 
 def _ocr_input_size(w: int, h: int, min_height: int = 0) -> tuple[int, int]:

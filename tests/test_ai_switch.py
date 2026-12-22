@@ -626,10 +626,12 @@ def test_removal_rejects_an_unknown_kind(models_client):
 # Each model is built in one file, behind that file's gate.
 MODEL_SITES = {
     "WhisperModel(": "transcripts.py",
-    "RapidOCR(": "screenspace_ocr.py",
+    "ocr_engine.Engine(": "screenspace_ocr.py",
     "InferenceSession(": "speakers.py",
     "tflite_numpy.load_graph(": "redact.py",
 }
+# Model runtimes used inside a library whose own constructor is gated above.
+LIBRARY_USERS = {"InferenceSession(": ["ocr_engine.py"]}
 
 
 def test_models_are_only_built_in_gated_files():
@@ -638,6 +640,7 @@ def test_models_are_only_built_in_gated_files():
             path.name
             for path in SOURCE.glob("*.py")
             if call in path.read_text(encoding="utf-8")
+            and path.name not in LIBRARY_USERS.get(call, [])
         )
         assert users == [home], f"{call} moved or gained a caller: {users}"
         assert "ai_blocked(" in (SOURCE / home).read_text(encoding="utf-8"), home

@@ -5,7 +5,7 @@ Fourteen analysis tools (passed as 'type' when creating a task):
   color       – frames where a region's average HSV color matches a target within tolerance
   change      – frames where pixel diff ratio exceeds SCREENSPACE_CHANGE_RATIO_THRESHOLD
   similarity  – frames matching a reference capture via SSIM (SCREENSPACE_SSIM_THRESHOLD)
-  text        – OCR fuzzy search for a query string (SCREENSPACE_OCR_FUZZY_THRESHOLD); requires RapidOCR
+  text        – OCR fuzzy search for a query string (SCREENSPACE_OCR_FUZZY_THRESHOLD); requires the vendored PP-OCR models
   numbers     – OCR numeric comparison with a relational condition (eq/gt/lt/gte/lte/range)
   timelapse   – sped-up video of a region over a time range
   template    – find a reference image/template in the run region via cv2.matchTemplate

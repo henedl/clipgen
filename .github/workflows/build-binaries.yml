@@ -233,13 +233,10 @@ jobs:
           # current filename, so an upstream rename doesn't require a CI edit.
           find dist/clipgen.app -path "*faster_whisper/assets/*.onnx" | grep -q . \
             || { echo "::error::bundle lacks the faster_whisper VAD .onnx asset"; exit 1; }
-          # OCR must work offline: rapidocr's default models (from the wheel)
-          # and the vendored non-default recognition models must both ship.
-          find dist/clipgen.app -path "*rapidocr*" -name "*.onnx" | grep -q . \
-            || { echo "::error::bundle lacks rapidocr's default models"; exit 1; }
-          for rec in latin_rec.onnx japan_rec.onnx korean_rec.onnx; do
-            find dist/clipgen.app -path "*ocr_models/$rec" | grep -q . \
-              || { echo "::error::bundle lacks the vendored OCR rec model $rec"; exit 1; }
+          # OCR must work offline: every vendored PP-OCR model must ship.
+          for model in det.onnx cls.onnx default_rec.onnx latin_rec.onnx japan_rec.onnx korean_rec.onnx; do
+            find dist/clipgen.app -path "*ocr_models/$model" | grep -q . \
+              || { echo "::error::bundle lacks the vendored OCR model $model"; exit 1; }
           done
           find dist/clipgen.app -path "*speaker_models/speaker_embed.onnx" | grep -q . \
             || { echo "::error::bundle lacks the vendored speaker model"; exit 1; }
@@ -339,15 +336,10 @@ jobs:
           if (-not $vad) {
             throw "bundle lacks the faster_whisper VAD .onnx asset"
           }
-          # OCR must work offline: rapidocr's default models (from the wheel)
-          # and the vendored non-default recognition models must both ship.
-          $ocr = Get-ChildItem -Recurse dist/clipgen/lib/rapidocr -Filter *.onnx -ErrorAction SilentlyContinue
-          if (-not $ocr) {
-            throw "bundle lacks rapidocr's default models"
-          }
-          foreach ($rec in @("latin_rec.onnx", "japan_rec.onnx", "korean_rec.onnx")) {
-            if (-not (Test-Path "dist/clipgen/lib/ocr_models/$rec")) {
-              throw "bundle lacks the vendored OCR rec model $rec"
+          # OCR must work offline: every vendored PP-OCR model must ship.
+          foreach ($model in @("det.onnx", "cls.onnx", "default_rec.onnx", "latin_rec.onnx", "japan_rec.onnx", "korean_rec.onnx")) {
+            if (-not (Test-Path "dist/clipgen/lib/ocr_models/$model")) {
+              throw "bundle lacks the vendored OCR model $model"
             }
           }
           if (-not (Test-Path "dist/clipgen/lib/speaker_models/speaker_embed.onnx")) {

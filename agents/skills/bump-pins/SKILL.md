@@ -6,8 +6,8 @@ description: Update the pinned ffmpeg / llama.cpp / OCR-model / PyInstaller vers
 # Bumping pinned binaries
 
 Every third-party binary in the desktop bundle is pinned by URL + SHA256 in
-`build/fetch_binaries.py` (`PINS` per platform, `OCR_MODEL_PINS` for the RapidOCR
-recognition models, `SPEAKER_MODEL_PINS` for the speaker-embedding model). PyInstaller is pinned once, in the `build` extra of `pyproject.toml`.
+`build/fetch_binaries.py` (`PINS` per platform, `OCR_MODEL_PINS` for the PP-OCR
+detection, angle and recognition models, `SPEAKER_MODEL_PINS` for the speaker-embedding model). PyInstaller is pinned once, in the `build` extra of `pyproject.toml`.
 Nothing updates these automatically — Dependabot cannot see `fetch_binaries.py` — so a
 bump is a deliberate PR. The weekly `pin-health` workflow only tells you when a pinned
 URL has vanished.
@@ -18,7 +18,7 @@ URL has vanished.
 |---|---|---|
 | llama.cpp (`b…` release, both platforms) | a feature or fix needs a newer build, or ~quarterly alongside a release; re-run the router-mode gate validation | upstream cut a new build (it does, several times a day) |
 | ffmpeg (macOS: Martin Riedl; Windows: Gyan Doshi, via his GitHub mirror) | an upstream point release (8.1.x → 8.2) or a feature gap | — never pin a moving alias (`release-essentials`, `latest`) |
-| RapidOCR models | only together with a `rapidocr` bump in `pyproject.toml`; re-derive URLs + hashes from the new wheel's `default_models.yaml` | on their own |
+| PP-OCR models (`OCR_MODEL_PINS`) | a newer PP-OCR generation reads your real crops better, checked as below | upstream published a new export |
 | Speaker model (`SPEAKER_MODEL_PINS`) | only if `speakers.py`'s feature contract changes (any 16 kHz wespeaker/3d-speaker sherpa-onnx export fits) | on its own |
 | PyInstaller | with the regular dependency refresh, as its own PR | — |
 | Redact model (`redact.ASSETS`, an opt-in download, not bundled) | the vendor tags a release worth having | the parity script below disagrees |
@@ -54,11 +54,14 @@ One pin per `build(deps):` PR. No `build/VERSION` bump.
 
 ## Procedure (OCR models)
 
-Bump `rapidocr` in `pyproject.toml`, `uv lock`, then open the installed wheel's
-`default_models.yaml` (onnxruntime section) and copy each rec model's URL + SHA256 into
-`OCR_MODEL_PINS`. `--repin` works here too once the URL is known. Keep the PP-OCR version
-rule in step with `screenspace_ocr._build_ocr_reader` (v4 for japan, v5 otherwise; the
-test enforces it).
+`source/ocr_engine.py` runs the models itself: a port of RapidOCR 3.9.2's pipeline,
+verified identical to it (text, scores and boxes) on 334 real and synthetic images.
+RapidOCR's `default_models.yaml` (in its GitHub repo, per release tag) lists each ONNX
+export's modelscope URL and SHA256; copy the new ones into `OCR_MODEL_PINS` (`--repin`
+works once the URL is known). A new model generation can change input size or
+normalization, so before merging, run every Text task you have on real media with the
+old and the new pins and compare the readings. RapidOCR's `config.yaml` for that tag
+shows whether any pipeline default moved; mirror a moved one in `ocr_engine.py`.
 
 ## Procedure (Redact model)
 

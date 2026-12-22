@@ -6,7 +6,7 @@ before the project venv matters, and it must never pull dependencies). It
 downloads the pinned archives for the host platform, verifies each archive's
 SHA256 against PINS below, extracts ffmpeg + ffprobe into
 build/vendor/<platform>/bin/, and verifies the extracted binaries' SHA256 too.
-It also fetches the pinned RapidOCR recognition models (OCR_MODEL_PINS,
+It also fetches the pinned PP-OCR detection, angle and recognition models (OCR_MODEL_PINS,
 platform-independent) into build/vendor/ocr/ and the speaker-embedding model
 (SPEAKER_MODEL_PINS) into build/vendor/speakers/ so the frozen bundle never
 downloads a model at runtime. The extracted-file hashes double as the
@@ -268,9 +268,24 @@ PINS: dict[str, list[dict]] = {
     ],
 }
 
-# Vendored RapidOCR recognition models; re-derive pins per agents/skills/bump-pins/SKILL.md.
-# Target names match screenspace_ocr._vendored_rec_model.
+# Vendored PP-OCR models (ONNX exports from RapidOCR's model tree); see bump-pins/SKILL.md.
+# Target names match screenspace_ocr._vendored_model.
 OCR_MODEL_PINS: list[dict] = [
+    {
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx",
+        "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+        "target": "det.onnx",
+    },
+    {
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+        "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+        "target": "cls.onnx",
+    },
+    {
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx",
+        "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+        "target": "default_rec.onnx",
+    },
     {
         "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
         "sha256": "b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a",

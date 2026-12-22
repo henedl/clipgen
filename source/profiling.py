@@ -15,9 +15,8 @@ only — one ffmpeg subprocess, one cache compute, one HTTP request.
 Output is one grep-able line per label with a fixed ``profile | `` prefix,
 printed when the process exits (``enable()`` registers an atexit hook) and
 regardless of verbosity. Report lines use bare ``print`` deliberately, not the
-``utils`` helpers: Rich's console wraps at ~80 columns when stdout is piped,
-which would split long route labels mid-line and break ``grep "profile |"`` —
-the exact consumer this output exists for. ``--profile-output PATH`` writes the
+``utils`` helpers, which are verbosity-gated and may style or box a line, and
+would then break ``grep "profile |"`` — the exact consumer this output exists for. ``--profile-output PATH`` writes the
 same data as full-precision JSON (:func:`export`), which the benchmark runners
 consume instead of parsing the console lines. On a live server, ``GET
 /api/profile`` returns :func:`export` and ``?reset=1`` brackets a measurement
@@ -111,7 +110,6 @@ _ENV_SETTINGS = (
 _ENV_PACKAGES = (
     "faster-whisper",
     "ctranslate2",
-    "rapidocr",
     "onnxruntime",
     "opencv-python-headless",
     "numpy",
@@ -167,7 +165,7 @@ def startup_snapshot() -> list[dict[str, Any]]:
 def report_startup() -> None:
     """Print one ``startup | `` line per recorded mark; silent when empty."""
     for entry in startup_snapshot():
-        # bare print: see module docstring (grep-ability over Rich wrapping)
+        # bare print: see module docstring (grep-able lines)
         print(
             f"startup | {entry['label']:<32} +{entry['delta_ms']:8.1f}ms"
             f"  t={entry['at_ms']:8.1f}ms"
@@ -755,7 +753,7 @@ def report() -> None:
         # A share of a few milliseconds is noise; name it from 50 ms up.
         if cpu is not None and secs >= 0.05:
             line += f"  cpu={min(cpu / secs, 9.99) * 100:.0f}%"
-        print(line)  # bare print: Rich would wrap piped output (see module docstring)
+        print(line)  # bare print: grep-able lines (see module docstring)
     sampler.stop()
     sample = sampler.snapshot()
     # Gate on output, not config.PROFILING: report() stays silent when nothing was recorded.

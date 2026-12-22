@@ -271,9 +271,14 @@ def _non_package_rows() -> dict[str, bool]:
         "Python (interpreter)": (_ROOT / "build" / "clipgen.spec").is_file(),
         "Silero VAD": "faster-whisper" in closure,
         "FFmpeg DLL (in cv2)": "opencv-python-headless" in closure,
-        "GEOS (in shapely)": "shapely" in closure,
         "OpenSSL (in cryptography)": "cryptography" in closure,
-        "PP-OCR models (bundled)": "rapidocr" in closure and bool(fetch.OCR_MODEL_PINS),
+        "PP-OCR models (bundled)": bool(fetch.OCR_MODEL_PINS),
+        "RapidOCR (pipeline in ocr_engine.py)": (
+            _ROOT / "source" / "ocr_engine.py"
+        ).is_file(),
+        "Clipper (offset in ocr_engine.py)": (
+            _ROOT / "source" / "ocr_engine.py"
+        ).is_file(),
         "WeSpeaker CAM++ (bundled)": bool(fetch.SPEAKER_MODEL_PINS),
         "Heroicons": any(icons.glob("*.svg")),
         "Octicons": any((icons / "octicon").glob("*.svg")),
