@@ -21,6 +21,8 @@ dependencies = [
     "pywebview>=6.2.1",
     # Direct: frozen builds point SSL_CERT_FILE at it (utils.use_bundled_certs).
     "certifi>=2026.10.18",
+    # 4.9 adds the Metal backend transcription uses on Apple Silicon (faster-whisper allows <5).
+    "ctranslate2>=4.9.4",
 ]
 
 [project.optional-dependencies]

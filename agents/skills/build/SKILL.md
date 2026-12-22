@@ -174,7 +174,9 @@ bundled onnxruntime.
 faster-whisper's default `device="auto"` selected CUDA on any machine with an NVIDIA GPU
 and then died at the first inference with `Library cublas64_12.dll is not found or cannot
 be loaded` — minutes in, after the model had downloaded and loaded. Hence
-`transcripts._resolve_transcribe_device()`, which resolves "auto" to CPU when frozen.
+`transcripts._resolve_transcribe_device()`, which resolves "auto" to CPU when frozen, except
+on Apple Silicon, where it picks CTranslate2 4.9's Metal backend (`mps`; built into the
+macOS wheel, nothing extra to bundle) and falls back to the CPU if that fails to load.
 
 When adding a dependency that can use a GPU, check *what it asks*: a library with its own
 CUDA detection will happily pick a GPU this bundle cannot feed.

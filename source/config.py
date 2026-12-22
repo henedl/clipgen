@@ -512,8 +512,7 @@ SOURCE_FILENAME_PATTERN: str = "{study}_{participant}"
 TRANSCRIBE_MODEL: str = "base"  # a transcripts.WHISPER_MODELS name or a HF repo id
 TRANSCRIBE_LANGUAGE: str | None = None  # None = auto-detect
 TRANSCRIBE_COMPUTE_TYPE: str = "int8"  # int8 (fastest), float16, float32
-# Device: auto, cpu, cuda. Frozen builds ship no CUDA, so auto means CPU
-# (transcripts._resolve_transcribe_device).
+# Device: auto, cpu, cuda, mps. Auto uses the Mac GPU (mps), else CPU when frozen.
 TRANSCRIBE_DEVICE: str = "auto"
 TRANSCRIBE_FORMAT: str = (
     "off"  # clip transcripts: off, md, srt, vtt (--transcribe [FMT])
@@ -524,7 +523,7 @@ TRANSCRIBE_BEAM_SIZE: int = (
 )
 # CTranslate2 CPU threads for Whisper; 0 = auto (performance cores on Apple Silicon, else all).
 TRANSCRIBE_CPU_THREADS: int = 0
-# Participants the Transcripts worker transcribes at once; 0 = auto (2 with 8+ fast cores).
+# Participants transcribed at once; 0 = auto (2 on Mac GPU or 8+ fast cores).
 TRANSCRIBE_PARALLEL_JOBS: int = 0
 # Silero VAD transcribes speech spans only; recall-safe defaults keep quiet speech.
 TRANSCRIBE_VAD_THRESHOLD: float = (
@@ -1179,13 +1178,14 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Transcription",
         "label": "Compute device",
         "type": "select",
-        "options": ["auto", "cpu", "cuda"],
+        "options": ["auto", "cpu", "mps", "cuda"],
         "option_labels": {
             "auto": "Automatic",
             "cpu": "CPU",
+            "mps": "Mac GPU",
             "cuda": "NVIDIA GPU (CUDA)",
         },
-        "description": "Automatic uses CUDA only where you installed it. The desktop app always uses the CPU.",
+        "description": "Automatic uses the Mac GPU, else the CPU. CUDA needs your own install.",
     },
     "TRANSCRIBE_SPEAKERS": {
         "tab": "Transcription",

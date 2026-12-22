@@ -57,6 +57,7 @@ Timestamp tightening (both on by default):
 
 import copy
 import csv
+import functools
 import io
 import os
 import queue
@@ -220,27 +221,39 @@ def _auto_cpu_threads() -> int:
 MAX_PARALLEL_JOBS = 4
 
 
-def parallel_jobs() -> int:
-    """Transcriptions the worker runs at once.
+# Live TranscriptWorkers; parallel jobs only make sense while one runs.
+_workers_running = 0
+# CPU threads per job when the GPU decodes; more made no difference.
+_GPU_JOB_THREADS = 4
 
-    Auto picks two on CPUs with 8+ fast threads: on an M4 Pro, two files at
-    6 threads each finish 30-55% sooner than one after the other at 8.
+
+def parallel_jobs() -> int:
+    """Transcriptions the worker runs at once; 1 outside the worker (CLI, pipeline).
+
+    Auto picks two on the Mac GPU (base +42%, turbo +15% throughput on an M4
+    Pro) and on CPUs with 8+ fast threads (two files at 6 threads each finish
+    30-55% sooner than one after the other at 8).
     """
+    if not _workers_running:
+        return 1
     jobs = config.TRANSCRIBE_PARALLEL_JOBS
     if jobs <= 0:
+        device = _resolve_transcribe_device()
         fast = config.TRANSCRIBE_CPU_THREADS or _auto_cpu_threads()
-        jobs = 2 if fast >= 8 and _resolve_transcribe_device() != "cuda" else 1
+        jobs = 2 if device == "mps" or (fast >= 8 and device != "cuda") else 1
     return max(1, min(jobs, MAX_PARALLEL_JOBS))
 
 
 def _threads_per_job(jobs: int) -> int:
     """CPU threads each concurrent transcription gets; 0 lets CTranslate2 pick.
 
-    Two jobs split every core between them: each runs its own thread barrier,
-    so efficiency cores no longer stall the other job.
+    Two CPU jobs split every core between them: each runs its own thread
+    barrier, so efficiency cores no longer stall the other job.
     """
     if config.TRANSCRIBE_CPU_THREADS:
         total = config.TRANSCRIBE_CPU_THREADS
+    elif _resolve_transcribe_device() == "mps":
+        return _GPU_JOB_THREADS
     elif jobs == 1:
         total = _auto_cpu_threads()
     else:
@@ -258,10 +271,11 @@ def _model_load_key(model_name: str) -> tuple[Any, ...]:
     would cost ~10s for nothing.
     """
     jobs = parallel_jobs()
+    device = _resolve_transcribe_device()
     return (
         model_name,
-        _resolve_transcribe_device(),
-        config.TRANSCRIBE_COMPUTE_TYPE,
+        device,
+        _resolve_compute_type(device),
         _threads_per_job(jobs),
         jobs,
     )
@@ -448,31 +462,52 @@ def _ensure_av_stub() -> None:
     sys.modules.setdefault("av", types.ModuleType("av"))
 
 
+@functools.lru_cache(maxsize=1)
+def _mps_available() -> bool:
+    """True on Apple Silicon when CTranslate2 was built with its Metal backend (4.9+)."""
+    import platform
+
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return False
+    try:
+        import ctranslate2
+
+        return bool(ctranslate2.get_supported_compute_types("mps"))
+    except Exception:
+        return False
+
+
 def _resolve_transcribe_device() -> str:
     """Return the device string to hand ``WhisperModel``.
 
-    faster-whisper defaults to ``device="auto"``, which makes CTranslate2 pick
-    CUDA whenever it can see an NVIDIA device — and CTranslate2 ships its own
-    CUDA support independent of torch, needing a matching cuBLAS/cuDNN beside
-    it. The desktop bundle has neither: nothing in the dependency tree pulls a
-    CUDA runtime, so no ``nvidia-*`` wheel is installed or collected. On any machine
-    with an NVIDIA GPU the frozen app therefore selected CUDA and then died at
-    the first inference with ``Library cublas64_12.dll is not found or cannot
-    be loaded`` — long after the model had finished downloading and loading.
+    "auto" means the Mac GPU (CTranslate2's Metal backend, "mps") where it
+    exists: on an M4 Pro, an 81-minute session took 86 s with base and 225 s
+    with large-v3-turbo, against 112 s and 598 s on the CPU, at the same WER.
 
-    So "auto" resolves to CPU when frozen. Explicit "cpu"/"cuda" are passed
-    through untouched: a user who installed the CUDA runtime themselves is
-    entitled to ask for it, and to see CTranslate2's own error if it is wrong.
+    Elsewhere "auto" resolves to CPU when frozen. CTranslate2 picks CUDA itself
+    on any NVIDIA machine, but the bundle ships no cuBLAS/cuDNN, so the frozen
+    app died at the first inference. Explicit "cpu"/"cuda"/"mps" pass through:
+    a user who installed the CUDA runtime is entitled to ask for it.
     """
     device = (config.TRANSCRIBE_DEVICE or "auto").strip().lower()
-    if device not in ("auto", "cpu", "cuda"):
+    if device not in ("auto", "cpu", "cuda", "mps"):
         utils.warning_print(
             f"Unknown TRANSCRIBE_DEVICE {config.TRANSCRIBE_DEVICE!r}; using auto."
         )
         device = "auto"
+    if device == "auto" and _mps_available():
+        return "mps"
     if device == "auto" and getattr(sys, "frozen", False):
         return "cpu"
     return device
+
+
+def _resolve_compute_type(device: str) -> str:
+    """The Mac GPU runs float16; CTranslate2 resolves int8 to it there anyway, with a warning."""
+    compute_type = config.TRANSCRIBE_COMPUTE_TYPE
+    if device == "mps" and compute_type.startswith("int8"):
+        return "float16"
+    return compute_type
 
 
 def _load_model(model_name: str | None = None) -> Any:
@@ -529,7 +564,16 @@ def _load_model(model_name: str | None = None) -> Any:
                 load_kwargs["num_workers"] = jobs
             # Spans the construction only, excluding _confirm_model_download's interactive wait. A cold HF cache includes the download.
             with profiling.span("transcribe.model_load"):
-                return WhisperModel(model_name, **load_kwargs)
+                try:
+                    return WhisperModel(model_name, **load_kwargs)
+                except Exception as exc:
+                    if device != "mps":
+                        raise
+                    # The Metal backend is experimental; the CPU always works.
+                    utils.warning_print(f"GPU transcription failed ({exc}); using CPU.")
+                    load_kwargs.update(device="cpu", compute_type="int8")
+                    load_kwargs["cpu_threads"] = _auto_cpu_threads()
+                    return WhisperModel(model_name, **load_kwargs)
 
         global _model_loading
         _model_loading = True
@@ -547,7 +591,8 @@ def _load_model(model_name: str | None = None) -> Any:
                 _cached_model_key = None
                 gc.collect()
 
-            utils.info_print(f"Loading transcription model '{model_name}'...")
+            where = {"mps": "Mac GPU", "cuda": "GPU"}.get(load_key[1], "CPU")
+            utils.info_print(f"Loading transcription model '{model_name}' ({where})...")
             started = time.monotonic()
             _cached_model = utils.run_with_spinner(
                 "Loading transcription model...", _do_load
@@ -624,6 +669,103 @@ def _resolve_audio_index(video_path: str, requested: int | None) -> int:
     props = video_mod.probe_video_properties(video_path)
     tracks = (props or {}).get("audio_tracks") or []
     return video_mod.pick_speech_audio_track(tracks)
+
+
+# ---------------------------------------------------------------------------
+# Line mending: whole sentences per line
+# ---------------------------------------------------------------------------
+
+# A line ending without one of these continues into the next.
+_SENTENCE_END = re.compile(r"[.?!…][\"')\]]*$")
+_MEND_GAP_S = 1.5  # a longer pause between lines keeps them apart
+_MEND_SPLIT_OVER = 30  # merged lines longer than this split at sentence ends
+_MEND_MIN_PIECE = 8  # fewest words in a piece of a split line
+_MEND_RUN_ON = 60  # a run-on without sentence ends is cut at its widest pause
+
+
+def _line_mender(
+    emit: Callable[[TranscriptSegment], None],
+) -> tuple[Callable[[TranscriptSegment], None], Callable[[], None]]:
+    """Return ``(feed, flush)`` that rebuild decoded lines into whole sentences.
+
+    Whisper breaks think-aloud speech mid-sentence, and more so on the Mac
+    GPU (46% of base's lines on an 81-minute session, against 32% on CPU).
+    A line that ends mid-sentence merges with the next when the pause between
+    them is short; a long merged line then splits at its sentence ends, timed
+    by its words. Lines Whisper ended itself pass through whole, paragraphs
+    included. Speaker labels, which run per line, get whole sentences.
+
+    A line is held until the next one arrives, so streaming lags one line;
+    *flush* emits the last. Without word timing, lines merge but never split.
+    """
+    pending: list[TranscriptSegment] = []
+    merged = [False]  # whether pending[0] holds more than one decoded line
+
+    def _piece(words: list[TranscriptWord], end: float | None = None) -> None:
+        emit(
+            TranscriptSegment(
+                start=words[0]["start"],
+                end=words[-1]["end"] if end is None else end,
+                text=" ".join(w["text"] for w in words),
+                words=words,
+            )
+        )
+
+    def _release(line: TranscriptSegment) -> None:
+        words = line.get("words") or []
+        if not merged[0] or len(words) <= _MEND_SPLIT_OVER:
+            emit(line)
+            return
+        pieces: list[list[TranscriptWord]] = [[]]
+        for i, w in enumerate(words):
+            pieces[-1].append(w)
+            if (
+                _SENTENCE_END.search(w["text"])
+                and len(pieces[-1]) >= _MEND_MIN_PIECE
+                and len(words) - i - 1 >= _MEND_MIN_PIECE
+            ):
+                pieces.append([])
+        if not pieces[-1]:
+            pieces.pop()
+        for n, piece in enumerate(pieces):
+            while len(piece) > _MEND_RUN_ON:
+                cut = max(
+                    range(_MEND_MIN_PIECE, len(piece) - _MEND_MIN_PIECE),
+                    key=lambda k, p=piece: p[k]["start"] - p[k - 1]["start"],
+                )
+                _piece(piece[:cut])
+                piece = piece[cut:]
+            _piece(piece, line["end"] if n == len(pieces) - 1 else None)
+
+    def feed(segment: TranscriptSegment) -> None:
+        if pending:
+            prev = pending[0]
+            words_ok = bool(prev.get("words")) == bool(segment.get("words"))
+            # Without words a merged line could never split again, so cap it.
+            room = bool(segment.get("words")) or (
+                len(prev["text"].split()) < _MEND_RUN_ON
+            )
+            if (
+                not _SENTENCE_END.search(prev["text"])
+                and segment["start"] - prev["end"] < _MEND_GAP_S
+                and words_ok
+                and room
+            ):
+                prev["text"] = f"{prev['text']} {segment['text']}"
+                prev["end"] = segment["end"]
+                if segment.get("words"):
+                    prev["words"] = [*prev.get("words", []), *segment["words"]]
+                merged[0] = True
+                return
+            _release(pending.pop())
+        pending.append(segment)
+        merged[0] = False
+
+    def flush() -> None:
+        if pending:
+            _release(pending.pop())
+
+    return feed, flush
 
 
 # ---------------------------------------------------------------------------
@@ -1110,11 +1252,32 @@ def _transcribe_span(
         segments: list[TranscriptSegment] = []
         # Profiling accumulates in locals; the finally flush keeps a cancelled run's numbers (see profiling.py).
         _prof = config.PROFILING
-        _dec_s = _cb_s = _dec_max = _cb_max = 0.0
-        _n_seg = _n_cb = 0
+        _dec_s = _dec_max = 0.0
+        _n_seg = 0
         _audio_s = 0.0
         _t_last = time.perf_counter() if _prof else 0.0
-        _prev_end = 0.0  # last kept segment's (snapped) end; start-snap floor
+        _prev_end = [0.0]  # last kept segment's (snapped) end; start-snap floor
+        _cb = {"s": 0.0, "max": 0.0, "n": 0}
+
+        def _emit(segment: TranscriptSegment) -> None:
+            # Snap before streaming so partials equal the final list.
+            if snapper is not None:
+                snapper(segment, _prev_end[0])
+            # Snapper and _prev_end work in window-relative time; shift to the file timeline afterwards.
+            _prev_end[0] = segment["end"]
+            if win_start:
+                segment = _shift_segment(segment, win_start)
+            segments.append(segment)
+            if on_segment is not None:
+                t_cb = time.perf_counter() if _prof else 0.0
+                on_segment(segment["end"], segments[-1])
+                if _prof:
+                    dt = time.perf_counter() - t_cb
+                    _cb["s"] += dt
+                    _cb["max"] = max(_cb["max"], dt)
+                    _cb["n"] += 1
+
+        feed_line, flush_lines = _line_mender(_emit)
         try:
             for seg in segments_iter:
                 if _prof:
@@ -1146,25 +1309,10 @@ def _transcribe_span(
                     )
                     if words:
                         segment["words"] = words
-                    # Snap before streaming so partials equal the final list.
-                    if snapper is not None:
-                        snapper(segment, _prev_end)
-                    # Snapper and _prev_end work in window-relative time; shift to the file timeline afterwards.
-                    _prev_end = segment["end"]
-                    if win_start:
-                        segment = _shift_segment(segment, win_start)
-                    segments.append(segment)
-                    if on_segment is not None:
-                        if _prof:
-                            _t_cb = time.perf_counter()
-                        on_segment(segment["end"], segments[-1])
-                        if _prof:
-                            _dt = time.perf_counter() - _t_cb
-                            _cb_s += _dt
-                            _cb_max = max(_cb_max, _dt)
-                            _n_cb += 1
+                    feed_line(segment)
                 if _prof:
                     _t_last = time.perf_counter()
+            flush_lines()
         finally:
             if _prof:
                 _flush_transcribe_profile(
@@ -1173,9 +1321,9 @@ def _transcribe_span(
                     decode_s=_dec_s,
                     decode_max=_dec_max,
                     n_segments=_n_seg,
-                    callback_s=_cb_s,
-                    callback_max=_cb_max,
-                    n_callbacks=_n_cb,
+                    callback_s=_cb["s"],
+                    callback_max=_cb["max"],
+                    n_callbacks=_cb["n"],
                     audio_s=_audio_s,
                     info=info,
                 )
@@ -1955,6 +2103,8 @@ class TranscriptWorker:
 
     def start(self) -> None:
         """Start the worker threads; parallel_jobs() caps how many work at once."""
+        global _workers_running
+        _workers_running += 1
         self._running = True
         self._threads = [
             threading.Thread(target=self._run, daemon=True)
@@ -1971,6 +2121,9 @@ class TranscriptWorker:
         daemon and, once ``_running`` is False and the callbacks are detached,
         it can only finish its current (cancelled) task and exit.
         """
+        global _workers_running
+        if self._running:
+            _workers_running = max(0, _workers_running - 1)
         self._running = False
         for _ in self._threads:
             self._queue.put((0, "", _TRANSCRIPT_SENTINEL))

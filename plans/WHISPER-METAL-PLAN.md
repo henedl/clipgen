@@ -1,6 +1,20 @@
 # Whisper on the Mac GPU (whisper.cpp + Metal)
 
-Status: **in-process library prototype done; switch awaiting a go-ahead.**
+Status: **closed: whisper.cpp rejected; faster-whisper runs on the Mac GPU instead.**
+
+The switch was built and tested (kept on the `henedl/klin5-whispercpp` branch, unmerged). It was fast, but the transcripts read worse than faster-whisper's: base split think-aloud lines mid-sentence and missed words faster-whisper got (P03 "Yennefer"), and turbo above beam 2 collapsed into unpunctuated lowercase runs. A line-mending pass fixed most of the splitting, not the rest. Quality wins over speed.
+
+What shipped instead: CTranslate2 4.9's Metal backend (`TRANSCRIBE_DEVICE` auto → `mps`, float16, CPU fallback on a failed load) plus the engine-independent line mender (`transcripts._line_mender`). On P18 (81 min; called P17 below):
+
+| | Time | WER | Lines ending mid-sentence |
+|---|---|---|---|
+| faster-whisper base, CPU (before) | 112 s | 12.2% / 13.2% | 32% |
+| faster-whisper base, Mac GPU + mender | 71 s | 11.6% / 12.7% | 15% |
+| faster-whisper turbo, Mac GPU | 226 s | 6.3% / 7.9% | 0% (short lines: one sentence each) |
+
+P03 base keeps its paragraph lines (7 against 8 on CPU). Float16 math changes single words: GPU base misses "Yennefer" on P03 where CPU base hears it. Windows is unchanged (CPU).
+
+The whisper.cpp investigation below is kept for the record.
 
 ## Why
 

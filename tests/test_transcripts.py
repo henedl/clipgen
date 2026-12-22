@@ -1,5 +1,6 @@
 """Tests for the transcripts module (formatting, filtering, write/read roundtrips)."""
 
+import copy
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,12 @@ from transcripts import TranscriptResult, TranscriptSegment, TranscriptWord
 # One second of silence in the exact shape video.decode_audio_pcm hands the
 # model: 16 kHz mono float32.
 _FAKE_AUDIO = np.zeros(16000, dtype=np.float32)
+
+
+@pytest.fixture(autouse=True)
+def _no_mac_gpu(monkeypatch):
+    """Device choices must not depend on the machine running the tests."""
+    monkeypatch.setattr(transcripts, "_mps_available", lambda: False)
 
 
 def _sample_result(source="study_P01.mp4") -> TranscriptResult:
@@ -664,7 +671,7 @@ class TestTranscribeVideoWhisperKwargs:
 
         class FakeModel:
             def transcribe(self, audio, **_kwargs):
-                return iter([FakeSeg(0.0, 2.0, "one"), FakeSeg(2.5, 4.0, "two")]), (
+                return iter([FakeSeg(0.0, 2.0, "One."), FakeSeg(2.5, 4.0, "Two.")]), (
                     FakeInfo()
                 )
 
@@ -692,7 +699,7 @@ class TestTranscribeVideoWhisperKwargs:
         )
         assert result is not None
         # Second segment's floor is the first's *snapped* end (1.5, not 2.0).
-        assert snapped_with == [("one", 0.0), ("two", 1.5)]
+        assert snapped_with == [("One.", 0.0), ("Two.", 1.5)]
         # on_segment received the snapped end times.
         assert streamed == [1.5, 3.5]
 
@@ -762,7 +769,7 @@ class TestTranscribeVideoWhisperKwargs:
 
         class FakeModel:
             def transcribe(self, audio, **_kwargs):
-                return iter([FakeSeg(0.0, 2.0, "one"), FakeSeg(2.5, 4.0, "two")]), (
+                return iter([FakeSeg(0.0, 2.0, "One."), FakeSeg(2.5, 4.0, "Two.")]), (
                     FakeInfo()
                 )
 
@@ -851,6 +858,94 @@ def _multitrack_probe(*labels):
         }
 
     return _probe
+
+
+def _w(start, text):
+    return {"start": start, "end": start + 0.3, "text": text}
+
+
+def _line(start, end, text, words=True):
+    seg = {"start": start, "end": end, "text": text}
+    if words:
+        t = start
+        seg["words"] = []
+        for word in text.split():
+            seg["words"].append(_w(t, word))
+            t += (end - start) / max(1, len(text.split()))
+    return seg
+
+
+class TestLineMender:
+    @staticmethod
+    def _mend(lines):
+        out: list = []
+        feed, flush = transcripts._line_mender(out.append)
+        for line in lines:
+            feed(copy.deepcopy(line))
+        flush()
+        return out
+
+    def test_a_line_ending_mid_sentence_merges_with_the_next(self):
+        out = self._mend(
+            [
+                _line(0, 2, "Wanted in a card game"),
+                _line(2.1, 4, "while you ran around."),
+            ]
+        )
+        assert [o["text"] for o in out] == [
+            "Wanted in a card game while you ran around."
+        ]
+        assert out[0]["start"] == 0 and out[0]["end"] == 4
+        assert len(out[0]["words"]) == 9
+
+    def test_whole_sentences_and_long_pauses_stay_apart(self):
+        out = self._mend(
+            [
+                _line(0, 2, "It's close."),
+                _line(2.1, 3, "Wait, take"),
+                _line(6.0, 7, "this crossbow."),
+            ]
+        )
+        assert [o["text"] for o in out] == [
+            "It's close.",
+            "Wait, take",
+            "this crossbow.",
+        ]
+
+    def test_a_long_merged_line_splits_at_sentence_ends(self):
+        first = " ".join(["word"] * 11) + " end."
+        second = " ".join(["more"] * 11) + " done."
+        tail = " ".join(["tail"] * 9) + " stop."
+        out = self._mend(
+            [_line(0, 10, first + " " + second[:-1]), _line(10.2, 14, "x " + tail)]
+        )
+        texts = [o["text"] for o in out]
+        assert texts[0] == first
+        assert all(transcripts._SENTENCE_END.search(t) for t in texts)
+        assert sum(len(t.split()) for t in texts) == 35
+        assert out[-1]["end"] == 14
+
+    def test_a_long_line_whisper_ended_itself_stays_whole(self):
+        paragraph = " ".join(["word"] * 20) + ". " + " ".join(["more"] * 20) + "."
+        out = self._mend([_line(0, 10, paragraph)])
+        assert [o["text"] for o in out] == [paragraph]
+
+    def test_without_word_timing_lines_merge_but_cap(self):
+        long = " ".join(["word"] * transcripts._MEND_RUN_ON)
+        out = self._mend(
+            [_line(0, 5, long, words=False), _line(5.1, 6, "more words.", words=False)]
+        )
+        assert len(out) == 2
+
+    def test_streaming_holds_one_line(self):
+        out: list = []
+        feed, flush = transcripts._line_mender(out.append)
+        feed(_line(0, 1, "One."))
+        assert out == []
+        feed(_line(1.2, 2, "Two."))
+        assert [o["text"] for o in out] == ["One."]
+        flush()
+        assert [o["text"] for o in out] == ["One.", "Two."]
 
 
 class TestTranscribeVideoAudioTrack:
@@ -1985,11 +2080,13 @@ class TestParallelJobs:
             (0, 8, "cpu", 2),
             (0, 6, "cpu", 1),
             (0, 8, "cuda", 1),
+            (0, 4, "mps", 2),
             (3, 2, "cpu", 3),
             (9, 8, "cpu", transcripts.MAX_PARALLEL_JOBS),
         ],
     )
     def test_auto_and_clamp(self, monkeypatch, setting, threads, device, expected):
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
         monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", setting)
         monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
         monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: threads)
@@ -2008,6 +2105,17 @@ class TestParallelJobs:
         monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: 8)
         monkeypatch.setattr(transcripts.os, "cpu_count", lambda: 12)
         assert transcripts._threads_per_job(jobs) == expected
+
+    def test_one_job_outside_the_worker(self, monkeypatch):
+        """The CLI and pipeline transcribe one file at a time, at full speed."""
+        monkeypatch.setattr(transcripts, "_workers_running", 0)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 3)
+        assert transcripts.parallel_jobs() == 1
+
+    def test_gpu_jobs_need_few_cpu_threads(self, monkeypatch):
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
+        monkeypatch.setattr(transcripts, "_resolve_transcribe_device", lambda: "mps")
+        assert transcripts._threads_per_job(2) == 4
 
 
 # ---------------------------------------------------------------------------
@@ -2042,6 +2150,29 @@ class TestLoadModelCpuThreads:
         monkeypatch.setattr(transcripts, "_cached_model_key", None)
         monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 1)
         return seen
+
+    def test_a_failed_gpu_load_falls_back_to_the_cpu(self, monkeypatch):
+        """The Metal backend is experimental; a load failure must not stop transcription."""
+        import sys
+
+        loads: list = []
+
+        class FlakyModel:
+            def __init__(self, name, **kwargs):
+                loads.append(kwargs)
+                if kwargs["device"] == "mps":
+                    raise RuntimeError("Metal said no")
+
+        self._capture_model(monkeypatch)
+        from typing import Any
+
+        fake_fw: Any = sys.modules["faster_whisper"]
+        fake_fw.WhisperModel = FlakyModel
+        monkeypatch.setattr(transcripts, "_mps_available", lambda: True)
+        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "auto")
+        assert transcripts._load_model("base") is not None
+        assert [k["device"] for k in loads] == ["mps", "cpu"]
+        assert loads[1]["compute_type"] == "int8"
 
     def test_a_slow_cached_load_is_reported(self, monkeypatch):
         self._capture_model(monkeypatch)
@@ -2083,6 +2214,7 @@ class TestLoadModelCpuThreads:
 
     def test_parallel_jobs_load_replicas(self, monkeypatch):
         seen = self._capture_model(monkeypatch)
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
         monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 2)
         monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 12)
         transcripts._load_model("base")
@@ -2168,9 +2300,21 @@ class TestResolveTranscribeDevice:
         assert transcripts._resolve_transcribe_device() == "cpu"
 
     def test_unknown_value_falls_back_to_auto(self, monkeypatch):
-        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "mps")
+        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "tpu")
         monkeypatch.delattr(transcripts.sys, "frozen", raising=False)
         assert transcripts._resolve_transcribe_device() == "auto"
+
+    @pytest.mark.parametrize("frozen", [True, False])
+    def test_auto_uses_the_mac_gpu_when_there_is_one(self, monkeypatch, frozen):
+        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "auto")
+        monkeypatch.setattr(transcripts, "_mps_available", lambda: True)
+        monkeypatch.setattr(transcripts.sys, "frozen", frozen, raising=False)
+        assert transcripts._resolve_transcribe_device() == "mps"
+
+    def test_gpu_runs_float16(self, monkeypatch):
+        monkeypatch.setattr(config, "TRANSCRIBE_COMPUTE_TYPE", "int8")
+        assert transcripts._resolve_compute_type("mps") == "float16"
+        assert transcripts._resolve_compute_type("cpu") == "int8"
 
 
 class TestIsWhisperModelCached:

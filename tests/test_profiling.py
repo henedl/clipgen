@@ -749,7 +749,7 @@ def whisper_probe(monkeypatch, tmp_path):
 
 
 def test_transcribe_splits_prepare_decode_and_callback(whisper_probe):
-    segs = [_FakeSeg(0.0, 5.0, "one"), _FakeSeg(5.0, 11.0, "two")]
+    segs = [_FakeSeg(0.0, 5.0, "One."), _FakeSeg(5.0, 11.0, "Two.")]
     calls = []
     whisper_probe(
         _fake_model(segs, prepare_delay=0.05, per_segment_delay=0.03),

@@ -26,7 +26,6 @@ filelock                                   MIT
 h11                                        MIT
 proxy-tools                                MIT
 PyYAML                                     MIT
-setuptools                                 MIT
 urllib3                                    MIT
 Silero VAD                                 MIT
 Heroicons                                  MIT
@@ -96,7 +95,7 @@ The following components are licensed under the MIT License:
   llama.cpp (the bundled llama-server executable and its ggml/llama
   libraries; build/fetch_binaries.py names the pinned release),
   anyio, blinker, bottle, cffi, charset-normalizer, et-xmlfile, filelock,
-  h11, proxy-tools, PyYAML, setuptools, urllib3,
+  h11, proxy-tools, PyYAML, urllib3,
   pyobjc-framework-Quartz / -Security /
   -UniformTypeIdentifiers / -WebKit (macOS only), pythonnet and clr-loader
   (Windows only)
@@ -358,15 +357,6 @@ Licensed under the MIT License (same text as reproduced for gspread above).
 PyYAML
 Copyright (c) 2017-2021 Ingy döt Net
 Copyright (c) 2006-2016 Kirill Simonov
-
-Licensed under the MIT License (same text as reproduced for gspread above).
-
----
-
-setuptools
-Copyright (c) Jason R. Coombs and contributors
-
-A runtime dependency of CTranslate2 (pkg_resources), not only a build tool.
 
 Licensed under the MIT License (same text as reproduced for gspread above).
 
