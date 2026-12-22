@@ -69,6 +69,16 @@ if not any(src.endswith(".onnx") for src, _dest in _rapidocr_datas):
         "OCR would break at runtime. Inspect the installed package."
     )
 datas += _rapidocr_datas
+# The cv2 hook collects no cascades; the Attention face channel reads this one.
+_haar_datas = collect_data_files(
+    "cv2", includes=["data/haarcascade_frontalface_default.xml"]
+)
+if not _haar_datas:
+    raise SystemExit(
+        "clipgen.spec: cv2 ships no haarcascade_frontalface_default.xml. "
+        "The face channel would find no faces; check the OpenCV wheel."
+    )
+datas += _haar_datas
 # Vendored non-default recognition models (fetch_binaries.py OCR_MODEL_PINS),
 # guarded like ffmpeg below: a build that skipped the fetch must fail here.
 # "ocr_models" matches screenspace_ocr._vendored_rec_model's frozen lookup.

@@ -9,6 +9,7 @@ buffer, static-frame skip). No file or ffmpeg I/O lives here.
 
 import functools
 import math
+import os
 import statistics
 from collections.abc import Callable
 from typing import Any
@@ -1796,8 +1797,8 @@ _face_cascade: Any | None = None
 def _get_face_cascade() -> Any | None:
     """Lazy singleton for the bundled frontal-face Haar cascade.
 
-    Returns ``None`` when this cv2 build ships neither the legacy
-    ``CascadeClassifier`` API nor the bundled cascade data (removed in
+    Returns ``None`` when this cv2 build lacks the legacy
+    ``CascadeClassifier`` API or the bundled cascade file (both removed in
     opencv-python-headless 5.x); the face channel then degrades to a zeros
     map and :func:`compute_saliency_map` leaves its weight out of the mix.
     """
@@ -1807,7 +1808,11 @@ def _get_face_cascade() -> Any | None:
         haar_dir = getattr(getattr(cv2, "data", None), "haarcascades", None)
         if cascade_cls is None or not haar_dir:
             return None
-        _face_cascade = cascade_cls(haar_dir + "haarcascade_frontalface_default.xml")
+        # A missing file loads as an empty classifier that never finds a face.
+        cascade_path = os.path.join(haar_dir, "haarcascade_frontalface_default.xml")
+        if not os.path.isfile(cascade_path):
+            return None
+        _face_cascade = cascade_cls(cascade_path)
     return _face_cascade
 
 
