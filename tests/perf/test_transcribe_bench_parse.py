@@ -72,6 +72,16 @@ def test_fixture_spec_records_speech_audio():
     assert spec["audio"] == "speech" and spec["has_audio"] is True
 
 
+def test_words_of_unifies_spellings_and_drops_fillers():
+    assert transcribe_bench.words_of("Uh, OK, I'm gonna go.") == [
+        "okay",
+        "i'm",
+        "going",
+        "to",
+        "go",
+    ]
+
+
 def test_words_of_drops_case_and_punctuation():
     assert transcribe_bench.words_of("Okay, so I'd click — Save!") == [
         "okay",

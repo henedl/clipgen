@@ -130,9 +130,19 @@ def stored_segments(out_dir: Path) -> list[dict[str, Any]]:
     return stored.get("P01", {}).get("segments") or []
 
 
+# Spelling variants both engines emit for the same speech; fillers carry no content.
+_SPELLINGS = {"ok": "okay", "gonna": "going to", "wanna": "want to", "gotta": "got to"}
+_FILLERS = frozenset({"uh", "um", "hmm", "mm", "mhm", "ah", "er", "erm"})
+
+
 def words_of(text: str) -> list[str]:
-    """Lowercased words with punctuation stripped; apostrophes stay inside words."""
-    return re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)*", text.lower())
+    """Lowercased words, punctuation and fillers dropped, common spellings unified."""
+    words = re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)*", text.lower())
+    out: list[str] = []
+    for w in words:
+        if w not in _FILLERS:
+            out.extend(_SPELLINGS.get(w, w).split())
+    return out
 
 
 def word_error_rate(ref: list[str], hyp: list[str]) -> float:

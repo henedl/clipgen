@@ -1,6 +1,6 @@
 # Whisper on the Mac GPU (whisper.cpp + Metal)
 
-Status: **spike done, build not started.**
+Status: **long-file test done (looks good), switch awaiting a go-ahead.**
 
 ## Why
 
@@ -15,6 +15,26 @@ CTranslate2, the engine under faster-whisper, has no Metal backend, so on Apple 
 | whisper.cpp, Metal | base | 2.6 s | 15.5% (default VAD tuning) |
 
 The WER gap is not settled. The reference came from faster-whisper with the same Silero VAD settings, so it shares the CPU path's segmentation. Reading the outputs side by side, whisper.cpp got lines right that the reference got wrong ("Though you could stand to improve some things" vs "Good stand to improve some things"). whisper.cpp's WER swung from 7.6% to 32% with VAD settings alone. The best run used `--vad -vt 0.05 -vsd 1000 -vp 1000 -vmsd 30`. Without VAD it loops on non-speech ("Don't let it go!" ×20).
+
+## Long-file test (P17, 81 min of think-aloud speech, 8.5k words)
+
+No hand-corrected reference, so each run is scored against large-v3 from both engines. The two references disagree by 8.5%, which is the noise floor. Scores use the bench's normalized WER (fillers dropped, okay/ok and gonna/going to unified).
+
+| Run | Wall | WER vs faster-whisper large-v3 | WER vs whisper.cpp large-v3 |
+|---|---|---|---|
+| faster-whisper base, CPU (today's default) | 112 s | 12.2% | 13.2% |
+| faster-whisper turbo, CPU | 598 s | 6.6% | 8.3% |
+| whisper.cpp turbo, Metal, whole file | 129 s | 7.6% | 7.0% |
+| whisper.cpp turbo, Metal, 120 s chunks + previous text as prompt | 187 s, first lines after 5 s | 7.5% | 8.1% |
+| whisper.cpp turbo, Metal, 120 s chunks, no previous text | 176 s | 9.3% | 9.0% |
+| whisper.cpp turbo, no carried prompt | 164 s | 8.4% | 8.6% |
+| whisper.cpp large-v3, Metal, beam 5 | 321 s | 8.4% | n/a |
+| faster-whisper large-v3, CPU, beam 5 | ~45 min | n/a | 8.5% |
+
+- **Accuracy:** whisper.cpp turbo matches faster-whisper turbo (7.5 vs 7.4 average across both references) and halves base's error rate.
+- **Speed:** 3.2x faster than faster-whisper turbo when streamed in chunks; about as fast as base while being far more accurate.
+- **Word timing:** with DTW (`--dtw large.v3.turbo`, flash attention off, +13% time), word starts line up with speech onsets as well as faster-whisper's do: both peak at the same -100 ms shift with the same 2.5 dB loudness rise. whisper.cpp leaves token times on the VAD-shortened timeline while mapping segments back to the file, so the client must shift each segment's words; uncorrected, words drift by minutes.
+- **CPU only** (`-ng`, 10-min slice): turbo at 12x realtime (50 s), beating faster-whisper turbo's ~74 s. This used Apple's Accelerate, so it says nothing about x86 Windows. That needs its own measurement.
 
 ## Before building
 
