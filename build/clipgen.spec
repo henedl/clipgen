@@ -50,6 +50,16 @@ if not any(src.endswith(".onnx") for src, _dest in _fw_datas):
         "would break at runtime. Inspect the installed package and update this spec."
     )
 datas += _fw_datas
+# The cv2 hook collects no cascades; the Attention face channel reads this one.
+_haar_datas = collect_data_files(
+    "cv2", includes=["data/haarcascade_frontalface_default.xml"]
+)
+if not _haar_datas:
+    raise SystemExit(
+        "clipgen.spec: cv2 ships no haarcascade_frontalface_default.xml. "
+        "The face channel would find no faces; check the OpenCV wheel."
+    )
+datas += _haar_datas
 # Vendored PP-OCR models (fetch_binaries.py OCR_MODEL_PINS), guarded like
 # ffmpeg below: a build that skipped the fetch must fail here.
 # "ocr_models" matches screenspace_ocr._vendored_model's frozen lookup.
@@ -102,7 +112,12 @@ excludes = [
     # entries document that on purpose. scipy/pywt rode in only as their
     # transitive dependencies (~110 MB unpacked, scipy alone 71 MB).
     "imagehash", "skimage", "scipy", "pywt",
+    # Never used frozen: huggingface_hub detects it via package metadata, which is not bundled.
+    "hf_xet",
 ]
+if sys.platform == "darwin":
+    # native_dialogs uses osascript on macOS; tkinter is the non-macOS fallback.
+    excludes += ["tkinter", "_tkinter"]
 
 # Bundled tools: pinned ffmpeg/ffprobe builds plus llama.cpp's llama-server
 # (and its libraries), fetched by `uv run build/fetch_binaries.py` into
@@ -128,10 +143,7 @@ if _missing_tools:
         f"{sorted(_missing_tools)}. Run `uv run build/fetch_binaries.py` first."
     )
 binaries = [(str(_vendor_bin / name), "bin") for name in _tool_names]
-# tkinter is intentionally NOT excluded: utils.open_native_folder_picker
-# uses tkinter.filedialog as the non-macOS fallback for the Start overlay's
-# Browse button. Excluding it silently breaks the Browse flow on Windows/Linux
-# frozen builds.
+# tkinter stays bundled off macOS: native_dialogs uses it for the Browse button there.
 
 a = Analysis(
     # The entry script is the repo-root launcher. Everything it imports lives in
@@ -164,6 +176,24 @@ if _missing:
         f"({len(_found & _wanted)}/{len(_wanted)} modules). Missing: "
         f"{sorted(_missing)}. Check `pathex` — relative entries resolve against "
         f"the CWD, not this spec's directory."
+    )
+
+# llama-server's libraries land twice; keep the copy it loads.
+# macOS loads the top-level copy, Windows the one in bin/.
+_vendored = set(_tool_names)
+_bin_copies = {Path(d).name for d, _s, _k in a.binaries if Path(d).parent.as_posix() == "bin"}
+_top_copies = {d for d, _s, _k in a.binaries if Path(d).parent.as_posix() == "."}
+_twice = _vendored & _bin_copies & _top_copies
+if sys.platform == "darwin":
+    _drop = {f"bin/{n}" for n in _twice}
+else:
+    _drop = set(_twice)
+a.binaries = [entry for entry in a.binaries if entry[0] not in _drop]
+_unresolved = {n for n in _vendored - _twice if n.endswith(".dylib")}
+if sys.platform == "darwin" and _unresolved:
+    raise SystemExit(
+        f"clipgen.spec: llama-server libraries not found at the top level: "
+        f"{sorted(_unresolved)}. PyInstaller's rpath handling changed; check bin/llama-server."
     )
 
 pyz = PYZ(a.pure)

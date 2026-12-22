@@ -305,6 +305,16 @@ def test_spec_guards_and_upx_excludes_the_vendored_tools() -> None:
     )
 
 
+def test_spec_excludes_tkinter_on_macos_only() -> None:
+    """Windows Browse falls back to tkinter; only macOS may drop it."""
+    spec_text = (_ROOT / "build" / "clipgen.spec").read_text(encoding="utf-8")
+    darwin_block = 'if sys.platform == "darwin":\n    # native_dialogs uses osascript'
+    assert darwin_block in spec_text
+    head, _, tail = spec_text.partition(darwin_block)
+    assert '"tkinter"' not in head, "tkinter excluded on every platform"
+    assert 'excludes += ["tkinter", "_tkinter"]' in tail.split("\n\n", 1)[0]
+
+
 def test_spec_advertises_macos_14_minimum() -> None:
     """Wheels in the lockfile are macosx_14_0; 11.0 was a false Gatekeeper floor."""
     spec_text = (_ROOT / "build" / "clipgen.spec").read_text(encoding="utf-8")

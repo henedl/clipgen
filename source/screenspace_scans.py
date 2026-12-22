@@ -1850,11 +1850,7 @@ def scan_attention(
         else config.SCREENSPACE_ATTENTION_FACE_CHANNEL
     )
     if wants_face and not face_detection_available():
-        utils.warning_print(
-            "Attention face channel is enabled but this OpenCV build has no "
-            "CascadeClassifier (removed in opencv-python 5.x); scanning "
-            "without the face channel."
-        )
+        utils.warning_print("No face cascade in this OpenCV; scanning without faces.")
 
     window = _resolve_scan_window(video_path, start_seconds, end_seconds)
     if window is None:

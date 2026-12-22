@@ -67,7 +67,6 @@ WeSpeaker CAM++ (bundled)                  Apache-2.0
 google-auth                                Apache-2.0
 google-auth-oauthlib                       Apache-2.0
 flatbuffers                                Apache-2.0
-hf-xet                                     Apache-2.0
 huggingface-hub                            Apache-2.0
 tokenizers                                 Apache-2.0
 requests                                   Apache-2.0
@@ -815,7 +814,7 @@ APACHE LICENSE, VERSION 2.0
 The following components are licensed under the Apache License, Version 2.0:
   RapidOCR (source/ocr_engine.py ports its pipeline), the bundled PP-OCR
   ONNX models, the bundled WeSpeaker CAM++ speaker model, google-auth, google-auth-oauthlib, OpenCV (the C++ library),
-  flatbuffers, hf-xet, huggingface-hub, tokenizers, requests,
+  flatbuffers, huggingface-hub, tokenizers, requests,
   cryptography and packaging (both dual-licensed; Apache-2.0 is the option
   clipgen relies on), and OpenSSL (statically linked into cryptography)
 
@@ -835,7 +834,6 @@ Copyright notices:
   google-auth-oauthlib: Copyright Google LLC
   flatbuffers: Copyright (c) Google Inc. (the wheel ships no license file;
           license per its package metadata, https://github.com/google/flatbuffers)
-  hf-xet: Copyright (c) Hugging Face, Inc.
   huggingface-hub: Copyright (c) Hugging Face, Inc.
   tokenizers: Copyright (c) Hugging Face, Inc. (the wheel ships no license
           file; license per its package metadata,

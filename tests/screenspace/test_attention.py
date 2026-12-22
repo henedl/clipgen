@@ -4,6 +4,7 @@ import itertools
 from unittest.mock import Mock
 
 import cv2
+import cv2.data
 import numpy as np
 import pytest
 
@@ -169,6 +170,14 @@ class TestChannels:
         blobs = screenspace.compute_face_saliency(gray)
         assert blobs.shape == gray.shape
         assert float(blobs.max()) == 0.0
+
+    def test_face_detection_unavailable_without_cascade_file(
+        self, monkeypatch, tmp_path
+    ):
+        # A frozen build missing the XML must report unavailable, not load empty.
+        monkeypatch.setattr(screenspace_primitives, "_face_cascade", None)
+        monkeypatch.setattr(cv2.data, "haarcascades", str(tmp_path) + "/")
+        assert screenspace.face_detection_available() is False
 
     def test_face_weight_left_out_of_mix_without_cascade_api(self, monkeypatch):
         # With include_face forced on but no cascade support, the face weight
