@@ -66,3 +66,25 @@ def test_progress_line_counts_and_trims() -> None:
     assert "Cutting" in line and "2/4" in line and "50%" in line
     bar.update(description="y" * 200)
     assert len(_plain(bar.line())) <= 60
+
+
+def test_panel_splits_multi_line_messages() -> None:
+    out = term.panel(
+        [("first line\nsecond, longer line", None), ("  detail", "dim")], "red"
+    )
+    lines = _plain(out).splitlines()
+    assert [line.strip("│ ") for line in lines[1:-1]] == [
+        "first line",
+        "second, longer line",
+        "detail",
+    ]
+    assert len({len(line) for line in lines}) == 1
+
+
+def test_ansi_needs_no_setup_off_windows(monkeypatch) -> None:
+    monkeypatch.setattr(term.sys, "platform", "darwin")
+    term.ansi_ok.cache_clear()
+    try:
+        assert term.ansi_ok()
+    finally:
+        term.ansi_ok.cache_clear()

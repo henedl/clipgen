@@ -149,7 +149,9 @@ def use_styling() -> bool:
     if not config.RICH_OUTPUT or os.environ.get("NO_COLOR"):
         return False
     # A windowed frozen build has no stdout at all.
-    return sys.stdout is not None and sys.stdout.isatty()
+    if sys.stdout is None or not sys.stdout.isatty():
+        return False
+    return term.ansi_ok()
 
 
 def use_progress() -> bool:

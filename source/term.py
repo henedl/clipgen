@@ -6,6 +6,7 @@ function here styles unconditionally.
 
 from __future__ import annotations
 
+import functools
 import shutil
 import sys
 import textwrap
@@ -82,6 +83,27 @@ def sgr(style: str) -> str:
     return ";".join(codes)
 
 
+@functools.cache
+def ansi_ok() -> bool:
+    """Whether stdout's console takes escape codes; turns them on in a Windows console.
+
+    Windows 10's console host prints escape codes literally until
+    ENABLE_VIRTUAL_TERMINAL_PROCESSING is set on the output handle.
+    """
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+    mode = ctypes.c_uint32()
+    if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+        return False
+    return bool(mode.value & 0x0004) or bool(
+        kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+    )
+
+
 def paint(text: str, style: str | None) -> str:
     """Wrap *text* in the escape codes for *style*."""
     code = sgr(style) if style else ""
@@ -113,8 +135,10 @@ def panel(
     wrapped: list[tuple[str, str | None]] = []
     for n, (text, style) in enumerate(lines):
         text = lead + text if n == 0 else text
-        for part in textwrap.wrap(text, inner, replace_whitespace=False) or [""]:
-            wrapped.append((part, style))
+        # Wrap each line on its own; a newline inside a part breaks the border.
+        for line in text.splitlines() or [""]:
+            for part in textwrap.wrap(line, inner) or [""]:
+                wrapped.append((part, style))
     span = max(len(text) for text, _ in wrapped)
     edge = paint("│", border)
     out = [paint("╭" + "─" * (span + 2) + "╮", border)]

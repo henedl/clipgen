@@ -3179,6 +3179,7 @@ def test_rich_output_gates_terminal_styling(monkeypatch):
 
     tty = types.SimpleNamespace(isatty=lambda: True)
     monkeypatch.setattr(utils.sys, "stdout", tty)
+    monkeypatch.setattr(utils.term, "ansi_ok", lambda: True)
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(config, "RICH_OUTPUT", True)
     assert utils.use_styling()
