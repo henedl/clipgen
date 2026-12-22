@@ -115,7 +115,7 @@ Always on: every clip run, CLI or web, writes the `clips` section of `clipgen.js
 
 ## Transcription ([transcripts.py](../source/transcripts.py))
 
-Opt-in via `--transcribe [FMT]` or `config.TRANSCRIBE_FORMAT` (`off` by default). Uses faster-whisper; model is lazy-loaded and cached per session.
+Opt-in via `--transcribe [FMT]` or `config.TRANSCRIBE_FORMAT` (`off` by default). Uses faster-whisper; model is lazy-loaded and cached per session. On Apple Silicon it runs on the GPU through CTranslate2's Metal backend (`mps`). `_line_mender` merges lines Whisper ended mid-sentence and re-splits them at sentence ends.
 
 Speaker attribution is a separate opt-in pass ([speakers.py](../source/speakers.py)): `TRANSCRIBE_SPEAKERS` (`0` = off, else the speaker cap) sets the default and each participant's pill overrides it (persisted as `speakers.enabled` on the manifest entry; an explicit choice beats the global). The Transcripts worker runs it as phase `diarizing` after a transcription, or as a standalone `kind: "speakers"` task for an already-transcribed participant (`PUT/POST api/speakers/<pid>[/regenerate|/stop|/labels|/segment]`); labels merge back by segment id so marks and agent output survive, and turning it off strips every `speaker` key.
 

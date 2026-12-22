@@ -70,3 +70,40 @@ def test_speakers_scenario_requires_the_speaker_pass(tmp_path, make_doc):
 def test_fixture_spec_records_speech_audio():
     spec = transcribe_bench.fixture_spec(300)
     assert spec["audio"] == "speech" and spec["has_audio"] is True
+
+
+def test_words_of_unifies_spellings_and_drops_fillers():
+    assert transcribe_bench.words_of("Uh, OK, I'm gonna go.") == [
+        "okay",
+        "i'm",
+        "going",
+        "to",
+        "go",
+    ]
+
+
+def test_words_of_drops_case_and_punctuation():
+    assert transcribe_bench.words_of("Okay, so I'd click — Save!") == [
+        "okay",
+        "so",
+        "i'd",
+        "click",
+        "save",
+    ]
+
+
+def test_word_error_rate_counts_edits_over_reference():
+    ref = ["the", "cat", "sat", "on", "the", "mat"]
+    assert transcribe_bench.word_error_rate(ref, ref) == 0.0
+    # One substitution, one deletion.
+    assert transcribe_bench.word_error_rate(
+        ref, ["the", "dog", "sat", "on", "mat"]
+    ) == (pytest.approx(100 * 2 / 6))
+    assert transcribe_bench.word_error_rate([], []) == 0.0
+
+
+def test_summarize_carries_wer_when_present(make_doc):
+    doc = make_doc(SEED)
+    assert "wer" not in transcribe_bench.summarize(doc)
+    doc["wer"] = 4.5
+    assert transcribe_bench.summarize(doc)["wer"] == 4.5

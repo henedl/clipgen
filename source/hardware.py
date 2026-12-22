@@ -74,6 +74,23 @@ def chip_name() -> str:
     return platform.processor() or ""
 
 
+def performance_cores() -> int:
+    """Apple Silicon performance-core count; 0 elsewhere or when unknown."""
+    if sys.platform != "darwin":
+        return 0
+    try:
+        out = subprocess.run(
+            ["sysctl", "-n", "hw.perflevel0.physicalcpu"],
+            capture_output=True,
+            text=True,
+            timeout=1,
+            check=False,
+        ).stdout
+        return int(out.strip() or 0)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
 @functools.lru_cache(maxsize=1)
 def profile() -> dict[str, Any]:
     """Cached machine summary; probed once per process."""
@@ -81,6 +98,7 @@ def profile() -> dict[str, Any]:
     return {
         "memory_mb": memory_bytes() // (1024 * 1024),
         "cpu_count": os.cpu_count() or 0,
+        "performance_cores": performance_cores(),
         "arch": platform.machine() or "",
         "gpu": gpu,
         "chip": chip_name(),

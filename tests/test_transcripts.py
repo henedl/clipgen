@@ -1,5 +1,6 @@
 """Tests for the transcripts module (formatting, filtering, write/read roundtrips)."""
 
+import copy
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,12 @@ from transcripts import TranscriptResult, TranscriptSegment, TranscriptWord
 # One second of silence in the exact shape video.decode_audio_pcm hands the
 # model: 16 kHz mono float32.
 _FAKE_AUDIO = np.zeros(16000, dtype=np.float32)
+
+
+@pytest.fixture(autouse=True)
+def _no_mac_gpu(monkeypatch):
+    """Device choices must not depend on the machine running the tests."""
+    monkeypatch.setattr(transcripts, "_mps_available", lambda: False)
 
 
 def _sample_result(source="study_P01.mp4") -> TranscriptResult:
@@ -664,7 +671,7 @@ class TestTranscribeVideoWhisperKwargs:
 
         class FakeModel:
             def transcribe(self, audio, **_kwargs):
-                return iter([FakeSeg(0.0, 2.0, "one"), FakeSeg(2.5, 4.0, "two")]), (
+                return iter([FakeSeg(0.0, 2.0, "One."), FakeSeg(2.5, 4.0, "Two.")]), (
                     FakeInfo()
                 )
 
@@ -692,7 +699,7 @@ class TestTranscribeVideoWhisperKwargs:
         )
         assert result is not None
         # Second segment's floor is the first's *snapped* end (1.5, not 2.0).
-        assert snapped_with == [("one", 0.0), ("two", 1.5)]
+        assert snapped_with == [("One.", 0.0), ("Two.", 1.5)]
         # on_segment received the snapped end times.
         assert streamed == [1.5, 3.5]
 
@@ -762,7 +769,7 @@ class TestTranscribeVideoWhisperKwargs:
 
         class FakeModel:
             def transcribe(self, audio, **_kwargs):
-                return iter([FakeSeg(0.0, 2.0, "one"), FakeSeg(2.5, 4.0, "two")]), (
+                return iter([FakeSeg(0.0, 2.0, "One."), FakeSeg(2.5, 4.0, "Two.")]), (
                     FakeInfo()
                 )
 
@@ -851,6 +858,136 @@ def _multitrack_probe(*labels):
         }
 
     return _probe
+
+
+def _w(start, text):
+    return {"start": start, "end": start + 0.3, "text": text}
+
+
+def _line(start, end, text, words=True):
+    seg = {"start": start, "end": end, "text": text}
+    if words:
+        t = start
+        seg["words"] = []
+        for word in text.split():
+            seg["words"].append(_w(t, word))
+            t += (end - start) / max(1, len(text.split()))
+    return seg
+
+
+class TestLineMender:
+    @staticmethod
+    def _mend(lines):
+        out: list = []
+        feed, flush = transcripts._line_mender(out.append)
+        for line in lines:
+            feed(copy.deepcopy(line))
+        flush()
+        return out
+
+    def test_a_line_ending_mid_sentence_merges_with_the_next(self):
+        out = self._mend(
+            [
+                _line(0, 2, "Wanted in a card game"),
+                _line(2.1, 4, "while you ran around."),
+            ]
+        )
+        assert [o["text"] for o in out] == [
+            "Wanted in a card game while you ran around."
+        ]
+        assert out[0]["start"] == 0 and out[0]["end"] == 4
+        assert len(out[0]["words"]) == 9
+
+    def test_whole_sentences_and_long_pauses_stay_apart(self):
+        out = self._mend(
+            [
+                _line(0, 2, "It's close."),
+                _line(2.1, 3, "Wait, take"),
+                _line(6.0, 7, "this crossbow."),
+            ]
+        )
+        assert [o["text"] for o in out] == [
+            "It's close.",
+            "Wait, take",
+            "this crossbow.",
+        ]
+
+    def test_a_long_merged_line_splits_at_sentence_ends(self):
+        first = " ".join(["word"] * 11) + " end."
+        second = " ".join(["more"] * 11) + " done."
+        tail = " ".join(["tail"] * 9) + " stop."
+        out = self._mend(
+            [_line(0, 10, first + " " + second[:-1]), _line(10.2, 14, "x " + tail)]
+        )
+        texts = [o["text"] for o in out]
+        assert texts[0] == first
+        assert all(transcripts._SENTENCE_END.search(t) for t in texts)
+        assert sum(len(t.split()) for t in texts) == 35
+        assert out[-1]["end"] == 14
+
+    def test_a_long_line_whisper_ended_itself_stays_whole(self):
+        paragraph = " ".join(["word"] * 20) + ". " + " ".join(["more"] * 20) + "."
+        out = self._mend([_line(0, 10, paragraph)])
+        assert [o["text"] for o in out] == [paragraph]
+
+    def test_without_word_timing_lines_merge_but_cap(self):
+        long = " ".join(["word"] * transcripts._MEND_RUN_ON)
+        out = self._mend(
+            [_line(0, 5, long, words=False), _line(5.1, 6, "more words.", words=False)]
+        )
+        assert len(out) == 2
+
+    def test_split_pieces_keep_the_decoded_text(self):
+        """Hyphens and punctuation survive; pieces are slices, not re-joined words."""
+        first = "This is real-time feedback, " + " ".join(["word"] * 8) + " end."
+        second = " ".join(["more"] * 20) + " done."
+        words = [
+            _w(i * 0.3, t)
+            for i, t in enumerate(
+                [
+                    "This",
+                    "is",
+                    "real",
+                    "-time",
+                    "feedback,",
+                    *["word"] * 8,
+                    "end.",
+                    *["more"] * 20,
+                    "done.",
+                ]
+            )
+        ]
+        a = {
+            "start": 0,
+            "end": 5,
+            "text": "This is real-time feedback, " + " ".join(["word"] * 8),
+            "words": words[:13],
+        }
+        b = {"start": 5.1, "end": 9, "text": "end. " + second, "words": words[13:]}
+        out = self._mend([a, b])
+        assert [o["text"] for o in out] == [first, second]
+
+    def test_unspaced_scripts_join_without_spaces(self):
+        chars = list("今日は天気がいいですね")
+        words = [_w(i * 0.2, c) for i, c in enumerate([*chars, "。"])]
+        a = {"start": 0, "end": 1, "text": "今日は天気が", "words": words[:6]}
+        b = {"start": 1.1, "end": 2.4, "text": "いいですね。", "words": words[6:]}
+        out = self._mend([a, b])
+        assert [o["text"] for o in out] == ["今日は天気がいいですね。"]
+
+    @pytest.mark.parametrize("ending", ["。", "？", "！", "؟", "।", "。」", '?"'])
+    def test_sentence_ends_in_other_scripts(self, ending):
+        assert transcripts._SENTENCE_END.search("text" + ending)
+
+    def test_streaming_holds_one_line(self):
+        out: list = []
+        feed, flush = transcripts._line_mender(out.append)
+        feed(_line(0, 1, "One."))
+        assert out == []
+        feed(_line(1.2, 2, "Two."))
+        assert [o["text"] for o in out] == ["One."]
+        flush()
+        assert [o["text"] for o in out] == ["One.", "Two."]
 
 
 class TestTranscribeVideoAudioTrack:
@@ -1928,13 +2065,153 @@ class TestTranscriptWorker:
 
         release = threading.Event()
         worker = transcripts.TranscriptWorker()
-        worker._thread = threading.Thread(target=release.wait, daemon=True)
-        worker._thread.start()
+        worker._threads = [threading.Thread(target=release.wait, daemon=True)]
+        worker._threads[0].start()
         monkeypatch.setattr(transcripts, "_model_loading", True)
         started = time.monotonic()
         worker.stop(join_timeout=5)
         assert time.monotonic() - started < 1
         release.set()
+
+    def test_jobs_on_different_models_never_overlap(self, monkeypatch):
+        """One model is cached; a second model would evict it mid-run."""
+        import threading
+        import time
+
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 2)
+        monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
+        running: set = set()
+        overlaps: list = []
+        gate = threading.Event()
+
+        def fake_execute(task):
+            running.add(task["participant"])
+            overlaps.append(set(running))
+            gate.wait(0.3)
+            running.discard(task["participant"])
+            task["status"] = transcripts.TASK_STATUS_COMPLETED
+
+        worker = transcripts.TranscriptWorker()
+        monkeypatch.setattr(worker, "_execute_task", fake_execute)
+        tasks = [
+            transcripts.create_transcript_task("P01", ["/a.mp4"]),
+            transcripts.create_transcript_task("P02", ["/b.mp4"], model="small"),
+            transcripts.create_transcript_task("P03", ["/c.mp4"]),
+        ]
+        for i, task in enumerate(tasks):
+            task["created_at"] = f"2026-01-01T00:00:0{i}"
+            worker.enqueue(task)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 5
+            while (
+                any(t["status"] != "completed" for t in tasks)
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.02)
+        finally:
+            gate.set()
+            worker.stop()
+        assert all(t["status"] == "completed" for t in tasks)
+        # P01 and P03 share base and may overlap; P02 (small) never runs beside them.
+        assert not any("P02" in seen and len(seen) > 1 for seen in overlaps)
+        assert any(seen == {"P01", "P03"} for seen in overlaps)
+
+    def test_runs_participants_in_parallel_but_one_task_each(self, monkeypatch):
+        """Two participants overlap; a participant's second task waits its turn."""
+        import threading
+        import time
+
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 2)
+        gates = {}
+        started: list[str] = []
+        both_running = threading.Event()
+
+        def fake_execute(task):
+            started.append(task["id"])
+            if len(started) == 2:
+                both_running.set()
+            gates[task["id"]].wait(5)
+            task["status"] = transcripts.TASK_STATUS_COMPLETED
+
+        worker = transcripts.TranscriptWorker()
+        monkeypatch.setattr(worker, "_execute_task", fake_execute)
+        tasks = [
+            transcripts.create_redact_task(pid, []) for pid in ("P01", "P01", "P02")
+        ]
+        for i, task in enumerate(tasks):
+            task["created_at"] = f"2026-01-01T00:00:0{i}"
+            gates[task["id"]] = threading.Event()
+            worker.enqueue(task)
+        worker.start()
+        try:
+            assert both_running.wait(5)
+            # P01's first task and P02's run together; P01's second waits.
+            assert set(started) == {tasks[0]["id"], tasks[2]["id"]}
+            gates[tasks[0]["id"]].set()
+            deadline = time.monotonic() + 5
+            while tasks[1]["id"] not in started and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert started[-1] == tasks[1]["id"]
+        finally:
+            for gate in gates.values():
+                gate.set()
+            worker.stop()
+
+
+class TestParallelJobs:
+    @pytest.mark.parametrize(
+        ("setting", "threads", "device", "expected"),
+        [
+            (0, 8, "cpu", 2),
+            (0, 6, "cpu", 1),
+            (0, 8, "cuda", 1),
+            (0, 4, "mps", 2),
+            (3, 2, "cpu", 3),
+            (9, 8, "cpu", transcripts.MAX_PARALLEL_JOBS),
+        ],
+    )
+    def test_auto_and_clamp(self, monkeypatch, setting, threads, device, expected):
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", setting)
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
+        monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: threads)
+        monkeypatch.setattr(transcripts, "_resolve_transcribe_device", lambda: device)
+        assert transcripts.parallel_jobs() == expected
+
+    @pytest.mark.parametrize(
+        ("jobs", "threads_setting", "expected"),
+        [(1, 0, 8), (2, 0, 6), (2, 10, 5), (1, 7, 7)],
+    )
+    def test_threads_split_between_jobs(
+        self, monkeypatch, jobs, threads_setting, expected
+    ):
+        """One job keeps to fast cores; two split every core; a set count is the total."""
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", threads_setting)
+        monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: 8)
+        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: 12)
+        assert transcripts._threads_per_job(jobs) == expected
+
+    def test_auto_on_an_nvidia_machine_runs_one_job(self, monkeypatch):
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 0)
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
+        monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: 12)
+        monkeypatch.setattr(transcripts, "_resolve_transcribe_device", lambda: "auto")
+        monkeypatch.setattr(transcripts, "_cuda_available", lambda: True)
+        assert transcripts.parallel_jobs() == 1
+
+    def test_one_job_outside_the_worker(self, monkeypatch):
+        """The CLI and pipeline transcribe one file at a time, at full speed."""
+        monkeypatch.setattr(transcripts, "_workers_running", 0)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 3)
+        assert transcripts.parallel_jobs() == 1
+
+    def test_gpu_jobs_need_few_cpu_threads(self, monkeypatch):
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
+        monkeypatch.setattr(transcripts, "_resolve_transcribe_device", lambda: "mps")
+        assert transcripts._threads_per_job(2) == 4
 
 
 # ---------------------------------------------------------------------------
@@ -1967,7 +2244,31 @@ class TestLoadModelCpuThreads:
         monkeypatch.setattr(transcripts, "_cached_model", None)
         monkeypatch.setattr(transcripts, "_cached_model_name", None)
         monkeypatch.setattr(transcripts, "_cached_model_key", None)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 1)
         return seen
+
+    def test_a_failed_gpu_load_falls_back_to_the_cpu(self, monkeypatch):
+        """The Metal backend is experimental; a load failure must not stop transcription."""
+        import sys
+
+        loads: list = []
+
+        class FlakyModel:
+            def __init__(self, name, **kwargs):
+                loads.append(kwargs)
+                if kwargs["device"] == "mps":
+                    raise RuntimeError("Metal said no")
+
+        self._capture_model(monkeypatch)
+        from typing import Any
+
+        fake_fw: Any = sys.modules["faster_whisper"]
+        fake_fw.WhisperModel = FlakyModel
+        monkeypatch.setattr(transcripts, "_mps_available", lambda: True)
+        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "auto")
+        assert transcripts._load_model("base") is not None
+        assert [k["device"] for k in loads] == ["mps", "cpu"]
+        assert loads[1]["compute_type"] == "int8"
 
     def test_a_slow_cached_load_is_reported(self, monkeypatch):
         self._capture_model(monkeypatch)
@@ -1988,19 +2289,33 @@ class TestLoadModelCpuThreads:
         transcripts._load_model("base")
         assert seen["kwargs"].get("cpu_threads") == 7
 
-    def test_cpu_threads_auto_resolves_to_cpu_count(self, monkeypatch):
-        seen = self._capture_model(monkeypatch)
-        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
-        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: 6)
-        transcripts._load_model("base")
-        assert seen["kwargs"].get("cpu_threads") == 6
+    @pytest.mark.parametrize(
+        ("perf_cores", "cpu_count", "expected"),
+        [(8, 12, 8), (0, 6, 6), (0, None, None)],
+    )
+    def test_cpu_threads_auto_prefers_performance_cores(
+        self, monkeypatch, perf_cores, cpu_count, expected
+    ):
+        """Auto skips Apple efficiency cores, else uses every core, else omits."""
+        import hardware
 
-    def test_cpu_threads_omitted_when_unresolvable(self, monkeypatch):
         seen = self._capture_model(monkeypatch)
         monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
-        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: None)
+        monkeypatch.setattr(
+            hardware, "profile", lambda: {"performance_cores": perf_cores}
+        )
+        monkeypatch.setattr(transcripts.os, "cpu_count", lambda: cpu_count)
         transcripts._load_model("base")
-        assert "cpu_threads" not in seen["kwargs"]
+        assert seen["kwargs"].get("cpu_threads") == expected
+
+    def test_parallel_jobs_load_replicas(self, monkeypatch):
+        seen = self._capture_model(monkeypatch)
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 2)
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 12)
+        transcripts._load_model("base")
+        assert seen["kwargs"]["num_workers"] == 2
+        assert seen["kwargs"]["cpu_threads"] == 6
 
     def test_changing_the_device_reloads_the_cached_model(self, monkeypatch):
         """TRANSCRIBE_DEVICE is a user-editable Studio setting, but device is
@@ -2081,9 +2396,21 @@ class TestResolveTranscribeDevice:
         assert transcripts._resolve_transcribe_device() == "cpu"
 
     def test_unknown_value_falls_back_to_auto(self, monkeypatch):
-        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "mps")
+        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "tpu")
         monkeypatch.delattr(transcripts.sys, "frozen", raising=False)
         assert transcripts._resolve_transcribe_device() == "auto"
+
+    @pytest.mark.parametrize("frozen", [True, False])
+    def test_auto_uses_the_mac_gpu_when_there_is_one(self, monkeypatch, frozen):
+        monkeypatch.setattr(config, "TRANSCRIBE_DEVICE", "auto")
+        monkeypatch.setattr(transcripts, "_mps_available", lambda: True)
+        monkeypatch.setattr(transcripts.sys, "frozen", frozen, raising=False)
+        assert transcripts._resolve_transcribe_device() == "mps"
+
+    def test_gpu_runs_float16(self, monkeypatch):
+        monkeypatch.setattr(config, "TRANSCRIBE_COMPUTE_TYPE", "int8")
+        assert transcripts._resolve_compute_type("mps") == "float16"
+        assert transcripts._resolve_compute_type("cpu") == "int8"
 
 
 class TestIsWhisperModelCached:
@@ -2160,9 +2487,9 @@ class TestIsWhisperModelCached:
         import faster_whisper.utils as fwu
 
         for m in transcripts.WHISPER_MODELS:
-            assert fwu._MODELS.get(m["name"]) == (
-                transcripts._WHISPER_REPO_PREFIX + m["name"]
-            ), f"faster_whisper remapped '{m['name']}'"
+            assert fwu._MODELS.get(m["name"]) == transcripts.whisper_repo(m["name"]), (
+                f"faster_whisper remapped '{m['name']}'"
+            )
         source = inspect.getsource(fwu.download_model)
         match = re.search(r"allow_patterns = \[(.*?)\]", source, re.DOTALL)
         assert match, "download_model no longer builds a literal allow_patterns"
