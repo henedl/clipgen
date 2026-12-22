@@ -31,7 +31,7 @@ Not worth pursuing: thread or batch tuning (sessions are already pooled per mode
 
 ## Steps
 
-- [ ] 0. Commit a parity bench as `tests/perf/ocr_parity.py` (not in the default run): build the corpus from real recordings plus synthetic text, run the engine, dump `[(box, text, score)]` per image to JSON, and diff two dumps. The 2026-12-22 corpus and scripts lived in a workspace's `.context/tmp/ocr/` and are not kept.
+- [x] 0. Parity bench: `tests/perf/ocr_parity.py` (`corpus` from real recordings plus synthetic text, `run` with per-stage times, `diff` that exits 1 on any text change). Keep corpora outside the repo.
 - [ ] 1. Record a baseline with the current engine, plus `--profile` timings for a real Text scan and a real Numbers scan.
 - [ ] 2. Implement #1 behind a module constant; compare readings and event counts against the baseline on real media. Readings may differ; judge on whether scans find the same events.
 - [ ] 3. Implement #3 (one line plus test updates).
@@ -42,7 +42,7 @@ Each step is its own commit; one PR at the end. Update `agents/ARCHITECTURE.md` 
 
 ## Verification
 
-- Parity bench diff, reviewed by eye for every changed reading.
+- `tests/perf/ocr_parity.py diff`, reviewed by eye for every changed reading.
 - `--ss-task text` / `--ss-task numbers` on real media (`--ss-span`, `--interval`), event counts and times compared with the baseline.
 - `--profile` totals before and after for the same scans (back-to-back, same sitting: bench numbers drift between sittings).
 - `tests/screenspace/` and `tests/test_ocr_engine.py` green.
