@@ -45,13 +45,17 @@ The shape above keeps faster-whisper (Windows, Linux, and the fallback) and adds
 - **Licensing:** all MIT, plus Apache-2.0 for tokenizers, which is already shipped. The GGML weights are OpenAI's Whisper weights, also MIT. The license list and About page get one more MIT entry.
 - **Code:** two decode paths behind one segment shape, and every transcription setting needs a mapping or a "faster-whisper only" note: hotwords, word timestamps, batching, `TRANSCRIBE_PARALLEL_JOBS`.
 
-Alternative: **whisper.cpp everywhere** (Metal on macOS, Vulkan or CPU on Windows, like llama.cpp). That drops faster-whisper, CTranslate2 and tokenizers (~15 MB) for one engine, but loses hotwords and faster-whisper's word timing until whisper.cpp equivalents are proven. Decide between one engine and two once the accuracy check is done.
+Alternative: **whisper.cpp everywhere** (Metal on macOS, Vulkan or CPU on Windows, like llama.cpp). That drops faster-whisper, CTranslate2 and tokenizers (~15 MB) for one engine. whisper.cpp's server already has what clipgen uses, so the work is wiring, not missing features:
 
-Local build note: the Command Line Tools on the spike machine carry a stale partial `usr/include/c++/v1` that shadows the SDK's libc++. Build with `-DCMAKE_CXX_FLAGS="-nostdinc++ -isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"`.
+- **Glossary:** `carry_initial_prompt` re-sends the prompt with every 30 s window, as faster-whisper's `hotwords` does. clipgen would put the study terms in that prompt.
+- **Word timing:** `verbose_json` returns per-word `t0`/`t1`, plus `t_dtw` when the server starts with `--dtw large.v3.turbo` (one DTW preset per model). Whether it lines up as well as faster-whisper's for the karaoke highlight and edge snap is the check.
+- **Cancel:** the server aborts decoding when the client closes the connection.
+- **VAD:** built in, using Silero like faster-whisper, but with different defaults (see the spike).
+
+The build is cacheable: key the CI cache on the pinned tag plus the cmake flags, as the OpenCV wheel job does. Decide between one engine and two once the accuracy check is done.
 
 ## Open questions
 
-- Word timestamps: whisper.cpp's DTW (`-dtw large.v3.turbo`) vs faster-whisper's. The karaoke highlight and edge snap depend on them.
-- Hotwords: whisper.cpp has `--prompt` only. The study glossary would ride in the prompt, which decays over long files.
-- Cancel: the server processes a whole request. Stop needs per-window requests or an abort endpoint.
+- Word timestamps: whisper.cpp's DTW timing vs faster-whisper's on real speech.
+- Glossary: whether a carried prompt biases as well as `hotwords`. Measure with a study-term fixture.
 - Two at once: `TRANSCRIBE_PARALLEL_JOBS` splits CPU threads. On the GPU a second job likely just queues.
