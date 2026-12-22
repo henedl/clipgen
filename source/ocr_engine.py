@@ -1,9 +1,9 @@
 """PP-OCR text reading on onnxruntime: DB text detection, 0/180 angle check, CTC recognition.
 
-A port of the RapidOCR 3.9.2 pipeline at the settings clipgen ran it with, so
-readings match it: the same resizes, paddings, thresholds and batching. The DB
-"unclip" step ports Clipper's round-join polygon offset, which RapidOCR ran
-through pyclipper.
+A port of the RapidOCR 3.9.2 pipeline, tuned for screen regions, so readings
+differ from it: detection scales the short side up to 160 px instead of 736.
+The DB "unclip" step ports Clipper's round-join polygon offset, which RapidOCR
+ran through pyclipper.
 Models are PP-OCR ONNX exports; a recognition model carries its character
 list in the ``character`` metadata key. Pure cv2/numpy; onnxruntime loads at
 engine construction.
@@ -23,7 +23,7 @@ Reading = tuple[list[tuple[float, float]], str, float]
 # RapidOCR's Global, Det, Cls and Rec defaults.
 MIN_SIDE, MAX_SIDE = 30, 2000
 PAD_MIN_HEIGHT, PAD_RATIO = 30, 8
-DET_LIMIT_SIDE = 736
+DET_LIMIT_SIDE = 160  # RapidOCR uses 736; screen text needs far less
 DET_THRESH, DET_BOX_THRESH, DET_UNCLIP, DET_MAX_CANDIDATES = 0.3, 0.5, 1.6, 1000
 DET_MIN_SIZE = 3
 LINE_Y_GAP = 10
@@ -253,16 +253,9 @@ class Engine:
     def _detect(self, img: np.ndarray) -> np.ndarray:
         """DB text boxes in *img* pixels, float32 corners, reading order."""
         src_h, src_w = img.shape[:2]
-        try:
-            resized, _, _ = _scale_side(img, DET_LIMIT_SIDE, longest=False)
-        except ValueError:
-            return np.zeros((0, 4, 2), dtype=np.float32)
-        # Float64 mean/std, as RapidOCR normalizes, then float32 for the model.
-        half = np.array([0.5, 0.5, 0.5])
-        batch = ((resized.astype(np.float32) * (1 / 255.0) - half) / half).transpose(
-            (2, 0, 1)
-        )
-        pred = self._run(self.det, batch[np.newaxis].astype(np.float32))[0, 0]
+        resized, _, _ = _scale_side(img, DET_LIMIT_SIDE, longest=False)
+        batch = (resized.astype(np.float32) / 127.5 - 1).transpose((2, 0, 1))
+        pred = self._run(self.det, batch[np.newaxis])[0, 0]
         mask = cv2.dilate((pred > DET_THRESH).astype(np.uint8), np.ones((2, 2)))
         height, width = mask.shape
         contours, _ = cv2.findContours(

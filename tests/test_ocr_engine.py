@@ -65,6 +65,34 @@ def test_lines_sort_top_to_bottom_then_left_to_right():
     assert [tuple(b[0]) for b in ordered] == [(10, 0), (80, 3), (5, 42), (50, 40)]
 
 
+@pytest.mark.parametrize(
+    ("height", "width", "expected"),
+    [
+        (60, 170, (160, 448)),  # small HUD crop scales up
+        (100, 400, (160, 640)),
+        (400, 600, (384, 608)),  # larger regions stay near their own size
+        (1080, 1920, (1088, 1920)),
+    ],
+)
+def test_detection_input_stays_near_the_crop_size(height, width, expected):
+    engine = object.__new__(ocr_engine.Engine)
+    engine.det = "det"
+    seen = []
+
+    def run(_sess, batch):
+        seen.append(batch)
+        return np.zeros((1, 1, *batch.shape[2:]), dtype=np.float32)
+
+    engine._run = run
+    image = np.zeros((height, width, 3), np.uint8)
+    image[:, :, 2] = 255
+    assert len(engine._detect(image)) == 0
+    [batch] = seen
+    assert batch.shape == (1, 3, *expected)
+    assert batch.dtype == np.float32
+    assert (batch[0, 0].max(), batch[0, 2].min()) == (-1.0, 1.0)
+
+
 def _engine_with_rec(preds):
     engine = object.__new__(ocr_engine.Engine)
     engine.chars = ["blank", "a", "b", "1", " "]
