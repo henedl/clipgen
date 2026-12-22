@@ -66,6 +66,10 @@ def check_wheel(write: bool) -> str | None:
     missing = sorted(used_names() - set(dir(cv2)))
     if missing:
         return f"cv2 lacks {missing}, which source/ calls"
+    licenses = {p.name for p in (Path(cv2.__file__).parent / "licenses").glob("*")}
+    wanted = {"libpng-LICENSE", "libjpeg-turbo-LICENSE.md", "zlib-LICENSE"}
+    if not wanted <= licenses:
+        return f"cv2 lacks license files {sorted(wanted - licenses)}"
     if write:
         names = sorted(name for name in dir(cv2) if not name.startswith("_"))
         _NAMES.write_text("\n".join(names) + "\n", encoding="utf-8")

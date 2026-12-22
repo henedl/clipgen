@@ -72,8 +72,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/opencv-wheel
-          # Bump the trailing -v1 when the flags below change.
-          key: opencv-slim-4.14.0.94-cp312-${{ matrix.platform }}-v1
+          # Bump the trailing -v2 when the build below changes.
+          key: opencv-slim-4.14.0.94-cp312-${{ matrix.platform }}-v2
 
       - name: Setup uv (cache miss)
         if: steps.opencv-wheel.outputs.cache-hit != 'true'
@@ -102,16 +102,21 @@ jobs:
           SRC=opencv_python_headless-4.14.0.94
           # The sdist takes any scikit-build; 1.0 dropped the API its setup.py calls.
           echo "scikit-build==0.19.1" > opencv-build-constraints.txt
+          patch_setup() {
+            grep -qE "$1" "$SRC/setup.py" \
+              || { echo "::error::setup.py changed; review the patch for: $1"; exit 1; }
+            sed -E -i.bak "s|$1|$2|" "$SRC/setup.py"
+          }
           # setup.py insists on the FFmpeg DLL on Windows; this build has none.
-          DLL_LINE='^( *)\[r"bin/opencv_videoio_ffmpeg.*$'
-          grep -qE "$DLL_LINE" "$SRC/setup.py" \
-            || { echo "::error::setup.py changed; review the FFmpeg DLL patch"; exit 1; }
-          sed -E -i.bak "s|$DLL_LINE|\1[]|" "$SRC/setup.py"
+          patch_setup '^( *)\[r"bin/opencv_videoio_ffmpeg.*$' '\1[]'
+          # Ship the license files OpenCV installs for the libraries it compiled.
+          patch_setup '^( *)"cv2\.data": \[  # OPENCV_OTHER_INSTALL_PATH$' \
+            '\1"cv2.licenses": [r".*/licenses/.*"], "cv2.data": ['
           # tests/test_cv2_surface.py keeps source/ inside these modules.
           FLAGS=(
             -DPYTHON3_LIMITED_API=ON
             -DBUILD_LIST=core,imgproc,imgcodecs,video,objdetect,python3
-            -DWITH_FFMPEG=OFF -DWITH_OPENCL=OFF
+            -DWITH_FFMPEG=OFF -DWITH_OPENCL=OFF -DWITH_ITT=OFF -DBUILD_ITT=OFF
             -DWITH_PROTOBUF=OFF -DWITH_FLATBUFFERS=OFF -DWITH_ADE=OFF
             # PNG and JPEG stay; clipgen reads and writes nothing else.
             -DWITH_OPENEXR=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF
@@ -417,6 +422,8 @@ jobs:
             APP=dist/clipgen.app/Contents/MacOS/clipgen
             FF=dist/clipgen.app/Contents/Frameworks/bin/ffmpeg
           fi
+          find dist -path "*cv2/licenses/libpng-LICENSE" | grep -q . \
+            || { echo "::error::the app lacks the licenses of cv2's libraries"; exit 1; }
           DIR="$PWD/build/smoke-scan"
           mkdir -p "$DIR/in" "$DIR/out"
           "$FF" -v error -y -f lavfi -i testsrc=s=640x360:r=10:d=6 -pix_fmt yuv420p "$DIR/in/smoke_P01.mp4"

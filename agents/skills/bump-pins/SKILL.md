@@ -92,15 +92,17 @@ re-run step 3.
   - The app ships a slim build on both platforms: `BUILD_LIST` names the modules clipgen calls,
     and only PNG and JPEG are readable. `tests/test_cv2_surface.py` fails when `source/` calls a
     name outside `tests/fixtures/cv2_names.txt`. To add a module, extend `BUILD_LIST` and that
-    test's `_ASKED`, raise the cache key's `-v1`, build the wheel locally with the workflow's
+    test's `_ASKED`, raise the cache key's `-v2`, build the wheel locally with the workflow's
     flags, `uv pip install --force-reinstall --no-deps` it, then rewrite the fixture with
     `uv run --no-sync python tests/test_cv2_surface.py --write`. `uv sync --reinstall-package
     opencv-python-headless` puts the PyPI wheel back.
   - The Windows wheel builds on `windows-2022`, because the sdist's `setup.py` asks for the
     Visual Studio 2022 generator and `windows-latest` no longer has it. When that image retires,
     move to an opencv release that knows the newer one.
-  - The build blanks the FFmpeg DLL line in `setup.py`, which would otherwise fail the Windows
-    build. If upstream moves that line, the step stops with an error.
+  - The build patches two lines of `setup.py`: it blanks the FFmpeg DLL, which would otherwise
+    fail the Windows build, and adds the license files of the compiled libraries as
+    `cv2/licenses`. If upstream moves either line, the step stops with an error. Do not bundle
+    the wheel's `LICENSE-3RD-PARTY.txt`: it describes the PyPI builds, FFmpeg included.
 - ruff / ty: edit the `lint` dependency group in `pyproject.toml`, `uv lock`. Local `uv run`
   and CI both read that pin. For ruff, move the `required-version` floor to match.
 

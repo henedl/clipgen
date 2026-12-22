@@ -1641,6 +1641,7 @@ invertAffineTransform
 ipp
 isContourConvex
 kmeans
+licenses
 line
 linearPolar
 load_config_py3
