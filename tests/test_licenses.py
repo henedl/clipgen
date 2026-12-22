@@ -246,13 +246,6 @@ def test_real_notice_groups_follow_file_order():
     assert len(groups) == len(set(groups)), groups
 
 
-def test_real_notice_keeps_the_wrapped_cv2_cell_whole():
-    rows = licenses.load_components()
-    dll = next(r for r in rows if r["component"] == "FFmpeg DLL (in cv2)")
-    assert dll["nested"] is True
-    assert dll["license"].endswith("without FFmpeg)")
-
-
 def _non_package_rows() -> dict[str, bool]:
     """Rows that are not uv.lock packages, each mapped to whether it still ships."""
     closure = {_normalize(name) for name in _lock_closure()}
@@ -270,7 +263,6 @@ def _non_package_rows() -> dict[str, bool]:
         "llama.cpp (llama-server)": "llama-server" in pinned,
         "Python (interpreter)": (_ROOT / "build" / "clipgen.spec").is_file(),
         "Silero VAD": "faster-whisper" in closure,
-        "FFmpeg DLL (in cv2)": "opencv-python-headless" in closure,
         "OpenSSL (in cryptography)": "cryptography" in closure,
         "PP-OCR models (bundled)": bool(fetch.OCR_MODEL_PINS),
         "RapidOCR (pipeline in ocr_engine.py)": (

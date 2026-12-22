@@ -193,8 +193,8 @@ def test_pyinstaller_is_pinned_once() -> None:
 
 
 def test_opencv_pin_agrees_across_pyproject_and_ci() -> None:
-    """The macOS leg rebuilds opencv from its sdist: floor, sdist URL, cache
-    key, and extracted dir must all name the same version."""
+    """Both legs build opencv from its sdist: floor, sdist URL, cache key, and
+    extracted dir must all name the same version."""
     dep = next(
         d
         for d in _pyproject()["project"]["dependencies"]
@@ -207,8 +207,8 @@ def test_opencv_pin_agrees_across_pyproject_and_ci() -> None:
         encoding="utf-8"
     )
     assert f"opencv_python_headless-{version}.tar.gz" in workflow
-    assert f"opencv-noffmpeg-{version}-" in workflow
-    assert f"/tmp/opencv_python_headless-{version}" in workflow
+    assert f"key: opencv-slim-{version}-" in workflow
+    assert f"SRC=opencv_python_headless-{version}\n" in workflow
     other = set(re.findall(r"opencv[_-]python[_-]headless-(\d+(?:\.\d+)*)", workflow))
     assert other == {version}, other
 
@@ -220,7 +220,7 @@ def test_opencv_wheel_build_pins_scikit_build() -> None:
         encoding="utf-8"
     )
     assert re.search(r'echo "scikit-build==[\d.]+" > (\S+)', workflow)
-    assert "--build-constraints /tmp/opencv-build-constraints.txt" in workflow
+    assert "--build-constraints opencv-build-constraints.txt" in workflow
 
 
 def test_lint_tools_are_pinned_once() -> None:
@@ -580,17 +580,15 @@ def test_license_notice_is_tracked_and_bundled() -> None:
     # accidentally-regenerated notice would still look plausible without them.
     for heading in (
         "GPL-3.0-OR-LATER (bundled ffmpeg and ffprobe executables)",
-        "LGPL-2.1 (the Windows cv2 FFmpeg DLL)",
         "MOZILLA PUBLIC LICENSE 2.0",
     ):
         assert heading in text, f"THIRD-PARTY-LICENSES lost its {heading!r} section"
-    # The macOS cv2 is self-built with -DWITH_FFMPEG=OFF precisely so the DMG
-    # carries no in-process GPL code (plans/archive/OPENCV-SELF-COMPILE-PLAN.md); a
-    # revived GPL-FFmpeg-inside-opencv section would mean that regressed.
-    assert "FFmpeg bundled inside opencv-python-headless" not in text, (
-        "THIRD-PARTY-LICENSES regrew the GPL-FFmpeg-inside-cv2 section; the "
-        "macOS build compiles cv2 without FFmpeg and the DMG is conveyed MIT"
-    )
+    # Both cv2 builds leave FFmpeg out; either section back means one regressed.
+    for gone in (
+        "FFmpeg bundled inside opencv-python-headless",
+        "FFmpeg DLL (in cv2)",
+    ):
+        assert gone not in text, f"THIRD-PARTY-LICENSES regrew {gone!r}"
 
 
 def test_license_notice_sections_are_well_formed() -> None:

@@ -49,19 +49,31 @@ jobs:
           fi
           echo "no published release for $GITHUB_REF_NAME"
 
-  # Rebuilds OpenCV without GPL FFmpeg; see plans/archive/OPENCV-SELF-COMPILE-PLAN.md.
+  # Slim OpenCV, no FFmpeg; see plans/archive/OPENCV-SELF-COMPILE-PLAN.md.
   # A separate job, so scheduled runs touch the cache without building clipgen.
   opencv-wheel:
-    runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos13-arm64
+          # Not windows-latest: the sdist asks for the Visual Studio 2022 generator.
+          - os: windows-2022
+            platform: win-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Restore no-FFmpeg OpenCV wheel
+      - name: Restore the slim OpenCV wheel
         id: opencv-wheel
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/opencv-wheel
-          # Bump the trailing -v1 to force a rebuild without a version change.
-          key: opencv-noffmpeg-4.14.0.94-cp312-macos13-arm64-v1
+          # Bump the trailing -v1 when the flags below change.
+          key: opencv-slim-4.14.0.94-cp312-${{ matrix.platform }}-v1
 
       - name: Setup uv (cache miss)
         if: steps.opencv-wheel.outputs.cache-hit != 'true'
@@ -70,46 +82,70 @@ jobs:
           python-version: "3.12"
           enable-cache: false
 
-      - name: Build OpenCV without FFmpeg (cache miss)
+      - name: Build the slim OpenCV wheel (cache miss)
         if: steps.opencv-wheel.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          # ~2 min on 12 cores locally; expect ~10 min on the 3-vCPU runner.
-          # The sdist's PEP 517 backend fetches cmake itself; no brew needed.
-          curl -fsSL -o /tmp/opencv-sdist.tar.gz \
+          OUT="$PWD/build/opencv-wheel"
+          mkdir -p "$OUT"
+          # A short path: the Windows build nests deep.
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o opencv-sdist.tar.gz \
             "https://files.pythonhosted.org/packages/67/8a/51ff1c6287be0b6cd3070cf095875da4ff7d6eda38507e6ada5608786a78/opencv_python_headless-4.14.0.94.tar.gz"
-          echo "4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577  /tmp/opencv-sdist.tar.gz" \
-            | shasum -a 256 -c
-          tar -xzf /tmp/opencv-sdist.tar.gz -C /tmp
-          mkdir -p build/opencv-wheel
+          echo "4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577  opencv-sdist.tar.gz" > opencv-sdist.sha256
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            sha256sum -c opencv-sdist.sha256
+          else
+            shasum -a 256 -c opencv-sdist.sha256
+          fi
+          tar -xzf opencv-sdist.tar.gz
+          SRC=opencv_python_headless-4.14.0.94
           # The sdist takes any scikit-build; 1.0 dropped the API its setup.py calls.
-          echo "scikit-build==0.19.1" > /tmp/opencv-build-constraints.txt
-          # MACOSX_DEPLOYMENT_TARGET matches the official wheel's macosx_13_0
-          # floor. The CXXFLAGS -isystem works around CommandLineTools installs
-          # that ship no toolchain libc++ headers (harmless under full Xcode,
-          # where the SDK copy matches the toolchain).
-          env ENABLE_HEADLESS=1 \
-              CMAKE_ARGS="-DWITH_FFMPEG=OFF -DPYTHON3_LIMITED_API=ON" \
-              MACOSX_DEPLOYMENT_TARGET=13.0 \
-              CMAKE_BUILD_PARALLEL_LEVEL="$(sysctl -n hw.ncpu)" \
-              CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1" \
-            uv build --wheel --python 3.12 \
-              --build-constraints /tmp/opencv-build-constraints.txt \
-              --out-dir build/opencv-wheel /tmp/opencv_python_headless-4.14.0.94
-          ls -la build/opencv-wheel
+          echo "scikit-build==0.19.1" > opencv-build-constraints.txt
+          # setup.py insists on the FFmpeg DLL on Windows; this build has none.
+          DLL_LINE='^( *)\[r"bin/opencv_videoio_ffmpeg.*$'
+          grep -qE "$DLL_LINE" "$SRC/setup.py" \
+            || { echo "::error::setup.py changed; review the FFmpeg DLL patch"; exit 1; }
+          sed -E -i.bak "s|$DLL_LINE|\1[]|" "$SRC/setup.py"
+          # tests/test_cv2_surface.py keeps source/ inside these modules.
+          FLAGS=(
+            -DPYTHON3_LIMITED_API=ON
+            -DBUILD_LIST=core,imgproc,imgcodecs,video,objdetect,python3
+            -DWITH_FFMPEG=OFF -DWITH_OPENCL=OFF
+            -DWITH_PROTOBUF=OFF -DWITH_FLATBUFFERS=OFF -DWITH_ADE=OFF
+            # PNG and JPEG stay; clipgen reads and writes nothing else.
+            -DWITH_OPENEXR=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF
+            -DWITH_OPENJPEG=OFF -DWITH_JASPER=OFF -DWITH_AVIF=OFF
+          )
+          export ENABLE_HEADLESS=1 CMAKE_ARGS="${FLAGS[*]}"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            # CI_BUILD picks the generator; the default, Ninja, rejects -A x64.
+            export CI_BUILD=1 CMAKE_BUILD_PARALLEL_LEVEL="$NUMBER_OF_PROCESSORS"
+          else
+            # 13.0 is the official wheel's floor.
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+            CMAKE_BUILD_PARALLEL_LEVEL="$(sysctl -n hw.ncpu)"
+            # Some CommandLineTools installs ship no libc++ headers.
+            CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"
+            export CMAKE_BUILD_PARALLEL_LEVEL CXXFLAGS
+          fi
+          uv build --wheel --python 3.12 \
+            --build-constraints opencv-build-constraints.txt \
+            --out-dir "$OUT" "$SRC"
+          ls -la "$OUT"
 
       # An artifact, not the cache: a cache save can fail with only a warning.
       - name: Hand the wheel to the build job
         if: github.event_name != 'schedule'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: opencv-wheel
-          path: build/opencv-wheel
+          name: opencv-wheel-${{ runner.os }}
+          path: build/opencv-wheel/*.whl
           if-no-files-found: error
           retention-days: 7
 
   build:
-    # !cancelled(): a failed wheel job must not skip the Windows leg.
+    # !cancelled(): one failed wheel must not skip the other platform.
     # preflight is skipped off a tag, so only its failure stops the build.
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.preflight.result != 'failure' }}
     needs: [preflight, opencv-wheel]
@@ -146,36 +182,26 @@ jobs:
           enable-cache: false
 
       - name: Install dependencies
-        # uv sync --locked (not `uv pip install .`) so the env exactly matches
-        # uv.lock, and every later `uv run` in this workflow passes --no-sync.
-        # A plain `uv run` re-syncs the project env against the lock first,
-        # which would silently replace the force-reinstalled no-FFmpeg cv2
-        # wheel (below) with the official GPL-tainted one from PyPI — the
-        # pre-PyInstaller assert caught exactly that on the first CI run.
+        # The env matches uv.lock, and every later `uv run` passes --no-sync:
+        # a syncing run would put the PyPI OpenCV back over the slim one.
         # --extra build: PyInstaller, pinned once in pyproject.toml.
         run: uv sync --locked --extra build
 
-      - name: Download the no-FFmpeg OpenCV wheel (macOS)
-        if: matrix.os == 'macos-latest'
+      - name: Download the slim OpenCV wheel
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: opencv-wheel
+          name: opencv-wheel-${{ runner.os }}
           path: build/opencv-wheel
 
-      - name: Install the no-FFmpeg OpenCV wheel (macOS)
-        if: matrix.os == 'macos-latest'
+      - name: Install the slim OpenCV wheel
+        shell: bash
         run: |
           set -euo pipefail
           uv pip install --force-reinstall --no-deps build/opencv-wheel/opencv_python_headless-*.whl
-          # Fail here, before PyInstaller, if the wheel somehow carries FFmpeg
-          # (e.g. a cached wheel built before a flag change). Deliberately
-          # .venv/bin/python, not `uv run python`: a syncing uv run would
-          # reinstall the official wheel from the lock and defeat this step.
-          .venv/bin/python -c "import cv2; bi = cv2.getBuildInformation(); \
-            assert 'FFMPEG' not in bi, 'self-built cv2 unexpectedly enables FFMPEG'; \
-            print('cv2', cv2.__version__, '- no FFmpeg')"
-          if find .venv -type d -name ".dylibs" -path "*cv2*" | grep -q .; then
-            echo "::error::self-built cv2 wheel still bundles dylibs"; exit 1
+          # Fails here, before PyInstaller, on a wrong or stale wheel.
+          uv run --no-sync python tests/test_cv2_surface.py
+          if find .venv -path "*cv2*" \( -name ".dylibs" -o -name "*.dll" \) | grep -q .; then
+            echo "::error::the slim cv2 wheel bundles shared libraries"; exit 1
           fi
 
       - name: Cache pinned vendor files (ffmpeg + llama-server + OCR models)
@@ -191,8 +217,7 @@ jobs:
         run: uv run --no-sync build/fetch_binaries.py
 
       - name: Build executable
-        # --no-sync: a syncing uv run would swap the no-FFmpeg cv2 back to the
-        # official GPL wheel right before bundling (see Install dependencies).
+        # --no-sync: see Install dependencies.
         run: uv run --no-sync pyinstaller --clean --noconfirm build/clipgen.spec
 
       - name: Verify bundled ffmpeg features (macOS)
@@ -345,6 +370,10 @@ jobs:
           if (-not (Test-Path "dist/clipgen/lib/speaker_models/speaker_embed.onnx")) {
             throw "bundle lacks the vendored speaker model"
           }
+          # The PyPI cv2 carries an LGPL FFmpeg DLL the notice no longer covers.
+          if (Get-ChildItem -Recurse dist/clipgen/lib/cv2 -Filter *.dll) {
+            throw "cv2 ships a DLL: the slim wheel was not used"
+          }
 
       - name: Smoke-launch the frozen exe (Windows)
         if: matrix.os == 'windows-latest'
@@ -376,6 +405,33 @@ jobs:
           # step failure — racy, so it passes or fails by output-size luck.
           out=$(./dist/clipgen.app/Contents/MacOS/clipgen --help)
           printf '%s\n' "$out" | sed -n '1,5p'
+
+      - name: Smoke-scan with the frozen app
+        shell: bash
+        run: |
+          set -euo pipefail
+          # --help exits before cv2 loads; these scans run the slim build.
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            APP=dist/clipgen/clipgen.exe FF=dist/clipgen/lib/bin/ffmpeg.exe
+          else
+            APP=dist/clipgen.app/Contents/MacOS/clipgen
+            FF=dist/clipgen.app/Contents/Frameworks/bin/ffmpeg
+          fi
+          DIR="$PWD/build/smoke-scan"
+          mkdir -p "$DIR/in" "$DIR/out"
+          "$FF" -v error -y -f lavfi -i testsrc=s=640x360:r=10:d=6 -pix_fmt yuv420p "$DIR/in/smoke_P01.mp4"
+          uv run --no-sync python -c "import sys; from PIL import Image, ImageDraw, ImageFont; \
+            im = Image.new('RGB', (640, 360), 'white'); \
+            ImageDraw.Draw(im).text((60, 120), 'INVENTORY', 'black', ImageFont.load_default(72)); \
+            im.save(sys.argv[1])" "$DIR/word.png"
+          "$FF" -v error -y -loop 1 -t 3 -i "$DIR/word.png" -r 10 -pix_fmt yuv420p "$DIR/in/smoke_P02.mp4"
+          for scan in "change P01 --ss-threshold 0.001" "text P02 --ss-text INVENTORY"; do
+            # Unquoted on purpose: each entry is several arguments.
+            out=$("$APP" --no-input --ss-task $scan --ss-interval 0.5 -i "$DIR/in" -o "$DIR/out" 2>&1) || true
+            printf '%s\n' "$out"
+            grep -qE "Completed: [1-9][0-9]* result" <<<"$out" \
+              || { echo "::error::the frozen app found nothing with: $scan"; exit 1; }
+          done
 
       - name: Ad-hoc codesign the .app bundle (macOS)
         if: matrix.os == 'macos-latest'
