@@ -197,8 +197,8 @@ if _missing:
         f"the CWD, not this spec's directory."
     )
 
-# Analysis also copies llama-server's libraries to the top level. Keep only the loaded copy.
-# macOS rewrites its rpath to the top level; Windows searches the exe's own bin/.
+# llama-server's libraries land twice; keep the copy it loads.
+# macOS loads the top-level copy, Windows the one in bin/.
 _vendored = set(_tool_names)
 _bin_copies = {Path(d).name for d, _s, _k in a.binaries if Path(d).parent.as_posix() == "bin"}
 _top_copies = {d for d, _s, _k in a.binaries if Path(d).parent.as_posix() == "."}

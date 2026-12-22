@@ -177,6 +177,8 @@ def test_real_notice_drops_no_rows():
 
 # Lock entries that never install: platform markers pin them to no real OS.
 _NEVER_INSTALLED = {"av", "opencv-python", "qtpy"}
+# Locked but kept out of the bundle by the spec's excludes; lock name to module.
+_SPEC_EXCLUDED = {"hf-xet": "hf_xet"}
 
 
 def _normalize(name: str) -> str:
@@ -191,7 +193,7 @@ def _lock_closure() -> dict[str, str]:
     stack = [dep["name"] for dep in packages["clipgen"].get("dependencies", [])]
     while stack:
         name = stack.pop()
-        if name in closure or name in _NEVER_INSTALLED:
+        if name in closure or name in _NEVER_INSTALLED or name in _SPEC_EXCLUDED:
             continue
         closure[name] = packages[name]["version"]
         stack.extend(dep["name"] for dep in packages[name].get("dependencies", []))
@@ -338,3 +340,12 @@ def test_notice_names_no_drifting_versions():
                 assert tag.group(1) not in text, (
                     f"llama.cpp {tag.group(1)} named in the notice"
                 )
+
+
+def test_spec_excluded_packages_stay_excluded():
+    """A package skipped above must really stay out of the bundle."""
+    spec = (_ROOT / "build" / "clipgen.spec").read_text()
+    for module in _SPEC_EXCLUDED.values():
+        assert f'"{module}",' in spec, (
+            f"{module} no longer excluded; restore its notice"
+        )
