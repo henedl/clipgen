@@ -20,6 +20,9 @@ uv run --no-sync pyinstaller --clean --noconfirm build/clipgen.spec
 Takes ~90 s. Output: `dist/clipgen.app` (macOS) or `dist/clipgen/` (Windows: `clipgen.exe` +
 `lib/`). The build is **one-dir** — see "Why one-dir" below before changing that.
 
+A local build bundles the full PyPI OpenCV. CI builds a slim one for both platforms
+([bump-pins](../bump-pins/SKILL.md)), so compare sizes on CI artifacts only.
+
 The fetch step downloads the pinned static GPL ffmpeg/ffprobe builds (SHA256-verified, see the
 `PINS` block in `build/fetch_binaries.py` for provenance; bumping a pin is
 [bump-pins](../bump-pins/SKILL.md)) into the gitignored `build/vendor/`.
