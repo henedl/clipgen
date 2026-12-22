@@ -453,8 +453,9 @@ jobs:
           # one. The Windows copy below has always failed hard; match it.
           cp build/THIRD-PARTY-LICENSES dmg-staging/
           ln -s /Applications dmg-staging/Applications
+          # ULMO (lzma) is about 20% smaller than UDZO; mounts a few seconds slower.
           hdiutil create -volname "clipgen" -srcfolder dmg-staging \
-            -ov -format UDZO "dist/clipgen-${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}-macos.dmg"
+            -ov -format ULMO "dist/clipgen-${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}-macos.dmg"
           rm -rf dmg-staging
           ls -la dist/*.dmg
 
@@ -491,8 +492,16 @@ jobs:
           clipgen.exe also works from a terminal: clipgen.exe --help
           "@
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $ver = $env:GITHUB_REF_NAME } else { $ver = 'dev' }
-          Compress-Archive -Path dist/clipgen -DestinationPath "dist/clipgen-$ver-windows.zip" -Force
+          # 7-Zip's deflate beats Compress-Archive by about 3%. Stays deflate for zipfile and Explorer.
+          $zip = "dist/clipgen-$ver-windows.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          7z a -tzip -mx=9 $zip ./dist/clipgen | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z failed" }
           Get-ChildItem dist/*.zip
+          # The in-app updater must unpack it: one top-level folder, forward slashes.
+          $env:CLIPGEN_ZIP = $zip
+          uv run --no-sync python -c "import os, sys, tempfile; from pathlib import Path; sys.path.insert(0, 'source'); import updater; err = updater.extract_bundle(Path(os.environ['CLIPGEN_ZIP']), Path(tempfile.mkdtemp())); sys.exit(err)"
+          if ($LASTEXITCODE -ne 0) { throw "updater cannot extract the zip" }
 
       - name: Build installer (Windows)
         if: matrix.os == 'windows-latest'
