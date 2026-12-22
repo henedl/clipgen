@@ -937,6 +937,48 @@ class TestLineMender:
         )
         assert len(out) == 2
 
+    def test_split_pieces_keep_the_decoded_text(self):
+        """Hyphens and punctuation survive; pieces are slices, not re-joined words."""
+        first = "This is real-time feedback, " + " ".join(["word"] * 8) + " end."
+        second = " ".join(["more"] * 20) + " done."
+        words = [
+            _w(i * 0.3, t)
+            for i, t in enumerate(
+                [
+                    "This",
+                    "is",
+                    "real",
+                    "-time",
+                    "feedback,",
+                    *["word"] * 8,
+                    "end.",
+                    *["more"] * 20,
+                    "done.",
+                ]
+            )
+        ]
+        a = {
+            "start": 0,
+            "end": 5,
+            "text": "This is real-time feedback, " + " ".join(["word"] * 8),
+            "words": words[:13],
+        }
+        b = {"start": 5.1, "end": 9, "text": "end. " + second, "words": words[13:]}
+        out = self._mend([a, b])
+        assert [o["text"] for o in out] == [first, second]
+
+    def test_unspaced_scripts_join_without_spaces(self):
+        chars = list("今日は天気がいいですね")
+        words = [_w(i * 0.2, c) for i, c in enumerate([*chars, "。"])]
+        a = {"start": 0, "end": 1, "text": "今日は天気が", "words": words[:6]}
+        b = {"start": 1.1, "end": 2.4, "text": "いいですね。", "words": words[6:]}
+        out = self._mend([a, b])
+        assert [o["text"] for o in out] == ["今日は天気がいいですね。"]
+
+    @pytest.mark.parametrize("ending", ["。", "？", "！", "؟", "।", "。」", '?"'])
+    def test_sentence_ends_in_other_scripts(self, ending):
+        assert transcripts._SENTENCE_END.search("text" + ending)
+
     def test_streaming_holds_one_line(self):
         out: list = []
         feed, flush = transcripts._line_mender(out.append)
@@ -2031,6 +2073,51 @@ class TestTranscriptWorker:
         assert time.monotonic() - started < 1
         release.set()
 
+    def test_jobs_on_different_models_never_overlap(self, monkeypatch):
+        """One model is cached; a second model would evict it mid-run."""
+        import threading
+        import time
+
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 2)
+        monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
+        running: set = set()
+        overlaps: list = []
+        gate = threading.Event()
+
+        def fake_execute(task):
+            running.add(task["participant"])
+            overlaps.append(set(running))
+            gate.wait(0.3)
+            running.discard(task["participant"])
+            task["status"] = transcripts.TASK_STATUS_COMPLETED
+
+        worker = transcripts.TranscriptWorker()
+        monkeypatch.setattr(worker, "_execute_task", fake_execute)
+        tasks = [
+            transcripts.create_transcript_task("P01", ["/a.mp4"]),
+            transcripts.create_transcript_task("P02", ["/b.mp4"], model="small"),
+            transcripts.create_transcript_task("P03", ["/c.mp4"]),
+        ]
+        for i, task in enumerate(tasks):
+            task["created_at"] = f"2026-01-01T00:00:0{i}"
+            worker.enqueue(task)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 5
+            while (
+                any(t["status"] != "completed" for t in tasks)
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.02)
+        finally:
+            gate.set()
+            worker.stop()
+        assert all(t["status"] == "completed" for t in tasks)
+        # P01 and P03 share base and may overlap; P02 (small) never runs beside them.
+        assert not any("P02" in seen and len(seen) > 1 for seen in overlaps)
+        assert any(seen == {"P01", "P03"} for seen in overlaps)
+
     def test_runs_participants_in_parallel_but_one_task_each(self, monkeypatch):
         """Two participants overlap; a participant's second task waits its turn."""
         import threading
@@ -2105,6 +2192,15 @@ class TestParallelJobs:
         monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: 8)
         monkeypatch.setattr(transcripts.os, "cpu_count", lambda: 12)
         assert transcripts._threads_per_job(jobs) == expected
+
+    def test_auto_on_an_nvidia_machine_runs_one_job(self, monkeypatch):
+        monkeypatch.setattr(transcripts, "_workers_running", 1)
+        monkeypatch.setattr(config, "TRANSCRIBE_PARALLEL_JOBS", 0)
+        monkeypatch.setattr(config, "TRANSCRIBE_CPU_THREADS", 0)
+        monkeypatch.setattr(transcripts, "_auto_cpu_threads", lambda: 12)
+        monkeypatch.setattr(transcripts, "_resolve_transcribe_device", lambda: "auto")
+        monkeypatch.setattr(transcripts, "_cuda_available", lambda: True)
+        assert transcripts.parallel_jobs() == 1
 
     def test_one_job_outside_the_worker(self, monkeypatch):
         """The CLI and pipeline transcribe one file at a time, at full speed."""

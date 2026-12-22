@@ -240,7 +240,9 @@ def parallel_jobs() -> int:
     if jobs <= 0:
         device = _resolve_transcribe_device()
         fast = config.TRANSCRIBE_CPU_THREADS or _auto_cpu_threads()
-        jobs = 2 if device == "mps" or (fast >= 8 and device != "cuda") else 1
+        cuda = device == "cuda" or (device == "auto" and _cuda_available())
+        # Two jobs on CUDA can run a large model out of VRAM.
+        jobs = 2 if device == "mps" or (fast >= 8 and not cuda) else 1
     return max(1, min(jobs, MAX_PARALLEL_JOBS))
 
 
@@ -477,6 +479,19 @@ def _mps_available() -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=1)
+def _cuda_available() -> bool:
+    """True when CTranslate2 sees an NVIDIA GPU, which "auto" then picks itself."""
+    if sys.platform == "darwin":
+        return False
+    try:
+        import ctranslate2
+
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:
+        return False
+
+
 def _resolve_transcribe_device() -> str:
     """Return the device string to hand ``WhisperModel``.
 
@@ -675,8 +690,23 @@ def _resolve_audio_index(video_path: str, requested: int | None) -> int:
 # Line mending: whole sentences per line
 # ---------------------------------------------------------------------------
 
-# A line ending without one of these continues into the next.
-_SENTENCE_END = re.compile(r"[.?!…][\"')\]]*$")
+# A line ending without a sentence mark (Latin, CJK, Arabic, Hindi) continues.
+_SENTENCE_END = re.compile(r"[.?!…。？！．؟।][\"'”’)\]」』）]*$")
+# Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Khmer.
+_NO_SPACE = re.compile(
+    r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\u0e00-\u0eff\u1780-\u17ff]"
+)
+
+
+def _join_text(left: str, right: str) -> str:
+    """Join two pieces of text, without a space between characters of unspaced scripts."""
+    if not left or not right:
+        return left or right
+    if _NO_SPACE.match(left[-1]) or _NO_SPACE.match(right[0]):
+        return left + right
+    return f"{left} {right}"
+
+
 _MEND_GAP_S = 1.5  # a longer pause between lines keeps them apart
 _MEND_SPLIT_OVER = 30  # merged lines longer than this split at sentence ends
 _MEND_MIN_PIECE = 8  # fewest words in a piece of a split line
@@ -701,21 +731,47 @@ def _line_mender(
     pending: list[TranscriptSegment] = []
     merged = [False]  # whether pending[0] holds more than one decoded line
 
-    def _piece(words: list[TranscriptWord], end: float | None = None) -> None:
+    def _piece(
+        words: list[TranscriptWord], text: str, end: float | None = None
+    ) -> None:
         emit(
             TranscriptSegment(
                 start=words[0]["start"],
                 end=words[-1]["end"] if end is None else end,
-                text=" ".join(w["text"] for w in words),
+                text=text,
                 words=words,
             )
         )
+
+    def _word_spans(text: str, words: list[TranscriptWord]) -> list[int] | None:
+        """Where each word ends in *text*, found in order; None when one is missing."""
+        ends, at = [], 0
+        for w in words:
+            found = text.find(w["text"], at)
+            if found < 0:
+                return None
+            at = found + len(w["text"])
+            ends.append(at)
+        return ends
 
     def _release(line: TranscriptSegment) -> None:
         words = line.get("words") or []
         if not merged[0] or len(words) <= _MEND_SPLIT_OVER:
             emit(line)
             return
+        # Slice the decoded text so hyphens, CJK and spacing survive the split.
+        text = line["text"]
+        ends = _word_spans(text, words)
+        cursor = [0]
+
+        def _text_of(first: int, last: int) -> str:
+            if ends is None:
+                return functools.reduce(
+                    _join_text, (w["text"] for w in words[first:last]), ""
+                )
+            start, cursor[0] = cursor[0], ends[last - 1]
+            return text[start : ends[last - 1]].strip()
+
         pieces: list[list[TranscriptWord]] = [[]]
         for i, w in enumerate(words):
             pieces[-1].append(w)
@@ -727,15 +783,19 @@ def _line_mender(
                 pieces.append([])
         if not pieces[-1]:
             pieces.pop()
+        first = 0
         for n, piece in enumerate(pieces):
             while len(piece) > _MEND_RUN_ON:
                 cut = max(
                     range(_MEND_MIN_PIECE, len(piece) - _MEND_MIN_PIECE),
                     key=lambda k, p=piece: p[k]["start"] - p[k - 1]["start"],
                 )
-                _piece(piece[:cut])
+                _piece(piece[:cut], _text_of(first, first + cut))
+                first += cut
                 piece = piece[cut:]
-            _piece(piece, line["end"] if n == len(pieces) - 1 else None)
+            last_end = line["end"] if n == len(pieces) - 1 else None
+            _piece(piece, _text_of(first, first + len(piece)), last_end)
+            first += len(piece)
 
     def feed(segment: TranscriptSegment) -> None:
         if pending:
@@ -744,6 +804,7 @@ def _line_mender(
             # Without words a merged line could never split again, so cap it.
             room = bool(segment.get("words")) or (
                 len(prev["text"].split()) < _MEND_RUN_ON
+                and len(prev["text"]) < _MEND_RUN_ON * 6
             )
             if (
                 not _SENTENCE_END.search(prev["text"])
@@ -751,7 +812,7 @@ def _line_mender(
                 and words_ok
                 and room
             ):
-                prev["text"] = f"{prev['text']} {segment['text']}"
+                prev["text"] = _join_text(prev["text"], segment["text"])
                 prev["end"] = segment["end"]
                 if segment.get("words"):
                     prev["words"] = [*prev.get("words", []), *segment["words"]]
@@ -2083,6 +2144,13 @@ def create_redact_task(
     return _new_task("redact", "rd", participant, segments=copy.deepcopy(segments))
 
 
+def _task_model(task: dict[str, Any]) -> str | None:
+    """The Whisper model a task loads; None for speaker and redact passes."""
+    if task.get("kind", "transcribe") != "transcribe":
+        return None
+    return task.get("model") or config.TRANSCRIBE_MODEL
+
+
 class TranscriptWorker:
     """Background threads that process transcription tasks.
 
@@ -2096,8 +2164,8 @@ class TranscriptWorker:
         self._tasks: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
-        # Running task id -> participant; guarded by _lock.
-        self._busy: dict[str, str] = {}
+        # Running task id -> (participant, Whisper model or None); guarded by _lock.
+        self._busy: dict[str, tuple[str, str | None]] = {}
         self._running = False
         self.on_task_complete: Callable[[], None] | None = None
 
@@ -2261,11 +2329,21 @@ class TranscriptWorker:
                     if task is None or task["status"] != TASK_STATUS_QUEUED:
                         continue
                     pid = task.get("participant", "")
-                    if len(self._busy) >= parallel_jobs() or pid in self._busy.values():
+                    model = _task_model(task)
+                    running = self._busy.values()
+                    # One cached model: a job on another model would evict it mid-run.
+                    clash = model is not None and any(
+                        m is not None and m != model for _p, m in running
+                    )
+                    if (
+                        len(self._busy) >= parallel_jobs()
+                        or any(p == pid for p, _m in running)
+                        or clash
+                    ):
                         held.append(item)
                         continue
                     task["status"] = TASK_STATUS_RUNNING
-                    self._busy[item[2]] = pid
+                    self._busy[item[2]] = (pid, model)
                     claimed = task
         finally:
             for item in held:
