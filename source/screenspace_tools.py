@@ -47,6 +47,7 @@ from screenspace_primitives import (
     match_count_ok,
     mask_points_key,
     match_shape,
+    max_cell_diff,
     region_mask_for,
     region_search_window,
     regions_are_similar,
@@ -141,6 +142,10 @@ def _region_key(prefix: str, region: dict[str, Any]) -> tuple[Any, ...]:
         region.get("h"),
         mask_points_key(region.get("mask_points")),
     )
+
+
+# Memo key for a scan-long dict of OCR reads: {ocr key: (gray crop, readings)}.
+SCAN_READS = "scan_reads"
 
 
 def _memo(
@@ -242,18 +247,34 @@ def _cached_ocr(
     Text and Numbers steps on one region deliberately share readings: the
     engine has no per-tool recognition mode, and every tool difference
     (fuzzy match, numeric operators, integers_only) is applied at scoring time.
+    A multitool scan also seeds ``cache[SCAN_READS]``: the last crop read per key
+    and its readings, reused while the crop stays static.
     """
     langs = tuple(languages)
-    return _memo(
-        cache,
-        _region_key("ocr", region) + (langs, preprocess),
-        lambda: _ocr_region_readings(
+    key = _region_key("ocr", region) + (langs, preprocess)
+    last_reads = cache.get(SCAN_READS) if cache is not None else None
+
+    def _read() -> list[Any]:
+        gray = None
+        if last_reads is not None:
+            gray = _cached_gray(cache, frame, region)
+            last = last_reads.get(key)
+            if last and max_cell_diff(last[0], gray) < (
+                config.SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD
+            ):
+                return last[1]
+        readings = _ocr_region_readings(
             _cached_crop(cache, frame, region),
             languages=list(langs),
             preprocess=preprocess,
             mask_points=region.get("mask_points"),
-        ),
-    )
+        )
+        if last_reads is not None:
+            # Only a real read moves the baseline, so slow drift still re-reads.
+            last_reads[key] = (gray, readings)
+        return readings
+
+    return _memo(cache, key, _read)
 
 
 def _halve_reference(

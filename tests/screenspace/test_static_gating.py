@@ -14,11 +14,14 @@ expensive per-frame op (Farneback / phash / matchTemplate) strictly fewer times.
 
 import cv2
 import numpy as np
+import pytest
 
 import screenspace
 import screenspace_frames
+import screenspace_multitool
 import screenspace_primitives
 import screenspace_scans
+import screenspace_tools
 from _ss_helpers import _make_icon, _make_icon_frame
 
 _REGION = {"x": 0, "y": 0, "w": 60, "h": 60}
@@ -271,3 +274,29 @@ def test_static_skip_sees_short_text_in_wide_region():
     assert skip(region) is False
     assert skip(region.copy()) is True
     assert skip(labelled) is False
+
+
+@pytest.mark.parametrize("offset", [None, {"min": 0, "max": 0}])
+def test_multitool_ocr_reads_static_crops_once(monkeypatch, offset):
+    """Grey levels 10, 10, 11, 12, 90: static, static, drift past 2, change."""
+    reads = []
+
+    def fake_readings(pixels, **kwargs):
+        level = int(pixels[0, 0, 0])
+        reads.append(level)
+        return [([[0, 0], [9, 0], [9, 9], [0, 9]], str(level), 0.99)]
+
+    monkeypatch.setattr(screenspace_tools, "_ocr_region_readings", fake_readings)
+    monkeypatch.setattr(screenspace_frames, "_probe_video_meta", lambda p: (30.0, 10.0))
+
+    def fake_scan(video_path, interval, callback, **kwargs):
+        for ts, level in enumerate((10, 10, 11, 12, 90)):
+            callback(float(ts), np.full((60, 60, 3), level, np.uint8))
+
+    monkeypatch.setattr(screenspace_multitool, "scan_video_full_frames", fake_scan)
+    number = {"type": "numbers", "operator": "gt", "target_value": 0}
+    second = {"type": "text", "search_string": "1", "fuzzy_threshold": 0.01}
+    if offset:
+        second["offset"] = offset
+    screenspace.scan_multitool("/fake.mp4", _REGION, steps=[number, second])
+    assert reads == [10, 12, 90]

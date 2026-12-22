@@ -13,6 +13,7 @@ import numpy as np
 import config
 import utils
 from screenspace_tools import (
+    SCAN_READS,
     _extract_confidence,
     check_frame_for_tool,
     score_frame_for_tool,
@@ -112,6 +113,7 @@ def scan_multitool(
     # Per-frame memo rolled forward so temporal tools reuse the previous frame;
     # see check_frame_for_tool.
     prev_cache: list[dict[Any, Any] | None] = [None]
+    scan_reads: dict[Any, Any] = {}  # OCR readings reused across static frames
     results: list[dict[str, Any]] = []
 
     def _cancel() -> bool:
@@ -128,7 +130,7 @@ def scan_multitool(
             if _cancel():
                 return False
             ts_list.append(round(ts, 2))
-            cache: dict[Any, Any] = {}
+            cache: dict[Any, Any] = {SCAN_READS: scan_reads}
             for i, step in enumerate(steps):
                 passed, rd = check_frame_for_tool(
                     frame,
@@ -187,7 +189,7 @@ def scan_multitool(
         if _cancel():
             return False
 
-        cache: dict[Any, Any] = {}
+        cache: dict[Any, Any] = {SCAN_READS: scan_reads}
         step_results: list[dict[str, Any]] = []
         chain_ok = True
         for i, step in enumerate(steps):

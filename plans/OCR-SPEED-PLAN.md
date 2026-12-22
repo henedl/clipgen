@@ -18,31 +18,34 @@ Goal: faster Text and Numbers scans (and the Preview readout and calibration, wh
 
 Cause: `DET_LIMIT_SIDE = 736` with RapidOCR's `limit_type: min` scales an image *up* until its short side is 736 px. A 400×40 strip is detected at 7360×736. The median crop is detected at **17×** its own pixel count. The setting suits document photos, not screen regions.
 
-## Candidates, largest expected gain first
+## Result (2026-12-22, M4 Pro)
 
-| # | Change | Expected gain | Risk |
-| --- | --- | --- | --- |
-| 1 | Detect at a size that fits screen crops: cap the detection input near the crop's own size (after the existing 30 px minimum and padding), or switch to RapidOCR's `max` mode, which only shrinks large images | several-fold on detection, so most of the scan | Small text may be missed or boxes shift; readings change |
-| 2 | Skip detection for one-line regions: run recognition on the whole crop | leaves ~6% of today's cost | Only right when the region holds one line; must be a per-task option, off by default |
-| 3 | Skip the upside-down check | <1% | Screen text is never rotated 180°; synthetic rotated tests change |
-| 4 | Reuse the previous frame's boxes while the region's pixels are unchanged (`screenspace_primitives._is_static_skip` already detects this) | depends on how static the HUD is | Stale boxes if the change test misses a text change |
+Status: done. Three changes landed, each its own commit.
 
-Not worth pursuing: thread or batch tuning (sessions are already pooled per model, `SCREENSPACE_OCR_POOL_SIZE`), a second ONNX runtime, or CoreML/GPU providers (bundle size and per-platform behaviour, for a stage that #1 shrinks anyway).
+| Change | Effect |
+| --- | --- |
+| Detection scales the short side up to 160 px, not 736 (`DET_LIMIT_SIDE`) | 14 scan scenarios: 77.0 s to 12.7 s |
+| Recognition runs one line at a time | the same scenarios: 12.5 s to 8.6 s |
+| Multitool Text/Numbers steps reuse readings while their crop is static | P02, two steps, 100 s: 175 reads to 87, 8.4 s to 4.9 s, same 75 events |
 
-## Steps
+Against the engine before these changes:
 
-- [x] 0. Parity bench: `tests/perf/ocr_parity.py` (`corpus` from real recordings plus synthetic text, `run` with per-stage times, `diff` that exits 1 on any text change). Keep corpora outside the repo.
-- [ ] 1. Record a baseline with the current engine, plus `--profile` timings for a real Text scan and a real Numbers scan.
-- [ ] 2. Implement #1 behind a module constant; compare readings and event counts against the baseline on real media. Readings may differ; judge on whether scans find the same events.
-- [ ] 3. Implement #3 (one line plus test updates).
-- [ ] 4. Implement #2 as a per-task parameter (one-line region), with a Screenspace param panel control and a default of off.
-- [ ] 5. Decide on #4 after measuring how often regions are static in real recordings.
+- Nine Text/Numbers scans on P02, P08, P12 and P17: 113.5 s to 31.5 s including decode. One finds nothing before or after. No hit lost, nine gained (eight are P12's health value, 684).
+- Corpus of 334 images: 88.9 s to 32.3 s. 204 read differently, mostly split words that now read as one line, plus low-contrast lines that were missed before.
+- Real losses in the corpus include a faint corner watermark (P10), `Hudson` read as `Hudnon` (P12), the `p` of `point a Marshal` (P02), the small `OF` in a logo (P04), `Loot` and `375M` on enhanced crops (P05, P12), and one tiny Korean sample. Sizes up to 400 px win back at most two strings and cost more.
 
-Each step is its own commit; one PR at the end. Update `agents/ARCHITECTURE.md` (the `ocr_engine.py` row says it matches RapidOCR exactly) and `agents/skills/bump-pins/SKILL.md` once readings no longer match.
+Why 160: with no upscaling, small HUD crops lost 5 hits; 96 px lost 1; 128 to 320 px lost none. 160 sits inside that range.
 
-## Verification
+Why recognition keeps the 320 px minimum width: dropping it saves another 15%, but icons then read as confident one-glyph text.
 
-- `tests/perf/ocr_parity.py diff`, reviewed by eye for every changed reading.
-- `--ss-task text` / `--ss-task numbers` on real media (`--ss-span`, `--interval`), event counts and times compared with the baseline.
-- `--profile` totals before and after for the same scans (back-to-back, same sitting: bench numbers drift between sittings).
-- `tests/screenspace/` and `tests/test_ocr_engine.py` green.
+## Not built
+
+- **Skipping the upside-down check**: about 4%, and rotated text would stop reading.
+- **Reusing boxes on static frames**: plain scans already skip static frames (`_is_static_skip`); the Multitool change covers the rest.
+- **A one-line region option**: detection is about half of what remains, so it would gain at most 2x for a new control. Revisit if scans still feel slow.
+
+Full-frame regions gain least: at 1080p the detector already ran near native size.
+
+## How to re-measure
+
+`tests/perf/ocr_parity.py` (`corpus`, `run`, `diff`), back-to-back in one sitting, plus real Text and Numbers scans compared hit by hit.
