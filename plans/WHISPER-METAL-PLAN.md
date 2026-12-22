@@ -28,6 +28,27 @@ The WER gap is not settled. The reference came from faster-whisper with the same
 - Client: a thin HTTP client beside `llm_client.py`. `transcripts._transcribe_span` dispatches on the engine and keeps the edge snapper, window loop, cancel checks and segment shape unchanged.
 - Models: GGML files as opt-in downloads into the config dir (the Redact pattern), with sizes and licenses in `WHISPER_MODELS`.
 
+## Cost: two transcription engines
+
+The shape above keeps faster-whisper (Windows, Linux, and the fallback) and adds whisper.cpp, so the bundle carries two engines. Measured on macOS arm64:
+
+| | Bundle size | License |
+|---|---|---|
+| faster-whisper 1.2.1 | 1.5 MB | MIT |
+| CTranslate2 4.7.1 (its engine) | 5.3 MB | MIT |
+| tokenizers (only faster-whisper needs it) | 8.3 MB | Apache-2.0 |
+| **whisper.cpp 1.9.6 `whisper-server`**, static build, Metal shaders embedded | **8.6 MB**, one file, system frameworks only | MIT (whisper.cpp and ggml) |
+
+- **Size:** about 9 MB added to the macOS bundle. The Windows Vulkan build was not measured; llama.cpp's Vulkan build ships several DLLs, so expect more there. It can't reuse the ggml llama.cpp already ships: the two pin different ggml versions, so the static build stays separate. onnxruntime (64 MB) stays either way, since Silero VAD, the speaker pass and OCR all use it.
+- **Model disk:** each engine has its own model format. A user who tries both keeps both copies, e.g. turbo at 1.6 GB (CTranslate2) plus 1.6 GB (GGML) or 0.6 GB (GGML q5_0). Downloads stay opt-in.
+- **CI:** releases ship source only, so `build-binaries.yml` gains a whisper.cpp build per platform (cmake, ~2 min on macOS), a pin in `build/fetch_binaries.py` and a `pin-health` URL. It's a second native pin to bump alongside llama.cpp.
+- **Licensing:** all MIT, plus Apache-2.0 for tokenizers, which is already shipped. The GGML weights are OpenAI's Whisper weights, also MIT. The license list and About page get one more MIT entry.
+- **Code:** two decode paths behind one segment shape, and every transcription setting needs a mapping or a "faster-whisper only" note: hotwords, word timestamps, batching, `TRANSCRIBE_PARALLEL_JOBS`.
+
+Alternative: **whisper.cpp everywhere** (Metal on macOS, Vulkan or CPU on Windows, like llama.cpp). That drops faster-whisper, CTranslate2 and tokenizers (~15 MB) for one engine, but loses hotwords and faster-whisper's word timing until whisper.cpp equivalents are proven. Decide between one engine and two once the accuracy check is done.
+
+Local build note: the Command Line Tools on the spike machine carry a stale partial `usr/include/c++/v1` that shadows the SDK's libc++. Build with `-DCMAKE_CXX_FLAGS="-nostdinc++ -isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"`.
+
 ## Open questions
 
 - Word timestamps: whisper.cpp's DTW (`-dtw large.v3.turbo`) vs faster-whisper's. The karaoke highlight and edge snap depend on them.
