@@ -151,8 +151,8 @@ def test_vendor_pin_entries_round_trip_through_repin() -> None:
 def test_member_target_strips_dylib_minor_versions() -> None:
     """``--repin`` matches new archive members to old targets by this rule."""
     target = _fetch_binaries_module()._member_target
-    assert target("llama-b10588/libggml.0.21.0.dylib") == "libggml.0.dylib"
-    assert target("llama-b10588/llama-server") == "llama-server"
+    assert target("llama-b13368/libggml.1.3.0.dylib") == "libggml.1.dylib"
+    assert target("llama-b13368/llama-server") == "llama-server"
     assert target("ffmpeg-8.1.2-essentials_build/bin/ffmpeg.exe") == "ffmpeg.exe"
     assert target("ggml-cpu-x64.dll") == "ggml-cpu-x64.dll"
 

@@ -22,10 +22,12 @@ Deliberately small — higher-level reasoning lives in
 import atexit
 import hashlib
 import http.client
+import ipaddress
 import itertools
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -59,7 +61,8 @@ _DEADLINE_PER_TOKEN_CPU = 0.06  # seconds
 _LOAD_RETRY_WINDOW = 120  # seconds
 _LOAD_RETRY_INTERVAL = 2.0  # seconds
 _START_POLL_INTERVAL = 0.5  # seconds between health-check polls after starting server
-_START_TIMEOUT = 15  # seconds to wait for server to become available after starting
+# macOS scans a new build on its first start: 12 s on a busy Mac.
+_START_TIMEOUT = 60  # seconds; a server that dies ends the wait at once
 _CANCEL_WATCHER_POLL = 1.0  # seconds; bounds abort latency during long quiet stretches
 _DOWNLOAD_CHUNK = 1024 * 1024
 _DOWNLOAD_TIMEOUT = 120  # seconds; per-socket-read stall, HF is normally fast
@@ -76,6 +79,8 @@ _MODELS_MAX = "2"
 MIN_CONTEXT = 8192
 # Router preset file: per-model context, plus a projector where usable.
 _PRESETS_FILE = "llama-presets.ini"
+# Shared by every clipgen process of this user; see _api_key.
+_API_KEY_FILE = "llama-server.key"
 # Token cap per image, whatever its size or shape.
 _IMAGE_MAX_TOKENS = 400
 
@@ -570,7 +575,7 @@ def is_available() -> bool:
     Does not log on failure — callers decide how to handle unavailability.
     """
     try:
-        req = urllib.request.Request(f"{config.LLM_BASE_URL}/health")
+        req = _server_request("/health")
         with urllib.request.urlopen(req, timeout=_HEALTH_TIMEOUT):
             return True
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
@@ -651,12 +656,7 @@ def unload_model(model: str) -> bool:
     the model not being loaded — harmless for the delayed-unload caller).
     """
     body = {"model": model_name(model)}
-    data = json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(
-        f"{config.LLM_BASE_URL}/models/unload",
-        data=data,
-        headers={"Content-Type": "application/json"},
-    )
+    req = _server_request("/models/unload", body)
     try:
         with urllib.request.urlopen(req, timeout=_HEALTH_TIMEOUT) as resp:
             resp.read()  # drain
@@ -720,6 +720,59 @@ def _base_host_port() -> tuple[str, str]:
     return parsed.hostname or "127.0.0.1", str(parsed.port or 8790)
 
 
+def _is_loopback(host: str) -> bool:
+    """True when *host* can only mean this computer."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _api_key(create: bool = False) -> str:
+    """The key our router asks for, or "" when none was made yet.
+
+    One random key per install, not per start: several clipgen processes can
+    share one router, and a new key would lock the others out. *create* makes
+    the file, readable by this user only.
+    """
+    path = start_settings.config_json_path(_API_KEY_FILE)
+    try:
+        key = path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        key = ""
+    if key or not create:
+        return key
+    with utils.file_lock(path):
+        # Another process may have made it while we waited.
+        key = _api_key()
+        if key:
+            return key
+        key = secrets.token_urlsafe(32)
+        path.unlink(missing_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(key)
+    return key
+
+
+def _server_request(
+    path: str, body: dict[str, Any] | None = None
+) -> urllib.request.Request:
+    """A request to the AI server, carrying our key only to this computer."""
+    headers = {}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if _is_loopback(_base_host_port()[0]):
+        key = _api_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+    return urllib.request.Request(
+        f"{config.LLM_BASE_URL}{path}", data=data, headers=headers
+    )
+
+
 def _terminate_server() -> None:
     """SIGTERM our router (at exit, or before a rescan restart)."""
     global _server_proc
@@ -746,7 +799,7 @@ def stop_server() -> None:
 def _router_models() -> list[dict[str, Any]] | None:
     """The running server's ``/models`` entries, or None when unreachable."""
     try:
-        req = urllib.request.Request(f"{config.LLM_BASE_URL}/models")
+        req = _server_request("/models")
         with urllib.request.urlopen(req, timeout=_HEALTH_TIMEOUT) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
@@ -935,6 +988,14 @@ def start_server() -> bool:
             return False
 
         host, port = _base_host_port()
+        if not _is_loopback(host):
+            _fail("The LLM server URL is not on this computer.")
+            return False
+        try:
+            key = _api_key(create=True)
+        except OSError as exc:
+            _fail(f"Could not save the AI server key: {exc}")
+            return False
         command = [
             binary,
             "--models-dir",
@@ -944,6 +1005,9 @@ def start_server() -> bool:
             "--port",
             port,
             "--no-webui",
+            # Same-origin only: other sites and local pages get a 403.
+            "--cors-origins",
+            "localhost",
             "--models-max",
             _MODELS_MAX,
             # Tool calls are parsed by the model's own Jinja chat template.
@@ -974,6 +1038,8 @@ def start_server() -> bool:
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
+                    # Not a flag: the process list shows those. Model children inherit it.
+                    env={**os.environ, "LLAMA_API_KEY": key},
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
         except OSError as exc:
@@ -1118,12 +1184,7 @@ def _do_generate(
     is swallowed so it can never break the read loop; the accumulated return
     value is unchanged.
     """
-    data = json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(
-        f"{config.LLM_BASE_URL}/v1/chat/completions",
-        data=data,
-        headers={"Content-Type": "application/json"},
-    )
+    req = _server_request("/v1/chat/completions", body)
     parts: list[str] = []
     if tool_calls is not None:
         # A retried request starts over; drop the failed attempt's fragments.

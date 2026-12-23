@@ -3377,7 +3377,7 @@ def api_llm_start() -> FlaskResponse:
     ``llm_client.start_server()`` is lock-serialized and also reachable from
     the connection-refused retry inside ``generate()``; this route exists so a
     user looking at a dead AI panel can trigger it directly. Synchronous on
-    purpose: it is bounded by the client's own ~15 s startup timeout, and a
+    purpose: it is bounded by the client's own 60 s startup timeout, and a
     user who just clicked "Start AI server" wants the answer, not a second
     poller to babysit.
     """

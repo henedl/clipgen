@@ -8,7 +8,10 @@ import email.message
 import http.client
 import http.server
 import json
+import os
 import socketserver
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -928,6 +931,100 @@ def _stub_chat_server():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+class TestServerAccess:
+    """Only clipgen may call the AI server it starts, and only from here."""
+
+    def _start(self, monkeypatch) -> MagicMock:
+        popen = MagicMock()
+        popen.return_value.poll.return_value = None
+        answers = iter([False, True])
+        monkeypatch.setattr(llm_client.subprocess, "Popen", popen, raising=False)
+        monkeypatch.setattr(llm_client.shutil, "which", lambda name: "/bin/" + name)
+        monkeypatch.setattr(llm_client, "is_available", lambda: next(answers))
+        monkeypatch.setattr(llm_client, "_server_proc", None)
+        monkeypatch.setattr(llm_client, "_started_sections", {})
+        assert llm_client.start_server() is True
+        return popen
+
+    def test_the_router_refuses_other_origins_and_wants_the_key(self, monkeypatch):
+        popen = self._start(monkeypatch)
+        command = popen.call_args.args[0]
+        assert command[command.index("--cors-origins") + 1] == "localhost"
+        assert command[command.index("--host") + 1] == "127.0.0.1"
+        key = popen.call_args.kwargs["env"]["LLAMA_API_KEY"]
+        assert len(key) >= 32
+        assert key == llm_client._api_key()
+        # Every user of the machine can read the process list.
+        assert not any(key in str(part) for part in command)
+
+    def test_the_key_is_private_and_kept(self):
+        assert llm_client._api_key() == ""
+        key = llm_client._api_key(create=True)
+        assert llm_client._api_key(create=True) == key
+        path = llm_client.start_settings.config_json_path(llm_client._API_KEY_FILE)
+        if os.name != "nt":
+            assert path.stat().st_mode & 0o777 == 0o600
+
+    @pytest.mark.parametrize(
+        ("url", "sent"),
+        [
+            ("http://127.0.0.1:8790", True),
+            ("http://localhost:8790", True),
+            ("http://[::1]:8790", True),
+            ("http://192.168.1.20:8790", False),
+            ("https://models.example:443", False),
+            ("http://127.0.0.1.example:8790", False),
+        ],
+    )
+    def test_the_key_never_leaves_this_computer(self, monkeypatch, url, sent):
+        key = llm_client._api_key(create=True)
+        monkeypatch.setattr(llm_client.config, "LLM_BASE_URL", url)
+        request = llm_client._server_request("/models")
+        expected = f"Bearer {key}" if sent else None
+        assert request.get_header("Authorization") == expected
+
+    @patch("urllib.request.urlopen")
+    def test_every_call_carries_the_key(self, mock_urlopen):
+        key = llm_client._api_key(create=True)
+        mock_urlopen.side_effect = OSError("down")
+        llm_client.is_available()
+        llm_client._router_models()
+        llm_client.unload_model("m")
+        with pytest.raises(OSError):
+            llm_client._do_generate({"model": "m"})
+        requests = [call.args[0] for call in mock_urlopen.call_args_list]
+        assert len(requests) == 4
+        assert {r.get_header("Authorization") for r in requests} == {f"Bearer {key}"}
+
+    @pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.20", "models.example"])
+    def test_no_server_starts_on_a_network_address(self, monkeypatch, host):
+        monkeypatch.setattr(llm_client.config, "LLM_BASE_URL", f"http://{host}:8790")
+        monkeypatch.setattr(llm_client.shutil, "which", lambda name: "/bin/" + name)
+        monkeypatch.setattr(llm_client, "is_available", lambda: False)
+        popen = MagicMock()
+        monkeypatch.setattr(llm_client.subprocess, "Popen", popen, raising=False)
+        assert llm_client.start_server() is False
+        assert "not on this computer" in llm_client.take_last_error()
+        popen.assert_not_called()
+
+    def test_the_bundled_server_refuses_foreign_requests(self):
+        """The real binary, when `build/fetch_binaries.py` has fetched it."""
+        tests = Path(__file__).resolve().parent
+        plat = "windows-x64" if sys.platform == "win32" else "macos-arm64"
+        folder = tests.parent / "build" / "vendor" / plat / "bin"
+        if sys.platform not in ("darwin", "win32") or not folder.is_dir():
+            pytest.skip("no fetched llama-server")
+        done = subprocess.run(
+            [sys.executable, str(tests / "smoke_llama_server.py"), str(folder)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+            check=False,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
 
 
 class TestGenerateAgainstRealServer:

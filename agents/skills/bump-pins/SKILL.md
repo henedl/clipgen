@@ -36,19 +36,24 @@ One pin per `build(deps):` PR. No `build/VERSION` bump.
    replaces (same host, or same repo on GitHub; platform token in the filename), checks the archive against the
    provider's `<url>.sha256` when one is published, re-hashes every member the old entry
    pinned, and rewrites the entry in place. A member missing from the new archive aborts
-   with the list — the provider's closure changed, edit by hand.
+   with the list — the provider's closure changed, edit by hand. When the llama.cpp dylibs
+   change major version (`.0.dylib` → `.1.dylib`), rename the old entry's targets first.
+   GitHub publishes no `.sha256` file; compare with the release API's per-asset `digest`.
 3. Update the provenance block at the top of `fetch_binaries.py`. For an FFmpeg bump, also
    update the version and build IDs in `build/THIRD-PARTY-LICENSES` (its SUMMARY row and
    GPL section); `tests/test_licenses.py` and the release build check them. Other pins
-   carry no version in the notice.
+   carry no version in the notice, but check whether a llama.cpp bump adds a compiled-in
+   library (upstream's `licenses/` folder lists them; the archives leave some out).
 4. `rm -rf build/vendor && uv run build/fetch_binaries.py` — the real fetch, against the
    rewritten hashes.
 5. `uv run --extra dev pytest -c tests/pytest.ini tests/test_packaging.py` — member paths
    must belong to their archive, OCR pins must match `screenspace_ocr`, and the rendered
-   entries must round-trip.
+   entries must round-trip. For llama.cpp, also run
+   `uv run tests/smoke_llama_server.py build/vendor/macos-arm64/bin`: it starts the router as
+   clipgen does and checks that other websites are refused.
 6. Open the PR, then `gh workflow run build-binaries.yml --ref <branch>`. CI greps the
    in-bundle ffmpeg for libx264 / libwebp / libvpx-vp9 / drawtext and runs
-   `llama-server --version`; Windows can only be verified this way, say so in the PR.
+   `llama-server --version` and the same smoke on both platforms; Windows can only be verified this way, say so in the PR.
 7. Download the artifact and launch it the way a user does (`open dist/clipgen.app`) —
    [build](../build/SKILL.md) explains why `--help` proves nothing.
 

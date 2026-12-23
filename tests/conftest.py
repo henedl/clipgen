@@ -383,7 +383,7 @@ def _no_real_llama_server(monkeypatch):
     """Never spawn a real ``llama-server`` from the suite.
 
     ``ensure_server()`` starts one whenever the runtime is installed, so a test
-    that only stubs ``is_available`` would fork a 15-second orphan on a
+    that only stubs ``is_available`` would fork a 60-second orphan on a
     developer machine that has llama.cpp. ``start_server`` catches OSError and
     degrades to False, which is the answer such a test wants anyway. The
     start-server tests patch ``subprocess.Popen`` themselves, and a decorator

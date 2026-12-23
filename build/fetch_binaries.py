@@ -32,14 +32,16 @@ Provenance (THIRD-PARTY-LICENSES cites this block):
     earlier BtbN autobuild pin was dropped because BtbN prunes dated tags
     after ~2 weeks and any edit here rotates the CI cache key.)
 
-  llama.cpp (both platforms): ggml-org/llama.cpp GitHub release b10588 (MIT),
-    https://github.com/ggml-org/llama.cpp/releases/tag/b10588 — the exact
-    build the router-mode gate validation ran against. Assets:
-    llama-b10588-bin-macos-arm64.tar.gz (llama-server + its dylib closure,
-    Metal + CPU backends) and llama-b10588-bin-win-vulkan-x64.zip
+  llama.cpp (both platforms): ggml-org/llama.cpp GitHub release b13368
+    (stable tag v1.2.0, MIT),
+    https://github.com/ggml-org/llama.cpp/releases/tag/b13368 — the build
+    the router-mode checks ran against. Assets:
+    llama-b13368-bin-macos-arm64.tar.gz (llama-server + its dylib closure,
+    Metal + CPU backends) and llama-b13368-bin-win-vulkan-x64.zip
     (llama-server.exe + DLLs; Vulkan for vendor-agnostic GPU, with the
     ggml-cpu-* per-arch DLLs as the no-Vulkan fallback llama.cpp picks at
-    runtime). Release assets are permanent; member hashes were computed from
+    runtime; ggml-vulkan.dll contains Shaderc, which compiles shaders on
+    first use). Release assets are permanent; member hashes were computed from
     the archives at pin time.
 
   Speaker model: WeSpeaker CAM++ (VoxCeleb, large-margin fine-tune), the
@@ -88,52 +90,52 @@ PINS: dict[str, list[dict]] = {
             },
         },
         {
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b10588/llama-b10588-bin-macos-arm64.tar.gz",
-            "sha256": "239b46e4b9f537a811fb0c8bc34cd282acee05c4bec49d1d022e66680107b66a",
+            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-macos-arm64.tar.gz",
+            "sha256": "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c",
             "members": {
-                "llama-b10588/llama-server": {
+                "llama-b13368/llama-server": {
                     "target": "llama-server",
-                    "sha256": "9f34137ff2559c40a0fe9b130937fd745726130074173665127d863846152198",
+                    "sha256": "b98ac18a32c1f421253cdf26b304884469a9f40f585d1bab8579544ca3a3108f",
                 },
-                "llama-b10588/libllama-server-impl.dylib": {
+                "llama-b13368/libllama-server-impl.dylib": {
                     "target": "libllama-server-impl.dylib",
-                    "sha256": "3e1fdf04f0aa51ad6b9f638378e4791a1fd842efeb8e8dc1a6a2ba779b779710",
+                    "sha256": "50d6e823b7ae097e5450af56492e4acd3b1d2d20587f46446c6e16138c1828fe",
                 },
-                "llama-b10588/libllama-common.0.2.0.dylib": {
-                    "target": "libllama-common.0.dylib",
-                    "sha256": "bb8a1a8a874f66bcd87ddafa9c186ee7137384db1e307a47c12a92b3cee803a1",
+                "llama-b13368/libllama-common.1.2.0.dylib": {
+                    "target": "libllama-common.1.dylib",
+                    "sha256": "bd9ecca8fa3424c5647d88268cb61c9bcb4fc08c27a151db32021bd867e404d2",
                 },
-                "llama-b10588/libmtmd.0.2.0.dylib": {
-                    "target": "libmtmd.0.dylib",
-                    "sha256": "63a098e14deeee314ab4a21acf3e6528810b2df7d7c5f1a0bdae2a95ffccd91f",
+                "llama-b13368/libmtmd.1.2.0.dylib": {
+                    "target": "libmtmd.1.dylib",
+                    "sha256": "52736e36dab47c4607a61b21b19f6988e41228c4491f6f995d4c968b1269caac",
                 },
-                "llama-b10588/libllama.0.2.0.dylib": {
-                    "target": "libllama.0.dylib",
-                    "sha256": "60ef12f0e628dfeaf707ca11900097ff27e609827a7827dceda127569b887a67",
+                "llama-b13368/libllama.1.2.0.dylib": {
+                    "target": "libllama.1.dylib",
+                    "sha256": "0c655b4411957e794542ff92b580046b1a4f5b2882341e685faf1cd6f51b8593",
                 },
-                "llama-b10588/libggml.0.21.0.dylib": {
-                    "target": "libggml.0.dylib",
-                    "sha256": "ff6664f0778261f54a3bca59a51a05ed5b37aa1a3bafbab8a57a21030fed7e4a",
+                "llama-b13368/libggml.1.3.0.dylib": {
+                    "target": "libggml.1.dylib",
+                    "sha256": "ebac3289a44b9b2cb882515a84145490b7b6457c1a668bdaaae4a5d7621faf3a",
                 },
-                "llama-b10588/libggml-cpu.0.21.0.dylib": {
-                    "target": "libggml-cpu.0.dylib",
-                    "sha256": "af74bad18ff0600e13eca2e01592e66cbf129091f6a00b36b7ad985212dcce55",
+                "llama-b13368/libggml-cpu.1.3.0.dylib": {
+                    "target": "libggml-cpu.1.dylib",
+                    "sha256": "0259378bd71db757e0bbfdeb77f001c4c223ab7a4d1e9ad452fef159acd31425",
                 },
-                "llama-b10588/libggml-blas.0.21.0.dylib": {
-                    "target": "libggml-blas.0.dylib",
-                    "sha256": "3bc6de095906be6121fb109d48fd177f90b1aec9e0c51d96a6a65e5c2166a51f",
+                "llama-b13368/libggml-blas.1.3.0.dylib": {
+                    "target": "libggml-blas.1.dylib",
+                    "sha256": "9efcc513016dfb65996c12e273a3b1b601b1de63d9bfe42f882c24a605efbeca",
                 },
-                "llama-b10588/libggml-metal.0.21.0.dylib": {
-                    "target": "libggml-metal.0.dylib",
-                    "sha256": "0cf2cf6a5d955524bbcd5087f855d2fbb22ff187bb80aa22f41743fb22f819d1",
+                "llama-b13368/libggml-metal.1.3.0.dylib": {
+                    "target": "libggml-metal.1.dylib",
+                    "sha256": "e2e64c1d09a40fdfaf1eec0f8dc48204baeb338aff1c53c3de227e9dd6605562",
                 },
-                "llama-b10588/libggml-rpc.0.21.0.dylib": {
-                    "target": "libggml-rpc.0.dylib",
-                    "sha256": "af6a9ab1db29b6e7d5c421eb39ab6f3da2b6e0b07ec3446c012624ef4b0a3059",
+                "llama-b13368/libggml-rpc.1.3.0.dylib": {
+                    "target": "libggml-rpc.1.dylib",
+                    "sha256": "36e2ea47816ee35d75dd6c0b0833f9cfac814a4570c9876ff4bef3140a744a0e",
                 },
-                "llama-b10588/libggml-base.0.21.0.dylib": {
-                    "target": "libggml-base.0.dylib",
-                    "sha256": "1cc45592cb8d243811ff118b23805ad206c94b261fdbd001fee4d441563b4058",
+                "llama-b13368/libggml-base.1.3.0.dylib": {
+                    "target": "libggml-base.1.dylib",
+                    "sha256": "fc190dcb463397b2c4625e10d85c11bfe17a62a628101861bb4bf96e2a5ee095",
                 },
             },
         },
@@ -150,104 +152,104 @@ PINS: dict[str, list[dict]] = {
             },
         },
         {
-            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b10588/llama-b10588-bin-win-vulkan-x64.zip",
-            "sha256": "906af65e149b4890d174969875ff6fa2c6e319518cb745b83413706d5fd2d1f5",
+            "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-vulkan-x64.zip",
+            "sha256": "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07",
             "members": {
                 "ggml-base.dll": {
                     "target": "ggml-base.dll",
-                    "sha256": "c11a101013510dc4a8dc541d31c8b1e05ff54cbfdad334bf80a46e4ff87a8fd4",
+                    "sha256": "71ece3f497486a5cd3c08893039b0ae44a8eae3833c157b7ef55e475ba3892c1",
                 },
                 "ggml-cpu-alderlake.dll": {
                     "target": "ggml-cpu-alderlake.dll",
-                    "sha256": "4dbb608492bc0cead7df9bb247b2ecac898ae9b2d1c037276db0fb9753411b57",
+                    "sha256": "3bcf7f7d7f01101e189cbb5758fc33ac9e0f3241d6f9134c1ee792b47077cf90",
                 },
                 "ggml-cpu-cannonlake.dll": {
                     "target": "ggml-cpu-cannonlake.dll",
-                    "sha256": "9bd9097d731f3bcedb9a26d95c4ea33b2388ce9a233215b0501d119980e90ecb",
+                    "sha256": "f9fb5c4033e0655cf11586cba2d3d0100592260e96fcb7351b20ac14fa837537",
                 },
                 "ggml-cpu-cascadelake.dll": {
                     "target": "ggml-cpu-cascadelake.dll",
-                    "sha256": "e89212731aceaa4cf099b52dae962071aec2ad7bf2892c5806531a446f9e80ec",
+                    "sha256": "cbf18d2dd1f2a394c1351ae9ecaeb2b0ccf62592c7120d94b697acd9104b5c64",
                 },
                 "ggml-cpu-cooperlake.dll": {
                     "target": "ggml-cpu-cooperlake.dll",
-                    "sha256": "953eb64ced873b4016fb832fc4801fe0409aac475cc88c6e09399484303e45fd",
+                    "sha256": "f8e5d7440010aa6ebe6d0d0fcee4e3c0b53d6c395ce1c6c25227fff769a893fd",
                 },
                 "ggml-cpu-haswell.dll": {
                     "target": "ggml-cpu-haswell.dll",
-                    "sha256": "4dfa0acb6affa1efa556d043e94cd208af29aa4810e63670089e735503de301d",
+                    "sha256": "f172cffa8600ade4d46d8c0ea403c5f3159b48d589202cfb058a6befd2355c77",
                 },
                 "ggml-cpu-icelake.dll": {
                     "target": "ggml-cpu-icelake.dll",
-                    "sha256": "d2b89cd49c3e7f90a0c3a6fc4568ae566b638a10d8f26ac72b908bc04306877a",
+                    "sha256": "cdad66b5ed5ad8ad16e63f5a77eda192029dac2b1e9808e0810aba174531aadb",
                 },
                 "ggml-cpu-ivybridge.dll": {
                     "target": "ggml-cpu-ivybridge.dll",
-                    "sha256": "067bd5266190a81430c1444af918c735c287df430e77c53f8f43a35fb8c36203",
+                    "sha256": "2192762a2ddf644c67635d2916422be1488a19d84e6de20bc9b142e59d3aeb90",
                 },
                 "ggml-cpu-piledriver.dll": {
                     "target": "ggml-cpu-piledriver.dll",
-                    "sha256": "691a38b555ed6c03579f5cd8163d51e8577d16e39005d5773fd4e6912fdbe5f4",
+                    "sha256": "10c72c810179201b4a6f801a37593f724580f833cde7be6c827bd50df1edb479",
                 },
                 "ggml-cpu-sandybridge.dll": {
                     "target": "ggml-cpu-sandybridge.dll",
-                    "sha256": "6754b1e103aa3788b8d3c93caab27abc06719d2d28c8291d1d6597d815766442",
+                    "sha256": "7fd77da17d81509ede9978177f95d8590e3157bb9d2fb00ae7f71b38a3614ec0",
                 },
                 "ggml-cpu-sapphirerapids.dll": {
                     "target": "ggml-cpu-sapphirerapids.dll",
-                    "sha256": "b72b53f24d901ee3df87758f6364fd4337b73d0097202e0f74580862fa980165",
+                    "sha256": "0c736ece3cd7d1c9b53d41a0caa2d8beee5d6ab927582585e3439f1a5caa6c3c",
                 },
                 "ggml-cpu-skylakex.dll": {
                     "target": "ggml-cpu-skylakex.dll",
-                    "sha256": "c65fd4ceadc76c28d44319a5a3dd92d4bf3ce2a2dfd2b656cf66b5c029acdda1",
+                    "sha256": "d71160cdb034b017c238b352cbbbbe6750d7a9358245183e608ff55df2c843e5",
                 },
                 "ggml-cpu-sse42.dll": {
                     "target": "ggml-cpu-sse42.dll",
-                    "sha256": "1024c81019618f86afe2e0cf4d6c2831bb8924ace09412fd1c359b81e6890845",
+                    "sha256": "4b80a936290ef3a493569c122ae7b0751cb56fd721640c9d70592a9f83a771d8",
                 },
                 "ggml-cpu-x64.dll": {
                     "target": "ggml-cpu-x64.dll",
-                    "sha256": "272ed607d294c4c544a42307c8e199e8cfe3a897e1db6e304628e8a836634f0e",
+                    "sha256": "d23cd00a3fe8eed14f99b91a73187f2d1e900d0ddfb8673780159d14e223d416",
                 },
                 "ggml-cpu-zen4.dll": {
                     "target": "ggml-cpu-zen4.dll",
-                    "sha256": "70c4cb299c8a1119db24173d849b51ab33cf838c98349ad422a799cc719bbd3b",
+                    "sha256": "e72f464e72aa0f2ceb876bbc33efab741e7de67a62c02fb94160cac5653f5eaf",
                 },
                 "ggml-rpc.dll": {
                     "target": "ggml-rpc.dll",
-                    "sha256": "1aa925a4e436e437a4b48c493ef62a0daae299efdf966c8c824a9eeca5e40209",
+                    "sha256": "34ab7d24aaa15eadd571c1568052a1dce35f35bab84b8faece53d17361bdb75c",
                 },
                 "ggml-vulkan.dll": {
                     "target": "ggml-vulkan.dll",
-                    "sha256": "0fefae7ed4c19f08788184052578d2e85e092b4653d44393ec5d13bb1ebe4abf",
+                    "sha256": "9eed4cc83f20c1d04f8085b8a2fb0aa6f33ab3eec24de43b8a4f1efbacbdc3fd",
                 },
                 "ggml.dll": {
                     "target": "ggml.dll",
-                    "sha256": "b7feb6fba7e63377233afd9146b0ca0b1e36369e7a13a12896975e5bfb992f65",
+                    "sha256": "7e929a23a5c800668d81862aad853286cf23c828651bf8adfef38567c85fd3d7",
                 },
                 "libomp.dll": {
                     "target": "libomp.dll",
-                    "sha256": "a12116ba72d1d6820407cf30be23da04ce79d6bb8a71a5ee71759c5a1faa6f1c",
+                    "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
                 },
                 "llama-common.dll": {
                     "target": "llama-common.dll",
-                    "sha256": "c94cab2feb7f9a9a5b191619848f7c47f946da88961e0d09917e9e275cd10860",
+                    "sha256": "953a9c36db72f4edc162a728ef9cb9b02da7d85bbb0d1b0eaeb031a552361ebb",
                 },
                 "llama-server-impl.dll": {
                     "target": "llama-server-impl.dll",
-                    "sha256": "4344686908c4d481349443e5d8643ba532fe4a9c74319ce1d4c621096cd211e5",
+                    "sha256": "31923b72b5b436294df62dc2804ece4bbffc30228166bc0cad6b9e3f63b6703c",
                 },
                 "llama-server.exe": {
                     "target": "llama-server.exe",
-                    "sha256": "9a0d241988d0ccc89e7062be4779923f5cee6f6621e9175fe6ed67d2201e0c99",
+                    "sha256": "489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2",
                 },
                 "llama.dll": {
                     "target": "llama.dll",
-                    "sha256": "f421778948695b1b20b8f091fd92cffabbb3f3e612a08287d4125f63ffbf4b68",
+                    "sha256": "626c7a7d36af55e49eafafa7027006d3acce3514330be559d9c49376d7251d8e",
                 },
                 "mtmd.dll": {
                     "target": "mtmd.dll",
-                    "sha256": "d536d0534d73742bfef632a5a78b3f601ee97a081a8d2341ce6bc5dc42c9238e",
+                    "sha256": "987ae9aba8773228d4c0043a60f0ffff833693fc9e2c0fd6268f4f2058119ca2",
                 },
             },
         },

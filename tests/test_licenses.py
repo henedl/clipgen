@@ -261,6 +261,8 @@ def _non_package_rows() -> dict[str, bool]:
     return {
         f"FFmpeg {_pinned_ffmpeg_version()} (ffmpeg)": "ffmpeg" in pinned,
         "llama.cpp (llama-server)": "llama-server" in pinned,
+        "Shaderc, SPIRV-Tools (in llama.cpp)": "ggml-vulkan.dll" in pinned,
+        "glslang (in llama.cpp)": "ggml-vulkan.dll" in pinned,
         "Python (interpreter)": (_ROOT / "build" / "clipgen.spec").is_file(),
         "Silero VAD": "faster-whisper" in closure,
         "OpenSSL (in cryptography)": "cryptography" in closure,
