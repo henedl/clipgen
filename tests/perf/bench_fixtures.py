@@ -22,6 +22,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import bench_common as bc
+
 SEVERITIES = ("Critical", "Serious", "Moderate", "Minor")
 HEADERS = ("Count", "Reported", "Severity", "Category", "Observation", "Summary")
 
@@ -226,6 +228,8 @@ def make_long_video(
 
 
 def _probe_duration(path: Path) -> float:
+    if shutil.which("ffprobe") is None:
+        raise SystemExit(bc.NO_FFPROBE)
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
         + ["-of", "csv=p=0", str(path)],

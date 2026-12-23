@@ -46,6 +46,11 @@ def test_no_hand_rolled_repo_root_paths() -> None:
     _assert_frozen(_count_hits(r"Path\(__file__\)"), baseline, "Path(__file__)")
 
 
+def test_source_never_names_ffprobe() -> None:
+    """The bundle ships ffmpeg only; video.probe_video_properties reads its log."""
+    _assert_frozen(_count_hits(r"(?i)ffprobe"), {}, "ffprobe")
+
+
 def _count_input_calls() -> dict[str, int]:
     counts = {}
     for name, text in sorted(_SOURCES.items()):

@@ -233,9 +233,11 @@ jobs:
           # titlecards, hardware encode) silently degrade when the bundled
           # build lacks a library — fail here on provider config drift instead.
           FF="$(find dist/clipgen.app -type f -name ffmpeg -path "*/bin/*" | head -1)"
-          FP="$(find dist/clipgen.app -type f -name ffprobe -path "*/bin/*" | head -1)"
-          test -n "$FF" && test -n "$FP"
-          "$FP" -version | head -1
+          test -n "$FF" || { echo "::error::bundle lacks ffmpeg"; exit 1; }
+          # A second full copy of FFmpeg that nothing runs.
+          if find dist/clipgen.app -iname "*ffprobe*" | grep -q .; then
+            echo "::error::ffprobe is back in the bundle"; exit 1
+          fi
           for enc in libx264 libwebp libvpx-vp9 h264_videotoolbox; do
             "$FF" -hide_banner -encoders | grep -q " $enc " \
               || { echo "::error::bundled ffmpeg lacks encoder $enc"; exit 1; }
@@ -276,8 +278,8 @@ jobs:
         run: |
           set -euo pipefail
           # cv2 is self-built with -DWITH_FFMPEG=OFF (wheel step above), so the
-          # only GPL FFmpeg allowed in the bundle is the pinned ffmpeg/ffprobe
-          # executables under bin/ — separate programs, mere aggregation, and
+          # only GPL FFmpeg allowed in the bundle is the pinned ffmpeg
+          # executable under bin/ — a separate program, mere aggregation, and
           # THIRD-PARTY-LICENSES says exactly that. Any FFmpeg *library* in the
           # bundle would be loaded in-process and silently turn the DMG's
           # licensing text false, so fail the build instead. This also catches
@@ -334,7 +336,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ff = "dist/clipgen/lib/bin/ffmpeg.exe"
-          & dist/clipgen/lib/bin/ffprobe.exe -version | Select-Object -First 1
+          # A second full copy of FFmpeg that nothing runs.
+          if (Get-ChildItem -Recurse dist/clipgen -Filter *ffprobe*) {
+            throw "ffprobe is back in the bundle"
+          }
           $encoders = & $ff -hide_banner -encoders
           foreach ($name in "libx264", "libwebp", "libvpx-vp9") {
             if (-not ($encoders | Select-String -Quiet " $name ")) {
@@ -440,6 +445,25 @@ jobs:
               || { echo "::error::the frozen app found nothing with: $scan"; exit 1; }
           done
 
+      - name: Test media probing with the bundled ffmpeg
+        # The checks workflow is Linux only; this covers Windows and the shipped build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            BIN="$PWD/dist/clipgen/lib/bin"
+          else
+            BIN="$PWD/dist/clipgen.app/Contents/Frameworks/bin"
+          fi
+          export PATH="$BIN:$PATH"
+          # These tests skip without ffmpeg; that must fail here.
+          [[ "$(command -v ffmpeg)" == "$BIN/"* ]] \
+            || { echo "::error::ffmpeg does not resolve to the built app"; exit 1; }
+          # After PyInstaller, so pytest cannot reach the bundle; version from uv.lock.
+          uv export -q --locked --extra dev --no-hashes --no-emit-project -o build/test-constraints.txt
+          uv pip install --constraints build/test-constraints.txt pytest
+          uv run --no-sync python -m pytest -c tests/pytest.ini -rs --durations=5 tests/test_media_probe.py
+
       - name: Ad-hoc codesign the .app bundle (macOS)
         if: matrix.os == 'macos-latest'
         run: |
@@ -466,19 +490,19 @@ jobs:
              clipgen.app and it opens in its own window. You won't see this
              message again.
 
-          Nothing else to install: ffmpeg and ffprobe (video cutting and
-          inspection) and llama-server (the local AI runtime behind summaries
-          and reports) are bundled inside the app. AI models download on
-          first use, with your confirmation.
+          Nothing else to install: ffmpeg (video cutting and inspection) and
+          llama-server (the local AI runtime behind summaries and reports) are
+          bundled inside the app. AI models download on first use, with your
+          confirmation.
 
           LICENSING
 
           clipgen is MIT-licensed and lives at https://github.com/henedl/clipgen.
-          The bundled ffmpeg and ffprobe executables are GPL-3.0-or-later free
-          software that clipgen runs strictly as separate programs, so they do
-          not change the license of the app itself. See the THIRD-PARTY-LICENSES
-          file next to this one for the full notices and for where to get the
-          corresponding source code. You can also print it with:
+          The bundled ffmpeg executable is GPL-3.0-or-later free software that
+          clipgen runs strictly as a separate program, so it does not change the
+          license of the app itself. See the THIRD-PARTY-LICENSES file next to
+          this one for the full notices and for where to get the corresponding
+          source code. You can also print it with:
 
               /Applications/clipgen.app/Contents/MacOS/clipgen --licenses
 
@@ -534,8 +558,8 @@ jobs:
           * This zip - portable. Unzip the folder anywhere (a USB stick works)
             and run clipgen.exe. Keep clipgen.exe and lib\ together.
 
-          Nothing else to install: ffmpeg and ffprobe (video cutting and
-          inspection, GPL-licensed, run as separate programs) and llama-server
+          Nothing else to install: ffmpeg (video cutting and inspection,
+          GPL-licensed, run as a separate program) and llama-server
           (the MIT-licensed local AI runtime behind summaries and reports) are
           bundled in lib\bin\. AI models download on first use, with your
           confirmation. See THIRD-PARTY-LICENSES in this folder for license
@@ -586,12 +610,19 @@ jobs:
           # python312.dll before argv, so this catches a broken payload too).
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $ver = $env:GITHUB_REF_NAME } else { $ver = 'dev' }
+          # Stand in for an older install: only the retired ffprobe may go.
+          $bin = "$env:LOCALAPPDATA\Programs\clipgen\lib\bin"
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          Set-Content "$bin\ffprobe.exe" "old"
+          Set-Content "$bin\keep.txt" "keep"
           # Start-Process -Wait is required: setup.exe is a GUI-subsystem
           # binary, so invoking it with `&` returns immediately and
           # $LASTEXITCODE would be stale.
           $p = Start-Process -FilePath "dist/clipgen-$ver-setup.exe" `
             -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+          if (Test-Path "$bin\ffprobe.exe") { throw "the upgrade left ffprobe.exe behind" }
+          if (-not (Test-Path "$bin\keep.txt")) { throw "the upgrade deleted more than ffprobe.exe" }
           $exe = "$env:LOCALAPPDATA\Programs\clipgen\clipgen.exe"
           $out = & $exe --help
           if ($LASTEXITCODE -ne 0) { throw "installed clipgen.exe --help exited with $LASTEXITCODE" }

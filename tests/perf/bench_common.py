@@ -146,6 +146,9 @@ def print_failure(name: str, result: dict[str, Any]) -> None:
         print("    " + tail.replace("\n", "\n    "))
 
 
+NO_FFPROBE = "The perf benches need ffprobe on PATH (it comes with ffmpeg)."
+
+
 def probe_fixture(path: Path, *, keyframes: bool = False) -> dict[str, Any] | None:
     """``{duration, width, height, fps, has_audio}`` of *path*, or None.
 
@@ -169,6 +172,8 @@ def probe_fixture(path: Path, *, keyframes: bool = False) -> dict[str, Any] | No
             check=False,
         )
         info = json.loads(proc.stdout)
+    except FileNotFoundError:
+        raise SystemExit(NO_FFPROBE) from None
     except (OSError, ValueError):
         return None
     video = next(

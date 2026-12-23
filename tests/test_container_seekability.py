@@ -37,11 +37,11 @@ def _box(kind: bytes, body: bytes = b"") -> bytes:
 
 
 def _have_ffmpeg() -> bool:
-    return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+    return shutil.which("ffmpeg") is not None
 
 
 requires_ffmpeg = pytest.mark.skipif(
-    not _have_ffmpeg(), reason="needs real ffmpeg/ffprobe to build container fixtures"
+    not _have_ffmpeg(), reason="needs real ffmpeg to build container fixtures"
 )
 
 
@@ -86,7 +86,7 @@ def _properties(path) -> dict:
 def containers(tmp_path_factory):
     """Two otherwise-identical clips: one fragmented, one normal."""
     if not _have_ffmpeg():
-        pytest.skip("needs real ffmpeg/ffprobe")
+        pytest.skip("needs real ffmpeg")
     directory = tmp_path_factory.mktemp("containers")
     fragmented = directory / "study_P90.mp4"
     normal = directory / "study_P91.mp4"
@@ -114,7 +114,7 @@ class TestProbeContainerSeekability:
         assert probed["browser_seekable"] is True
         assert probed["header_duration"] == pytest.approx(2.0, abs=0.5)
 
-    def test_ffprobe_cannot_tell_the_two_apart(self, containers):
+    def test_ffmpeg_cannot_tell_the_two_apart(self, containers):
         """Guards the premise: this is not something an existing probe caught.
 
         ffmpeg reads the fragmented file via its mfra index, so duration and

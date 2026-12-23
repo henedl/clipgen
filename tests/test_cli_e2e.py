@@ -23,8 +23,10 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 pytestmark = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
-    reason="needs real ffmpeg/ffprobe to cut media",
+    shutil.which("ffmpeg") is None, reason="needs real ffmpeg to cut media"
+)
+requires_ffprobe = pytest.mark.skipif(
+    shutil.which("ffprobe") is None, reason="needs ffprobe to check the output"
 )
 
 _TIMEOUT = 120
@@ -95,6 +97,7 @@ def _duration(path: Path) -> float:
     return float(result.stdout.strip())
 
 
+@requires_ffprobe
 def test_line_mode_cuts_each_participant_and_records_the_manifest(project, tmp_path):
     process, out = _run_cli(tmp_path, project, project / "clipgen-ui.xlsx", "-l", "6")
 
@@ -115,6 +118,7 @@ def test_line_mode_cuts_each_participant_and_records_the_manifest(project, tmp_p
     }
 
 
+@requires_ffprobe
 def test_reel_mode_joins_the_selected_cells_into_one_video(project, tmp_path):
     process, out = _run_cli(
         tmp_path,

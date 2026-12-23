@@ -8,7 +8,7 @@ The notice file opens with a fixed-width table listing every bundled component::
 
     Component                       License
     -----------------------------   ---------------
-    FFmpeg 9.1 (ffmpeg + ffprobe)   GPL-3.0-or-later
+    FFmpeg 9.1 (ffmpeg)             GPL-3.0-or-later
     gspread                         MIT
 
 Only FFmpeg names a version, since its build decides GPL versus LGPL. Two

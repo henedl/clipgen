@@ -1543,8 +1543,7 @@ def main() -> None:
 
     # A windowed launch has no console; set this before anything can abort startup.
     utils.GUI_LAUNCH = _use_desktop_window(args) and _resolve_web_mode(args) is not None
-    # Bundled ffmpeg/ffprobe must beat system copies; Homebrew (appended next) is
-    # the fallback. Run before shutil.which.
+    # Bundled ffmpeg must beat system copies. Run before shutil.which.
     utils.prepend_bundled_bin_to_path()
     # Finder gives GUI processes a bare PATH without Homebrew, hiding ffmpeg.
     utils.augment_path_for_gui_launch()

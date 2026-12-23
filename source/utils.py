@@ -446,7 +446,7 @@ def prepend_bundled_bin_to_path() -> str | None:
     Returns the directory that was (or already is) at the head, or None when
     there is nothing to do (source runs, or a bundle without a bin/ dir).
 
-    The desktop builds ship pinned ffmpeg/ffprobe under <bundle>/bin (see
+    The desktop builds ship a pinned ffmpeg under <bundle>/bin (see
     build/fetch_binaries.py). Unlike ``augment_path_for_gui_launch`` this
     *prepends*: the app must run the ffmpeg it was built and feature-verified
     with, not whatever an older Homebrew install resolves to — the escape
