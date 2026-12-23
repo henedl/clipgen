@@ -114,8 +114,9 @@ from scratch. That is the entire 16× difference. One-file is also deprecated in
 windowed mode on macOS and **becomes a hard error in PyInstaller v7.0**.
 
 Cost of one-dir: download 261 MB → 309 MB, on disk 261 MB → 799 MB. Worth it.
-With the bundled ffmpeg/ffprobe (2026-08): download ~386 MB, on disk ~925 MB — the two static
-binaries add ~130 MB uncompressed. Startup is unaffected (measured 2.1 s post-bundling).
+Sizes in 2026-12, with only ffmpeg bundled: macOS 159 MB DMG, 344 MB on disk; Windows 253 MB zip,
+193 MB installer, 566 MB on disk. Dropping ffprobe saved 66 MB (macOS) and 110 MB (Windows) on disk.
+Bundling ffmpeg did not change startup (2.1 s).
 
 ## Frozen path resolution — three different roots
 
