@@ -56,7 +56,7 @@ from typing import Any
 import bench_common as bc
 import bench_fixtures as bf
 
-# Missing required flags refuse the task and report only ffprobe.run.
+# Missing required flags refuse the task and report only probe.run.
 TOOL_FLAGS: dict[str, list[str]] = {
     "color": ["--ss-target-color", "#FF0000", "--ss-tolerance", "20,30,30"],
     "change": ["--ss-threshold", "0.05"],

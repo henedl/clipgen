@@ -40,7 +40,7 @@ SEED = {
     "scan.fast_filter": (0.012, 962, None),
     "heatmap.gifs": (1.008, 1, None),
     "heatmap.grid_layers": (0.001, 1, None),
-    "ffprobe.run": (0.039, 1, None),
+    "probe.run": (0.039, 1, None),
 }
 
 

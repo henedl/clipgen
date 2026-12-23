@@ -294,7 +294,7 @@ def test_run_clipgen_failed_exit_with_partial_labels_is_invalid(monkeypatch, tmp
     _fake_subprocess(
         monkeypatch,
         returncode=1,
-        doc={"mode": "profile", "labels": {"ffprobe.run": {}}},
+        doc={"mode": "profile", "labels": {"probe.run": {}}},
     )
     result = bc.run_clipgen([], tmp_path, required_labels=["pipeline.clip"])
     assert result["valid"] is False

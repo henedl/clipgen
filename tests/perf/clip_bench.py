@@ -124,7 +124,7 @@ def summarize(doc: dict[str, Any]) -> dict[str, Any]:
             }
             for label, r in ffmpeg.items()
         },
-        "ffprobe_n": int(get("ffprobe.run")["count"]),
+        "probe_n": int(get("probe.run")["count"]),
         "cards_s": wrap["seconds"],
         "cards_copy": int(get("titlecard.copy")["count"]),
         "cards_reencode": int(get("titlecard.reencode")["count"]),

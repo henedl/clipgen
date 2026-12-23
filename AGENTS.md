@@ -4,7 +4,7 @@ This document contains project facts: architecture, data structures, gotchas, co
 
 ## Project overview
 
-clipgen is a tool for user researchers that generates clips from timestamps. It uses **gspread** for Google Sheets access, **openpyxl** for Excel, and **ffmpeg/ffprobe** for media processing. It also provides video and audio analysis in the **Screenspace** and **Transcript** tools.
+clipgen is a tool for user researchers that generates clips from timestamps. It uses **gspread** for Google Sheets access, **openpyxl** for Excel, and **ffmpeg** for media processing. It also provides video and audio analysis in the **Screenspace** and **Transcript** tools.
 
 ## Quick commands
 
@@ -121,7 +121,7 @@ The version lives in [build/VERSION](build/VERSION). Agents bump the patch numbe
 
 - Textual-based TUI support (tui.py, TEXTUAL_TUI) has been removed; prefer CLI prompts and the HTML timeline viewer for interactive features.
 - `generate_list()`, `sheet.find()`, and `sheet.get_all_values()` are Google Sheets API calls and heavily rate-limited. Repeated calls get throttled **without warnings**, which masquerades as bugs (e.g. silently skipped timestamps) and makes development difficult.
-- **A fragmented MP4 (OBS "fragmented recording") looks healthy server-side and is broken in the browser.** Detect with `video.probe_container_seekability()` — never ffprobe, which cannot tell the containers apart — and fix with `video.remux_to_faststart()`. Full story: the probe's docstring in [video.py](source/video.py).
+- **A fragmented MP4 (OBS "fragmented recording") looks healthy server-side and is broken in the browser.** Detect with `video.probe_container_seekability()` — never an ffmpeg probe, which cannot tell the containers apart — and fix with `video.remux_to_faststart()`. Full story: the probe's docstring in [video.py](source/video.py).
 - **All Python modules live in [source/](source/); the repo root holds only the `clipgen.py` launcher.** `source/` is not a package — it goes on `sys.path` and modules import by bare name (`import config`). A new module must also be listed in `pyproject.toml` `[tool.setuptools] py-modules`, or installed/frozen builds die with `ModuleNotFoundError` (source-tree pytest masks the omission; `tests/test_packaging.py` guards it). Repo-root paths resolve through `utils.get_bundled_assets_root()`, never a hand-rolled `Path(__file__).parent` (`tests/test_source_conventions.py` bans it). God-file splits: [agents/skills/split-module/SKILL.md](agents/skills/split-module/SKILL.md).
 - **Native window chrome cannot be reasoned about, only measured.** Before touching [desktop_chrome.py](source/desktop_chrome.py), run `uv run clipgen.py --open --window desktop -v` and read the printed titlebar view shapes; three fixes written from plausible models were all wrong. The module docstring holds the full story (Sequoia sharing-pill behavior, the notification gap, the deferred re-check chain).
 - **Browser UIs are hub + satellite.** Six pages share state through a `window.Clipgen*` namespace (`SS`/`TS`/`STUDIO`/`OV`/`WF`/`CO`) with same-named guarded delegators in the hub. A bare cross-file reference to a moved `var` throws a runtime `ReferenceError` that `node --check` cannot see, and load order is a contract. Procedure and worked examples: [agents/skills/carve-satellite/SKILL.md](agents/skills/carve-satellite/SKILL.md); file inventory: the `assets/web/` row in [agents/ARCHITECTURE.md](agents/ARCHITECTURE.md); guard: `tests/test_frontend_satellite_wiring.py`.

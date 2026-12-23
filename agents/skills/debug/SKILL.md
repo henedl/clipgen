@@ -19,7 +19,7 @@
 ## Media / encoding issues
 
 - **Titlecard encoding fails / `drawtext` missing** — Homebrew's default ffmpeg 8.x may be built without libfreetype, so the `drawtext` filter is absent. Rebuild ffmpeg with drawtext support, or disable titlecards.
-- **Video plays server-side but breaks in the browser** (duration `Infinity`, seeks land wrong, multi-GB file must fully download) — a fragmented MP4 (OBS "fragmented recording"). ffmpeg reads it fine via the `mfra` tail box; browsers don't. Detect with `video.probe_container_seekability()` (never ffprobe — it cannot tell the containers apart); fix with `video.remux_to_faststart()`. Full story: `probe_container_seekability`'s docstring in [video.py](../../../source/video.py).
+- **Video plays server-side but breaks in the browser** (duration `Infinity`, seeks land wrong, multi-GB file must fully download) — a fragmented MP4 (OBS "fragmented recording"). ffmpeg reads it fine via the `mfra` tail box; browsers don't. Detect with `video.probe_container_seekability()` (never an ffmpeg probe — it cannot tell the containers apart); fix with `video.remux_to_faststart()`. Full story: `probe_container_seekability`'s docstring in [video.py](../../../source/video.py).
 
 ## Web UI issues
 

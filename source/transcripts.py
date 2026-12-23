@@ -675,7 +675,7 @@ def _resolve_audio_index(video_path: str, requested: int | None) -> int:
     ``video.pick_speech_audio_track`` over the file's track names, so a session
     whose participant mic landed on track 2 transcribes the mic rather than the
     system audio. The probe is cached by (path, mtime_ns) in video.py, so callers
-    that already probed pay a dict lookup, not a second ffprobe.
+    that already probed pay a dict lookup, not a second probe.
     """
     if requested is not None:
         return requested

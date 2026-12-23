@@ -54,7 +54,7 @@ encode/extract subprocess, split by the caller's job: `cut`, `card`,
 copy-safe), `reel`, `screenshot`, `gif`, `compress`, `mux`, `burn`, `remux`,
 `normalize`; bare `ffmpeg.run` is only the untagged fallback — a carded clip
 is three subprocesses and one bucket could not say which one cost) /
-`ffmpeg.bytes` and `ffprobe.run` (duration / props / keyframe
+`ffmpeg.bytes` and `probe.run` (duration / props / keyframe
 probes — the label `_parallel_probe` was measured without). `media_cache.*`,
 `video.*_cache.*`, and `screenspace.*_cache.*` (hit/miss counters; the last
 covers the frame-JPEG, decoded-frame, and pin-OCR LRUs in
@@ -114,7 +114,7 @@ profile | os                               threads=1  wakeups=11175  disk_read=1
 ```
 
 - `cpu` is this process, all threads, native pools included (CTranslate2,
-  onnxruntime, OpenCV). `children` is every finished ffmpeg and ffprobe.
+  onnxruntime, OpenCV). `children` is every finished ffmpeg.
   `cores` is their sum over wall time. **A scan is ffmpeg-bound: read
   `children`, not `cpu`.** Whisper is the reverse.
 - `mem` is the **physical footprint**, the figure Activity Monitor shows.
@@ -304,7 +304,7 @@ uv run clipgen.py --ss-task change P01 --ss-threshold 0.05 --ss-interval 0.1 \
 
 `--ss-threshold` (and the tool's other required flags) is load-bearing: without
 it `change` / `similarity` / `inactivity` / `flow` / `template` refuse to
-build a task, and the report is just `ffprobe.run` — which looks like a
+build a task, and the report is just `probe.run` — which looks like a
 fast-filter skip. **For the whole-sweep comparison, don't hand-roll the
 per-tool loop** — `tests/perf/scan_bench.py` owns the canonical flag set per
 tool, builds the fixture on demand, wipes each tool's output dir (a cached
@@ -585,7 +585,7 @@ CLIPGEN_UI_CHECK=1 uv run --extra ui python tests/ui/shot.py transcripts \
 - `workflows.batch_child ÷ workflows.batch_wall` is the same ratio for
   `WORKFLOWS_BATCH_WORKERS`. `workflows.node <type>` splits a graph so a slow
   Transcribe node is not mistaken for canvas overhead (`workflows.renderAllNodes`).
-- `ffprobe.run` is probe I/O (duration / props / keyframe gap). It is *not*
+- `probe.run` is probe I/O (duration / props / keyframe gap). It is *not*
   folded into `ffmpeg.run.*` — a reel-validation storm is a probe problem, and
   `_parallel_probe` cannot be proven if the label does not exist.
 - `titlecard.copy` vs `titlecard.reencode` counts (not durations) tell you which

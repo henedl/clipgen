@@ -1,4 +1,4 @@
-"""Screenspace frame extraction (ffmpeg pipe + ffprobe)."""
+"""Screenspace frame extraction (ffmpeg pipe + probe)."""
 
 import queue
 import re
@@ -594,7 +594,7 @@ def build_timelapse_command(
 
 
 def _probe_video_meta(video_path: str) -> tuple[float, float]:
-    """Return ``(fps, duration)`` via ffprobe."""
+    """Return ``(fps, duration)`` from the cached probe."""
     props = video.probe_video_properties(video_path)
     if props and props.get("fps", 0) > 0 and props.get("duration", 0) > 0:
         return (props["fps"], props["duration"])

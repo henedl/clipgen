@@ -613,7 +613,7 @@ def api_participants() -> FlaskResponse:
     for info in result:
         info["agent_errors"] = _orchestrator.errors_for(info["id"])
 
-    # stat() and ffprobe I/O runs outside the lock; it used to block every route.
+    # stat() and probe I/O runs outside the lock; it used to block every route.
     for info in result:
         if not info["has_video"]:
             continue
@@ -1231,7 +1231,7 @@ def api_audio_info(participant: str) -> FlaskResponse:
     """Return the participant's audio-track layout (count + per-track labels).
 
     Lazy per-participant probe (cached in ``video`` by file mtime) so the
-    ``/api/participants`` list endpoint stays free of an ffprobe per participant.
+    ``/api/participants`` list endpoint stays free of a probe per participant.
     Multi-part participants share the first part's audio setup.
 
     ``auto_index`` is the track transcription would auto-pick, computed by the
@@ -2729,7 +2729,7 @@ def api_intake_poll() -> FlaskResponse:
     Collapses the Studio intake client's four transcript polls (transcribe
     status, model-status, participants, marks) into one request. ``agents_running``
     is read straight from the orchestrator's in-memory in-flight tracking, so —
-    unlike /api/participants — this never stat()s or ffprobe()s a video file."""
+    unlike /api/participants — this never stat()s or probes a video file."""
     tasks_running = False
     if _worker:
         for t in _worker.get_all_tasks(include_partials=False):
