@@ -28,6 +28,7 @@ from typing import Any
 import config
 import desktop_chrome
 import desktop_menu
+import llm_client
 import profiling
 import server
 import server_utils
@@ -221,13 +222,15 @@ def _on_resized(width: float, height: float) -> None:
 
 
 def _on_closing() -> None:
-    """Flush the pending rect before the window goes away.
+    """Flush the pending rect and stop the AI server before the window goes away.
 
     Must not return False: closing is a locking event and Event.set treats a
     False from any handler as "cancel the close", which would leave the user
     with an unclosable window.
     """
     _flush_geometry()
+    # Cmd+Q ends the process without Python's exit hooks.
+    llm_client._terminate_server()
 
 
 def _is_visible_on(x: int, y: int, width: int, height: int, screens: list[Any]) -> bool:

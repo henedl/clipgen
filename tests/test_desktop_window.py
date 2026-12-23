@@ -123,6 +123,17 @@ def test_closing_handler_returns_none(monkeypatch):
     assert desktop._on_closing() is None
 
 
+def test_closing_stops_the_ai_server(monkeypatch):
+    """Cmd+Q skips atexit; an orphaned server would outlive the app."""
+    stopped = []
+    monkeypatch.setattr(desktop, "_geometry", None)
+    monkeypatch.setattr(
+        desktop.llm_client, "_terminate_server", lambda: stopped.append(1)
+    )
+    desktop._on_closing()
+    assert stopped == [1]
+
+
 def test_move_and_resize_update_only_their_own_axis(monkeypatch):
     monkeypatch.setattr(desktop, "_geometry", (10, 20, 1440, 900))
     monkeypatch.setattr(desktop, "_schedule_geometry_persist", lambda: None)
