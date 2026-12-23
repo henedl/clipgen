@@ -61,11 +61,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Bump a leg's rev when its build below changes.
           - os: macos-latest
             platform: macos13-arm64
+            rev: v2
           # Not windows-latest: the sdist asks for the Visual Studio 2022 generator.
           - os: windows-2022
             platform: win-x64
+            rev: v3
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -76,8 +79,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/opencv-wheel
-          # Bump the trailing -v2 when the build below changes.
-          key: opencv-slim-4.14.0.94-cp312-${{ matrix.platform }}-v2
+          key: opencv-slim-4.14.0.94-cp312-${{ matrix.platform }}-${{ matrix.rev }}
 
       - name: Setup uv (cache miss)
         if: steps.opencv-wheel.outputs.cache-hit != 'true'
@@ -108,15 +110,15 @@ jobs:
           SRC=opencv_python_headless-4.14.0.94
           # The sdist takes any scikit-build; 1.0 dropped the API its setup.py calls.
           echo "scikit-build==0.19.1" > opencv-build-constraints.txt
-          patch_setup() {
-            grep -qE "$1" "$SRC/setup.py" \
-              || { echo "::error::setup.py changed; review the patch for: $1"; exit 1; }
-            sed -E -i.bak "s|$1|$2|" "$SRC/setup.py"
+          patch_source() {
+            grep -qE "$2" "$SRC/$1" \
+              || { echo "::error::$1 changed; review the patch for: $2"; exit 1; }
+            sed -E -i.bak "s|$2|$3|" "$SRC/$1"
           }
           # setup.py insists on the FFmpeg DLL on Windows; this build has none.
-          patch_setup '^( *)\[r"bin/opencv_videoio_ffmpeg.*$' '\1[]'
+          patch_source setup.py '^( *)\[r"bin/opencv_videoio_ffmpeg.*$' '\1[]'
           # Ship the license files OpenCV installs for the libraries it compiled.
-          patch_setup '^( *)"cv2\.data": \[  # OPENCV_OTHER_INSTALL_PATH$' \
+          patch_source setup.py '^( *)"cv2\.data": \[  # OPENCV_OTHER_INSTALL_PATH$' \
             '\1"cv2.licenses": [r".*/licenses/.*"], "cv2.data": ['
           # tests/test_cv2_surface.py keeps source/ inside these modules.
           FLAGS=(
@@ -128,8 +130,12 @@ jobs:
             -DWITH_OPENEXR=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF
             -DWITH_OPENJPEG=OFF -DWITH_JASPER=OFF -DWITH_AVIF=OFF
           )
-          export ENABLE_HEADLESS=1 CMAKE_ARGS="${FLAGS[*]}"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
+            # Drops IPP's wrappers. Keep IPP: Template and Shape scans need it.
+            FLAGS+=(-DBUILD_IPP_IW=OFF)
+            # This one declaration ignores the flag and breaks the link.
+            patch_source opencv/hal/ipp/include/ipp_hal_imgproc.hpp \
+              '^(#if IPP_VERSION_X100 >= 202600)$' '\1 \&\& defined(HAVE_IPP_IW)'
             # CI_BUILD picks the generator; the default, Ninja, rejects -A x64.
             export CI_BUILD=1 CMAKE_BUILD_PARALLEL_LEVEL="$NUMBER_OF_PROCESSORS"
           else
@@ -140,6 +146,7 @@ jobs:
             CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"
             export CMAKE_BUILD_PARALLEL_LEVEL CXXFLAGS
           fi
+          export ENABLE_HEADLESS=1 CMAKE_ARGS="${FLAGS[*]}"
           uv build --wheel --python 3.12 \
             --build-constraints opencv-build-constraints.txt \
             --out-dir "$OUT" "$SRC"

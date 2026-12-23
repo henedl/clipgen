@@ -63,11 +63,19 @@ def check_wheel(write: bool) -> str | None:
         return f"cv2 has modules {built and built.group(1)!r}, not {sorted(_MODULES)}"
     if "FFMPEG" in info:
         return "cv2 has FFmpeg enabled"
+    if sys.platform == "win32":
+        # Without IPP, Template and Shape scans slow down; its wrappers only add size.
+        if cv2.ipp.getIppVersion() == "disabled":
+            return "cv2 lacks Intel IPP"
+        if not re.search(r"Intel IPP IW:\s+NO", info):
+            return "cv2 contains the Intel IPP wrappers"
     missing = sorted(used_names() - set(dir(cv2)))
     if missing:
         return f"cv2 lacks {missing}, which source/ calls"
     licenses = {p.name for p in (Path(cv2.__file__).parent / "licenses").glob("*")}
     wanted = {"libpng-LICENSE", "libjpeg-turbo-LICENSE.md", "zlib-LICENSE"}
+    if sys.platform == "win32":
+        wanted |= {"ippicv-EULA.rtf", "ippicv-third-party-programs.txt"}
     if not wanted <= licenses:
         return f"cv2 lacks license files {sorted(wanted - licenses)}"
     if write:
