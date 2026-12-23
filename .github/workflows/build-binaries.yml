@@ -136,6 +136,14 @@ jobs:
             # This one declaration ignores the flag and breaks the link.
             patch_source opencv/hal/ipp/include/ipp_hal_imgproc.hpp \
               '^(#if IPP_VERSION_X100 >= 202600)$' '\1 \&\& defined(HAVE_IPP_IW)'
+            # libjpeg-turbo drops its SIMD code when it finds no NASM.
+            NASM=nasm-2.16.03
+            curl -fsSL --retry 3 -o nasm.zip "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/$NASM-win64.zip" \
+              || curl -fsSL --retry 3 -o nasm.zip "https://vcpkg.github.io/assets/nasm/$NASM-win64.zip"
+            echo "3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6  nasm.zip" > nasm.sha256
+            sha256sum -c nasm.sha256
+            7z x nasm.zip > /dev/null  # No unzip on this image.
+            export PATH="$PWD/$NASM:$PATH"
             # CI_BUILD picks the generator; the default, Ninja, rejects -A x64.
             export CI_BUILD=1 CMAKE_BUILD_PARALLEL_LEVEL="$NUMBER_OF_PROCESSORS"
           else

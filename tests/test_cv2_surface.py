@@ -69,6 +69,9 @@ def check_wheel(write: bool) -> str | None:
             return "cv2 lacks Intel IPP"
         if not re.search(r"Intel IPP IW:\s+NO", info):
             return "cv2 contains the Intel IPP wrappers"
+        # The PNG block below it has its own SIMD line.
+        if not re.search(r"JPEG:.*\n.*SIMD.*\n\s+SIMD Support:\s+YES", info):
+            return "cv2 has slow JPEG: the build found no NASM"
     missing = sorted(used_names() - set(dir(cv2)))
     if missing:
         return f"cv2 lacks {missing}, which source/ calls"

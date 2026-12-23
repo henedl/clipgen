@@ -102,7 +102,9 @@ re-run step 3.
   - The Windows wheel keeps Intel IPP but drops its wrappers (`-DBUILD_IPP_IW=OFF`), which needs a
     one-line patch to `ipp_hal_imgproc.hpp`. Do not drop IPP itself: on two CI machines
     full-frame Template and Shape scans then took 1.6 to 1.8 times as long, and some matches changed.
-  - `check_wheel()` in `tests/test_cv2_surface.py` fails when the IPP setting is wrong.
+  - The Windows build downloads a pinned NASM, since libjpeg-turbo silently builds without SIMD
+    when it finds none. To move NASM, change its version and SHA256 in the build step.
+  - `check_wheel()` in `tests/test_cv2_surface.py` fails when the IPP or JPEG setting is wrong.
   - The build patches two lines of `setup.py`: it blanks the FFmpeg DLL, which would otherwise
     fail the Windows build, and adds the license files of the compiled libraries as
     `cv2/licenses`. If upstream moves either line, the step stops with an error. Do not bundle
