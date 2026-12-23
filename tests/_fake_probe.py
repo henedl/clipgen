@@ -9,7 +9,7 @@ def fake_probe(
     size: str = "1920x1080",
     pix_fmt: str = "yuv420p",
     tbr: str = "",
-    tb: str = "1/15360",
+    tbn: str = "15360",
     duration: str = "N/A",
     start: str = "",
     audio: tuple[dict[str, str], ...] = (),
@@ -19,26 +19,18 @@ def fake_probe(
     log = [
         "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':",
         f"  Duration: {duration}{f', start: {start}' if start else ''}, bitrate: N/A",
-        f"  Stream #0:0(und): Video: {codec} (High), {pix_fmt}(tv), {size}{rate}, 15360 tbn",
+        f"  Stream #0:0(und): Video: {codec} (High), {pix_fmt}(tv), {size}{rate}, {tbn} tbn",
     ]
-    out = [
-        "#software: Lavf63.16.100",
-        f"#tb 0: {tb}",
-        "#media_type 0: video",
-        f"#codec_id 0: {codec}",
-        f"#dimensions 0: {size}",
-    ]
-    sections = ["[STREAM]"]
     for index, track in enumerate(audio, start=1):
-        fields = dict(track)
-        out += [
-            f"#tb {index}: 1/48000",
-            f"#media_type {index}: audio",
-            f"#codec_id {index}: {fields.pop('codec', 'aac')}",
-            f"#sample_rate {index}: {fields.pop('rate', '48000')}",
-            f"#channel_layout_name {index}: {fields.pop('layout', 'stereo')}",
+        tags = dict(track)
+        language = f"({tags.pop('language')})" if "language" in tags else ""
+        parts = [
+            tags.pop("codec", "aac"),
+            f"{tags.pop('rate', '48000')} Hz",
+            tags.pop("layout", "stereo"),
+            "fltp",
         ]
-        sections += ["[STREAM]", *(f"{key}={value}" for key, value in fields.items())]
-    stdout = "\n".join([*out, ";FFMETADATA1", *sections, ""])
-    stderr = "\n".join([*log, "Stream mapping:", ""])
-    return subprocess.CompletedProcess([], 0, stdout.encode(), stderr.encode())
+        log += [f"  Stream #0:{index}{language}: Audio: {', '.join(parts)}"]
+        log += ["    Metadata:", *(f"      {k:<16}: {v}" for k, v in tags.items())]
+    log += ["At least one output file must be specified", ""]
+    return subprocess.CompletedProcess([], 1, b"", "\n".join(log).encode())

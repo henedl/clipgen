@@ -45,7 +45,7 @@ PROBE_TIMEOUT_SECONDS = 20
 # ---- ffmpeg invocation and capability probing ----
 
 
-def _run_probe(*args: str) -> tuple[str, str]:
+def _run_probe(*args: str, check: bool = True) -> tuple[str, str]:
     """Run a read-only ffmpeg probe and return its ``(stdout, log)`` text.
 
     Split from ``ffmpeg.run`` so a profile report can tell probe I/O from
@@ -57,7 +57,8 @@ def _run_probe(*args: str) -> tuple[str, str]:
 
     A stalled file (network mount, truncated container) must not pin a
     request thread, so a timeout surfaces as ``CalledProcessError`` like
-    any other probe failure.
+    any other probe failure. ``check=False`` is for a run without an output,
+    which ffmpeg always ends with an error exit.
     """
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats"]
     cmd += ["-loglevel", "repeat+info", *args]
@@ -66,7 +67,7 @@ def _run_probe(*args: str) -> tuple[str, str]:
             result = subprocess.run(
                 cmd,
                 capture_output=True,
-                check=True,
+                check=check,
                 timeout=PROBE_TIMEOUT_SECONDS,
                 env={**os.environ, "AV_LOG_FORCE_NOCOLOR": "1"},
             )
@@ -1699,7 +1700,7 @@ _NAMED_LAYOUT_CHANNELS = {
 def _layout_channels(layout: str) -> int:
     """Channel count of an ffmpeg layout name, 0 if unknown.
 
-    ``framecrc`` names the layout but not the count: ``stereo``,
+    The log names the layout but not the count: ``stereo``,
     ``5.1(side)``, ``6 channels (FL+FR+...)``, ``ambisonic 1+stereo``.
     """
     counted = re.match(r"(\d+) channels", layout)
@@ -1746,104 +1747,113 @@ def _snap_frame_rate(printed: float, tick_rate: float) -> float:
     return next((rate for rate in candidates if rate and prints_alike(rate)), printed)
 
 
-def _parse_probe_streams(
-    out: str,
-) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """Split probe stdout into per-stream ``framecrc`` headers and tags.
+def _parse_stream_line(kind: str, text: str) -> dict[str, Any]:
+    """Fields of one ``Stream #0:N: Video: ...`` log line after its kind.
 
-    Headers read ``#codec_id 0: h264``. ``ffmetadata`` follows with one
-    ``[STREAM]`` section per stream and escapes ``=;#\\`` and newlines with a
-    backslash, so a title holding ``[STREAM]`` on its own line stays one value.
+    Video reads ``h264 (High), yuv420p(tv), 1920x1080 [SAR ..], 30 tbr, 15360
+    tbn``; audio reads ``aac (LC), 48000 Hz, stereo, fltp``.
     """
-    headers: list[dict[str, str]] = []
-    tags: list[dict[str, str]] = []
-    section: dict[str, str] | None = None
-    for line in re.findall(r"(?:\\.|[^\\\n])+", out, re.DOTALL):
-        if line in ("[STREAM]", "[CHAPTER]"):
-            section = {}
-            if line == "[STREAM]":
-                tags.append(section)
-        elif section is not None:
-            pair = re.match(r"((?:\\.|[^\\=])*)=(.*)", line, re.DOTALL)
-            if pair:
-                key, value = (
-                    re.sub(r"\\(.)", r"\1", text, flags=re.DOTALL)
-                    for text in pair.groups()
-                )
-                section[key] = value
-        else:
-            header = re.match(r"#(\w+) (\d+): (.*)", line)
-            if header:
-                index = int(header[2])
-                while len(headers) <= index:
-                    headers.append({})
-                headers[index][header[1]] = header[3].strip()
-    return headers, tags
+    codec = text.partition(",")[0].partition(" ")[0].strip()
+    stream: dict[str, Any] = {"kind": kind, "codec": codec if codec != "none" else None}
+    if kind == "Audio":
+        audio = re.search(r", (?:(\d+) Hz, )?([^,]+)", text)
+        stream["sample_rate"] = int(audio[1] or 0) if audio else 0
+        stream["layout"] = audio[2].strip() if audio else ""
+        return stream
+
+    def rate(unit: str) -> float:
+        match = re.search(rf", ([\d.]+)(k?) {unit}\b", text)
+        return float(match[1]) * (1000 if match[2] else 1) if match else 0.0
+
+    picture = re.search(r", (\w+)(?:\([^()]*\))?, (\d+)x(\d+)", text)
+    stream["pix_fmt"] = picture[1] if picture and picture[1] != "none" else None
+    stream["width"] = int(picture[2]) if picture else 0
+    stream["height"] = int(picture[3]) if picture else 0
+    stream["tbr"], stream["tbn"] = rate("tbr"), rate("tbn")
+    return stream
 
 
 def _parse_probe_log(log: str) -> dict[str, Any]:
-    """Read what only ffmpeg's log says: duration, start, pixel format, rate.
+    """Read ffmpeg's ``Input #0`` summary: duration, start and streams.
 
-    Only the ``Input #0`` block counts. Its own lines are indented by two
-    spaces and metadata by more, so a title that imitates one cannot match.
-    ffmpeg never translates its log, so the system language does not matter.
+    Stream lines are indented by two spaces, their tags by six. ffmpeg starts
+    every further line of a multi-line tag with 22 spaces and a colon, so a
+    title that imitates another line cannot match. ffmpeg never translates its
+    log, so the system language does not matter.
     """
-    block = log[max(0, log.find("Input #0, ")) :]
-    block = re.split(r"^(?:Stream mapping:|Output #)", block, flags=re.MULTILINE)[0]
-    info: dict[str, Any] = {"duration": None, "start": 0.0, "pix_fmt": None, "tbr": 0.0}
-
-    timing = re.search(
-        r"^  Duration: (?:(\d+):(\d+):(\d+\.\d+)|N/A)(?:, start: (-?[\d.]+))?",
-        block,
-        re.MULTILINE,
-    )
-    if timing:
-        hours, minutes, seconds, start = timing.groups()
-        if seconds is not None:
-            info["duration"] = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-        info["start"] = max(0.0, float(start or 0))
-
-    videos = re.findall(
-        r"^  Stream #0:(\d+)[^\n]*?: Video: ([^\n]*)", block, re.MULTILINE
-    )
-    if videos:
-        text = min(videos, key=lambda video: int(video[0]))[1]
-        pix_fmt = re.search(r", (\w+)(?:\([^()]*\))?, \d+x\d+", text)
-        if pix_fmt and pix_fmt[1] != "none":
-            info["pix_fmt"] = pix_fmt[1]
-        tbr = re.search(r", ([\d.]+)(k?) tbr", text)
-        if tbr:
-            info["tbr"] = float(tbr[1]) * (1000 if tbr[2] else 1)
+    info: dict[str, Any] = {"duration": None, "start": 0.0, "streams": []}
+    stream: dict[str, Any] | None = None
+    tag = ""
+    for raw in log[max(0, log.find("Input #0, ")) :].split("\n"):
+        line = raw.removesuffix("\r")
+        timing = re.match(
+            r"  Duration: (?:(\d+):(\d+):(\d+\.\d+)|N/A)(?:, start: (-?[\d.]+))?", line
+        )
+        if timing:
+            hours, minutes, seconds, start = timing.groups()
+            if seconds is not None:
+                whole = int(hours) * 3600 + int(minutes) * 60
+                info["duration"] = whole + float(seconds)
+            info["start"] = float(start or 0)
+            continue
+        opened = re.match(
+            r"  Stream #0:(\d+)(?:\[0x[0-9a-f]+\])?(?:\((.*?)\))?: (\w+): (.*)", line
+        )
+        if opened:
+            index, language, kind, text = opened.groups()
+            stream = None
+            if kind in ("Video", "Audio"):
+                stream = _parse_stream_line(kind, text)
+                stream |= {"index": int(index), "language": language or ""}
+                info["streams"].append(stream)
+            continue
+        more = re.match(r" {22}: (.*)", line)
+        if more and stream is not None and tag:
+            stream[tag] += "\n" + more[1]
+            continue
+        named = re.match(r" {6}(\S+) *: (.*)", line)
+        tag = named[1] if named and named[1] in ("title", "handler_name") else ""
+        if named and stream is not None and tag:
+            stream[tag] = named[2]
+    # A container with programs lists its streams by program, not by index.
+    info["streams"].sort(key=lambda found: found["index"])
     return info
 
 
-def _first_packet_seconds(*args: str) -> float | None:
-    """Timestamp of the first video or audio packet ffmpeg copies for *args*."""
+def _first_packet_seconds(stream: str, *args: str) -> float | None:
+    """Timestamp of the first packet of *stream* that ffmpeg copies for *args*."""
     # A frame cap, since ``-t`` would count from zero under ``-copyts``.
-    one = ("-map", "0:v:0?", "-map", "0:a:0?", "-frames:v", "1", "-frames:a", "1")
-    out, _log = _run_probe(*args, *one, "-c", "copy", "-f", "framecrc", "-")
+    one = ("-map", stream, "-frames", "1", "-c", "copy", "-f", "framecrc", "-")
+    try:
+        out, _log = _run_probe(*args, *one)
+    except (subprocess.CalledProcessError, OSError):
+        return None
     return next(iter(_packet_times(out)), (None, False))[0]
 
 
-def _precise_duration(filepath: str, logged: float) -> float:
+def _precise_duration(filepath: str, logged: float, start: float) -> float:
     """Container duration to one time-base tick, or *logged* if unknown.
 
     The log rounds to 10 ms, which can push a length across a half second and
     move every later part of a multi-part recording by one. ``-sseof`` counts
-    back from the real duration and shifts timestamps by it; ``-copyts`` keeps
-    them, so the difference between the two is that duration.
+    back from the real end and shifts timestamps by it; ``-copyts`` keeps them,
+    so the difference between the two is that end. *start* is the container's
+    start time, which the end includes and the duration does not.
     """
     back = 0.25
     seek = ("-sseof", f"-{back}", "-i", filepath)
-    try:
-        shifted = _first_packet_seconds(*seek)
-        original = _first_packet_seconds("-copyts", *seek)
-    except (subprocess.CalledProcessError, OSError):
-        return logged
-    if shifted is None or original is None:
-        return logged
-    precise = round(original - shifted + back, 6)
-    return precise if abs(precise - logged) <= 0.0061 else logged
+    # One track at a time: a copy of both stalls when one ends early.
+    for stream in ("0:v:0", "0:a:0"):
+        shifted = _first_packet_seconds(stream, *seek)
+        if shifted is None:
+            continue
+        original = _first_packet_seconds(stream, "-copyts", *seek)
+        if original is None:
+            continue
+        precise = round(original - shifted + back - start, 6)
+        if abs(precise - logged) <= 0.0061:
+            return precise
+    return logged
 
 
 def _packet_times(out: str) -> Iterator[tuple[float, bool]]:
@@ -1872,21 +1882,21 @@ def _packet_times(out: str) -> Iterator[tuple[float, bool]]:
 
 
 def _read_container(filepath: str) -> dict[str, Any]:
-    """One ffmpeg run: log facts plus per-stream ``headers`` and ``tags``.
+    """Open a file with ffmpeg and return its parsed log summary.
 
-    Stream 0 is the first video stream when the file has one; audio streams
-    follow in file order. Raises like :func:`_run_probe`.
+    No output is given on purpose: ffmpeg then prints the summary and stops.
+    Even a zero-length copy reads on until every track has a packet, which is
+    the whole file when one starts late. Raises like :func:`_run_probe`.
     """
-    # Copying zero seconds opens the file and writes headers without decoding.
-    copy = ("-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-t", "0", "-f")
     # Without the zero, ffmpeg names a layout the file never stated.
     source = ("-guess_layout_max", "0", "-i", filepath)
-    out, log = _run_probe(*source, *copy, "framecrc", "-", *copy, "ffmetadata", "-")
+    _out, log = _run_probe(*source, check=False)
+    if "Input #0, " not in log:
+        raise subprocess.CalledProcessError(1, ["ffmpeg", "-i", filepath], stderr=log)
     info = _parse_probe_log(log)
-    info["headers"], info["tags"] = _parse_probe_streams(out)
     logged = info["duration"]
     if logged is not None and round(logged * 100) % 100 == 50:
-        info["duration"] = _precise_duration(filepath, logged)
+        info["duration"] = _precise_duration(filepath, logged, info["start"])
     return info
 
 
@@ -2139,12 +2149,6 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
                 _probe_inflight.pop(key, None)
 
 
-def _known_codec(header: dict[str, str]) -> str | None:
-    """Codec name from a ``framecrc`` header; ffmpeg writes "none" for unknown."""
-    codec = header.get("codec_id")
-    return codec if codec != "none" else None
-
-
 def _probe_video_properties_uncached(
     filepath: str, key: tuple[str, int]
 ) -> dict[str, Any] | None:
@@ -2154,27 +2158,24 @@ def _probe_video_properties_uncached(
     except (subprocess.CalledProcessError, OSError):
         return None
 
-    headers = info["headers"]
-    tags = info["tags"] + [{}] * len(headers)
-    if not headers or headers[0].get("media_type") != "video":
+    picture = next((s for s in info["streams"] if s["kind"] == "Video"), None)
+    if not picture or not picture["codec"]:
         return None
-    video_codec = _known_codec(headers[0])
-    width, height = (int(n) for n in headers[0].get("dimensions", "0x0").split("x"))
-    if not video_codec or width <= 0 or height <= 0:
+    if picture["width"] <= 0 or picture["height"] <= 0:
         return None
 
-    # "1/15360" -> 15360; concat-copy needs every input to share it.
-    tb_num, tb_den = (int(n) for n in headers[0]["tb"].split("/"))
-    video_timescale = tb_den if tb_num == 1 else 0
-    fps = _snap_frame_rate(info["tbr"], tb_den / tb_num)
+    # 15360 tbn is a 1/15360 time base; concat-copy needs every input to share it.
+    tick_rate = picture["tbn"]
+    video_timescale = int(tick_rate) if tick_rate.is_integer() else 0
+    fps = _snap_frame_rate(picture["tbr"], tick_rate)
     nb_frames = _mp4_frame_count(filepath)
 
     audio_tracks: list[dict[str, Any]] = []
-    for header, stream_tags in zip(headers[1:], tags[1:], strict=False):
-        layout = header.get("channel_layout_name", "")
-        title = stream_tags.get("title", "").strip()
-        language = stream_tags.get("language", "").strip()
-        handler = stream_tags.get("handler_name", "").strip()
+    for stream in (s for s in info["streams"] if s["kind"] == "Audio"):
+        layout = stream["layout"]
+        title = stream.get("title", "").strip()
+        language = stream["language"].strip()
+        handler = stream.get("handler_name", "").strip()
         # Audio-relative index: ffmpeg's a:N selector for per-track extraction.
         track_index = len(audio_tracks)
         # Label priority: title, non-generic handler name, language, ordinal.
@@ -2189,9 +2190,9 @@ def _probe_video_properties_uncached(
         audio_tracks.append(
             {
                 "index": track_index,
-                "codec": _known_codec(header),
+                "codec": stream["codec"],
                 "channels": _layout_channels(layout),
-                "sample_rate": int(header.get("sample_rate") or 0),
+                "sample_rate": stream["sample_rate"],
                 # "2 channels" means the file names no layout.
                 "channel_layout": None
                 if not layout or re.fullmatch(r"\d+ channels", layout)
@@ -2209,16 +2210,16 @@ def _probe_video_properties_uncached(
         fmt_duration = nb_frames / fps
 
     result = {
-        "width": width,
-        "height": height,
-        "video_codec": video_codec,
-        "pix_fmt": info["pix_fmt"],
+        "width": picture["width"],
+        "height": picture["height"],
+        "video_codec": picture["codec"],
+        "pix_fmt": picture["pix_fmt"],
         "audio_tracks": audio_tracks,
         "audio_track_count": len(audio_tracks),
         "fps": fps,
         "duration": fmt_duration,
         "nb_frames": nb_frames,
-        "start_time": info["start"],
+        "start_time": max(0.0, info["start"]),
         "video_timescale": video_timescale,
     }
     _video_properties_cache[key] = result

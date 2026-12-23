@@ -5,6 +5,7 @@ second test compares every field with it.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -200,6 +201,44 @@ def test_names_survive_odd_characters(tmp_path, extension, field):
 
 
 @requires_ffmpeg
+@pytest.mark.parametrize(
+    ("extension", "codec", "seconds", "duration"),
+    [
+        ("ts", "mp2", 5.496, 5.496),
+        # Matroska counts its duration from zero, so the offset is part of it.
+        ("mkv", "pcm_s16le", 3.9965, 5.4965),
+        ("mp4", "flac", 3.4965, 3.4965),
+    ],
+)
+def test_half_second_duration_with_a_late_start(
+    tmp_path, extension, codec, seconds, duration
+):
+    """``-sseof`` counts from start plus duration, so the start must come off."""
+    tone = ["-f", "lavfi", "-i", f"sine=r=48000:d={seconds}"]
+    args = [*tone, *_video(), "-c:a", codec, "-output_ts_offset", "1.5"]
+    path = _build(tmp_path, f"late.{extension}", args)
+    props = _props(path)
+    assert props["start_time"] > 1.0
+    assert props["duration"] == pytest.approx(duration, abs=0.0011)
+    # The log shows .50, which rounds to the even second.
+    assert video.get_file_duration(path) == int(duration)
+
+
+@requires_ffmpeg
+def test_late_track_does_not_read_the_file(tmp_path):
+    """A copy probe read on until the last track started."""
+    base = _build(tmp_path, "base.mp4", [*_tone(seconds=20), *_video(seconds=20)])
+    late = ["-i", base, "-itsoffset", "19", "-i", base, "-map", "0", "-map", "1:a"]
+    path = _build(tmp_path, "late.mp4", [*late, "-c", "copy"])
+    size = Path(path).stat().st_size
+    _out, log = video._run_probe("-loglevel", "verbose", "-i", path, check=False)
+    read = re.search(r"Statistics: (\d+) bytes read", log)
+    assert read is not None and size > 200_000
+    assert int(read[1]) < size / 2
+    assert _props(path)["audio_track_count"] == 2
+
+
+@requires_ffmpeg
 def test_channel_layouts(tmp_path):
     path = _build(tmp_path, "layouts.mkv", CASES["layouts.mkv"][0])
     tracks = _props(path)["audio_tracks"]
@@ -305,14 +344,19 @@ def test_layout_channels(layout, channels):
 
 def test_log_parser_handles_windows_line_ends_and_long_files():
     log = (
-        "Input #0, matroska,webm, from 'x.mkv':\r\n"
+        "Input #0, mpegts, from 'x.ts':\r\n"
         "  Duration: 101:02:03.45, start: -0.021000, bitrate: 1 kb/s\r\n"
-        "  Stream #0:1(eng): Video: vp9 (Profile 2), yuv420p10le(tv, bt709), 64x48, "
-        "1k tbr, 1k tbn (default)\r\n"
-        "Stream mapping:\r\n"
-        "  Stream #0:0: Video: h264, gray, 1x1, 5 tbr\r\n"
+        "  Stream #0:1[0x101](eng): Audio: pcm_s16le, 48000 Hz, 1 channels, s16\r\n"
+        "    Metadata:\r\n"
+        "      title           : one\r\n"
+        "                      : two\r\n"
+        "  Stream #0:0[0x100]: Video: vp9 (Profile 2), yuv420p10le(tv, bt709), 64x48, "
+        "1k tbr, 90k tbn (default)\r\n"
     )
     info = video._parse_probe_log(log)
     assert info["duration"] == pytest.approx(101 * 3600 + 123.45)
-    assert info["start"] == 0.0
-    assert (info["pix_fmt"], info["tbr"]) == ("yuv420p10le", 1000.0)
+    assert info["start"] == pytest.approx(-0.021)
+    picture, sound = info["streams"]
+    assert (picture["pix_fmt"], picture["tbr"]) == ("yuv420p10le", 1000.0)
+    assert (picture["tbn"], picture["codec"]) == (90000.0, "vp9")
+    assert (sound["layout"], sound["title"]) == ("1 channels", "one\ntwo")
