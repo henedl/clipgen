@@ -20,10 +20,14 @@ Sections
 """
 
 import linecache
+import os
 import re
 import sys
 import threading
 from typing import Any
+
+# onnxruntime sends usage data to Microsoft unless this is set before it loads.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 # ── Core Runtime ─────────────────────────────────────────────────────
 # Project home, shown in /api/status and credited in every exported viewer.

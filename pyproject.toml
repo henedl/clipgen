@@ -15,7 +15,8 @@ dependencies = [
     "Pillow>=10.0.0",
     # Direct, not just transitive via faster-whisper: ocr_engine.py and
     # speakers.py run their ONNX models on it.
-    "onnxruntime>=1.24",
+    # 1.32 stops memory growing with every image on M4 and newer Macs.
+    "onnxruntime>=1.32",
     "pywebview>=6.2.1",
     # Direct: frozen builds point SSL_CERT_FILE at it (utils.use_bundled_certs).
     "certifi>=2026.10.18",

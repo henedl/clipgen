@@ -62,6 +62,8 @@ if not _haar_datas:
 datas += _haar_datas
 # Licenses of the libraries inside cv2. Only the slim CI wheel carries them.
 datas += collect_data_files("cv2", includes=["licenses/*"])
+# Licenses of the libraries inside onnxruntime; THIRD-PARTY-LICENSES points here.
+datas += collect_data_files("onnxruntime", includes=["ThirdPartyNotices.txt"])
 # Vendored PP-OCR models (fetch_binaries.py OCR_MODEL_PINS), guarded like
 # ffmpeg below: a build that skipped the fetch must fail here.
 # "ocr_models" matches screenspace_ocr._vendored_model's frozen lookup.

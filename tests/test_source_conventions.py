@@ -8,7 +8,10 @@ One pass: every ``source/*.py`` is read exactly once (test-perf budget).
 """
 
 import ast
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,6 +77,32 @@ def test_prompts_go_through_read_user_input() -> None:
         "utils.py": 1,  # read_user_input's own input() call
     }
     _assert_frozen(_count_input_calls(), baseline, "bare input()")
+
+
+def test_config_turns_onnxruntime_telemetry_off() -> None:
+    """onnxruntime reads the variable once, when it loads, so config sets it first."""
+    code = (
+        "import sys, os, config; assert 'onnxruntime' not in sys.modules; "
+        "print(os.environ['ORT_DISABLE_TELEMETRY'])"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"}
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=SOURCE,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out.strip() == "1"
+    # ocr_engine stays config-free; its one caller, screenspace_ocr, imports config.
+    loads = re.compile(
+        r"^\s+(?:import|from) (?:onnxruntime|faster_whisper)", re.MULTILINE
+    )
+    users = {name for name, text in _SOURCES.items() if loads.search(text)}
+    assert users >= {"ocr_engine.py", "speakers.py", "transcripts.py"}
+    for name in users - {"ocr_engine.py"}:
+        assert "\nimport config\n" in _SOURCES[name], name
 
 
 def test_no_type_ignore_suppressions() -> None:
