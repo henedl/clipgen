@@ -195,9 +195,7 @@ def max_cell_diff(a: np.ndarray, b: np.ndarray, cell: int = 16) -> float:
     """
     diff = cv2.absdiff(a, b)
     h, w = diff.shape[:2]
-    grid = cv2.resize(
-        diff, (max(1, w // cell), max(1, h // cell)), interpolation=cv2.INTER_AREA
-    )
+    grid = _split_area_resize(diff, max(1, w // cell), max(1, h // cell))
     return float(grid.max())
 
 
@@ -500,6 +498,21 @@ def _area_resize(img: np.ndarray, new_w: int, new_h: int) -> np.ndarray:
     if img.shape[1] != new_w or img.shape[0] != new_h:
         img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
     return img
+
+
+def _split_area_resize(gray: np.ndarray, new_w: int, new_h: int) -> np.ndarray:
+    """INTER_AREA downscale, one axis at a time when a ratio is fractional.
+
+    Several times faster than cv2's generic path. Float32 between the passes
+    rounds once, so pixels stay within one level of a direct resize.
+    """
+    h, w = gray.shape[:2]
+    if w % new_w == 0 and h % new_h == 0:
+        return cv2.resize(gray, (new_w, new_h), interpolation=cv2.INTER_AREA)
+    first = (new_w, h) if w % new_w == 0 else (w, new_h)
+    small = cv2.resize(gray.astype(np.float32), first, interpolation=cv2.INTER_AREA)
+    small = cv2.resize(small, (new_w, new_h), interpolation=cv2.INTER_AREA)
+    return np.rint(small).astype(np.uint8)
 
 
 def average_color_hsv(
@@ -1417,7 +1430,11 @@ def flow_downscale(
     is INTER_AREA-resized twice (as curr at step N, as prev at step N+1).
     No-op (returns the inputs) when *gray* already fits.
     """
-    small = fit_within(gray, 256)
+    h, w = gray.shape[:2]
+    small = gray
+    if h > 256 or w > 256:
+        scale = 256 / max(h, w)
+        small = _split_area_resize(gray, int(w * scale), int(h * scale))
     if mask is not None and small is not gray:
         mask = cv2.resize(mask, small.shape[1::-1], interpolation=cv2.INTER_NEAREST)
     return small, mask
