@@ -5,6 +5,10 @@ on:
   push:
     tags:
       - "v*"
+    # Branches read only their own caches and master's, so a new key is built here.
+    # Tag pushes ignore the path filter.
+    branches: [master]
+    paths: [.github/workflows/build-binaries.yml]
   # Caches idle 7 days get evicted; this keeps the OpenCV wheel warm on master.
   schedule:
     - cron: "41 5 * * 1,4"
@@ -81,6 +85,8 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: false
+          # No checkout here on purpose.
+          ignore-empty-workdir: true
 
       - name: Build the slim OpenCV wheel (cache miss)
         if: steps.opencv-wheel.outputs.cache-hit != 'true'
@@ -152,7 +158,8 @@ jobs:
   build:
     # !cancelled(): one failed wheel must not skip the other platform.
     # preflight is skipped off a tag, so only its failure stops the build.
-    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.preflight.result != 'failure' }}
+    # Schedule and master pushes only fill the wheel cache.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && needs.preflight.result != 'failure' }}
     needs: [preflight, opencv-wheel]
     timeout-minutes: 60
     permissions:
