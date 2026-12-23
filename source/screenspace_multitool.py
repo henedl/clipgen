@@ -18,7 +18,11 @@ from screenspace_tools import (
     check_frame_for_tool,
     score_frame_for_tool,
 )
-from screenspace_frames import _resolve_scan_window, scan_video_full_frames
+from screenspace_frames import (
+    _merge_interval,
+    _resolve_scan_window,
+    scan_video_full_frames,
+)
 from screenspace_scans import _progress_fn
 
 
@@ -68,7 +72,7 @@ def scan_multitool(
     if len(steps) < 2:
         raise ValueError("Multitool requires at least 2 steps")
 
-    interval = steps[0].get("interval", config.SCREENSPACE_DEFAULT_INTERVAL)
+    interval = steps[0].get("interval") or config.SCREENSPACE_DEFAULT_INTERVAL
 
     # Compute iteration range (intersection of all per-step ranges)
     scan_start = start_seconds
@@ -84,7 +88,8 @@ def scan_multitool(
     window = _resolve_scan_window(video_path, scan_start, scan_end)
     if window is None:
         return []
-    _, vid_duration, scan_end, total_range = window
+    vid_fps, vid_duration, scan_end, total_range = window
+    interval = max(interval, 1.0 / vid_fps)
 
     # Direct callers (MultitoolTool.scan, Workflows ss_scan) bypass the route's
     # _coerce_offset check.
@@ -170,7 +175,12 @@ def scan_multitool(
 
         # Phase 2: temporal join.
         joined = _join_multitool_offsets(
-            steps, tool_types, ts_list, passed_cols, detail_cols, interval
+            steps,
+            tool_types,
+            ts_list,
+            passed_cols,
+            detail_cols,
+            _merge_interval(interval, vid_fps),
         )
         emitted: list[dict[str, Any]] = []
         for rd in joined:
