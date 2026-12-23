@@ -797,9 +797,7 @@ class TestAnalysisPreviewAlignment:
     def _have_ffmpeg() -> bool:
         import shutil as _shutil
 
-        return (
-            _shutil.which("ffmpeg") is not None and _shutil.which("ffprobe") is not None
-        )
+        return _shutil.which("ffmpeg") is not None
 
     @staticmethod
     def _synthesize(path: str, vf_extra: str = "") -> None:
@@ -864,14 +862,14 @@ class TestAnalysisPreviewAlignment:
 
     def test_cfr_source_alignment(self, tmp_path):
         if not self._have_ffmpeg():
-            pytest.skip("ffmpeg/ffprobe required for end-to-end alignment test")
+            pytest.skip("ffmpeg required for end-to-end alignment test")
         video_path = str(tmp_path / "cfr.mp4")
         self._synthesize(video_path)
         self._assert_aligned(video_path)
 
     def test_vfr_source_alignment(self, tmp_path):
         if not self._have_ffmpeg():
-            pytest.skip("ffmpeg/ffprobe required for end-to-end alignment test")
+            pytest.skip("ffmpeg required for end-to-end alignment test")
         video_path = str(tmp_path / "vfr.mp4")
         # Drop ~2/7 of frames at non-uniform positions so the kept frames don't
         # land on integer second boundaries — the case where the old fps filter
@@ -884,7 +882,7 @@ class TestAnalysisPreviewAlignment:
 
     def test_reference_only_decode_is_bit_identical(self, tmp_path):
         if not self._have_ffmpeg():
-            pytest.skip("ffmpeg/ffprobe required for end-to-end alignment test")
+            pytest.skip("ffmpeg required for end-to-end alignment test")
         video_path = str(tmp_path / "bframes.mp4")
         # libx264's defaults put B-frames between references, so frames get skipped.
         self._synthesize(video_path)
@@ -902,7 +900,7 @@ class TestAnalysisPreviewAlignment:
 
     def test_odd_region_matches_direct_crop(self, tmp_path):
         if not self._have_ffmpeg():
-            pytest.skip("ffmpeg/ffprobe required for end-to-end alignment test")
+            pytest.skip("ffmpeg required for end-to-end alignment test")
         import video as video_mod
 
         video_path = str(tmp_path / "odd.mp4")

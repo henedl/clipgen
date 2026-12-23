@@ -23,16 +23,17 @@ opted-in task would) and writes readings plus per-image and per-stage times
 score and box drift, then prints each changed image and both timings. It
 exits 1 when any text changed, so it can gate a change meant to keep output.
 
-Needs the vendored models (``uv run build/fetch_binaries.py``). Keep corpora
-outside the repo (a workspace's ``.context/tmp/`` works); real recordings can
-be large and private. Not collected by pytest; ``test_ocr_parity_parse.py``
-covers the diff.
+Needs the vendored models (``uv run build/fetch_binaries.py``) and, for
+``corpus``, ffprobe on PATH. Keep corpora outside the repo (a workspace's
+``.context/tmp/`` works); real recordings can be large and private. Not
+collected by pytest; ``test_ocr_parity_parse.py`` covers the diff.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -103,6 +104,8 @@ def _videos(paths: list[str]) -> list[Path]:
 
 
 def _duration(video: Path) -> float:
+    if shutil.which("ffprobe") is None:
+        raise SystemExit("ocr_parity corpus needs ffprobe on PATH.")
     raw = subprocess.run(
         [
             "ffprobe",

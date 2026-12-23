@@ -2,7 +2,7 @@
 
 ## Environment overview
 
-clipgen is a self-contained Python CLI tool with no databases or Docker services. System dependencies (`ffmpeg`, `ffprobe`, Python 3.12) are pre-installed on the VM; only `uv` and Python packages need to be installed at session start.
+clipgen is a self-contained Python CLI tool with no databases or Docker services. System dependencies (`ffmpeg`, Python 3.12, and `ffprobe` for a few tests) are pre-installed on the VM; only `uv` and Python packages need to be installed at session start.
 
 ## Dependency installation
 

@@ -92,13 +92,13 @@ def _fetch_binaries_module():
 
 
 def test_vendor_pins_cover_both_platforms_and_are_wellformed() -> None:
-    """The desktop bundle ships pinned ffmpeg/ffprobe + llama-server; a
+    """The desktop bundle ships pinned ffmpeg + llama-server; a
     malformed or partial PINS table only surfaces on the (slow, per-platform)
     release build."""
     pins = _fetch_binaries_module().PINS
     required_targets = {
-        "macos-arm64": {"ffmpeg", "ffprobe", "llama-server"},
-        "windows-x64": {"ffmpeg.exe", "ffprobe.exe", "llama-server.exe"},
+        "macos-arm64": {"ffmpeg", "llama-server"},
+        "windows-x64": {"ffmpeg.exe", "llama-server.exe"},
     }
     assert set(pins) == set(required_targets)
     for plat, archives in pins.items():
@@ -112,6 +112,7 @@ def test_vendor_pins_cover_both_platforms_and_are_wellformed() -> None:
         # Superset: llama-server rides with its dylib/DLL closure, whose file
         # list is the pin's concern, not this test's.
         assert required_targets[plat] <= targets, plat
+        assert not any("ffprobe" in target for target in targets), plat
         assert len(targets) == sum(len(a["members"]) for a in archives), (
             f"{plat}: duplicate member targets"
         )
@@ -296,7 +297,7 @@ def test_spec_guards_and_upx_excludes_the_vendored_tools() -> None:
     never touch them (it corrupts signed mach-O / packed ffmpeg.exe)."""
     spec_text = (_ROOT / "build" / "clipgen.spec").read_text(encoding="utf-8")
     assert "fetch_binaries.py" in spec_text, "vendor guard missing from spec"
-    _upx = 'upx_exclude=["ffmpeg*", "ffprobe*", "llama*", "libllama*", "libggml*", "ggml*", "libomp*", "mtmd*"]'
+    _upx = 'upx_exclude=["ffmpeg*", "llama*", "libllama*", "libggml*", "ggml*", "libomp*", "mtmd*"]'
     assert spec_text.count(_upx) == 2, (
         "both EXE and COLLECT must exclude the bundled tools from UPX"
     )
@@ -579,7 +580,7 @@ def test_license_notice_is_tracked_and_bundled() -> None:
     # The copyleft sections carry actual obligations; a truncated or
     # accidentally-regenerated notice would still look plausible without them.
     for heading in (
-        "GPL-3.0-OR-LATER (bundled ffmpeg and ffprobe executables)",
+        "GPL-3.0-OR-LATER (bundled ffmpeg executable)",
         "MOZILLA PUBLIC LICENSE 2.0",
     ):
         assert heading in text, f"THIRD-PARTY-LICENSES lost its {heading!r} section"

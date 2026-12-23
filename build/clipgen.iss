@@ -76,6 +76,8 @@ Type: filesandordirs; Name: "{app}\lib\executing*"
 Type: filesandordirs; Name: "{app}\lib\asttokens*"
 Type: filesandordirs; Name: "{app}\lib\simple_websocket*"
 Type: filesandordirs; Name: "{app}\lib\wsproto*"
+; clipgen reads media with ffmpeg alone now.
+Type: files; Name: "{app}\lib\bin\ffprobe.exe"
 
 [Run]
 ; The in-app updater runs this installer silently with /RELAUNCH=1 and quits;

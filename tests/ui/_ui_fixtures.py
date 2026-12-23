@@ -59,15 +59,10 @@ class UiUnavailable(RuntimeError):
 
 
 def require_ffmpeg() -> None:
-    """Raise :class:`UiUnavailable` unless both ffmpeg and ffprobe are on PATH.
-
-    ffprobe matters as much as ffmpeg: Composer probes a duration per video part
-    and renders no timeline without one.
-    """
-    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
-    if missing:
+    """Raise :class:`UiUnavailable` unless ffmpeg is on PATH."""
+    if shutil.which("ffmpeg") is None:
         raise UiUnavailable(
-            f"{' and '.join(missing)} not found on PATH — the UI harness needs them "
+            "ffmpeg not found on PATH — the UI harness needs it "
             "to build its fixture videos.\n"
             "  brew install ffmpeg    (or scripts/install-deps.sh)"
         )

@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ACTOR = "agent:e2e-client"
 
 pytestmark = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
-    reason="needs real ffmpeg/ffprobe to scan and cut media",
+    shutil.which("ffmpeg") is None,
+    reason="needs real ffmpeg to scan and cut media",
 )
 
 _TRANSCRIPTS = {

@@ -31,7 +31,7 @@ repo. The harness globs that cache and passes the newest Chromium as
 `executable_path`, so it works with whatever build is already there — the pip
 package's own expected build number is ignored on purpose.
 
-`ffmpeg` + `ffprobe` must be on PATH; the run skips with a clear reason otherwise.
+`ffmpeg` must be on PATH; the run skips with a clear reason otherwise.
 **A skipped run is not a passing run — read the skip reason.**
 
 ## 2. Run

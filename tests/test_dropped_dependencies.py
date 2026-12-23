@@ -41,3 +41,6 @@ def test_windows_installer_deletes_dropped_packages_on_upgrade() -> None:
     assert "[InstallDelete]" in iss
     for name in DROPPED:
         assert f"{{app}}\\lib\\{name}*" in iss, name
+    # One file, never the bin folder that holds ffmpeg.exe.
+    assert 'Type: files; Name: "{app}\\lib\\bin\\ffprobe.exe"' in iss
+    assert iss.count("{app}\\lib\\bin") == 1

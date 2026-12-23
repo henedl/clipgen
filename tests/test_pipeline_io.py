@@ -27,11 +27,14 @@ import video
 
 
 def _have_ffmpeg() -> bool:
-    return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+    return shutil.which("ffmpeg") is not None
 
 
 requires_ffmpeg = pytest.mark.skipif(
-    not _have_ffmpeg(), reason="needs real ffmpeg/ffprobe to cut media"
+    not _have_ffmpeg(), reason="needs real ffmpeg to cut media"
+)
+requires_ffprobe = pytest.mark.skipif(
+    shutil.which("ffprobe") is None, reason="needs ffprobe to check the output"
 )
 
 
@@ -98,7 +101,7 @@ def _color(rgb) -> str:
 def source_dir(tmp_path_factory):
     """One shared red/blue source at the ``{study}_{participant}.mp4`` contract path."""
     if not _have_ffmpeg():
-        pytest.skip("needs real ffmpeg/ffprobe")
+        pytest.skip("needs real ffmpeg")
     directory = tmp_path_factory.mktemp("io_input")
     _encode(directory / "study_P01.mp4")
     return directory
@@ -123,6 +126,7 @@ def output_dir(monkeypatch, source_dir, tmp_path):
 
 
 @requires_ffmpeg
+@requires_ffprobe
 def test_cut_writes_playable_clip(make_clip, output_dir):
     clip = make_clip(value="0:01-0:02")
 
@@ -160,6 +164,7 @@ def test_screenshot_is_a_readable_image(make_clip, output_dir):
 
 
 @requires_ffmpeg
+@requires_ffprobe
 def test_reel_concatenates_both_windows_or_writes_nothing(
     monkeypatch, make_clip, output_dir
 ):

@@ -9,7 +9,7 @@ SUMMARY
 
 Component                                  License
 -----------------------------------------  ---------------
-FFmpeg 9.1 (ffmpeg + ffprobe)              GPL-3.0-or-later
+FFmpeg 9.1 (ffmpeg)                        GPL-3.0-or-later
 llama.cpp (llama-server)                   MIT
 gspread                                    MIT
 openpyxl                                   MIT
@@ -1200,15 +1200,15 @@ Agreement.
 
 
 ===============================================================================
-GPL-3.0-OR-LATER (bundled ffmpeg and ffprobe executables)
+GPL-3.0-OR-LATER (bundled ffmpeg executable)
 ===============================================================================
 
-clipgen ships standalone ffmpeg and ffprobe executables under <bundle>/bin/
+clipgen ships a standalone ffmpeg executable under <bundle>/bin/
 (Contents/Frameworks/bin/ inside the macOS app, lib/bin/ inside the
-Windows folder). They are full-featured static builds compiled with
---enable-gpl and --enable-version3, which makes the executables
-GPL-3.0-or-later. clipgen invokes them strictly as separate subprocesses
-("mere aggregation" in GPL terms), so they do not place the rest of the
+Windows folder). It is a full-featured static build compiled with
+--enable-gpl and --enable-version3, which makes the executable
+GPL-3.0-or-later. clipgen invokes it strictly as a separate subprocess
+("mere aggregation" in GPL terms), so it does not place the rest of the
 distribution under the GPL. clipgen's own source code remains MIT-licensed,
 and no GPL library is loaded into the clipgen process on any platform.
 OpenCV is built from the opencv-python-headless source release without
@@ -1231,7 +1231,7 @@ https://git.ffmpeg.org/ffmpeg.git. Sources and build configuration for the
 third-party libraries compiled into these static builds are published by each
 provider at the URLs above.
 
-These executables are the only copies of FFmpeg in the distribution.
+This executable is the only copy of FFmpeg in the distribution.
 
 The full text of the GNU General Public License version 3 follows.
 

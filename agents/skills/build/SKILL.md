@@ -13,7 +13,7 @@ frozen build — most of the cost here has historically gone into rediscovering 
 
 ```bash
 uv sync --extra build                       # PyInstaller, pinned once in pyproject.toml
-uv run --no-sync build/fetch_binaries.py    # pinned ffmpeg/ffprobe/llama-server + OCR models → build/vendor/ (idempotent)
+uv run --no-sync build/fetch_binaries.py    # pinned ffmpeg/llama-server + OCR models → build/vendor/ (idempotent)
 uv run --no-sync pyinstaller --clean --noconfirm build/clipgen.spec
 ```
 
@@ -23,7 +23,7 @@ Takes ~90 s. Output: `dist/clipgen.app` (macOS) or `dist/clipgen/` (Windows: `cl
 A local build bundles the full PyPI OpenCV. CI builds a slim one for both platforms
 ([bump-pins](../bump-pins/SKILL.md)), so compare sizes on CI artifacts only.
 
-The fetch step downloads the pinned static GPL ffmpeg/ffprobe builds (SHA256-verified, see the
+The fetch step downloads the pinned static GPL ffmpeg build (SHA256-verified, see the
 `PINS` block in `build/fetch_binaries.py` for provenance; bumping a pin is
 [bump-pins](../bump-pins/SKILL.md)) into the gitignored `build/vendor/`.
 The spec hard-fails without them — a build that skipped the step must break on the build machine,
@@ -262,6 +262,6 @@ the build instead of silently degrading webp/vp9/titlecards.
 - [agents/skills/bump-pins/SKILL.md](../bump-pins/SKILL.md) — updating the pinned ffmpeg / llama.cpp / OCR / PyInstaller versions
 - [plans/archive/DESKTOP-PACKAGING-PLAN.md](../../../plans/archive/DESKTOP-PACKAGING-PLAN.md) — how
   the current shape was arrived at. Its "deferred ffmpeg bundling" note is resolved: the bundle now
-  ships pinned GPL ffmpeg/ffprobe (licensing recorded in `build/THIRD-PARTY-LICENSES` and
+  ships a pinned GPL ffmpeg (licensing recorded in `build/THIRD-PARTY-LICENSES` and
   `plans/archive/LICENSE-PLAN.md`)
 - [desktop.py](../../../source/desktop.py) — the window host and its two JS bridges

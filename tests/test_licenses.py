@@ -211,12 +211,12 @@ def _fetch_binaries():
 
 
 def _pinned_ffmpeg_version() -> str:
-    """The one FFmpeg release every platform's pinned ffmpeg/ffprobe archive names."""
+    """The one FFmpeg release every platform's pinned ffmpeg archive names."""
     versions: set[str] = set()
     for archives in _fetch_binaries().PINS.values():
         for archive in archives:
             targets = {m["target"] for m in archive["members"].values()}
-            if targets & {"ffmpeg", "ffprobe", "ffmpeg.exe", "ffprobe.exe"}:
+            if targets & {"ffmpeg", "ffmpeg.exe"}:
                 path = archive["url"].split("://", 1)[1].split("/", 1)[1]
                 versions.update(re.findall(r"\d+\.\d+(?:\.\d+)?", path))
     assert len(versions) == 1, f"FFmpeg pins disagree on the release: {versions}"
@@ -259,7 +259,7 @@ def _non_package_rows() -> dict[str, bool]:
     icons = _ROOT / "assets" / "icons"
     fonts = _ROOT / "assets" / "web" / "fonts"
     return {
-        f"FFmpeg {_pinned_ffmpeg_version()} (ffmpeg + ffprobe)": "ffmpeg" in pinned,
+        f"FFmpeg {_pinned_ffmpeg_version()} (ffmpeg)": "ffmpeg" in pinned,
         "llama.cpp (llama-server)": "llama-server" in pinned,
         "Python (interpreter)": (_ROOT / "build" / "clipgen.spec").is_file(),
         "Silero VAD": "faster-whisper" in closure,
@@ -298,7 +298,7 @@ def test_ffmpeg_row_and_section_match_the_pinned_build():
     version = _pinned_ffmpeg_version()
     text = (_ROOT / "build" / "THIRD-PARTY-LICENSES").read_text()
     names = [row["component"] for row in licenses.load_components()]
-    assert f"FFmpeg {version} (ffmpeg + ffprobe)" in names
+    assert f"FFmpeg {version} (ffmpeg)" in names
     # One line per platform in the GPL section.
     assert text.count(f"FFmpeg {version} release") == len(_fetch_binaries().PINS)
 

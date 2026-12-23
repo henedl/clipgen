@@ -107,7 +107,7 @@ excludes = [
     # faster_whisper imports av at module scope but never calls it on the
     # ndarray input path clipgen uses, and transcripts._ensure_av_stub()
     # satisfies the import at runtime. Its wheel would re-add a second ~40 MB
-    # FFmpeg beside the vendored ffmpeg/ffprobe binaries below.
+    # FFmpeg beside the vendored ffmpeg below.
     "av",
     # Replaced by in-tree code (screenspace_primitives.PHash and
     # structural_similarity) and removed from the dependency tree; these
@@ -121,7 +121,7 @@ if sys.platform == "darwin":
     # native_dialogs uses osascript on macOS; tkinter is the non-macOS fallback.
     excludes += ["tkinter", "_tkinter"]
 
-# Bundled tools: pinned ffmpeg/ffprobe builds plus llama.cpp's llama-server
+# Bundled tools: a pinned ffmpeg build plus llama.cpp's llama-server
 # (and its libraries), fetched by `uv run build/fetch_binaries.py` into
 # build/vendor/<platform>/bin/ (see the PINS block there for provenance;
 # THIRD-PARTY-LICENSES carries the licenses). They land in <bundle>/bin/,
@@ -233,7 +233,7 @@ exe = EXE(
     # Belt-and-braces should UPX ever be re-enabled: it corrupts signed
     # mach-O binaries, and on Windows a packed ffmpeg.exe is a known-broken
     # combination. Mirrored in COLLECT below.
-    upx_exclude=["ffmpeg*", "ffprobe*", "llama*", "libllama*", "libggml*", "ggml*", "libomp*", "mtmd*"],
+    upx_exclude=["ffmpeg*", "llama*", "libllama*", "libggml*", "ggml*", "libomp*", "mtmd*"],
     runtime_tmpdir=None,
     # Windows keeps a console so `clipgen.exe --gif ...` still prints — a
     # GUI-subsystem build has no stdout at all, and PyInstaller has no dual-mode
@@ -263,7 +263,7 @@ coll = COLLECT(
     a.datas,
     strip=_strip,
     upx=False,
-    upx_exclude=["ffmpeg*", "ffprobe*", "llama*", "libllama*", "libggml*", "ggml*", "libomp*", "mtmd*"],  # see EXE above
+    upx_exclude=["ffmpeg*", "llama*", "libllama*", "libggml*", "ggml*", "libomp*", "mtmd*"],  # see EXE above
     name="clipgen",
 )
 

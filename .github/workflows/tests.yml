@@ -50,7 +50,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends ffmpeg
 
       - name: Check required test tools
-        # Node and ffmpeg tests skip locally without these; CI must fail instead.
+        # Tests skip locally without these; CI must fail instead. ffprobe only checks output.
         run: |
           set -uo pipefail
           for tool in node ffmpeg ffprobe; do

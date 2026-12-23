@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Fetch the pinned ffmpeg/ffprobe builds and OCR models for the desktop bundle.
+"""Fetch the pinned ffmpeg, llama.cpp and model files for the desktop bundle.
 
 Run with `uv run build/fetch_binaries.py` (stdlib-only on purpose: CI runs it
 before the project venv matters, and it must never pull dependencies). It
 downloads the pinned archives for the host platform, verifies each archive's
-SHA256 against PINS below, extracts ffmpeg + ffprobe into
+SHA256 against PINS below, extracts the tools into
 build/vendor/<platform>/bin/, and verifies the extracted binaries' SHA256 too.
 It also fetches the pinned PP-OCR detection, angle and recognition models (OCR_MODEL_PINS,
 platform-independent) into build/vendor/ocr/ and the speaker-embedding model
@@ -88,16 +88,6 @@ PINS: dict[str, list[dict]] = {
             },
         },
         {
-            "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip",
-            "sha256": "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd",
-            "members": {
-                "ffprobe": {
-                    "target": "ffprobe",
-                    "sha256": "9f0f5582b5d59c26279309b71fa8d7e2cec23910a2dfb0212e6724f2e18a521d",
-                },
-            },
-        },
-        {
             "url": "https://github.com/ggml-org/llama.cpp/releases/download/b10588/llama-b10588-bin-macos-arm64.tar.gz",
             "sha256": "239b46e4b9f537a811fb0c8bc34cd282acee05c4bec49d1d022e66680107b66a",
             "members": {
@@ -156,10 +146,6 @@ PINS: dict[str, list[dict]] = {
                 "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe": {
                     "target": "ffmpeg.exe",
                     "sha256": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
-                },
-                "ffmpeg-9.1-essentials_build/bin/ffprobe.exe": {
-                    "target": "ffprobe.exe",
-                    "sha256": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08",
                 },
             },
         },

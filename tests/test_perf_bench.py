@@ -258,12 +258,13 @@ def test_probe_fixture_parses_ffprobe_json(monkeypatch, tmp_path):
     }
 
 
-def test_probe_fixture_survives_a_missing_ffprobe(monkeypatch, tmp_path):
+def test_probe_fixture_names_a_missing_ffprobe(monkeypatch, tmp_path):
     def missing(*a, **k):
         raise FileNotFoundError("ffprobe")
 
     monkeypatch.setattr(bc.subprocess, "run", missing)
-    assert bc.probe_fixture(tmp_path / "v.mp4") is None
+    with pytest.raises(SystemExit, match="need ffprobe"):
+        bc.probe_fixture(tmp_path / "v.mp4")
 
 
 # ---------- the fresh-process run ----------------------------------------------

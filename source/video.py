@@ -283,35 +283,25 @@ def _ffmpeg_install_guidance_lines() -> list[str]:
             "Windows (chocolatey): choco install ffmpeg",
         ],
         download_url="https://www.ffmpeg.org/download.html",
-        verify_commands=["ffmpeg -version", "ffprobe -version"],
+        verify_commands=["ffmpeg -version"],
     )
 
 
 def check_ffmpeg_tools_available() -> bool:
-    """Verify ffmpeg and ffprobe are available in PATH at startup."""
-    missing_tools = [
-        tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None
-    ]
-    if not missing_tools:
+    """Verify ffmpeg is available in PATH at startup."""
+    if shutil.which("ffmpeg") is not None:
         return True
 
-    details = [
-        f"Missing command(s): {', '.join(missing_tools)}",
-        "clipgen requires both ffmpeg and ffprobe to cut and inspect videos.",
-    ]
+    details = ["clipgen needs ffmpeg to cut and inspect videos."]
     if getattr(sys, "frozen", False):
-        # Frozen builds bundle both tools; missing here means a damaged bundle.
-        details.append(
-            "This build bundles ffmpeg — if it is missing, the app is "
-            "damaged. Reinstall clipgen, or place ffmpeg on your PATH as a "
-            "workaround."
-        )
+        # Frozen builds bundle ffmpeg; missing here means a damaged bundle.
+        details.append("The app is damaged. Reinstall clipgen, or install ffmpeg:")
     details.extend(_ffmpeg_install_guidance_lines())
     if not getattr(sys, "frozen", False):
         # The install script only exists in a source checkout.
         details.append("Or, from this checkout: scripts/install-deps.sh")
     # Not error_print: a windowed launch has no console to show this.
-    utils.fatal_startup_error("Required video tools are missing from PATH.", details)
+    utils.fatal_startup_error("ffmpeg is missing from PATH.", details)
     return False
 
 
