@@ -440,6 +440,25 @@ jobs:
               || { echo "::error::the frozen app found nothing with: $scan"; exit 1; }
           done
 
+      - name: Test media probing with the bundled ffmpeg
+        # The checks workflow is Linux only; this covers Windows and the shipped build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            BIN="$PWD/dist/clipgen/lib/bin"
+          else
+            BIN="$PWD/dist/clipgen.app/Contents/Frameworks/bin"
+          fi
+          export PATH="$BIN:$PATH"
+          # These tests skip without ffmpeg; that must fail here.
+          [[ "$(command -v ffmpeg)" == "$BIN/"* ]] \
+            || { echo "::error::ffmpeg does not resolve to the built app"; exit 1; }
+          # After PyInstaller, so pytest cannot reach the bundle; version from uv.lock.
+          uv export -q --locked --extra dev --no-hashes --no-emit-project -o build/test-constraints.txt
+          uv pip install --constraints build/test-constraints.txt pytest
+          uv run --no-sync python -m pytest -c tests/pytest.ini -rs --durations=5 tests/test_media_probe.py
+
       - name: Ad-hoc codesign the .app bundle (macOS)
         if: matrix.os == 'macos-latest'
         run: |
