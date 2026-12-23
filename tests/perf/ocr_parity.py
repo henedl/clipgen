@@ -17,17 +17,17 @@ names each image and the recognition model it reads with.
 
 ``run`` reads every image (crops also through ``_preprocess_for_ocr``, as an
 opted-in task would) and writes readings plus per-image and per-stage times
-(detection, upside-down check, recognition). It ends with a memory check:
-``MEMORY_READS`` whole frames, each shifted so no two are equal, and how much
-the process grows per read once warm.
+(detection, upside-down check, recognition). It starts with a memory check:
+``MEMORY_READS`` whole frames, no two alike, and how far each one past the
+warm-up raises the process's peak.
 
 ``diff`` compares readings: identical, same text, or changed, with the worst
 score and box drift, then prints each changed image, both timings and both
 memory readings. It exits 1 when any text changed, or when the second run grew
 more than ``GROWTH_LIMIT_MB`` per read, so it can gate a change meant to keep
-output. onnxruntime 1.24.4 fails the memory check on Macs with SME (M4 and
-newer), where it kept a buffer per distinct image. Other chips skip that code
-path, so check an onnxruntime bump on such a Mac.
+output. On Macs with SME (M4 and newer) onnxruntime 1.24.4 gained about 60 MB
+per read, 1.32.0 none. Other chips skip that code path, so check an
+onnxruntime bump on such a Mac.
 
 Needs the vendored models (``uv run build/fetch_binaries.py``) and, for
 ``corpus``, ffprobe on PATH. Keep corpora outside the repo (a workspace's
@@ -49,7 +49,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 # Whole-frame reads in the memory check; the first ones only warm up.
-MEMORY_READS, MEMORY_WARMUP = 30, 10
+MEMORY_READS, MEMORY_WARMUP = 25, 5
 GROWTH_LIMIT_MB = 5.0
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
@@ -284,6 +284,9 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
             engines[model] = eng
         return engines[model]
 
+    # First, while the process is fresh: the check reads the lifetime peak.
+    memory = _memory_check(engine("default"))
+    stages.clear()
     results: dict[str, list] = {}
     timing: dict[str, float] = {}
     for line in (corpus / "manifest.tsv").read_text().splitlines():
@@ -305,36 +308,36 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
         "results": results,
         "timing": timing,
         "stages": dict(stages),
-        "memory": _memory_check(engine("default")),
+        "memory": memory,
     }
 
 
 def _memory_check(engine: Any) -> dict[str, float] | None:
-    """Peak MB and MB gained per new whole frame; None where the OS won't say."""
+    """Peak MB and MB the peak gains per new frame; None where the OS won't say."""
     import cv2
     import numpy as np
 
     import profiling_sampler
 
-    if "footprint_mb" not in profiling_sampler.os_usage():
+    if "peak_footprint_mb" not in profiling_sampler.os_usage():
         return None
-    frame = np.full((1080, 1920, 3), 40, np.uint8)
-    for i in range(8):
-        at = (80 + 200 * (i % 4), 120 + 110 * i)
-        cv2.putText(
-            frame, f"Score {i} 1234", at, cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255,) * 3, 3
-        )
+    rng = np.random.default_rng(0)
     warm = 0.0
     for i in range(MEMORY_READS):
-        # Vertical shifts change every input but keep each crop's size.
-        engine(np.roll(frame, 2 * i, axis=0))
+        # Textured and never repeated, like game footage behind a HUD.
+        noise = rng.integers(0, 90, (68, 120, 3), np.uint8)
+        frame = cv2.resize(noise, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+        for row in range(8):
+            at = (80 + 200 * (row % 4), 120 + 110 * row)
+            text = f"Score {row} {i:02}34"
+            cv2.putText(frame, text, at, cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255,) * 3, 3)
+        engine(frame)
         if i == MEMORY_WARMUP - 1:
-            warm = profiling_sampler.os_usage()["footprint_mb"]
-    usage = profiling_sampler.os_usage()
-    grown = (usage["footprint_mb"] - warm) / (MEMORY_READS - MEMORY_WARMUP)
+            warm = profiling_sampler.os_usage()["peak_footprint_mb"]
+    peak = profiling_sampler.os_usage()["peak_footprint_mb"]
     return {
-        "peak_mb": round(usage["peak_footprint_mb"]),
-        "growth_mb_per_read": round(grown, 1),
+        "peak_mb": round(peak),
+        "growth_mb_per_read": round((peak - warm) / (MEMORY_READS - MEMORY_WARMUP), 1),
     }
 
 

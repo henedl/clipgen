@@ -319,6 +319,66 @@ def test_vendored_model_embeds_unit_vectors():
     assert float(vec @ same) == pytest.approx(1.0, abs=1e-4)
 
 
+_VOWEL_FORMANTS = [
+    (730, 1090, 2440),
+    (270, 2290, 3010),
+    (300, 870, 2240),
+    (530, 1840, 2480),
+    (570, 840, 2410),
+    (660, 1720, 2410),
+]
+
+
+def _synthetic_voice(pitch: int, formant_scale: float, seed: int) -> np.ndarray:
+    """Three seconds of vowel syllables; pitch and formants make the speaker."""
+    rng = np.random.default_rng(seed)
+    n, syllable = 3 * speakers.SAMPLE_RATE, 2880
+    t = np.arange(n) / speakers.SAMPLE_RATE
+    slow, fast = rng.uniform(0, 6, 2)
+    sway = 0.12 * np.sin(4.4 * t + slow) + 0.05 * np.sin(14.5 * t + fast)
+    phase = 2 * np.pi * np.cumsum(pitch * (1 + sway)) / speakers.SAMPLE_RATE
+    fade = np.hanning(syllable) ** 0.3
+    voice = 0.003 * rng.standard_normal(n)
+    for start in range(0, n - syllable + 1, syllable):
+        formants = np.array(_VOWEL_FORMANTS[rng.integers(6)]) * formant_scale
+        part = slice(start, start + syllable)
+        for harmonic in range(1, 3800 // pitch + 1):
+            peaks = ((harmonic * pitch - formants) / (70, 100, 150)) ** 2
+            level = float(((1, 0.6, 0.35) / (1 + peaks)).sum()) / harmonic**0.4
+            voice[part] += level * np.sin(harmonic * phase[part]) * fade
+    return (0.3 * voice / np.abs(voice).max()).astype(np.float32)
+
+
+@pytest.mark.skipif(
+    speakers.vendored_model_path() is None, reason="speaker model not vendored"
+)
+def test_vendored_model_separates_two_voices():
+    """onnxruntime before 1.29 miscalculated the model and merged these."""
+    lines = [
+        _synthetic_voice(*((120, 1.0) if i % 2 == 0 else (200, 1.25)), seed=i)
+        for i in range(8)
+    ]
+    segments: list[dict] = [{"start": 3.0 * i, "end": 3.0 * i + 3} for i in range(8)]
+    speakers.assign_speakers(segments, lambda s: lines[int(s["start"]) // 3], 4)
+    assert [s["speaker"] for s in segments] == ["1", "2"] * 4
+
+
+@pytest.mark.skipif(
+    speakers.vendored_model_path() is None, reason="speaker model not vendored"
+)
+def test_graph_optimizer_keeps_the_embedding(monkeypatch):
+    voice = _synthetic_voice(120, 1.0, seed=0)
+    optimized = speakers.embed(voice)
+    ort = config.load_onnxruntime()
+    options = ort.SessionOptions()
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    path = str(speakers.vendored_model_path())
+    plain = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+    _sess, meta = speakers._load_session()
+    monkeypatch.setattr(speakers, "_session", (plain, meta))
+    assert float(optimized @ speakers.embed(voice)) > 0.999
+
+
 def test_remap_speaker_ids_keeps_old_ids_by_overlap():
     previous = {"a": "1", "b": "1", "c": "2", "d": "2", "e": "2"}
     # The fresh run swapped the ids and split one line into a third voice.

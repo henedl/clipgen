@@ -556,6 +556,8 @@ def _load_model(model_name: str | None = None) -> Any:
         profiling.count("transcribe.model_cache.miss")
 
         try:
+            # Its voice detection imports onnxruntime later, on its own.
+            config.load_onnxruntime()
             _ensure_av_stub()
             from faster_whisper import WhisperModel
         except ImportError:

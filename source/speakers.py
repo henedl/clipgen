@@ -219,7 +219,7 @@ def _load_session() -> tuple[Any, dict[str, str]]:
         path = vendored_model_path()
         if path is None:
             raise FileNotFoundError("Speaker model is not installed.")
-        import onnxruntime as ort
+        ort = config.load_onnxruntime()
 
         with profiling.span("speakers.session_load"):
             opts = ort.SessionOptions()
