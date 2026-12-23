@@ -642,7 +642,7 @@ class TestKeyframeSkipGating:
         assert "-skip_frame" not in cmd
         # Grid unchanged when skip is off: select still uses the full interval.
         vf = cmd[cmd.index("-vf") + 1]
-        assert "gte(t-prev_selected_t,3.0)" in vf
+        assert "floor((t+0.001)/3.0)" in vf
 
     def test_disables_skip_when_probe_none(self, monkeypatch):
         cmd = self._run_scan(
@@ -696,7 +696,7 @@ class TestKeyframeSkipGating:
         assert cmd.index("-ss") < sf_idx < cmd.index("-i")
         # One sample per grid cell: late landings must not add up into fewer samples.
         vf = cmd[cmd.index("-vf") + 1]
-        assert "gt(floor((t+0.000001)/1.0),floor((prev_selected_t+0.000001)/1.0))" in vf
+        assert "gt(floor((t+0.001)/1.0),floor((prev_selected_t+0.001)/1.0))" in vf
         assert "gte(t-prev_selected_t" not in vf
         assert "showinfo" in vf
 
@@ -746,7 +746,7 @@ class TestKeyframeSkipGating:
         # Every frame a reference: nothing to save, so the argv stays untouched.
         cmd, _ = self._run_reference_scan(monkeypatch, ref_gap=1 / 60)
         assert "-skip_frame" not in cmd
-        assert "gte(t-prev_selected_t,1.0)" in cmd[cmd.index("-vf") + 1]
+        assert "floor((t+0.001)/1.0)" in cmd[cmd.index("-vf") + 1]
 
     def test_reference_skip_refuses_a_gap_near_the_interval(self, monkeypatch):
         # A 0.25 s gap against a 1 s interval is past the 15% margin.

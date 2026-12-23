@@ -65,6 +65,7 @@ from screenspace_ocr import (
 )
 from screenspace_frames import (
     _probe_video_meta,
+    _merge_interval,
     _resolve_scan_window,
     build_timelapse_command,
     scan_video_frames,
@@ -218,7 +219,7 @@ def scan_color(
     window = _resolve_scan_window(video_path, start_seconds, end_seconds)
     if window is None:
         return []
-    _, vid_duration, end_seconds, total_range = window
+    vid_fps, vid_duration, end_seconds, total_range = window
     report = _progress_fn(on_progress, start_seconds, total_range)
 
     matches: list[float] = []
@@ -262,7 +263,7 @@ def scan_color(
 
     if on_progress:
         on_progress(1.0)
-    return _merge_timestamp_spans(matches, interval_seconds)
+    return _merge_timestamp_spans(matches, _merge_interval(interval_seconds, vid_fps))
 
 
 def scan_changes(

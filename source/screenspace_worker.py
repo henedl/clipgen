@@ -177,6 +177,20 @@ def _copy_task_for_read(
     return copy.deepcopy(slim)
 
 
+def _floor_interval(params: dict[str, Any], video_path: str) -> dict[str, Any]:
+    """*params* with ``interval`` raised to one frame of *video_path*.
+
+    Shorter asks add no samples, but would stretch settings counted in samples.
+    """
+    interval = params.get("interval") or 0
+    if interval <= 0:
+        return params
+    fps, _duration = _probe_video_meta(video_path)
+    if fps <= 0 or interval * fps >= 1:
+        return params
+    return {**params, "interval": 1.0 / fps}
+
+
 def dispatch_tool_scan(
     tool: Any,
     video_paths: list[str],
@@ -208,6 +222,7 @@ def dispatch_tool_scan(
     timeline = video.timeline_or_none(video_paths)
     if timeline is None or isinstance(tool, TimelapseTool):
         # Timelapse encodes one file over every part; per-part runs would overwrite it.
+        params = _floor_interval(params, video_paths[0])
         return tool.scan(
             video_paths[0],
             region_coords,
@@ -268,7 +283,7 @@ def dispatch_tool_scan(
         piece_results = tool.scan(
             timeline[index][0],
             region_coords,
-            piece_params,
+            _floor_interval(piece_params, timeline[index][0]),
             task_id=task_id,
             scan_mode=scan_mode,
             on_progress=piece_progress,

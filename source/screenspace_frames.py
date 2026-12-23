@@ -24,6 +24,8 @@ _NONKEY_SKIP_CODECS = frozenset({"h264", "hevc"})
 _NONREF_MIN_SPAN_SECONDS = 120.0
 # Frames read ahead of the consumer, so ffmpeg decodes while a callback runs.
 _READ_AHEAD_FRAMES = 2
+# Matroska rounds timestamps to 1 ms, so a frame can land just before its slot.
+_SLOT_MARGIN_SECONDS = 0.001
 
 
 def scan_video_frames(
@@ -132,14 +134,17 @@ def _pipe_frames_command(
 
     # `select` keeps source PTS; `fps` rewrites it and drifts preview seeks.
     # Needs `-fps_mode vfr`.
-    if skip_non_reference:
-        cell = f"floor((t+0.000001)/{interval_seconds})"
-        prev_cell = f"floor((prev_selected_t+0.000001)/{interval_seconds})"
-        filters = [f"select='isnan(prev_selected_t)+gt({cell},{prev_cell})'"]
-    else:
+    if skip_non_keyframes:
         filters = [
             f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{interval_seconds})'"
         ]
+    else:
+        # First frame per interval slot: spacing from the last sample drifts.
+        slot = f"floor((t+{_SLOT_MARGIN_SECONDS})/{interval_seconds})"
+        prev_slot = (
+            f"floor((prev_selected_t+{_SLOT_MARGIN_SECONDS})/{interval_seconds})"
+        )
+        filters = [f"select='isnan(prev_selected_t)+gt({slot},{prev_slot})'"]
 
     if region:
         # exact=1: yuv420p crop otherwise rounds odd sizes and offsets down.
@@ -225,6 +230,9 @@ def _ffmpeg_pipe_frames(
     *max_dim* caps the largest output dimension. Stopping iteration early (e.g.
     on cancel) is safe — the ``finally`` tears the subprocess down.
 
+    Each sample is the first frame in its interval slot, counted from
+    *start_seconds*, so late landings never add up into fewer samples.
+
     *skip_non_keyframes* decodes keyframes only (GOP-sized savings). Timestamps
     stay accurate since ``showinfo`` reports true PTS; only temporal resolution
     drops to keyframe granularity, so the caller must gate this on keyframes
@@ -232,10 +240,8 @@ def _ffmpeg_pipe_frames(
 
     *skip_non_reference* drops frames nothing else is predicted from before
     decode. The frames that remain are bit-identical to a full decode; each
-    sample is the first reference frame in its interval, so it lands at most
-    one reference gap after the grid point. Selection is then per grid cell,
-    not relative to the previous sample, so the late landings never add up
-    into fewer samples. The caller gates it on the probed gap.
+    sample is the first reference frame in its slot, so it lands at most one
+    reference gap after the slot starts. The caller gates it on the probed gap.
     """
     if not shutil.which("ffmpeg"):
         return
@@ -599,6 +605,15 @@ def _probe_video_meta(video_path: str) -> tuple[float, float]:
     if props and props.get("fps", 0) > 0 and props.get("duration", 0) > 0:
         return (props["fps"], props["duration"])
     return (0.0, 0.0)
+
+
+def _merge_interval(interval_seconds: float, fps: float) -> float:
+    """Interval to merge neighbouring samples by.
+
+    Samples sit up to one interval plus one frame apart, which passes the usual
+    1.5 intervals once an interval holds fewer than two frames.
+    """
+    return max(interval_seconds, (interval_seconds + 1.0 / fps) / 1.5)
 
 
 def _resolve_scan_window(
