@@ -544,7 +544,7 @@ def resources(*, reset: bool = False) -> dict[str, Any]:
     """What the process consumed this window, and what it holds right now.
 
     ``cpu_s`` is this process, every thread, native pools included;
-    ``child_cpu_s`` is its finished ffmpeg/ffprobe children. Divide their sum
+    ``child_cpu_s`` is its finished ffmpeg children. Divide their sum
     by ``window_seconds`` for cores in use: wall time alone cannot tell a
     scan that pegs eleven cores from one that waits on a pipe. The counters
     (``wakeups``, disk bytes) are window deltas; the memory

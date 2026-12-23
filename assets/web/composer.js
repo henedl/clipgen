@@ -297,7 +297,7 @@
       updateTimeLabel();
       paintPlayhead();
     });
-    // No probed duration (ffprobe failed): fall back to the element's metadata.
+    // No probed duration (probe failed): fall back to the element's metadata.
     video.addEventListener("loadedmetadata", function () {
       if (!state.duration && state.parts.length === 1 && isFinite(video.duration)) {
         state.duration = video.duration;

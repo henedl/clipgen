@@ -71,7 +71,7 @@ def process_cpu() -> tuple[float, float]:
     """``(self, children)`` CPU seconds, user + system.
 
     Children are only the ones already reaped, which is every finished ffmpeg
-    or ffprobe. It is the one view of what the encodes cost: their time never
+    child. It is the one view of what the encodes cost: their time never
     appears in this process's own counters.
     """
     try:

@@ -20,7 +20,7 @@ SEED = {
     "ffmpeg.run.concat": (1.22, 13, 0.12),
     "ffmpeg.run.cut": (0.85, 13, 0.09),
     "pipeline.pool_wall": (1.879, 1, None),
-    "ffprobe.run": (0.543, 14, 0.0411),
+    "probe.run": (0.543, 14, 0.0411),
     "titlecard.copy": (0.0, 13, None),
 }
 
@@ -57,7 +57,7 @@ def test_summarize_reduces_export_to_row(make_doc):
 
 
 def test_summarize_handles_missing_labels(make_doc):
-    row = clip_bench.summarize(make_doc({"ffprobe.run": (0.1, 1, 0.1)}))
+    row = clip_bench.summarize(make_doc({"probe.run": (0.1, 1, 0.1)}))
     assert row["clips"] == 0
     assert row["parallelism"] == 0.0
 

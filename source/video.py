@@ -3,7 +3,6 @@
 import concurrent.futures
 import contextlib
 import hashlib
-import json
 import math
 import os
 import re
@@ -32,8 +31,7 @@ INVALID_END_TIMESTAMP = None
 # Keyed on (resolved_path, mtime_ns) so a replaced source misses the cache.
 _file_duration_cache: dict[tuple[str, int], int] = {}
 _video_properties_cache: dict[tuple[str, int], dict[str, Any]] = {}
-# Single-flight for probe_video_properties: concurrent routes share one ffprobe per
-# file.
+# Single-flight for probe_video_properties: concurrent routes share one probe per file.
 _probe_inflight: dict[tuple[str, int], threading.Lock] = {}
 _probe_inflight_guard = threading.Lock()
 # Max keyframe gap (s) per file; None means unknown, so no keyframe-only decode.
@@ -41,32 +39,45 @@ _keyframe_gap_cache: dict[tuple[str, int], float | None] = {}
 _reference_gap_cache: dict[tuple[str, int], float | None] = {}
 
 
-FFPROBE_TIMEOUT_SECONDS = 20
+PROBE_TIMEOUT_SECONDS = 20
 
 
-# ---- ffmpeg / ffprobe invocation and capability probing ----
+# ---- ffmpeg invocation and capability probing ----
 
 
-def _ffprobe_check_output(cmd: list[str]) -> str:
-    """Run an ffprobe argv and return stdout text.
+def _run_probe(*args: str) -> tuple[str, str]:
+    """Run a read-only ffmpeg probe and return its ``(stdout, log)`` text.
 
     Split from ``ffmpeg.run`` so a profile report can tell probe I/O from
     encode/extract work. ``_parallel_probe`` was a measured win with no
     label to re-prove it; this is that label.
 
+    ``repeat`` stops ffmpeg folding equal log lines into one. Output is decoded
+    by hand because text mode would rewrite a ``\\r`` inside a track title.
+
     A stalled file (network mount, truncated container) must not pin a
     request thread, so a timeout surfaces as ``CalledProcessError`` like
     any other probe failure.
     """
-    with profiling.span("ffprobe.run"):
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats"]
+    cmd += ["-loglevel", "repeat+info", *args]
+    with profiling.span("probe.run"):
         try:
-            return subprocess.check_output(
-                cmd, encoding="utf-8", timeout=FFPROBE_TIMEOUT_SECONDS
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                check=True,
+                timeout=PROBE_TIMEOUT_SECONDS,
+                env={**os.environ, "AV_LOG_FORCE_NOCOLOR": "1"},
             )
         except subprocess.TimeoutExpired as exc:
             raise subprocess.CalledProcessError(
                 124, cmd, output=exc.output, stderr=exc.stderr
             ) from exc
+    return (
+        result.stdout.decode("utf-8", "replace"),
+        result.stderr.decode("utf-8", "replace"),
+    )
 
 
 def _report_ffmpeg_missing() -> None:
@@ -1668,51 +1679,244 @@ def extract_gif(
 # ---- Probing: durations, properties, multi-part timelines, audio tracks ----
 
 
-def _probe_duration_seconds_ffprobe_format(filepath: str) -> int | None:
-    """Duration-only ffprobe read for fallback paths; emits detailed errors."""
-    probe_command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        filepath,
-    ]
-    utils.debug_print(f"probe_command is {' '.join(probe_command)}")
+# NTSC rates; ffmpeg's log prints them rounded to two decimals.
+_NTSC_RATES = tuple(n * 1000 / 1001 for n in (12, 15, 24, 30, 48, 60, 120))
 
+# Channel layout names that do not spell their count as "5.1".
+_NAMED_LAYOUT_CHANNELS = {
+    "mono": 1,
+    "stereo": 2,
+    "downmix": 2,
+    "binaural": 2,
+    "quad": 4,
+    "hexagonal": 6,
+    "octagonal": 8,
+    "cube": 8,
+    "hexadecagonal": 16,
+}
+
+
+def _layout_channels(layout: str) -> int:
+    """Channel count of an ffmpeg layout name, 0 if unknown.
+
+    ``framecrc`` names the layout but not the count: ``stereo``,
+    ``5.1(side)``, ``6 channels (FL+FR+...)``, ``ambisonic 1+stereo``.
+    """
+    counted = re.match(r"(\d+) channels", layout)
+    if counted:
+        return int(counted[1])
+    ambisonic = re.match(r"ambisonic (\d+)(?:\+(.+))?$", layout)
+    if ambisonic:
+        extra = _layout_channels(ambisonic[2]) if ambisonic[2] else 0
+        return (int(ambisonic[1]) + 1) ** 2 + extra
+    base = layout.partition("(")[0]
+    if re.fullmatch(r"\d+(\.\d+)+", base):
+        return sum(int(part) for part in base.split("."))
+    return _NAMED_LAYOUT_CHANNELS.get(base, 0)
+
+
+def _snap_frame_rate(printed: float, tick_rate: float) -> float:
+    """Undo the log's two-decimal rounding of a frame rate.
+
+    A frame lasts a whole number of time-base ticks when the container can
+    express its rate, so a candidate that does is preferred. Matroska's
+    1/1000 base cannot express most rates; there the NTSC list and ffmpeg's
+    own guess grid of 1/12 fps decide.
+    """
+    if printed <= 0:
+        return 0.0
+
+    def fits(rate: float) -> bool:
+        ticks = tick_rate / rate
+        return ticks >= 1 and abs(ticks - round(ticks)) < 1e-6
+
+    def prints_alike(rate: float) -> bool:
+        return abs(rate - printed) <= 0.0051
+
+    ntsc = next((rate for rate in _NTSC_RATES if prints_alike(rate)), None)
+    if ntsc and fits(ntsc):
+        return ntsc
+    if fits(printed):
+        return printed
+    twelfth = round(printed * 12) / 12
+    candidates = [ntsc or 0.0, twelfth]
+    ticks = round(tick_rate / printed)
+    if ticks:
+        candidates.append(tick_rate / ticks)
+    return next((rate for rate in candidates if rate and prints_alike(rate)), printed)
+
+
+def _parse_probe_streams(
+    out: str,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Split probe stdout into per-stream ``framecrc`` headers and tags.
+
+    Headers read ``#codec_id 0: h264``. ``ffmetadata`` follows with one
+    ``[STREAM]`` section per stream and escapes ``=;#\\`` and newlines with a
+    backslash, so a title holding ``[STREAM]`` on its own line stays one value.
+    """
+    headers: list[dict[str, str]] = []
+    tags: list[dict[str, str]] = []
+    section: dict[str, str] | None = None
+    for line in re.findall(r"(?:\\.|[^\\\n])+", out, re.DOTALL):
+        if line in ("[STREAM]", "[CHAPTER]"):
+            section = {}
+            if line == "[STREAM]":
+                tags.append(section)
+        elif section is not None:
+            pair = re.match(r"((?:\\.|[^\\=])*)=(.*)", line, re.DOTALL)
+            if pair:
+                key, value = (
+                    re.sub(r"\\(.)", r"\1", text, flags=re.DOTALL)
+                    for text in pair.groups()
+                )
+                section[key] = value
+        else:
+            header = re.match(r"#(\w+) (\d+): (.*)", line)
+            if header:
+                index = int(header[2])
+                while len(headers) <= index:
+                    headers.append({})
+                headers[index][header[1]] = header[3].strip()
+    return headers, tags
+
+
+def _parse_probe_log(log: str) -> dict[str, Any]:
+    """Read what only ffmpeg's log says: duration, start, pixel format, rate.
+
+    Only the ``Input #0`` block counts. Its own lines are indented by two
+    spaces and metadata by more, so a title that imitates one cannot match.
+    ffmpeg never translates its log, so the system language does not matter.
+    """
+    block = log[max(0, log.find("Input #0, ")) :]
+    block = re.split(r"^(?:Stream mapping:|Output #)", block, flags=re.MULTILINE)[0]
+    info: dict[str, Any] = {"duration": None, "start": 0.0, "pix_fmt": None, "tbr": 0.0}
+
+    timing = re.search(
+        r"^  Duration: (?:(\d+):(\d+):(\d+\.\d+)|N/A)(?:, start: (-?[\d.]+))?",
+        block,
+        re.MULTILINE,
+    )
+    if timing:
+        hours, minutes, seconds, start = timing.groups()
+        if seconds is not None:
+            info["duration"] = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+        info["start"] = max(0.0, float(start or 0))
+
+    videos = re.findall(
+        r"^  Stream #0:(\d+)[^\n]*?: Video: ([^\n]*)", block, re.MULTILINE
+    )
+    if videos:
+        text = min(videos, key=lambda video: int(video[0]))[1]
+        pix_fmt = re.search(r", (\w+)(?:\([^()]*\))?, \d+x\d+", text)
+        if pix_fmt and pix_fmt[1] != "none":
+            info["pix_fmt"] = pix_fmt[1]
+        tbr = re.search(r", ([\d.]+)(k?) tbr", text)
+        if tbr:
+            info["tbr"] = float(tbr[1]) * (1000 if tbr[2] else 1)
+    return info
+
+
+def _first_packet_seconds(*args: str) -> float | None:
+    """Timestamp of the first video or audio packet ffmpeg copies for *args*."""
+    # A frame cap, since ``-t`` would count from zero under ``-copyts``.
+    one = ("-map", "0:v:0?", "-map", "0:a:0?", "-frames:v", "1", "-frames:a", "1")
+    out, _log = _run_probe(*args, *one, "-c", "copy", "-f", "framecrc", "-")
+    return next(iter(_packet_times(out)), (None, False))[0]
+
+
+def _precise_duration(filepath: str, logged: float) -> float:
+    """Container duration to one time-base tick, or *logged* if unknown.
+
+    The log rounds to 10 ms, which can push a length across a half second and
+    move every later part of a multi-part recording by one. ``-sseof`` counts
+    back from the real duration and shifts timestamps by it; ``-copyts`` keeps
+    them, so the difference between the two is that duration.
+    """
+    back = 0.25
+    seek = ("-sseof", f"-{back}", "-i", filepath)
     try:
-        duration_seconds = float(_ffprobe_check_output(probe_command))
-        return round(duration_seconds)
+        shifted = _first_packet_seconds(*seek)
+        original = _first_packet_seconds("-copyts", *seek)
+    except (subprocess.CalledProcessError, OSError):
+        return logged
+    if shifted is None or original is None:
+        return logged
+    precise = round(original - shifted + back, 6)
+    return precise if abs(precise - logged) <= 0.0061 else logged
+
+
+def _packet_times(out: str) -> Iterator[tuple[float, bool]]:
+    """Yield ``(pts seconds, is keyframe)`` from ``framecrc`` rows of any stream.
+
+    Rows are ``stream, dts, pts, duration, size, crc[, F=0x..]``. The flags
+    field is left out for a plain keyframe; bit 0 marks one otherwise.
+    """
+    bases: dict[str, float] = {}
+    for line in out.splitlines():
+        base = re.match(r"#tb (\d+): (\d+)/(\d+)", line)
+        if base:
+            bases[base[1]] = int(base[2]) / int(base[3])
+            continue
+        fields = [field.strip() for field in line.split(",")]
+        if len(fields) < 6 or fields[0] not in bases:
+            continue
+        try:
+            pts = int(fields[2])
+        except ValueError:
+            continue
+        if pts == -(2**63):
+            continue
+        flags = next((f[2:] for f in fields[6:] if f.startswith("F=")), "0x1")
+        yield pts * bases[fields[0]], bool(int(flags, 16) & 1)
+
+
+def _read_container(filepath: str) -> dict[str, Any]:
+    """One ffmpeg run: log facts plus per-stream ``headers`` and ``tags``.
+
+    Stream 0 is the first video stream when the file has one; audio streams
+    follow in file order. Raises like :func:`_run_probe`.
+    """
+    # Copying zero seconds opens the file and writes headers without decoding.
+    copy = ("-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-t", "0", "-f")
+    # Without the zero, ffmpeg names a layout the file never stated.
+    source = ("-guess_layout_max", "0", "-i", filepath)
+    out, log = _run_probe(*source, *copy, "framecrc", "-", *copy, "ffmetadata", "-")
+    info = _parse_probe_log(log)
+    info["headers"], info["tags"] = _parse_probe_streams(out)
+    logged = info["duration"]
+    if logged is not None and round(logged * 100) % 100 == 50:
+        info["duration"] = _precise_duration(filepath, logged)
+    return info
+
+
+def _probe_container_duration(filepath: str) -> int | None:
+    """Duration-only read for fallback paths; emits detailed errors."""
+    try:
+        duration_seconds = _read_container(filepath)["duration"]
     except FileNotFoundError:
-        utils.error_print(
-            "ffprobe is not installed or not found in system PATH.",
-            [
-                "Please install ffmpeg (which includes ffprobe) and ensure it's in your PATH.",
-                "Download from: https://www.ffmpeg.org/download.html",
-            ],
-        )
+        _report_ffmpeg_missing()
         return None
     except subprocess.CalledProcessError as e:
         utils.error_print(
-            f"ffprobe failed to read video file: '{filepath}'",
+            f"ffmpeg failed to read video file: '{filepath}'",
             [
-                f"ffprobe exit code: {e.returncode}",
+                f"ffmpeg exit code: {e.returncode}",
                 "The file may be corrupted, not a valid video, or in an unsupported format.",
             ],
         )
         return None
-    except ValueError as e:
+    if duration_seconds is None:
         utils.error_print(
-            f"Could not parse duration from video file: '{filepath}'",
-            [f"ffprobe returned unexpected output. Error: {e}"],
+            f"Could not read duration from video file: '{filepath}'",
+            ["ffmpeg reported no duration."],
         )
         return None
+    return round(duration_seconds)
 
 
 def get_file_duration(filepath: str) -> int | None:
-    """Calls ffprobe to get duration of video container.
+    """Duration of a video container in whole seconds.
 
     Reuses ``probe_video_properties`` when possible so one file is not probed
     twice for duration vs stream metadata.
@@ -1750,7 +1954,7 @@ def get_file_duration(filepath: str) -> int | None:
             _file_duration_cache[key] = rounded
             return rounded
 
-    dur = _probe_duration_seconds_ffprobe_format(filepath)
+    dur = _probe_container_duration(filepath)
     _file_duration_cache[key] = dur if dur is not None else -1
     return dur
 
@@ -1758,7 +1962,7 @@ def get_file_duration(filepath: str) -> int | None:
 def _parallel_probe(items: list[str], probe_fn: Callable[[str], Any]) -> list[Any]:
     """Map *probe_fn* over *items* in a small thread pool, preserving input order.
 
-    ffprobe is a subprocess, so probing is pure I/O wait and releases the GIL —
+    ffmpeg is a subprocess, so probing is pure I/O wait and releases the GIL —
     a reel's worth of clips probes in roughly the time of the slowest single
     probe instead of the sum. Results land at their original index, which every
     caller relies on (props lists run parallel to their path list).
@@ -1770,7 +1974,7 @@ def _parallel_probe(items: list[str], probe_fn: Callable[[str], Any]) -> list[An
     ``probe_video_properties`` itself. Fewer than 2 items skips the pool.
 
     Every ``probe_fn`` passed here reads container headers (duration, stream
-    properties) rather than decoding, so the width is set by how many ffprobe
+    properties) rather than decoding, so the width is set by how many ffmpeg
     processes can wait on I/O at once, not by core count. Measured on 24 files:
     1 worker 0.97 s, 4 workers 0.25 s, 8 workers 0.14 s, 12 workers 0.13 s — the
     curve is flat past 8, which is where the cap sits. A decoding probe
@@ -1794,7 +1998,7 @@ def prewarm_probes(paths: Iterable[str]) -> None:
     """Probe *paths* in parallel so later per-file lookups are cache hits.
 
     For callers that walk a participant list and probe each entry inside the
-    loop: the loop stays sequential and readable, but the ffprobe subprocesses it
+    loop: the loop stays sequential and readable, but the probe subprocesses it
     would have serialized are already paid for. Properties are what get probed
     because ``get_file_duration`` reads its answer out of the properties cache,
     so one probe per file warms both.
@@ -1850,7 +2054,7 @@ def build_source_timeline(paths: list[str]) -> list[tuple[str, int, int]] | None
 def timeline_or_none(paths: list[str]) -> list[tuple[str, int, int]] | None:
     """Build a source timeline for 2+ paths, else None (single-video fast path).
 
-    The single guard that preserves the no-extra-ffprobe contract: callers pass a
+    The single guard that preserves the no-extra-probe contract: callers pass a
     participant's ordered paths and only multi-video participants get a probed
     timeline; a single-video participant returns None and keeps the original
     single-file code path.
@@ -1872,7 +2076,8 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
         'audio_tracks' (list of per-audio-stream dicts: index/codec/channels/
         sample_rate/channel_layout/title/language/handler/label),
         'audio_track_count' (int),
-        'fps' (float, 0.0 if unknown), 'duration' (float seconds, 0.0 if unknown),
+        'fps' (float, 0.0 if unknown), 'duration' (float seconds to 10 ms, 0.0 if
+        unknown),
         'nb_frames' (int, 0 if unknown),
         'video_timescale' (int ticks per second of the video track, 0 if unknown),
         or None if probe fails.
@@ -1934,133 +2139,71 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
                 _probe_inflight.pop(key, None)
 
 
+def _known_codec(header: dict[str, str]) -> str | None:
+    """Codec name from a ``framecrc`` header; ffmpeg writes "none" for unknown."""
+    codec = header.get("codec_id")
+    return codec if codec != "none" else None
+
+
 def _probe_video_properties_uncached(
     filepath: str, key: tuple[str, int]
 ) -> dict[str, Any] | None:
-    """The ffprobe behind probe_video_properties; caller holds the key's flight."""
-    probe_command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        (
-            "stream=width,height,codec_name,codec_type,r_frame_rate,nb_frames,"
-            "pix_fmt,sample_rate,channels,channel_layout,time_base"
-        ),
-        "-show_entries",
-        "stream_tags=title,language,handler_name",
-        "-show_entries",
-        "format=duration,start_time",
-        "-of",
-        "json",
-        filepath,
-    ]
+    """The ffmpeg run behind probe_video_properties; caller holds the key's flight."""
     try:
-        raw = _ffprobe_check_output(probe_command)
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        info = _read_container(filepath)
+    except (subprocess.CalledProcessError, OSError):
         return None
 
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
+    headers = info["headers"]
+    tags = info["tags"] + [{}] * len(headers)
+    if not headers or headers[0].get("media_type") != "video":
         return None
-
-    streams = data.get("streams", [])
-    width = height = 0
-    video_codec: str | None = None
-    pix_fmt: str | None = None
-    audio_tracks: list[dict[str, Any]] = []
-    fps = 0.0
-    nb_frames = 0
-    video_timescale = 0
-    for stream in streams:
-        codec_type = stream.get("codec_type", "")
-        if codec_type == "video" and video_codec is None:
-            width = int(stream.get("width", 0))
-            height = int(stream.get("height", 0))
-            video_codec = stream.get("codec_name")
-            pix_fmt = stream.get("pix_fmt")
-            # Parse r_frame_rate (e.g. "30/1", "30000/1001")
-            rfr = stream.get("r_frame_rate", "")
-            if "/" in rfr:
-                parts = rfr.split("/")
-                try:
-                    num, den = float(parts[0]), float(parts[1])
-                    fps = num / den if den > 0 else 0.0
-                except (ValueError, IndexError):
-                    pass
-            try:
-                nb_frames = int(stream.get("nb_frames") or 0)
-            except (ValueError, TypeError):
-                nb_frames = 0
-            # "1/15360" -> 15360; concat-copy needs every input to share it.
-            tb_num, _, tb_den = str(stream.get("time_base") or "").partition("/")
-            if tb_num == "1" and tb_den.isdigit():
-                video_timescale = int(tb_den)
-        elif codec_type == "audio":
-            try:
-                track_channels = int(stream.get("channels") or 0)
-            except (ValueError, TypeError):
-                track_channels = 0
-            tags = stream.get("tags") or {}
-            title = (tags.get("title") or "").strip()
-            language = (tags.get("language") or "").strip()
-            handler = (tags.get("handler_name") or "").strip()
-            # Audio-relative index: ffmpeg's a:N selector for per-track extraction.
-            track_index = len(audio_tracks)
-            # Label priority: title, non-generic handler name, language, ordinal.
-            meaningful_handler = (
-                handler
-                if handler and handler.lower() not in _GENERIC_AUDIO_HANDLERS
-                else ""
-            )
-            # "und" (undefined) is MP4's default language tag, not a real name.
-            lang_label = (
-                language.upper() if language and language.lower() != "und" else ""
-            )
-            label = (
-                title or meaningful_handler or lang_label or f"Track {track_index + 1}"
-            )
-            try:
-                track_sample_rate = int(stream.get("sample_rate") or 0)
-            except (ValueError, TypeError):
-                track_sample_rate = 0
-            audio_tracks.append(
-                {
-                    "index": track_index,
-                    "codec": stream.get("codec_name"),
-                    "channels": track_channels,
-                    "sample_rate": track_sample_rate,
-                    "channel_layout": stream.get("channel_layout"),
-                    "title": title,
-                    "language": language,
-                    "handler": handler,
-                    "label": label,
-                }
-            )
-
+    video_codec = _known_codec(headers[0])
+    width, height = (int(n) for n in headers[0].get("dimensions", "0x0").split("x"))
     if not video_codec or width <= 0 or height <= 0:
         return None
 
-    # Duration from format-level metadata (more reliable than stream-level)
-    fmt_duration = 0.0
-    fmt_start = 0.0
-    fmt = data.get("format", {})
-    try:
-        fmt_duration = float(fmt.get("duration", 0))
-    except (ValueError, TypeError):
-        pass
-    try:
-        raw_start = fmt.get("start_time")
-        if raw_start not in (None, "N/A", ""):
-            fmt_start = max(0.0, float(raw_start))
-    except (ValueError, TypeError):
-        fmt_start = 0.0
-    # ffprobe can print nan/inf; neither may reach JSON or round().
-    if not math.isfinite(fmt_duration):
-        fmt_duration = 0.0
-    if not math.isfinite(fmt_start):
-        fmt_start = 0.0
+    # "1/15360" -> 15360; concat-copy needs every input to share it.
+    tb_num, tb_den = (int(n) for n in headers[0]["tb"].split("/"))
+    video_timescale = tb_den if tb_num == 1 else 0
+    fps = _snap_frame_rate(info["tbr"], tb_den / tb_num)
+    nb_frames = _mp4_frame_count(filepath)
+
+    audio_tracks: list[dict[str, Any]] = []
+    for header, stream_tags in zip(headers[1:], tags[1:], strict=False):
+        layout = header.get("channel_layout_name", "")
+        title = stream_tags.get("title", "").strip()
+        language = stream_tags.get("language", "").strip()
+        handler = stream_tags.get("handler_name", "").strip()
+        # Audio-relative index: ffmpeg's a:N selector for per-track extraction.
+        track_index = len(audio_tracks)
+        # Label priority: title, non-generic handler name, language, ordinal.
+        meaningful_handler = (
+            handler
+            if handler and handler.lower() not in _GENERIC_AUDIO_HANDLERS
+            else ""
+        )
+        # "und" (undefined) is MP4's default language tag, not a real name.
+        lang_label = language.upper() if language and language.lower() != "und" else ""
+        label = title or meaningful_handler or lang_label or f"Track {track_index + 1}"
+        audio_tracks.append(
+            {
+                "index": track_index,
+                "codec": _known_codec(header),
+                "channels": _layout_channels(layout),
+                "sample_rate": int(header.get("sample_rate") or 0),
+                # "2 channels" means the file names no layout.
+                "channel_layout": None
+                if not layout or re.fullmatch(r"\d+ channels", layout)
+                else layout,
+                "title": title,
+                "language": language,
+                "handler": handler,
+                "label": label,
+            }
+        )
+
+    fmt_duration = info["duration"] or 0.0
     # Fallback: compute from frame count and fps
     if fmt_duration <= 0 and nb_frames > 0 and fps > 0:
         fmt_duration = nb_frames / fps
@@ -2069,13 +2212,13 @@ def _probe_video_properties_uncached(
         "width": width,
         "height": height,
         "video_codec": video_codec,
-        "pix_fmt": pix_fmt,
+        "pix_fmt": info["pix_fmt"],
         "audio_tracks": audio_tracks,
         "audio_track_count": len(audio_tracks),
         "fps": fps,
         "duration": fmt_duration,
         "nb_frames": nb_frames,
-        "start_time": fmt_start,
+        "start_time": info["start"],
         "video_timescale": video_timescale,
     }
     _video_properties_cache[key] = result
@@ -2290,12 +2433,12 @@ def probe_max_keyframe_gap(filepath: str) -> float | None:
     surrounding short gaps.
 
     Returns ``None`` when the cadence can't be confirmed: fewer than two keyframes
-    in the probe window (GOP longer than the window), ffprobe/parse failure, or a
+    in the probe window (GOP longer than the window), probe failure, or a
     missing file. Callers treat ``None`` as "keyframes too sparse — do not enable
     keyframe-only decode". Result is cached per ``(resolved_path, mtime)``.
     """
     if config.DEBUGGING:
-        # Synthetic short GOP so DEBUGGING/dev runs don't shell out to ffprobe;
+        # Synthetic short GOP so DEBUGGING/dev runs don't shell out to ffmpeg;
         # mirrors probe_video_properties' DEBUGGING branch.
         return 1.0
 
@@ -2310,40 +2453,24 @@ def probe_max_keyframe_gap(filepath: str) -> float | None:
         profiling.count("video.keyframe_cache.miss")
 
     window = config.SCREENSPACE_KEYFRAME_PROBE_SECONDS
-    probe_command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-read_intervals",
-        f"%{window}",
-        "-show_entries",
-        "packet=pts_time,flags",
-        "-of",
-        "csv=print_section=0",
-        filepath,
-    ]
     result: float | None = None
+    # One spare second: ``-t`` counts from the container start, not the first packet.
+    copy = ("-map", "0:v:0", "-c", "copy", "-t", str(window + 1))
     try:
-        raw = _ffprobe_check_output(probe_command)
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        out, _log = _run_probe("-i", filepath, *copy, "-f", "framecrc", "-")
+    except (subprocess.CalledProcessError, OSError):
         _keyframe_gap_cache[key] = None
         return None
 
-    # Rows are "pts_time,flags" (e.g. "1.000000,K__"); a leading K marks a keyframe.
     keyframe_times: list[float] = []
-    for line in raw.splitlines():
-        parts = line.split(",")
-        if len(parts) < 2:
-            continue
-        pts_str, flags = parts[0], parts[1]
-        if not flags or flags[0] != "K":
-            continue
-        try:
-            keyframe_times.append(float(pts_str))
-        except ValueError:
-            continue
+    window_end: float | None = None
+    for pts, is_keyframe in _packet_times(out):
+        if window_end is None:
+            window_end = pts + window
+        if pts >= window_end:
+            break
+        if is_keyframe:
+            keyframe_times.append(pts)
 
     if len(keyframe_times) >= 2:
         keyframe_times.sort()
@@ -2372,7 +2499,7 @@ def probe_max_reference_gap(filepath: str) -> float | None:
 
     Decodes the first ``_REFERENCE_PROBE_SECONDS`` with the same skip, since
     packet flags do not say which frames are references. Returns ``None``
-    when the cadence can't be confirmed (fewer than two frames, ffprobe
+    when the cadence can't be confirmed (fewer than two frames, probe
     failure, missing file). Cached per ``(resolved_path, mtime)``.
     """
     if config.DEBUGGING:
@@ -2384,35 +2511,19 @@ def probe_max_reference_gap(filepath: str) -> float | None:
     if key in _reference_gap_cache:
         return _reference_gap_cache[key]
 
-    probe_command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-skip_frame",
-        "noref",
-        "-read_intervals",
-        f"%{_REFERENCE_PROBE_SECONDS}",
-        "-show_entries",
-        "frame=best_effort_timestamp_time",
-        "-of",
-        "csv=print_section=0",
-        filepath,
-    ]
     result: float | None = None
+    # A microsecond encoder clock; the default one rounds times to the frame grid.
+    timing = ("-fps_mode", "passthrough", "-enc_time_base", "1:1000000")
+    source = ("-noautorotate", "-skip_frame", "noref", "-i", filepath)
+    span = ("-map", "0:v:0", "-t", str(_REFERENCE_PROBE_SECONDS))
+    sink = ("-c:v", "wrapped_avframe", "-f", "framecrc", "-")
     try:
-        raw = _ffprobe_check_output(probe_command)
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        out, _log = _run_probe(*source, *span, *timing, *sink)
+    except (subprocess.CalledProcessError, OSError):
         _reference_gap_cache[key] = None
         return None
 
-    times: list[float] = []
-    for line in raw.splitlines():
-        try:
-            times.append(float(line.strip().strip(",")))
-        except ValueError:
-            continue
+    times = [pts for pts, _is_keyframe in _packet_times(out)]
     times.sort()
     gaps = [b - a for a, b in itertools.pairwise(times) if b - a > 0]
     if gaps:
@@ -2458,10 +2569,10 @@ def probe_container_seekability(filepath: str) -> dict[str, Any] | None:
     silently lands somewhere else entirely. On a multi-GB recording that makes
     the page unusable until the whole file has been pulled over the wire.
 
-    Detection is a bounded read of box headers — no ffprobe, no decoding, sub-
+    Detection is a bounded read of box headers — no ffmpeg, no decoding, sub-
     millisecond even on multi-GB files — because ``moov`` always precedes the
     fragments and box bodies are skipped by seeking, never read. Do not try to
-    diagnose this class with ffprobe: it reads ``mfra`` and cannot tell the two
+    diagnose this class with ffmpeg: it reads ``mfra`` and cannot tell the two
     containers apart.
 
     Returns ``{"fragmented", "header_duration", "browser_seekable"}``, or
@@ -2490,60 +2601,95 @@ def probe_container_seekability(filepath: str) -> dict[str, Any] | None:
     return result
 
 
+def _mp4_boxes(handle: Any, start: int, end: int) -> Iterator[tuple[bytes, int, int]]:
+    """Yield ``(type, body start, body end)`` for the boxes in a byte range."""
+    offset = start
+    while offset <= end - 8:
+        handle.seek(offset)
+        header = handle.read(16)
+        if len(header) < 8:
+            return
+        size = struct.unpack(">I", header[0:4])[0]
+        header_size = 8
+        if size == 1:
+            if len(header) < 16:
+                return
+            size = struct.unpack(">Q", header[8:16])[0]
+            header_size = 16
+        elif size == 0:
+            # Only legal on the final box: "extends to end of file".
+            size = end - offset
+        if size < header_size:
+            return
+        yield header[4:8], offset + header_size, offset + size
+        offset += size
+
+
+def _find_moov(handle: Any) -> tuple[int, int] | None:
+    """Byte range of the ``moov`` body, or None when the file has none."""
+    total = os.fstat(handle.fileno()).st_size
+    top = itertools.islice(_mp4_boxes(handle, 0, total), _MAX_TOPLEVEL_BOXES)
+    return next(((start, end) for name, start, end in top if name == b"moov"), None)
+
+
+def _mp4_frame_count(filepath: str) -> int:
+    """Sample count of the first MP4/MOV video track, 0 for other containers.
+
+    ffmpeg prints no frame count, so this reads ``stsz`` from the header.
+    A fragmented file keeps its samples elsewhere and counts 0.
+    """
+
+    def descend(span: tuple[int, int], *path: bytes) -> tuple[int, int] | None:
+        for name in path:
+            inner = next((b for t, *b in _mp4_boxes(handle, *span) if t == name), None)
+            if inner is None:
+                return None
+            span = (inner[0], inner[1])
+        return span
+
+    try:
+        with open(filepath, "rb") as handle:
+            moov = _find_moov(handle)
+            if moov is None:
+                return 0
+            for name, *trak in _mp4_boxes(handle, *moov):
+                if name != b"trak":
+                    continue
+                hdlr = descend((trak[0], trak[1]), b"mdia", b"hdlr")
+                sizes = descend((trak[0], trak[1]), b"mdia", b"minf", b"stbl", b"stsz")
+                if hdlr is None or sizes is None:
+                    continue
+                handle.seek(hdlr[0] + 8)
+                if handle.read(4) != b"vide":
+                    continue
+                handle.seek(sizes[0] + 8)
+                return struct.unpack(">I", handle.read(4))[0]
+    except (OSError, struct.error):
+        pass
+    return 0
+
+
 def _walk_mp4_for_seekability(filepath: str) -> dict[str, Any] | None:
     """Box-walk implementation behind probe_container_seekability()."""
     try:
-        total = os.path.getsize(filepath)
         with open(filepath, "rb") as handle:
-            offset = 0
-            for _ in range(_MAX_TOPLEVEL_BOXES):
-                if offset >= total:
-                    break
-                handle.seek(offset)
-                header = handle.read(16)
-                if len(header) < 8:
-                    break
-                size = struct.unpack(">I", header[0:4])[0]
-                box_type = header[4:8]
-                header_size = 8
-                if size == 1:
-                    if len(header) < 16:
-                        break
-                    size = struct.unpack(">Q", header[8:16])[0]
-                    header_size = 16
-                elif size == 0:
-                    # Only legal on the final box: "extends to end of file".
-                    size = total - offset
-                if size < header_size:
-                    break
-                if box_type == b"moov":
-                    return _scan_moov(handle, offset + header_size, offset + size)
-                offset += size
+            moov = _find_moov(handle)
+            return _scan_moov(handle, *moov) if moov else None
     except (OSError, struct.error):
         return None
-    return None
 
 
 def _scan_moov(handle: Any, start: int, end: int) -> dict[str, Any] | None:
     """Scan a ``moov`` box's direct children for ``mvex`` and ``mvhd``."""
     fragmented = False
     header_duration: float | None = None
-    offset = start
-    while offset < end - 8:
-        handle.seek(offset)
-        header = handle.read(8)
-        if len(header) < 8:
-            break
-        size = struct.unpack(">I", header[0:4])[0]
-        box_type = header[4:8]
-        if size < 8:
-            break
+    for box_type, body, body_end in _mp4_boxes(handle, start, end):
         if box_type == b"mvex":
             # mvex is the spec's fragmentation marker: samples live in later moof boxes.
             fragmented = True
         elif box_type == b"mvhd":
-            header_duration = _read_mvhd_duration(handle.read(min(size - 8, 32)))
-        offset += size
+            handle.seek(body)
+            header_duration = _read_mvhd_duration(handle.read(min(body_end - body, 32)))
     if not fragmented and header_duration is None:
         # moov without either marker is a shape we can't judge.
         return None
@@ -2905,7 +3051,7 @@ def extract_frame_at_timestamp(
     ``-ss`` on t=0 media, or the two-stage idiom when the container's
     ``start_time`` is non-zero (MPEG-TS). Returns a BGR numpy array
     (H x W x 3) or None if extraction fails.
-    Requires ffprobe to determine resolution and ffmpeg to decode the frame.
+    Requires ffmpeg to determine resolution and decode the frame.
     """
     if config.DEBUGGING:
         import numpy as np

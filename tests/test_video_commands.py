@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import threading
@@ -10,6 +9,7 @@ import pytest
 import config
 import utils
 import video
+from _fake_probe import fake_probe
 
 _MATCHING_PROPS = {
     "width": 1920,
@@ -337,28 +337,8 @@ def test_probe_video_properties_parses_output(monkeypatch, tmp_path):
     video._video_properties_cache.clear()
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"x")
-    fake_json = json.dumps(
-        {
-            "streams": [
-                {
-                    "codec_type": "video",
-                    "codec_name": "h264",
-                    "width": 1920,
-                    "height": 1080,
-                    "pix_fmt": "yuv420p",
-                    "time_base": "1/15360",
-                },
-                {
-                    "codec_type": "audio",
-                    "codec_name": "aac",
-                    "sample_rate": "48000",
-                    "channels": 2,
-                    "channel_layout": "stereo",
-                },
-            ]
-        }
-    )
-    monkeypatch.setattr(video.subprocess, "check_output", lambda _cmd, **_kw: fake_json)
+    probed = fake_probe(audio=({"codec": "aac", "layout": "stereo"},))
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
 
     result = video.probe_video_properties(str(clip))
     assert result == {
@@ -392,20 +372,10 @@ def test_probe_video_properties_parses_container_start_time(monkeypatch, tmp_pat
     video._video_properties_cache.clear()
     clip = tmp_path / "clip.ts"
     clip.write_bytes(b"x")
-    fake_json = json.dumps(
-        {
-            "streams": [
-                {
-                    "codec_type": "video",
-                    "codec_name": "mpeg2video",
-                    "width": 160,
-                    "height": 120,
-                }
-            ],
-            "format": {"duration": "8.0", "start_time": "11.4"},
-        }
+    probed = fake_probe(
+        codec="mpeg2video", size="160x120", duration="00:00:08.00", start="11.400000"
     )
-    monkeypatch.setattr(video.subprocess, "check_output", lambda _cmd, **_kw: fake_json)
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
     result = video.probe_video_properties(str(clip))
     assert result is not None
     assert result["start_time"] == 11.4
@@ -417,39 +387,21 @@ def test_probe_video_properties_multiple_audio_tracks(monkeypatch, tmp_path):
     video._video_properties_cache.clear()
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"x")
-    fake_json = json.dumps(
-        {
-            "streams": [
-                {
-                    "codec_type": "video",
-                    "codec_name": "h264",
-                    "width": 1920,
-                    "height": 1080,
-                },
-                {
-                    "codec_type": "audio",
-                    "codec_name": "aac",
-                    "channels": 2,
-                    "tags": {"title": "Microphone"},
-                },
-                {
-                    "codec_type": "audio",
-                    "codec_name": "opus",
-                    "channels": 1,
-                    # Generic muxer handler + language → label falls back to lang.
-                    "tags": {"handler_name": "SoundHandler", "language": "eng"},
-                },
-                {
-                    "codec_type": "audio",
-                    "codec_name": "aac",
-                    "channels": 2,
-                    # "und" is MP4's undefined-language default → ordinal label.
-                    "tags": {"language": "und"},
-                },
-            ]
-        }
+    probed = fake_probe(
+        audio=(
+            {"title": "Microphone"},
+            # Generic muxer handler + language → label falls back to lang.
+            {
+                "codec": "opus",
+                "layout": "mono",
+                "handler_name": "SoundHandler",
+                "language": "eng",
+            },
+            # "und" is MP4's undefined-language default → ordinal label.
+            {"language": "und"},
+        )
     )
-    monkeypatch.setattr(video.subprocess, "check_output", lambda _cmd, **_kw: fake_json)
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
 
     result = video.probe_video_properties(str(clip))
     assert result is not None
@@ -465,19 +417,8 @@ def test_probe_video_properties_no_audio(monkeypatch, tmp_path):
     video._video_properties_cache.clear()
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"x")
-    fake_json = json.dumps(
-        {
-            "streams": [
-                {
-                    "codec_type": "video",
-                    "codec_name": "hevc",
-                    "width": 1280,
-                    "height": 720,
-                },
-            ]
-        }
-    )
-    monkeypatch.setattr(video.subprocess, "check_output", lambda _cmd, **_kw: fake_json)
+    probed = fake_probe(codec="hevc", size="1280x720")
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
 
     result = video.probe_video_properties(str(clip))
     assert result is not None
@@ -493,9 +434,9 @@ def test_probe_video_properties_failure(monkeypatch, tmp_path):
     clip.write_bytes(b"x")
 
     def raise_cpe(_cmd, **_kw):
-        raise subprocess.CalledProcessError(returncode=1, cmd="ffprobe")
+        raise subprocess.CalledProcessError(returncode=1, cmd="ffmpeg")
 
-    monkeypatch.setattr(video.subprocess, "check_output", raise_cpe)
+    monkeypatch.setattr(video.subprocess, "run", raise_cpe)
     assert video.probe_video_properties(str(clip)) is None
 
 
@@ -683,6 +624,14 @@ def test_extract_audio_track_prunes_superseded_extractions(monkeypatch, tmp_path
 # -- probe_max_keyframe_gap tests --
 
 
+def _packets(*rows):
+    """A ``framecrc`` probe result from ``(pts in ms, is keyframe)`` rows."""
+    lines = ["#tb 0: 1/1000"]
+    for pts, key in rows:
+        lines.append(f"0, {pts:10d}, {pts:10d}, 33, 100, 0x0{'' if key else ', F=0x0'}")
+    return subprocess.CompletedProcess([], 0, "\n".join(lines).encode(), b"")
+
+
 def test_probe_max_keyframe_gap_uses_max_not_median(monkeypatch, tmp_path):
     video._keyframe_gap_cache.clear()
     clip = tmp_path / "clip.mp4"
@@ -690,8 +639,8 @@ def test_probe_max_keyframe_gap_uses_max_not_median(monkeypatch, tmp_path):
     # Keyframes at 0, 1, 2, 8 (gaps 1, 1, 6). The max (6.0) is returned — a
     # single long-GOP stretch must not be masked by the surrounding short gaps
     # (median would be 1.0). Interior non-keyframe packets are ignored.
-    csv = "0.000000,K__\n0.033000,__\n1.000000,K__\n2.000000,K__\n8.000000,K__"
-    monkeypatch.setattr(video.subprocess, "check_output", lambda _cmd, **_kw: csv)
+    probed = _packets((0, 1), (33, 0), (1000, 1), (2000, 1), (8000, 1))
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
     assert video.probe_max_keyframe_gap(str(clip)) == 6.0
 
 
@@ -701,9 +650,9 @@ def test_probe_max_keyframe_gap_failure_returns_none(monkeypatch, tmp_path):
     clip.write_bytes(b"x")
 
     def raise_cpe(_cmd, **_kw):
-        raise subprocess.CalledProcessError(returncode=1, cmd="ffprobe")
+        raise subprocess.CalledProcessError(returncode=1, cmd="ffmpeg")
 
-    monkeypatch.setattr(video.subprocess, "check_output", raise_cpe)
+    monkeypatch.setattr(video.subprocess, "run", raise_cpe)
     assert video.probe_max_keyframe_gap(str(clip)) is None
 
 
@@ -713,9 +662,20 @@ def test_probe_max_keyframe_gap_single_keyframe_returns_none(monkeypatch, tmp_pa
     clip.write_bytes(b"x")
     # Only one keyframe in the probe window → GOP longer than the window; can't
     # confirm short cadence, so treat as unknown (None → do not skip).
-    csv = "0.000000,K__\n0.033000,__\n1.000000,__"
-    monkeypatch.setattr(video.subprocess, "check_output", lambda _cmd, **_kw: csv)
+    probed = _packets((0, 1), (33, 0), (1000, 0))
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
     assert video.probe_max_keyframe_gap(str(clip)) is None
+
+
+def test_probe_max_keyframe_gap_stops_at_the_window(monkeypatch, tmp_path):
+    """Packets past the window are ignored, counted from the first packet."""
+    video._keyframe_gap_cache.clear()
+    monkeypatch.setattr(config, "SCREENSPACE_KEYFRAME_PROBE_SECONDS", 3)
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x")
+    probed = _packets((500, 1), (1500, 1), (3500, 1), (9000, 1))
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
+    assert video.probe_max_keyframe_gap(str(clip)) == 1.0
 
 
 def test_probe_max_keyframe_gap_file_not_found():
@@ -734,16 +694,15 @@ def test_probe_max_reference_gap_returns_largest_gap(monkeypatch, tmp_path):
 
     def fake(cmd, **_kw):
         seen.append(cmd)
-        # ffprobe's csv writer leaves a trailing comma on single-field rows.
-        return "0.000000,\n0.083333,\n0.100000,\n0.183333,\nN/A\n"
+        return _packets((0, 1), (83, 1), (100, 0), (183, 0))
 
-    monkeypatch.setattr(video.subprocess, "check_output", fake)
-    assert video.probe_max_reference_gap(str(clip)) == pytest.approx(0.083333)
+    monkeypatch.setattr(video.subprocess, "run", fake)
+    assert video.probe_max_reference_gap(str(clip)) == pytest.approx(0.083)
     cmd = seen[0]
     assert cmd[cmd.index("-skip_frame") + 1] == "noref"
-    assert cmd[cmd.index("-read_intervals") + 1] == "%5.0"
+    assert cmd[cmd.index("-t") + 1] == "5.0"
     # Cached per (path, mtime): the second call does not probe again.
-    assert video.probe_max_reference_gap(str(clip)) == pytest.approx(0.083333)
+    assert video.probe_max_reference_gap(str(clip)) == pytest.approx(0.083)
     assert len(seen) == 1
 
 
@@ -751,15 +710,16 @@ def test_probe_max_reference_gap_unknown_returns_none(monkeypatch, tmp_path):
     video._reference_gap_cache.clear()
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"x")
-    monkeypatch.setattr(video.subprocess, "check_output", lambda _c, **_k: "0.5,\n")
+    probed = _packets((500, 1))
+    monkeypatch.setattr(video.subprocess, "run", lambda *_a, **_kw: probed)
     assert video.probe_max_reference_gap(str(clip)) is None
 
     video._reference_gap_cache.clear()
 
     def raise_cpe(_cmd, **_kw):
-        raise subprocess.CalledProcessError(returncode=1, cmd="ffprobe")
+        raise subprocess.CalledProcessError(returncode=1, cmd="ffmpeg")
 
-    monkeypatch.setattr(video.subprocess, "check_output", raise_cpe)
+    monkeypatch.setattr(video.subprocess, "run", raise_cpe)
     assert video.probe_max_reference_gap(str(clip)) is None
     assert video.probe_max_reference_gap("/nonexistent/missing.mp4") is None
 
@@ -772,28 +732,15 @@ def test_probe_video_properties_reprobes_after_mtime_change(monkeypatch, tmp_pat
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(b"original")
 
-    fake_streams = {
-        "streams": [
-            {
-                "codec_type": "video",
-                "codec_name": "h264",
-                "width": 1920,
-                "height": 1080,
-                "r_frame_rate": "30/1",
-            },
-        ],
-        "format": {},
-    }
     call_count = {"n": 0}
 
-    def fake_check_output(_cmd, **_kw):
+    def fake_run(*_a, **_kw):
         call_count["n"] += 1
         # Second probe sees a different width to prove we re-probed.
-        if call_count["n"] >= 2:
-            fake_streams["streams"][0]["width"] = 1280
-        return json.dumps(fake_streams)
+        width = 1280 if call_count["n"] >= 2 else 1920
+        return fake_probe(size=f"{width}x1080", tbr="30")
 
-    monkeypatch.setattr(video.subprocess, "check_output", fake_check_output)
+    monkeypatch.setattr(video.subprocess, "run", fake_run)
 
     first = video.probe_video_properties(str(clip))
     assert first is not None and first["width"] == 1920
@@ -1180,20 +1127,20 @@ def test_get_file_duration_error_paths(monkeypatch):
     monkeypatch.setattr(video.os.path, "isfile", lambda _path: False)
     assert video.get_file_duration("missing.mp4") is None
 
-    # ffprobe not found
+    # ffmpeg not found
     monkeypatch.setattr(video.os.path, "isfile", lambda _path: True)
 
     def raise_fnf(_cmd, **_kwargs):
         raise FileNotFoundError()
 
-    monkeypatch.setattr(video.subprocess, "check_output", raise_fnf)
+    monkeypatch.setattr(video.subprocess, "run", raise_fnf)
     assert video.get_file_duration("video.mp4") is None
 
-    # ffprobe CalledProcessError
+    # ffmpeg CalledProcessError
     def raise_cpe(_cmd, **_kwargs):
-        raise video.subprocess.CalledProcessError(returncode=1, cmd="ffprobe")
+        raise video.subprocess.CalledProcessError(returncode=1, cmd="ffmpeg")
 
-    monkeypatch.setattr(video.subprocess, "check_output", raise_cpe)
+    monkeypatch.setattr(video.subprocess, "run", raise_cpe)
     assert video.get_file_duration("video.mp4") is None
 
 
@@ -1656,6 +1603,7 @@ def test_extract_thumbnail_bytes_preserves_float_timestamp(monkeypatch, tmp_path
     fake = tmp_path / "video.mp4"
     fake.write_bytes(b"x")
     captured: dict = {}
+    monkeypatch.setattr(video, "_container_start_seconds", lambda _p: 0.0)
     monkeypatch.setattr(video.subprocess, "run", _captured_run(captured))
 
     video.extract_thumbnail_bytes(str(fake), 12.75, width=200)
@@ -2196,10 +2144,10 @@ def test_extract_sprite_sheet_seek_all_grabs_fail_returns_none(monkeypatch, tmp_
 
 
 def test_probe_video_properties_single_flight(monkeypatch, tmp_path):
-    """Concurrent probes of one file share a single ffprobe.
+    """Concurrent probes of one file share a single ffmpeg run.
 
     A participant select fires the video-info and pins routes together; both
-    missed the cache and each ran its own ffprobe on the same file.
+    missed the cache and each ran its own probe on the same file.
     """
     import threading
     import time as _time
@@ -2209,19 +2157,14 @@ def test_probe_video_properties_single_flight(monkeypatch, tmp_path):
     video_mod._video_properties_cache.clear()
     src = tmp_path / "probe.mp4"
     src.write_bytes(b"stub")
-    payload = (
-        '{"streams":[{"codec_type":"video","width":1280,"height":720,'
-        '"codec_name":"h264","r_frame_rate":"30/1","nb_frames":"30"}],'
-        '"format":{"duration":"1.0"}}'
-    )
     calls = []
 
     def slow_probe(*_a, **_k):
         calls.append(1)
         _time.sleep(0.05)
-        return payload
+        return fake_probe(size="1280x720", tbr="30")
 
-    monkeypatch.setattr(video_mod.subprocess, "check_output", slow_probe)
+    monkeypatch.setattr(video_mod.subprocess, "run", slow_probe)
     results: list = []
     threads = [
         threading.Thread(
@@ -2299,19 +2242,19 @@ def test_run_ffmpeg_rejects_a_zero_length_range(monkeypatch):
     assert captured == []
 
 
-class TestFfprobeTimeout:
-    """A stalled ffprobe surfaces as a probe failure, never a hang."""
+class TestProbeTimeout:
+    """A stalled probe surfaces as a probe failure, never a hang."""
 
     def test_timeout_becomes_called_process_error(self, monkeypatch):
         import subprocess
 
         def _stall(cmd, **kwargs):
-            assert kwargs["timeout"] == video.FFPROBE_TIMEOUT_SECONDS
+            assert kwargs["timeout"] == video.PROBE_TIMEOUT_SECONDS
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
-        monkeypatch.setattr(subprocess, "check_output", _stall)
+        monkeypatch.setattr(subprocess, "run", _stall)
         with pytest.raises(subprocess.CalledProcessError):
-            video._ffprobe_check_output(["ffprobe", "x.mp4"])
+            video._run_probe("-i", "x.mp4")
 
 
 # -- encode_pool / pooled_thread_args tests --

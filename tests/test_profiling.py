@@ -811,7 +811,7 @@ def test_transcribe_records_nothing_when_profiling_off(whisper_probe, monkeypatc
     assert profiling.snapshot() == {}
 
 
-# ---------- expanded hooks (ffprobe / scan kind / excel / heatmap / llm) --
+# ---------- expanded hooks (probe / scan kind / excel / heatmap / llm) --
 
 
 def test_scan_callback_label_uses_profile_kind(monkeypatch):
@@ -896,21 +896,18 @@ def test_deep_profiler_disabled_when_scan_callback_raises(monkeypatch):
     assert _sys.getprofile() is None
 
 
-def test_ffprobe_run_records_on_properties_probe(monkeypatch, tmp_path):
+def test_probe_run_records_on_properties_probe(monkeypatch, tmp_path):
     import video as video_mod
+    from _fake_probe import fake_probe
 
     monkeypatch.setattr(config, "PROFILING", True)
     video_mod._video_properties_cache.clear()
     src = tmp_path / "probe.mp4"
     src.write_bytes(b"stub")
-    payload = (
-        '{"streams":[{"codec_type":"video","width":1280,"height":720,'
-        '"codec_name":"h264","r_frame_rate":"30/1","nb_frames":"30"}],'
-        '"format":{"duration":"1.0"}}'
-    )
-    monkeypatch.setattr(video_mod.subprocess, "check_output", lambda *_a, **_k: payload)
+    probed = fake_probe(size="1280x720", tbr="30", duration="00:00:01.00")
+    monkeypatch.setattr(video_mod.subprocess, "run", lambda *_a, **_k: probed)
     assert video_mod.probe_video_properties(str(src)) is not None
-    assert profiling.snapshot()["ffprobe.run"]["count"] == 1
+    assert profiling.snapshot()["probe.run"]["count"] == 1
 
 
 def test_excel_load_records(monkeypatch, tmp_path):

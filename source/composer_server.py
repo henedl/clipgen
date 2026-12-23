@@ -211,7 +211,7 @@ def api_participants() -> Any:
     participants: list[dict[str, Any]] = []
     _refresh_participants()
     resolved = [p for p in _participants if p.get("has_video")]
-    # Prewarm so the loop reads cached probes; serialized ffprobe measured 1.06 s
+    # Prewarm so the loop reads cached probes; serialized probes measured 1.06 s
     # for 24 participants.
     video.prewarm_probes(vp for p in resolved for vp in p["video_paths"])
     for p in resolved:
@@ -305,7 +305,7 @@ def api_cut_update(cut_id: str) -> Any:
 
     Times merge over the cut's *current* values under the lock, so a label-only
     PATCH never rewrites times and two overlapping edits keep each other's
-    fields. The duration probe (a cold-cache ffprobe) runs outside the lock.
+    fields. The duration probe (a cold-cache ffmpeg run) runs outside the lock.
     """
     data = request.get_json(silent=True) or {}
     new_start = new_end = None
