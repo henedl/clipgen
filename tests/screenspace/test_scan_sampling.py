@@ -9,6 +9,7 @@ from itertools import pairwise
 import pytest
 
 import screenspace
+import screenspace_tools
 import screenspace_worker
 
 pytestmark = pytest.mark.skipif(
@@ -186,3 +187,65 @@ def test_multitool_offset_run_stays_one_event(tmp_path):
         steps.append({**step, "offset": {"min": 0.0, "max": 0.2}})
         events = screenspace.scan_multitool(path, step["region_coords"], steps=steps)
         assert len(events) == 1
+
+
+@pytest.mark.parametrize("interval", [0.01, 1 / 30, 0.04, 0.05, 0.1])
+def test_one_missed_sample_splits_a_run(tmp_path, interval):
+    # Black for one sample: one frame, or as many as the interval spans.
+    dark = max(1, math.ceil(interval * 30 - 1e-6))
+    white = f"1-gte(N,30)*lt(N,{30 + dark})"
+    path = _clip(
+        tmp_path / "a.mp4", 30, 2, vf=f"geq=lum='16+219*({white})':cb=128:cr=128"
+    )
+    assert len(_scan_white(path, interval, 0)) == 2
+    region = {"x": 0, "y": 0, "w": 32, "h": 32}
+    step = {
+        "type": "color",
+        "interval": interval,
+        "region_coords": region,
+        "target_color": {"h": 0, "s": 0, "v": 255},
+        "tolerance": {"h": 180, "s": 20, "v": 20},
+    }
+    steps = [step, {**step, "offset": {"min": 0.0, "max": 0.0}}]
+    assert len(screenspace.scan_multitool(path, region, steps=steps)) == 2
+
+
+def test_interval_zero_in_the_pipe_keeps_every_frame(tmp_path):
+    path = _clip(tmp_path / "a.mp4", 30, 2)
+    assert len(_samples(path, 0)) == 60
+
+
+@pytest.mark.parametrize("name", ["text", "numbers"])
+def test_interval_zero_means_the_tool_default(monkeypatch, name):
+    tool = screenspace.TOOLS[name]
+    seen = {}
+    monkeypatch.setattr(
+        screenspace_tools, tool.scan_fn_name, lambda *a, **kw: seen.update(kw) or []
+    )
+    screenspace_worker.dispatch_tool_scan(
+        tool,
+        ["/v.mp4"],
+        {"x": 0, "y": 0, "w": 8, "h": 8},
+        {"interval": 0, "search_text": "a", "operator": "gt", "value": 1},
+        task_id="ss_1",
+        scan_mode="normal",
+        on_progress=lambda _p: None,
+        cancel_flag=lambda: False,
+        on_result=None,
+        fast_opts=None,
+    )
+    assert seen["interval_seconds"] == 2.0
+
+
+def test_multitool_interval_zero_uses_the_default(tmp_path):
+    path = _clip(tmp_path / "a.mp4", 30, 3, vf="format=yuv420p")
+    region = {"x": 0, "y": 0, "w": 32, "h": 32}
+    step = {
+        "type": "color",
+        "interval": 0,
+        "region_coords": region,
+        "target_color": {"h": 0, "s": 0, "v": 0},
+        "tolerance": {"h": 180, "s": 255, "v": 255},
+    }
+    events = screenspace.scan_multitool(path, region, steps=[step, dict(step)])
+    assert [e["timestamp"] for e in events] == [0.0, 1.0, 2.0]

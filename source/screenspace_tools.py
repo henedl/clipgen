@@ -792,7 +792,7 @@ class AnalysisTool:
         return scan_fn(
             video_path,
             region,
-            interval_seconds=params.get("interval", self.scan_interval_default),
+            interval_seconds=params.get("interval") or self.scan_interval_default,
             start_seconds=params.get("start_seconds", 0.0),
             end_seconds=params.get("end_seconds"),
             on_progress=on_progress,
@@ -2122,7 +2122,9 @@ class MultitoolTool(AnalysisTool):
         # Fast scan: multiply the interval used by scan_multitool
         # (reads from steps[0]["interval"] with fallback to default).
         if scan_mode == "fast":
-            mt_interval = steps[0].get("interval", config.SCREENSPACE_DEFAULT_INTERVAL)
+            mt_interval = (
+                steps[0].get("interval") or config.SCREENSPACE_DEFAULT_INTERVAL
+            )
             steps[0]["interval"] = (
                 mt_interval * config.SCREENSPACE_FAST_SCAN_INTERVAL_MULTIPLIER
             )

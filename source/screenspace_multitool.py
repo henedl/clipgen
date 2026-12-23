@@ -72,7 +72,7 @@ def scan_multitool(
     if len(steps) < 2:
         raise ValueError("Multitool requires at least 2 steps")
 
-    interval = steps[0].get("interval", config.SCREENSPACE_DEFAULT_INTERVAL)
+    interval = steps[0].get("interval") or config.SCREENSPACE_DEFAULT_INTERVAL
 
     # Compute iteration range (intersection of all per-step ranges)
     scan_start = start_seconds

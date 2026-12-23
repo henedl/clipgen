@@ -1,5 +1,6 @@
 """Screenspace frame extraction (ffmpeg pipe + probe)."""
 
+import math
 import queue
 import re
 import shutil
@@ -132,9 +133,8 @@ def _pipe_frames_command(
 ) -> tuple[list[str], int, int] | None:
     """The scan pipe's ffmpeg argv and output size; ``None`` for a zero-area frame."""
 
-    # `select` keeps source PTS; `fps` rewrites it and drifts preview seeks.
-    # Needs `-fps_mode vfr`.
-    if skip_non_keyframes:
+    # `select` keeps source PTS, unlike `fps`. Interval 0 has no slots: every frame passes.
+    if skip_non_keyframes or interval_seconds <= 0:
         filters = [
             f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{interval_seconds})'"
         ]
@@ -610,10 +610,11 @@ def _probe_video_meta(video_path: str) -> tuple[float, float]:
 def _merge_interval(interval_seconds: float, fps: float) -> float:
     """Interval to merge neighbouring samples by.
 
-    Samples sit up to one interval plus one frame apart, which passes the usual
-    1.5 intervals once an interval holds fewer than two frames.
+    Neighbours sit up to the interval, rounded up to whole frames, apart. Half a
+    frame more still splits at one missed sample; 1.5 undoes the callers' factor.
     """
-    return max(interval_seconds, (interval_seconds + 1.0 / fps) / 1.5)
+    frames = math.ceil(interval_seconds * fps - 1e-6)
+    return max(interval_seconds, (frames + 0.5) / fps / 1.5)
 
 
 def _resolve_scan_window(
