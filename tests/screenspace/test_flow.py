@@ -2,6 +2,7 @@
 
 import cv2
 import numpy as np
+import pytest
 
 import config
 import screenspace
@@ -42,6 +43,14 @@ class TestComputeOpticalFlow:
             small_prev, small_curr, return_grid=True, mask=small_mask
         )
         assert full == pre
+
+    @pytest.mark.parametrize("w, h", [(1280, 720), (960, 540), (701, 299), (90, 400)])
+    def test_downscale_tracks_direct_resize(self, w, h):
+        gray = np.random.default_rng(9).integers(0, 256, (h, w), dtype=np.uint8)
+        small, _ = screenspace.flow_downscale(gray)
+        direct = screenspace.fit_within(gray, 256)
+        assert small.shape == direct.shape
+        assert cv2.norm(small, direct, cv2.NORM_INF) <= 1
 
     def test_small_inputs_are_not_resized(self):
         gray = np.full((50, 50), 128, dtype=np.uint8)

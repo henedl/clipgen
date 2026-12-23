@@ -300,3 +300,35 @@ def test_multitool_ocr_reads_static_crops_once(monkeypatch, offset):
         second["offset"] = offset
     screenspace.scan_multitool("/fake.mp4", _REGION, steps=[number, second])
     assert reads == [10, 12, 90]
+
+
+def _direct_cell_diff(a, b, cell=16):
+    h, w = a.shape
+    size = (max(1, w // cell), max(1, h // cell))
+    return float(
+        cv2.resize(cv2.absdiff(a, b), size, interpolation=cv2.INTER_AREA).max()
+    )
+
+
+@pytest.mark.parametrize("w, h", [(320, 160), (320, 150), (263, 61), (9, 40)])
+def test_max_cell_diff_matches_direct_resize(w, h):
+    """Small details and near-threshold drift read as the direct resize reads them."""
+    base = np.full((h, w), 90, dtype=np.uint8)
+    changes = []
+    for area in (
+        np.s_[h // 2, :],
+        np.s_[:, w // 2],
+        np.s_[-1, :],
+        np.s_[:, -1],
+        np.s_[5:13, 3:9],
+    ):
+        for step in (10, 24, 40, 160):
+            frame = base.copy()
+            frame[area] += step
+            changes.append(frame)
+    rng = np.random.default_rng(11)
+    changes += [
+        base + rng.poisson(m, (h, w)).astype(np.uint8) for m in (0.8, 1.4, 1.6, 3)
+    ]
+    for frame in changes:
+        assert screenspace.max_cell_diff(base, frame) == _direct_cell_diff(base, frame)
