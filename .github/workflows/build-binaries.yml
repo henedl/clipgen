@@ -267,6 +267,8 @@ jobs:
           test -n "$LS" || { echo "::error::bundle lacks llama-server"; exit 1; }
           "$LS" --version 2>&1 | grep -q "build" \
             || { echo "::error::bundled llama-server does not run"; exit 1; }
+          # Other websites must not reach it; clipgen itself must.
+          uv run --no-sync tests/smoke_llama_server.py "$(dirname "$LS")"
           # faster-whisper's Silero VAD model must ship, or every default
           # (VAD-on) transcription dies with NO_SUCHFILE. Match *.onnx, not the
           # current filename, so an upstream rename doesn't require a CI edit.
@@ -355,6 +357,9 @@ jobs:
           }
           & dist/clipgen/lib/bin/llama-server.exe --version
           if ($LASTEXITCODE -ne 0) { throw "bundled llama-server.exe does not run" }
+          # Other websites must not reach it; clipgen itself must.
+          uv run --no-sync tests/smoke_llama_server.py dist/clipgen/lib/bin
+          if ($LASTEXITCODE -ne 0) { throw "bundled llama-server.exe failed the access check" }
           $filters = & $ff -hide_banner -filters
           if (-not ($filters | Select-String -Quiet " drawtext ")) {
             throw "bundled ffmpeg lacks the drawtext filter"
