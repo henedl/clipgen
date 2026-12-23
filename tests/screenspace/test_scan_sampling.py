@@ -16,8 +16,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 RATES = ["24", "25", "30000/1001", "30", "50", "60000/1001", "60"]
-# Frame N is flat gray, luma 20 + N % 200.
-NUMBERED = "geq=lum='20+mod(N,200)':cb=128:cr=128"
+# Frame N is flat gray, luma 20 + 2 * (N % 100).
+NUMBERED = "geq=lum='20+2*mod(N,100)':cb=128:cr=128"
 VFR = "select='not(eq(mod(n,7),3))*not(eq(mod(n,11),5))'"
 
 
@@ -33,11 +33,13 @@ def _clip(path, rate, seconds, *, vf=NUMBERED, args=()):
 
 
 def _samples(path, interval, **kwargs):
-    """``(timestamp, frame number modulo 200)`` per sample."""
+    """``(timestamp, frame number modulo 100)`` per sample."""
     frames = screenspace._ffmpeg_pipe_frames(
         path, interval, frame_width=32, frame_height=32, **kwargs
     )
-    return [(ts, round(float(frame.mean()) * 219 / 255 - 4)) for ts, frame in frames]
+    return [
+        (ts, round((float(frame.mean()) * 219 / 255 - 4) / 2)) for ts, frame in frames
+    ]
 
 
 def _first_per_slot(frames, rate, interval, start=0.0, end=math.inf):
@@ -55,7 +57,7 @@ def _first_per_slot(frames, rate, interval, start=0.0, end=math.inf):
 
 
 def _assert_samples(samples, expected, rate):
-    assert [n for _ts, n in samples] == [n % 200 for n in expected]
+    assert [n for _ts, n in samples] == [n % 100 for n in expected]
     for (ts, _n), n in zip(samples, expected, strict=True):
         assert ts == pytest.approx(float(n / Fraction(rate)), abs=0.0011)
 
