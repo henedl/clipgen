@@ -16,12 +16,12 @@ from _ss_helpers import _gray_with_red_patch, _make_icon, _make_icon_frame
 
 
 @pytest.fixture(autouse=True)
-def _reset_ocr_pool(monkeypatch):
-    """Pin the OCR reader pool to one slot and clear it between tests."""
-    monkeypatch.setattr(config, "SCREENSPACE_OCR_POOL_SIZE", 1)
-    screenspace_ocr._ocr_pools.clear()
+def _reset_ocr_engine(monkeypatch):
+    """Read one frame at a time and drop the shared engine between tests."""
+    monkeypatch.setattr(config, "SCREENSPACE_OCR_READS", 1)
+    screenspace_ocr._ocr_engines.clear()
     yield
-    screenspace_ocr._ocr_pools.clear()
+    screenspace_ocr._ocr_engines.clear()
 
 
 class TestCheckFrameForTool:

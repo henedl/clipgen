@@ -3,7 +3,6 @@
 import difflib
 import math
 import os
-import queue
 import re
 import threading
 import time
@@ -23,14 +22,18 @@ from screenspace_primitives import extract_region, point_in_mask_points
 
 
 # ---------------------------------------------------------------------------
-# Engine pool
+# Shared engines
 # ---------------------------------------------------------------------------
 #
-# Per-model pool: engines aren't thread-safe; bounded against Flask thread churn.
+# One engine per model: onnxruntime sessions take several reads at once.
 
-_ocr_pools: dict[str, queue.Queue] = {}
-_ocr_pool_lock = threading.Lock()  # guards _ocr_pools creation
-_ocr_build_lock = threading.Lock()  # serializes first-time engine construction
+_ocr_engines: dict[str, Any] = {}
+_ocr_build_lock = threading.Lock()  # each engine is built once
+
+# Every read in the process shares this room, so memory and threads stay bounded.
+_ocr_turn = threading.Lock()  # one waiter at a time: small reads can't pass a large one
+_ocr_room = threading.Condition()
+_ocr_active = {"reads": 0, "pixels": 0}
 
 # Language → recognition model; all are vendored by build/fetch_binaries.py.
 # UI dropdown mirrors these keys.
@@ -92,72 +95,86 @@ def _build_ocr_reader(model: str) -> ocr_engine.Engine:
         _vendored_model("det"),
         _vendored_model("cls"),
         _vendored_model(f"{model}_rec"),
-        # Cap intra-op threads so pool_size × threads cannot oversubscribe the CPU.
-        threads=max(1, (os.cpu_count() or 4) // _ocr_pool_size()),
+        threads=_ocr_threads(),
         # Near zero, so ocr_confidence_threshold stays the single gate.
         min_score=0.05,
     )
 
 
-def _ocr_pool_size() -> int:
-    """Max concurrent engines per model family (auto = parallel worker count)."""
-    size = config.SCREENSPACE_OCR_POOL_SIZE or config.SCREENSPACE_PARALLEL_WORKERS
-    return max(1, size)
+def _ocr_threads() -> int:
+    """onnxruntime threads per engine: half the cores.
 
-
-def _get_ocr_pool(languages: list[str]) -> queue.Queue:
-    """Return the (lazily created) engine pool for the given language set.
-
-    The pool is seeded with ``_ocr_pool_size()`` ``None`` placeholder slots;
-    each slot's engine is built on first checkout. Keyed by the resolved
-    recognition-model family, so e.g. es/fr/de share one pool.
+    The count moves scores in the fifth decimal, so changing it changes results.
     """
-    key = _resolve_ocr_model(languages)
-    with _ocr_pool_lock:
-        pool = _ocr_pools.get(key)
-        if pool is None:
-            # LIFO so a sequential caller gets its engine back; FIFO built one
-            # engine per slot.
-            pool = queue.LifoQueue()
-            for _ in range(_ocr_pool_size()):
-                pool.put(None)
-            _ocr_pools[key] = pool
-        return pool
+    return max(1, (os.cpu_count() or 4) // 2)
+
+
+def _max_ocr_reads() -> int:
+    """Reads the whole process runs at once; each adds its own thread to the engine's."""
+    if config.SCREENSPACE_OCR_READS > 0:
+        return config.SCREENSPACE_OCR_READS
+    return max(1, min(8, (os.cpu_count() or 4) - _ocr_threads() + 1))
+
+
+def parallel_ocr_reads(w: int, h: int, preprocess: bool = False) -> int:
+    """How many crops of this size one scan reads at once."""
+    if preprocess:
+        w, h = _ocr_input_size(w, h)
+    # A zero-size region reaches the scan, which skips it with a warning.
+    pixels = ocr_engine.detect_pixels(max(1, h), max(1, w))
+    fits = config.SCREENSPACE_OCR_MAX_PIXELS // pixels
+    return max(1, min(_max_ocr_reads(), fits))
 
 
 @contextmanager
-def _checkout_ocr_reader(languages: list[str]) -> Iterator[Any]:
-    """Borrow an engine from the bounded per-model pool for one call.
+def _ocr_slot(pixels: int) -> Iterator[None]:
+    """Wait for room to detect text in *pixels*, then hold it for one read.
 
-    ``pool.get()`` blocks while every engine is busy, capping concurrency at the
-    pool size. ``None`` slots are built on first use under ``_ocr_build_lock``,
-    so two callers never load the same model twice at once. The slot always goes
-    back — ``None`` again if construction raised — so the pool never shrinks.
+    A read too large for the limit runs alone.
     """
-    # Every OCR read passes here, so a warm pool obeys the switch too.
-    if ai_blocked():
-        raise RuntimeError(ai_off_message())
-    model = _resolve_ocr_model(languages)
-    pool = _get_ocr_pool(languages)
-    # Wait time here is OCR concurrency the pool refuses; sizes
-    # SCREENSPACE_OCR_POOL_SIZE. One add() per call.
-    _t0 = time.perf_counter() if config.PROFILING else 0.0
-    reader = pool.get()
-    if _t0:
-        profiling.add("ocr.pool_wait", time.perf_counter() - _t0)
+    active = _ocr_active
+
+    def _fits() -> bool:
+        return active["reads"] == 0 or (
+            active["reads"] < _max_ocr_reads()
+            and active["pixels"] + pixels <= config.SCREENSPACE_OCR_MAX_PIXELS
+        )
+
+    with _ocr_turn, _ocr_room:
+        _ocr_room.wait_for(_fits)
+        active["reads"] += 1
+        active["pixels"] += pixels
     try:
-        if reader is None:
-            with _ocr_build_lock, profiling.span("ocr.reader_build"):
-                reader = _build_ocr_reader(model)
-        yield reader
+        yield
     finally:
-        pool.put(reader)
+        with _ocr_room:
+            active["reads"] -= 1
+            active["pixels"] -= pixels
+            _ocr_room.notify()
+
+
+def _shared_ocr_engine(model: str) -> Any:
+    """The process's one engine for *model*, built on first use."""
+    with _ocr_build_lock:
+        if model not in _ocr_engines:
+            with profiling.span("ocr.reader_build"):
+                _ocr_engines[model] = _build_ocr_reader(model)
+        return _ocr_engines[model]
 
 
 def _ocr_readtext(languages: list[str], image: np.ndarray) -> list[Any]:
-    """Run a pooled engine over *image*: ``[(corners, text, conf)]`` in pixels."""
-    with _checkout_ocr_reader(languages) as reader:
-        return reader(image)
+    """Read *image* on the shared engine: ``[(corners, text, conf)]`` in pixels."""
+    # Every OCR read passes here, so a loaded engine obeys the switch too.
+    if ai_blocked():
+        raise RuntimeError(ai_off_message())
+    engine = _shared_ocr_engine(_resolve_ocr_model(languages))
+    h, w = image.shape[:2]
+    # Time blocked here is parallel reading the limits refuse.
+    _t0 = time.perf_counter() if config.PROFILING else 0.0
+    with _ocr_slot(ocr_engine.detect_pixels(h, w)):
+        if _t0:
+            profiling.add("ocr.slot_wait", time.perf_counter() - _t0)
+        return engine(image)
 
 
 def _ocr_input_size(w: int, h: int, min_height: int = 0) -> tuple[int, int]:

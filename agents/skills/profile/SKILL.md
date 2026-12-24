@@ -62,7 +62,7 @@ covers the frame-JPEG, decoded-frame, and pin-OCR LRUs in
 (per-route totals; polls aggregate instead of spamming), `stream <rule>` and
 `sse.open <rule>` (streaming responses — see below), `transcribe.*`, `sheets.*`
 (Google via `_call_with_api_retry`; local `.xlsx` is `sheets.excel_load`),
-`pipeline.clip` / `pipeline.pool_wall`, `ocr.pool_wait` / `ocr.reader_build`,
+`pipeline.clip` / `pipeline.pool_wall`, `ocr.slot_wait` / `ocr.reader_build`,
 `heatmap.gif` / `heatmap.rolling` / `heatmap.gifs` (pair wall) /
 `heatmap.grid_layers` (shared grid accumulation — see below),
 `manifest.load <section>` / `manifest.save <section>` (one JSON parse or
@@ -210,7 +210,7 @@ Four report tokens are easy to misread (`cpu=` is covered above):
   excludes ffmpeg subprocesses — for clipgen the memory that hurts (Whisper
   weights, OCR engines, decoded frames) is all in-process. It also appears on
   `/api/profile` as `peak_rss_mb`, since the knobs it exists for
-  (`SCREENSPACE_OCR_POOL_SIZE`, `WORKFLOWS_BATCH_WORKERS`) are live-server knobs.
+  (`SCREENSPACE_OCR_READS`, `WORKFLOWS_BATCH_WORKERS`) are live-server knobs.
 
 ## Step 2 — Build a benchmark input
 
@@ -608,9 +608,10 @@ CLIPGEN_UI_CHECK=1 uv run --extra ui python tests/ui/shot.py transcripts \
   Expect the pair wall to sit near 2.0 once it is hoisted: what was left in the
   threads (numpy folds + PIL's encoder) parallelizes, whereas the circle loop
   it replaced measured **0.82×** — slower in two threads than in one.
-- `ocr.pool_wait` is idle time blocked on a busy OCR engine — raise
-  `SCREENSPACE_OCR_POOL_SIZE` only when this is large *and* `peak_rss` leaves
-  headroom, since each Reader holds its own model copy.
+- `ocr.slot_wait` is time OCR reads spent waiting for room under
+  `SCREENSPACE_OCR_READS` / `SCREENSPACE_OCR_MAX_PIXELS`. Raise the pixel limit
+  only when this is large *and* `peak_rss` leaves headroom. Text and Numbers
+  scans read on `ocr-read` threads, so `scan.callback.text` is mostly waiting.
 - `route <rule>` totals expose which endpoints actually cost; `poll.*` tick counts
   expose pollers that fail to pause when hidden (a twice-recurring bug class).
 - **`route` never includes a streamed body — read `stream <rule>` for those.**

@@ -9,6 +9,7 @@ import re
 import threading
 from pathlib import Path
 
+import numpy as np
 import pytest
 from flask import Flask
 
@@ -110,11 +111,8 @@ def test_ocr_refuses_before_building_an_engine(ai_off, monkeypatch):
         raise AssertionError("OCR engine built with AI off")
 
     monkeypatch.setattr(screenspace_ocr, "_build_ocr_reader", _boom)
-    with (
-        pytest.raises(RuntimeError, match="AI features are off"),
-        screenspace_ocr._checkout_ocr_reader(["en"]),
-    ):
-        pass
+    with pytest.raises(RuntimeError, match="AI features are off"):
+        screenspace_ocr._ocr_readtext(["en"], np.zeros((20, 60, 3), np.uint8))
 
 
 def test_transcription_refuses_even_in_debug_mode(transcription_off, monkeypatch):

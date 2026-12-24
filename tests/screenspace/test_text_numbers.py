@@ -14,21 +14,19 @@ import screenspace_scans
 
 
 @pytest.fixture(autouse=True)
-def _reset_ocr_pool(monkeypatch):
-    """Isolate the process-wide OCR engine pool between tests.
+def _reset_ocr_engine(monkeypatch):
+    """Drop the shared engine around each test, so a fake never leaks.
 
-    Engines are cached in ``screenspace_ocr._ocr_pools``; pin the pool to a
-    single slot so each test builds exactly one (patched) fake engine, and clear
-    it so a fake from a prior test never leaks in.
+    One read at a time, for fakes that count or order their calls.
     """
-    monkeypatch.setattr(config, "SCREENSPACE_OCR_POOL_SIZE", 1)
-    screenspace_ocr._ocr_pools.clear()
+    monkeypatch.setattr(config, "SCREENSPACE_OCR_READS", 1)
+    screenspace_ocr._ocr_engines.clear()
     # Scans check the model files first; these tests patch the engine instead.
     import screenspace_scans
 
     monkeypatch.setattr(screenspace_scans, "require_models", lambda *_a: None)
     yield
-    screenspace_ocr._ocr_pools.clear()
+    screenspace_ocr._ocr_engines.clear()
 
 
 # The bbox every fake detection carries; scorers ignore it, the mask filter

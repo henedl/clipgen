@@ -133,36 +133,18 @@ class _RunGate:
         self._open = False
 
 
-def _is_static_skip(
-    ts: float,
-    pixels: np.ndarray,
-    prev_gray: list[np.ndarray | None],
-    buf: _ConsecutiveBuffer,
-    results: list[dict[str, Any]],
-    on_result: Callable[[dict[str, Any]], None] | None,
-    report: Callable[[float], None],
-) -> bool:
-    """Decide whether *pixels* is a near-duplicate of the previous frame.
+def _is_static_skip(pixels: np.ndarray, prev_gray: list[np.ndarray | None]) -> bool:
+    """Whether *pixels* is a near-duplicate of the last frame that was read.
 
-    True when no cell of the grayscale diff from the last processed frame (see
-    :func:`max_cell_diff`) reaches ``SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD``; the caller then returns from its
-    per-frame callback. Content and any active match are unchanged, so this
-    carries the consecutive-match run via ``buf.carry`` (emitting through
-    *results*/*on_result*) and reports progress instead of breaking it. Otherwise
-    records *pixels* as the new baseline and returns False. Shared by
-    scan_text/scan_numbers.
+    True when no cell of the grayscale diff (see :func:`max_cell_diff`) reaches
+    ``SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD``; otherwise *pixels* becomes the
+    new baseline in *prev_gray*. Shared by scan_text/scan_numbers.
     """
     gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
     if prev_gray[0] is not None:
         # Per-cell: a short label in a wide region barely moves the mean.
         diff = max_cell_diff(prev_gray[0], gray)
         if diff < config.SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD:
-            emitted = buf.carry(ts)
-            if emitted is not None:
-                results.append(emitted)
-                if on_result:
-                    on_result(emitted)
-            report(ts)
             return True
     prev_gray[0] = gray
     return False
@@ -173,8 +155,7 @@ def _frame_is_static(prev_gray: np.ndarray | None, curr_gray: np.ndarray) -> boo
 
     "Static" means a mean grayscale diff below
     ``SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD``; False when *prev_gray* is
-    ``None`` (no baseline yet). Unlike :func:`_is_static_skip` this is a bare
-    predicate with no buffer/progress side effects, so each caller applies the
+    ``None`` (no baseline yet). Each caller applies the
     skip semantics its scan needs (reset a motion run, extend a span, carry the
     last result). Shared by scan_similarity, scan_flow, scan_inactivity,
     scan_boundaries, and scan_scene.

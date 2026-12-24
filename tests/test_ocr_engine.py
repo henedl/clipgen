@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pytest
 
@@ -93,6 +95,35 @@ def test_detection_input_stays_near_the_crop_size(height, width, expected):
     assert (batch[0, 0].max(), batch[0, 2].min()) == (-1.0, 1.0)
 
 
+@pytest.mark.parametrize(
+    ("height", "width"),
+    [
+        (60, 260),
+        (60, 180),
+        (70, 800),
+        (40, 1900),
+        (20, 100),
+        (12, 1800),
+        (760, 1320),
+        (900, 60),
+    ]
+    + [(1080, 1920), (2160, 3840), (1440, 3440), (3000, 3000)],
+)
+def test_detect_pixels_matches_what_detection_gets(height, width):
+    engine = object.__new__(ocr_engine.Engine)
+    engine.det = "det"
+    seen = []
+
+    def run(_sess, batch):
+        seen.append(batch.shape[2] * batch.shape[3])
+        return np.zeros((1, 1, *batch.shape[2:]), dtype=np.float32)
+
+    engine._run = run
+    assert engine(np.zeros((height, width, 3), np.uint8)) == []
+    # Detection snaps each side to 32 px, which the estimate leaves out.
+    assert ocr_engine.detect_pixels(height, width) == pytest.approx(seen[0], rel=0.15)
+
+
 def _engine_with_rec(preds):
     engine = object.__new__(ocr_engine.Engine)
     engine.chars = ["blank", "a", "b", "1", " "]
@@ -143,3 +174,26 @@ def test_reads_rendered_text_upright_and_upside_down():
         for box, _text, conf in readings:
             assert conf > 0.9
             assert all(isinstance(v, float) for point in box for v in point)
+
+
+@pytest.mark.skipif(not _models_present(), reason="run build/fetch_binaries.py")
+def test_reads_at_once_match_reads_one_by_one():
+    """Text, boxes and scores, to the last digit, from one shared engine."""
+    import cv2
+
+    rng = np.random.default_rng(0)
+    images = []
+    for i in range(24):
+        noise = rng.integers(0, 90, (12, 40, 3), np.uint8)
+        img = cv2.resize(noise, (320 + 40 * (i % 4), 60 + 50 * (i % 3)))
+        at = (10, 42)
+        cv2.putText(
+            img, f"Score {i * 37}", at, cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255,) * 3, 2
+        )
+        images.append(img)
+    engine = screenspace_ocr._build_ocr_reader("default")
+    one_by_one = [engine(img) for img in images]
+    assert all(one_by_one)
+    with ThreadPoolExecutor(8) as pool:
+        for _ in range(3):
+            assert list(pool.map(engine, images)) == one_by_one

@@ -55,6 +55,20 @@ def _scale_side(
     return cv2.resize(img, (rw, rh)), h / rh, w / rw
 
 
+def detect_pixels(h: int, w: int) -> int:
+    """About how many pixels detection runs on for an *h* x *w* image; sets a read's memory."""
+    shrink = min(1.0, MAX_SIDE / max(h, w))
+    high, wide = h * shrink, w * shrink
+    if min(high, wide) < MIN_SIDE:
+        # Snaps to 32 px on the way up, so the short side lands there.
+        up = 32 / min(high, wide)
+        high, wide = high * up, wide * up
+    if high <= PAD_MIN_HEIGHT or wide / high > PAD_RATIO:
+        high = 2 * max(wide / PAD_RATIO, PAD_MIN_HEIGHT)
+    grow = max(1.0, DET_LIMIT_SIDE / min(high, wide))
+    return int(high * wide * grow * grow)
+
+
 def _mini_box(points: np.ndarray) -> tuple[np.ndarray, float]:
     """Corners of the min-area rectangle, ordered top-left first, and its short side."""
     rect = cv2.minAreaRect(points)
@@ -187,7 +201,10 @@ def _norm(img: np.ndarray, width: int, height: int) -> np.ndarray:
 
 
 class Engine:
-    """Read text from a BGR (or grey) image; returns ``[(corners, text, score)]``."""
+    """Read text from a BGR (or grey) image; returns ``[(corners, text, score)]``.
+
+    Calls keep no state on the engine, so threads may share one.
+    """
 
     def __init__(
         self, det: Path, cls: Path, rec: Path, threads: int, min_score: float
@@ -199,6 +216,8 @@ class Engine:
         opts.enable_cpu_mem_arena = False
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.intra_op_num_threads = threads
+        # Idle threads sleep: spinning ones slow the other reads in flight.
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
 
         def session(path: Path) -> Any:
             return ort.InferenceSession(

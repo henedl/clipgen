@@ -264,12 +264,9 @@ def test_static_skip_sees_short_text_in_wide_region():
     labelled = region.copy()
     labelled[40:55, 20:50] = 0  # a short dark word, under 1% of the region
     prev_gray: list[np.ndarray | None] = [None]
-    buf = screenspace_primitives._ConsecutiveBuffer(2)
 
     def skip(pixels):
-        return screenspace_primitives._is_static_skip(
-            0.0, pixels, prev_gray, buf, [], None, lambda ts: None
-        )
+        return screenspace_primitives._is_static_skip(pixels, prev_gray)
 
     assert skip(region) is False
     assert skip(region.copy()) is True
