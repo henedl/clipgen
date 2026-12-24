@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import config
@@ -71,6 +72,21 @@ _revisers: dict[str, str] = {}
 def active() -> bool:
     """True while collaboration is on: the saved switch, or a network ``--host``."""
     return bool(config.COLLAB_ENABLED or config.COLLAB_FORCED)
+
+
+def path_is_shared(path: str | Path) -> bool:
+    """True when *path* sits inside a folder the host shares with remote users."""
+    try:
+        target = Path(path).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return False
+    for folder in config.COLLAB_SHARED_FOLDERS:
+        try:
+            if target.is_relative_to(Path(folder).expanduser().resolve()):
+                return True
+        except (OSError, RuntimeError):
+            continue
+    return False
 
 
 def is_loopback(address: str) -> bool:

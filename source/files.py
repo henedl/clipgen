@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import collab
 import config
 import utils
 from utils import ClipRecord
@@ -163,7 +164,8 @@ def resolve_source_video_paths(
     and the ``--transcribe`` CLI):
 
     - *override* present (the spreadsheet ``Filename`` row) → its plus-separated
-      parts, resolved in order.
+      parts, resolved in order. A part may name another folder; while sharing,
+      only the input folder and the shared folders count.
     - else the plain patterned name (``config.SOURCE_FILENAME_PATTERN``, default
       ``{study}_{participant}.mp4``) when it exists on disk.
     - else on-disk numbered parts (``study_P01-1.mp4`` ...) when any exist.
@@ -176,9 +178,13 @@ def resolve_source_video_paths(
     base = Path(os.path.normpath(input_dir))
 
     def _against_input_dir(name: str) -> Path:
-        # A name that leaves the input folder keeps only its basename inside it.
+        if not collab.active():
+            return input_dir / name
+        # Guests can play what this returns, so stay in the input or shared folders.
         path = Path(os.path.normpath(base / name))
-        return path if path.is_relative_to(base) else base / Path(name).name
+        if path.is_relative_to(base) or collab.path_is_shared(path):
+            return path
+        return base / Path(name).name
 
     if override:
         return [_against_input_dir(n) for n in names]

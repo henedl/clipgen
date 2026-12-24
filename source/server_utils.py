@@ -105,21 +105,6 @@ def host_only_refusal():
     return err("Only available on the host computer.", 403, reason="host_only")
 
 
-def path_is_shared(path: str | Path) -> bool:
-    """True when *path* sits inside a folder the host shares with remote users."""
-    try:
-        target = Path(path).expanduser().resolve()
-    except (OSError, RuntimeError):
-        return False
-    for folder in config.COLLAB_SHARED_FOLDERS:
-        try:
-            if target.is_relative_to(Path(folder).expanduser().resolve()):
-                return True
-        except (OSError, RuntimeError):
-            continue
-    return False
-
-
 def ai_refusal(kind: str = "ai"):
     """403 envelope when the *kind* switch is off, else None.
 
@@ -612,7 +597,7 @@ def make_participant_cache(
     same late-binding contract as :func:`make_debounced_persist`).
 
     ``refresh()`` rebuilds ``module._participants`` when the input directory
-    changed since the last build. Keyed on the dir's ``st_mtime_ns`` (which
+    or the sharing settings changed since the last build. Keyed on the dir's ``st_mtime_ns`` (which
     advances on add/remove/rename), mirroring
     ``utils.discover_participant_videos``' own memo — the steady-state cost is
     one ``stat()``. This is what lets a video dropped into ``-i`` mid-session
@@ -635,17 +620,28 @@ def make_participant_cache(
             mtime: int | None = Path(input_dir).stat().st_mtime_ns
         except OSError:
             mtime = None
-        if source["dir"] == input_dir and source["mtime"] == mtime:
+        # Sharing limits which videos resolve, so a change there rebuilds too.
+        shared = collab.active() and tuple(config.COLLAB_SHARED_FOLDERS)
+        if (source["dir"], source["mtime"], source.get("shared", False)) == (
+            input_dir,
+            mtime,
+            shared,
+        ):
             return
         with module._participants_lock:
             # A racing request or sheet swap may have replaced the source meanwhile.
             if module._participant_source is not source:
                 return
-            if source["dir"] == input_dir and source["mtime"] == mtime:
+            if (source["dir"], source["mtime"], source.get("shared", False)) == (
+                input_dir,
+                mtime,
+                shared,
+            ):
                 return
             module._participants = resolve(source["sheet_context"])
             source["dir"] = input_dir
             source["mtime"] = mtime
+            source["shared"] = shared
 
     def find(participant_id: str) -> dict[str, Any] | None:
         refresh()
