@@ -477,6 +477,7 @@ def test_transcribe_returns_adoptable_task_records(tr_client, monkeypatch):
         "status",
         "phase",
         "progress",
+        "download_progress",
         "error",
         "created_at",
         "completed_at",
@@ -5976,3 +5977,24 @@ def test_a_request_made_as_a_run_ends_still_starts(passes, monkeypatch):
     passes.orch.run_agent("summary", "P01", force=True)
     passes.settle()
     assert passes.ran == ["summary", "friction"]
+
+
+def test_a_missing_model_folder_is_reported_not_offered(tr_client, monkeypatch):
+    """A folder that moved cannot be downloaded, so no consent dialog opens."""
+    monkeypatch.setattr(config, "DEBUGGING", False)
+    monkeypatch.setattr(config, "TRANSCRIBE_PREWARM", "queue_open")
+    monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "/gone/whisper")
+    transcripts_server._participants = [
+        {"id": "P01", "video_paths": ["/tmp/P01.mp4"], "has_video": True}
+    ]
+    reply = tr_client.post(
+        "/transcripts/api/transcribe", json={"participants": ["P01"]}
+    ).get_json()
+    assert reply["ok"] is False
+    assert "folder not found" in reply["error"]
+    assert "uncached" not in reply
+    warm = tr_client.post("/transcripts/api/transcribe/warmup", json={}).get_json()
+    assert warm["reason"] == "model_folder_missing"
+    status = tr_client.get("/transcripts/api/transcribe/model-status").get_json()
+    assert "folder not found" in status["error"]
+    assert status["download"] is None

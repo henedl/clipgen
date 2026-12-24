@@ -168,7 +168,7 @@
       progress: progress,
       taskId: taskId,
       agents: agents,
-      // Running sub-state ("loading_model" / "transcribing") for the dot tooltip.
+      // Running sub-state ("downloading_model" / "loading_model" / "transcribing") for the dot tooltip.
       phase: task ? task.phase : null,
       speakers: { status: spkStatus, taskId: spkTask ? spkTask.id : null, progress: spkProgress, error: spkError },
       redaction: { status: redStatus, taskId: redTask ? redTask.id : null, progress: redProgress, error: redError },
@@ -374,6 +374,9 @@
         } else if (keys[k] === "transcription" && ag[keys[k]] === "running" &&
             s.phase === "loading_model") {
           label = "loading model…";
+        } else if (keys[k] === "transcription" && ag[keys[k]] === "running" &&
+            s.phase === "downloading_model") {
+          label = "downloading model…";
         }
         lines.push(labels[k] + ": " + label);
       }

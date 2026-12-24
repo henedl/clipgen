@@ -5778,6 +5778,8 @@ def stop_combined_app(live: LiveServer) -> None:
     if screenspace_server._worker is not None:
         screenspace_server._worker.stop()
         screenspace_server._worker = None
+    # Its library joins the download threads at exit.
+    transcripts_server.transcripts.stop_model_download()
     if transcripts_server._worker is not None:
         transcripts_server._worker.stop()
         transcripts_server._worker = None

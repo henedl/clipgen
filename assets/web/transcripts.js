@@ -402,14 +402,20 @@
     return participantById(state.selectedParticipant);
   }
 
+  // Whole percent of a running download, "" until its size is known.
+  function _downloadPercent(d) {
+    return d.total ? Math.min(100, Math.floor(100 * d.completed / d.total)) + "%" : "";
+  }
+
   function _modelLine() {
     var ms = state.modelStatus;
     if (!ms) return "Model: loading\u2026";
     if (ms.loaded) return "Model: ready" + (ms.model ? " \u00B7 " + ms.model : "");
+    if (ms.download) return "Model: downloading\u2026 " + _downloadPercent(ms.download);
     if (ms.warming) return "Model: loading\u2026";
     if (ms.prewarm === "off") return "Model: idle (loads on demand)";
     if (state.modelFailSince && Date.now() - state.modelFailSince >= MODEL_FAIL_GRACE_MS) {
-      return "Model: failed to load";
+      return ms.error || "Model: failed to load";
     }
     return "Model: not loaded";
   }
@@ -437,6 +443,9 @@
       // Still --working: the worker is winding down.
       cls = "status-indicator--working";
       taskLine = pid + ": cancelling…";
+    } else if (task && task.status === "running" && task.phase === "downloading_model") {
+      cls = "status-indicator--working";
+      taskLine = pid + ": downloading model\u2026 " + Math.floor((task.download_progress || 0) * 100) + "%";
     } else if (task && task.status === "running" && task.phase === "loading_model") {
       cls = "status-indicator--working";
       taskLine = pid + ": loading transcription model\u2026";
@@ -567,6 +576,8 @@
         .then(function (data) {
           if (!data.ok) return;
           applyTranscriptionModelHint(data);
+          // The limit is for loads; a large download takes longer.
+          if (data.download) ticks = 0;
           // Loaded, or warmup ended without loading; the next attempt re-confirms.
           if (data.loaded || !data.warming) {
             stopModelHintPoll();
@@ -932,6 +943,9 @@
       main.textContent = "Cancelling…";
       // Not "finishing the current segment": a cancel may wait on the model load.
       hint.textContent = "Waiting for the transcription worker to stop";
+    } else if (task && task.status === "running" && task.phase === "downloading_model") {
+      main.textContent = "Downloading model… " + Math.floor((task.download_progress || 0) * 100) + "%";
+      hint.textContent = "Needed once; transcription starts when it finishes";
     } else if (task && task.status === "running" && task.phase === "loading_model") {
       main.textContent = "Loading transcription model…";
       hint.textContent = "The first transcription after a restart takes a few extra seconds";
@@ -1313,7 +1327,7 @@
   function _txEtaSuffix(pid, task) {
     if (!pid || !task || task.status !== "running") return "";
     // The speaker pass restarts progress at 0; its ETA is not the transcript's.
-    if (task.phase === "loading_model" || task.phase === "diarizing") return "";
+    if (/^(downloading_model|loading_model|diarizing)$/.test(task.phase)) return "";
     var entry = _txEtaTrackers[pid];
     if (!entry || entry.createdAt !== task.created_at) {
       var t = createEtaTracker();
@@ -1337,6 +1351,9 @@
     if (_cancelPending(task)) return "Cancelling\u2026";
     if (task && task.phase === "diarizing") {
       return "Detecting speakers\u2026 " + Math.round((task.progress || 0) * 100) + "%";
+    }
+    if (task && task.phase === "downloading_model") {
+      return "Downloading model\u2026 " + Math.floor((task.download_progress || 0) * 100) + "%";
     }
     return "Transcribing\u2026 " + Math.round(progress * 100) + "%" + _txEtaSuffix(pid, task);
   }

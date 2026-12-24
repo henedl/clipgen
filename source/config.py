@@ -28,6 +28,9 @@ from typing import Any
 
 # onnxruntime sends usage data to Microsoft unless this is set before it loads.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+# Hugging Face reads these once, at import: no usage reporting, plain HTTPS downloads.
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+os.environ["HF_HUB_DISABLE_XET"] = "1"
 
 
 def load_onnxruntime() -> Any:

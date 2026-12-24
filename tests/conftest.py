@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +17,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
 # Tests that import faster_whisper directly could load onnxruntime before config.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+# Read once, at import: the suite must not depend on models this machine holds.
+os.environ["HF_HUB_CACHE"] = str(Path(tempfile.gettempdir()) / "clipgen-no-models")
 
 
 @pytest.fixture(scope="session", autouse=True)
