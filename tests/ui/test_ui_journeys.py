@@ -15,7 +15,7 @@ import os
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -112,7 +112,7 @@ def _fatal_message(name: str, log: PageLog, shot_name: str) -> str:
 @contextmanager
 def _journey(
     context: Any, live_server: LiveServer, page_name: str, shot_name: str
-) -> Iterator[tuple[Any, PageLog]]:
+) -> Generator[tuple[Any, PageLog]]:
     """Open one page with listeners wired; screenshot even on failure.
 
     A broken journey is exactly the one worth looking at, so the capture runs in

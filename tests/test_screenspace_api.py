@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 Flask = pytest.importorskip("flask").Flask
+from flask.json.provider import DefaultJSONProvider
 
 import config
 import screenspace
@@ -27,6 +28,7 @@ def ss_app():
     So the build is module-scoped and only the reset is per-test.
     """
     app = Flask(__name__)
+    assert isinstance(app.json, DefaultJSONProvider)
     app.json.sort_keys = False  # mirror start_combined_server: preserve manifest order
     app.register_blueprint(screenspace_server.screenspace_bp, url_prefix="/screenspace")
     return app

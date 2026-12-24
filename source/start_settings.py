@@ -30,7 +30,7 @@ genuinely concurrent: the Start overlay records from Flask request threads while
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 import os
 import sys
@@ -49,7 +49,7 @@ _write_lock = threading.Lock()
 
 
 @contextmanager
-def _settings_lock() -> Iterator[None]:
+def _settings_lock() -> Generator[None]:
     """In-process lock plus the cross-process file lock on start.json."""
     with _write_lock, utils.file_lock(_settings_path()):
         yield

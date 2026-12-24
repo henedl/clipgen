@@ -6,7 +6,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -127,7 +127,7 @@ def parallel_ocr_reads(w: int, h: int, preprocess: bool = False) -> int:
 
 
 @contextmanager
-def _ocr_slot(pixels: int) -> Iterator[None]:
+def _ocr_slot(pixels: int) -> Generator[None]:
     """Wait for room to detect text in *pixels*, then hold it for one read.
 
     A read too large for the limit runs alone.

@@ -44,7 +44,7 @@ build = ["pyinstaller==6.22.3"]
 # Ruff and ty, pinned once for local runs and CI. A default group, so plain
 # `uv run ruff` / `uv run ty` use these versions. Bump both here, then `uv lock`.
 [dependency-groups]
-lint = ["ruff==0.16.0", "ty==0.0.63"]
+lint = ["ruff==0.17.8", "ty==1.5.0"]
 
 [tool.setuptools]
 packages = []
@@ -93,7 +93,7 @@ root = [".", "./source", "./tests/perf"]
 # as-is; the carve-outs below are the only deliberate exceptions. The floor makes a
 # stale PATH ruff fail loudly; the `lint` group above holds the pin CI runs.
 # `requires-python` above already gives ruff target-version = py312.
-required-version = ">=0.16.0"
+required-version = ">=0.17.8"
 
 [tool.ruff.lint]
 # T201: user-facing messages go through utils.error_print / warning_print /

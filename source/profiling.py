@@ -41,7 +41,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -340,7 +340,7 @@ def deep_enable(prof: cProfile.Profile) -> bool:
 
 
 @contextmanager
-def span(label: str) -> Iterator[None]:
+def span(label: str) -> Generator[None]:
     """Time the enclosed block under *label*; passthrough when profiling is off."""
     if not config.PROFILING:
         yield
@@ -983,7 +983,7 @@ def op_run(
     kind: str = "",
     parent: str | None = None,
     meta: dict[str, Any] | None = None,
-) -> Iterator[str]:
+) -> Generator[str]:
     """Run the operation on this thread: stamps, thread context, outcome.
 
     Opens the record first when *op_id* was never queued (a job that starts
@@ -1032,7 +1032,7 @@ def op_run(
 @contextmanager
 def op_scope(
     kind: str, *, work: int = 0, meta: dict[str, Any] | None = None
-) -> Iterator[str | None]:
+) -> Generator[str | None]:
     """A new operation unless this thread is already inside one.
 
     ``process_clips`` is both a CLI entry point (one operation per call) and

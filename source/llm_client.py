@@ -39,7 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -690,7 +690,7 @@ def unload_if_idle(model: str) -> bool:
 
 
 @contextmanager
-def _open_request(model: str) -> Iterator[None]:
+def _open_request(model: str) -> Generator[None]:
     """Count a request on *model* for :func:`unload_if_idle`."""
     name = model_name(model)
     with _open_requests_lock:

@@ -123,10 +123,13 @@ def find_sites(source: str, covered: set[int]) -> list[Site]:
             elif isinstance(node.value, int) and text[start:end].isdigit():
                 new = str(node.value + 1)
                 found.append(Site(line, start, end, new, f"{node.value} -> {new}"))
-        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            if text.startswith("not", node.col_offset):
-                start = node.col_offset
-                found.append(Site(line, start, start + len("not"), "", "drop not"))
+        elif (
+            isinstance(node, ast.UnaryOp)
+            and isinstance(node.op, ast.Not)
+            and text.startswith("not", node.col_offset)
+        ):
+            start = node.col_offset
+            found.append(Site(line, start, start + len("not"), "", "drop not"))
     return [site for site in found if site is not None]
 
 

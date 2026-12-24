@@ -69,7 +69,7 @@ import traceback
 import uuid
 import webbrowser
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -468,7 +468,7 @@ def _tool_work_busy() -> bool:
 
 
 @contextmanager
-def _override_config(**overrides: Any) -> Iterator[None]:
+def _override_config(**overrides: Any) -> Generator[None]:
     """Temporarily override config attributes, restoring originals on exit."""
     with config.SETTINGS_LOCK:
         saved = {name: getattr(config, name) for name in overrides}

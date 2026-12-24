@@ -43,7 +43,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections import Counter
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -271,7 +271,7 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
 
     import screenspace_ocr
 
-    stages: Counter[str] = Counter()
+    stages: defaultdict[str, float] = defaultdict(float)
     engines: dict[str, Any] = {}
 
     def engine(model: str) -> Any:
@@ -345,7 +345,7 @@ def _memory_line(memory: dict[str, float] | None) -> str:
     return f"peak {memory['peak_mb']} MB, {memory['growth_mb_per_read']:+} MB per read"
 
 
-def _timed(fn: Any, stage: str, totals: Counter[str]) -> Any:
+def _timed(fn: Any, stage: str, totals: defaultdict[str, float]) -> Any:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         start = time.perf_counter()
         try:
