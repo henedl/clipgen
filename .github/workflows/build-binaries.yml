@@ -324,7 +324,7 @@ jobs:
           test -n "$(find dist/clipgen.app -path "*faster_whisper/assets/*.onnx" -print -quit)" \
             || { echo "::error::bundle lacks the faster_whisper VAD .onnx asset"; exit 1; }
           # OCR must work offline: every vendored PP-OCR model must ship.
-          for model in det.onnx cls.onnx default_rec.onnx latin_rec.onnx japan_rec.onnx korean_rec.onnx; do
+          for model in det.onnx cls.onnx default_rec.onnx korean_rec.onnx; do
             test -n "$(find dist/clipgen.app -path "*ocr_models/$model" -print -quit)" \
               || { echo "::error::bundle lacks the vendored OCR model $model"; exit 1; }
           done
@@ -433,7 +433,7 @@ jobs:
             throw "bundle lacks the faster_whisper VAD .onnx asset"
           }
           # OCR must work offline: every vendored PP-OCR model must ship.
-          foreach ($model in @("det.onnx", "cls.onnx", "default_rec.onnx", "latin_rec.onnx", "japan_rec.onnx", "korean_rec.onnx")) {
+          foreach ($model in @("det.onnx", "cls.onnx", "default_rec.onnx", "korean_rec.onnx")) {
             if (-not (Test-Path "dist/clipgen/lib/ocr_models/$model")) {
               throw "bundle lacks the vendored OCR model $model"
             }

@@ -834,25 +834,28 @@ class TestFuzzyMatchRatio:
 class TestResolveOcrModel:
     def test_language_table(self):
         assert screenspace._resolve_ocr_model(None) == "default"
-        assert screenspace._resolve_ocr_model(["en"]) == "default"
-        assert screenspace._resolve_ocr_model(["zh"]) == "default"
-        for lang in ("es", "fr", "de"):
-            assert screenspace._resolve_ocr_model([lang]) == "latin"
-        assert screenspace._resolve_ocr_model(["ja"]) == "japan"
+        for lang in ("en", "zh", "es", "fr", "de", "ja"):
+            assert screenspace._resolve_ocr_model([lang]) == "default"
         assert screenspace._resolve_ocr_model(["ko"]) == "korean"
 
-    def test_english_plus_latin_resolves_to_latin(self):
-        # The latin model covers English glyphs, so the mix is servable.
-        assert screenspace._resolve_ocr_model(["en", "de"]) == "latin"
+    @pytest.mark.parametrize(
+        ("langs", "model"),
+        [
+            (["en", "ja"], "default"),
+            (["zh", "de", "ja"], "default"),
+            (["fr", "es", "de"], "default"),
+            (["en", "ko"], "korean"),
+        ],
+    )
+    def test_mix_one_model_can_read(self, langs, model):
+        assert screenspace._resolve_ocr_model(langs) == model
+        assert screenspace._resolve_ocr_model(langs[::-1]) == model
 
-    def test_chinese_plus_latin_is_incompatible(self):
-        # default covers Chinese+English; latin does not cover Chinese.
-        with pytest.raises(ValueError, match="incompatible"):
-            screenspace._resolve_ocr_model(["zh", "de"])
-
-    def test_incompatible_mix_raises(self):
-        with pytest.raises(ValueError, match="incompatible"):
-            screenspace._resolve_ocr_model(["ja", "ko"])
+    @pytest.mark.parametrize("other", ["ja", "zh", "de", "fr", "es"])
+    def test_korean_mixes_only_with_english(self, other):
+        with pytest.raises(ValueError, match="Korean can only") as refused:
+            screenspace._resolve_ocr_model(["en", "ko", other])
+        assert len(str(refused.value).split()) <= 10
 
     def test_unknown_language_raises(self):
         with pytest.raises(ValueError, match="Unsupported"):

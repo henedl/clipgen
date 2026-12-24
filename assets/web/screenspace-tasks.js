@@ -480,6 +480,20 @@
     else inp.value = value;
   }
 
+  // A mix gets its own menu entry, so re-running the task keeps every language.
+  function restoreLanguages(langs) {
+    var sel = qs("#paramTextLang");
+    if (!sel || !langs || !langs.length) return;
+    if (langs.length > 1) {
+      var names = langs.map(function (code) {
+        var opt = sel.querySelector('option[value="' + code + '"]');
+        return opt ? opt.textContent : code;
+      });
+      sel.appendChild(new Option(names.join(" + "), langs.join(",")));
+    }
+    sel.value = langs.join(",");
+  }
+
   function syncValueDisplays() {
     var inputs = qsa(".param-control input[type='range']");
     for (var i = 0; i < inputs.length; i++) {
@@ -635,7 +649,7 @@
     }
     if (task.type === "text") {
       applyNormalizeMode("paramTextOcrNormalize", params.ocr_normalize || "off");
-      if (params.languages && params.languages[0]) setInputValue("#paramTextLang", params.languages[0]);
+      restoreLanguages(params.languages);
     } else if (task.type === "numbers") {
       // Range/target row visibility follows the operator's change listener.
       var opSel = qs("#paramNumOperator");

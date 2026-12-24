@@ -35,16 +35,16 @@ _ocr_turn = threading.Lock()  # one waiter at a time: small reads can't pass a l
 _ocr_room = threading.Condition()
 _ocr_active = {"reads": 0, "pixels": 0}
 
-# Language → recognition model; all are vendored by build/fetch_binaries.py.
+# Language → recognition model; both are vendored by build/fetch_binaries.py.
 # UI dropdown mirrors these keys.
 _OCR_MODEL_DEFAULT = "default"
 _OCR_LANG_TO_MODEL: dict[str, str] = {
     "en": _OCR_MODEL_DEFAULT,
-    "zh": _OCR_MODEL_DEFAULT,  # the default rec model covers Chinese + English
-    "es": "latin",
-    "fr": "latin",
-    "de": "latin",
-    "ja": "japan",
+    "zh": _OCR_MODEL_DEFAULT,
+    "es": _OCR_MODEL_DEFAULT,
+    "fr": _OCR_MODEL_DEFAULT,
+    "de": _OCR_MODEL_DEFAULT,
+    "ja": _OCR_MODEL_DEFAULT,
     "ko": "korean",
 }
 
@@ -55,18 +55,11 @@ def _resolve_ocr_model(languages: list[str] | None) -> str:
     unknown = [lang for lang in langs if lang not in _OCR_LANG_TO_MODEL]
     if unknown:
         raise ValueError(f"Unsupported OCR language(s): {unknown}")
-    models = {_OCR_LANG_TO_MODEL[lang] for lang in langs}
-    if models == {_OCR_MODEL_DEFAULT, "latin"}:
-        # latin lacks the default model's Chinese half: ["en","de"] share latin,
-        # ["zh","de"] cannot.
-        default_langs = [
-            lang for lang in langs if _OCR_LANG_TO_MODEL[lang] == _OCR_MODEL_DEFAULT
-        ]
-        if default_langs and all(lang == "en" for lang in default_langs):
-            return "latin"
-    if len(models) == 1:
-        return next(iter(models))
-    raise ValueError(f"OCR languages {langs} need incompatible recognition models")
+    # Both models read English.
+    models = {_OCR_LANG_TO_MODEL[lang] for lang in langs if lang != "en"}
+    if len(models) > 1:
+        raise ValueError("Korean can only be combined with English.")
+    return models.pop() if models else _OCR_MODEL_DEFAULT
 
 
 def _vendored_model(name: str) -> Path:

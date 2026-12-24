@@ -255,14 +255,12 @@ def build_corpus(out: Path, videos: list[Path], frames: int) -> int:
             save(
                 f"syn_latin_{i}",
                 _text_image(lines, latin, 24, (0, 0, 0), (255, 255, 255)),
-                "latin",
             )
     for model, paths in CJK_FONTS.items():
         font = _first_font(paths)
         if font:
             img = _text_image(CJK_SAMPLES[model], font, 28, (0, 0, 0), (255, 255, 255))
-            # The default model reads Japanese too.
-            save(f"syn_cjk_{model}", img, model if model == "korean" else "default")
+            save(f"syn_cjk_{model}", img, "korean" if model == "korean" else "default")
     save("syn_blank", np.full((60, 200, 3), 128, np.uint8))
     (out / "manifest.tsv").write_text("\n".join(manifest) + "\n")
     return len(manifest)

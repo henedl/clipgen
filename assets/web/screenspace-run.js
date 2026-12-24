@@ -273,8 +273,8 @@
       params.ocr_preprocess = chk("paramTextOcrPreprocess");
       params.ocr_normalize = str("paramTextOcrNormalize", "off");
       params.interval = num("paramTextInterval", paramDefault("text", "interval"));
-      var lang = str("paramTextLang", "en");
-      params.languages = [lang];
+      // A mix is one option, "de,ja" (restoreLanguages in screenspace-tasks.js).
+      params.languages = str("paramTextLang", "en").split(",");
       _holdParam(rd, params, "text", "paramTextMinHold");
     } else if (type === "numbers") {
       var op = str("paramNumOperator", "gt");
