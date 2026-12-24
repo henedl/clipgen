@@ -42,7 +42,11 @@ def _call(app: Any, path: str) -> tuple[str, dict[str, str], bytes]:
         captured["status"] = status
         captured["headers"] = dict(headers)
 
-    environ = {"PATH_INFO": path, "REQUEST_METHOD": "GET"}
+    environ = {
+        "PATH_INFO": path,
+        "REQUEST_METHOD": "GET",
+        "HTTP_HOST": "127.0.0.1:8089",
+    }
     body = b"".join(app(environ, start_response))
     return captured["status"], captured["headers"], body
 

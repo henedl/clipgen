@@ -147,6 +147,8 @@ COLLAB_FORCED: bool = False
 CLI_PINNED: dict[str, Any] = {}
 # Folders a remote browser may open; the host's own browser is unrestricted.
 COLLAB_SHARED_FOLDERS: list[str] = []
+# Extra hostnames the server answers to: custom DNS, VPN and proxy names.
+COLLAB_ALLOWED_NAMES: list[str] = []
 # Address the server binds: --host, else the saved switch, else loopback.
 BIND_HOST: str = "127.0.0.1"
 # Longest display name a collaborator may pick.
@@ -853,6 +855,13 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "label": "Shared folders",
         "type": "folder_list",
         "description": "Folders other computers may open for input, output or spreadsheets. This computer has no limit.",
+    },
+    "COLLAB_ALLOWED_NAMES": {
+        "tab": "Collaboration",
+        "group": "Sharing",
+        "label": "Allowed names",
+        "type": "host_list",
+        "description": "Extra names people use to open clipgen, such as a VPN, custom DNS or proxy name. IP addresses and this computer's own name always work.",
     },
     # ── Video & Clips ──
     "SOURCE_FILENAME_PATTERN": {

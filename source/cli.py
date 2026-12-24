@@ -1187,6 +1187,17 @@ def _apply_share_settings(args: Any) -> None:
     import collab
     import start_settings
 
+    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
+    # The boot page answers before the server loads the other settings.
+    if "COLLAB_ALLOWED_NAMES" not in config.CLI_PINNED:
+        ok, names, _ = utils.coerce_setting(
+            "COLLAB_ALLOWED_NAMES",
+            saved.get("COLLAB_ALLOWED_NAMES", []),
+            [],
+            config.STUDIO_SETTINGS["COLLAB_ALLOWED_NAMES"],
+        )
+        if ok:
+            config.COLLAB_ALLOWED_NAMES = names
     host = (getattr(args, "host", None) or "").strip()
     if host:
         config.BIND_HOST = host
@@ -1196,9 +1207,6 @@ def _apply_share_settings(args: Any) -> None:
     if "COLLAB_ENABLED" in config.CLI_PINNED:
         enabled = bool(config.COLLAB_ENABLED)
     else:
-        saved = start_settings.load_config_json(
-            config.STUDIO_SETTINGS_FILENAME, default={}
-        )
         enabled = utils.coerce_bool(saved.get("COLLAB_ENABLED", False))
     if enabled:
         config.BIND_HOST = "0.0.0.0"

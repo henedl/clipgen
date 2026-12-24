@@ -17,6 +17,8 @@ import ipaddress
 import json
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -126,6 +128,116 @@ def share_urls(port: int) -> list[str]:
     return [f"http://{address}:{port}/" for address in hosts]
 
 
+# ---- Names this server answers to ----
+
+# Any "host[:port]": a bracketed IPv6 address (zone allowed), or an ASCII name.
+_NETLOC = re.compile(r"(\[[0-9a-f:.]+(?:%[\w.-]+)?\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_BONJOUR_TTL = 60.0
+# macOS renames itself on a clash, so the name is read again after a while.
+_bonjour: tuple[str, float] = ("", 0.0)
+
+
+def split_host(netloc: str) -> tuple[str, int | None] | None:
+    """Parse a ``Host`` header or an origin's netloc; None when malformed.
+
+    The host and origin checks share it, so both see one spelling: lower case,
+    no brackets, no trailing dot. Repeated headers arrive joined by a comma,
+    which no form allows.
+    """
+    match = _NETLOC.fullmatch((netloc or "").lower())
+    if match is None:
+        return None
+    host = match[1].strip("[]").removesuffix(".")
+    return (host, int(match[2]) if match[2] else None) if host else None
+
+
+def host_name(text: str) -> str:
+    """Reduce a typed name, ``host:port`` or URL to the name browsers send.
+
+    Empty when nothing usable is left, such as for a wildcard.
+    """
+    raw = (text or "").strip()
+    try:
+        host = urllib.parse.urlsplit(raw if "://" in raw else f"//{raw}").hostname
+        parsed = split_host((host or "").encode("idna").decode("ascii"))
+    except ValueError:  # UnicodeError included
+        return ""
+    return parsed[0] if parsed else ""
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _bonjour_name() -> str:
+    """The name macOS announces on the network, which can differ from the hostname."""
+    global _bonjour
+    name, expires = _bonjour
+    if sys.platform != "darwin" or time.monotonic() < expires:
+        return name
+    try:
+        reply = subprocess.run(
+            ["/usr/sbin/scutil", "--get", "LocalHostName"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        name = host_name(reply.stdout)
+    except (OSError, subprocess.SubprocessError):
+        name = ""
+    _bonjour = (name, time.monotonic() + _BONJOUR_TTL)
+    return name
+
+
+def _is_own_name(host: str) -> bool:
+    """True for this computer's hostname, its short form, and either plus ``.local``."""
+    full = host_name(socket.gethostname())
+    short = full.partition(".")[0]
+    if short and host in (full, short, f"{short}.local"):
+        return True
+    announced = _bonjour_name()
+    return bool(announced) and host in (announced, f"{announced}.local")
+
+
+def host_allowed(header: str) -> bool:
+    """True when a request's ``Host`` is one this server answers to.
+
+    A web page can point its own hostname at this computer (DNS rebinding) and
+    then counts as same-origin here, so an unknown name is refused. An IP
+    address needs no list: a page opened by address has no name to re-point.
+    The port is ignored, since a tunnel may change it.
+    """
+    parsed = split_host(header)
+    if parsed is None:
+        return False
+    host = parsed[0]
+    if host == "localhost" or _is_ip(host) or host in config.COLLAB_ALLOWED_NAMES:
+        return True
+    if host == host_name(config.BIND_HOST):
+        return True
+    # On loopback nobody needs these, and a network can suggest the hostname.
+    return shared() and _is_own_name(host)
+
+
+def same_origin(source: str, header: str) -> bool:
+    """True when the ``Origin`` or ``Referer`` *source* names the ``Host`` *header*."""
+    try:
+        parts = urllib.parse.urlsplit(source)
+    except ValueError:
+        return False
+    default = _DEFAULT_PORTS.get(parts.scheme)
+    ours, theirs = split_host(header), split_host(parts.netloc)
+    if default is None or ours is None or theirs is None:
+        return False
+    return ours[0] == theirs[0] and (ours[1] or default) == (theirs[1] or default)
+
+
 # ---- Joining another host ----
 
 _PROBE_TIMEOUT = 3.0
@@ -167,8 +279,9 @@ def host_url(text: str) -> str | None:
 def probe_host(url: str) -> tuple[dict[str, Any] | None, str]:
     """Ask a host for its sharing state: ``(info, "")`` or ``(None, reason)``.
 
-    Reasons: ``unreachable``, ``collab_off``, ``not_clipgen``, ``self``. The
-    whole exchange shares one deadline, so a slow server cannot hold the request.
+    Reasons: ``unreachable``, ``collab_off``, ``unknown_host``, ``not_clipgen``,
+    ``self``. The whole exchange shares one deadline, so a slow server cannot hold
+    the request.
     """
     result: list[tuple[dict[str, Any] | None, str]] = []
     worker = threading.Thread(
@@ -187,8 +300,9 @@ def _probe_once(url: str) -> tuple[dict[str, Any] | None, str]:
             body = response.read(_PROBE_MAX_BYTES)
     except urllib.error.HTTPError as exc:
         refused = _json_object(exc.read(_PROBE_MAX_BYTES))
-        if refused.get("reason") == "collab_off":
-            return None, "collab_off"
+        reason = refused.get("reason")
+        if reason in ("collab_off", "unknown_host"):
+            return None, str(reason)
         return None, "not_clipgen"
     except (OSError, ValueError, http.client.HTTPException):
         return None, "unreachable"

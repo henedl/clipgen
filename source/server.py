@@ -68,7 +68,6 @@ import time
 import traceback
 import uuid
 import webbrowser
-from urllib.parse import urlsplit
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -3925,14 +3924,15 @@ def _reject_cross_origin() -> FlaskResponse | None:
 
     A page open in any other tab can fire a simple cross-origin POST at this
     server and the browser sends it. Requests without ``Origin``/``Referer``
-    (curl, the CLI) pass.
+    (curl, the CLI) pass. A rebound hostname never gets here: the dispatcher
+    refuses it, see :func:`_refuse_unknown_host`.
     """
     if request.method not in _STATE_CHANGING_METHODS:
         return None
     source = request.headers.get("Origin") or request.headers.get("Referer")
     if not source:
         return None
-    if urlsplit(source).netloc == request.host:
+    if collab.same_origin(source, request.headers.get("Host", "")):
         return None
     return err("Cross-origin request refused", 403)
 
@@ -4851,6 +4851,7 @@ def api_start_settings_post() -> FlaskResponse:
 _JOIN_REFUSALS = {
     "unreachable": "Could not reach that host. Check the address and network.",
     "collab_off": "Sharing is off on that host. Ask them to turn it on.",
+    "unknown_host": "That host refuses this name. Use its IP address.",
     "not_clipgen": "That address is not a clipgen host.",
     "self": "That is this computer.",
 }
@@ -5482,6 +5483,50 @@ def _boot_page_html(local: bool = True) -> str:
     return html
 
 
+_UNKNOWN_HOST = (
+    "clipgen refused this name. Use its IP address, or allow it in Settings."
+)
+# Names already reported on the console, capped so a page cannot flood it.
+_reported_hosts: set[str] = set()
+_MAX_REPORTED_HOSTS = 10
+
+
+def _refuse_unknown_host(
+    environ: dict[str, Any], start_response: Callable
+) -> list[bytes] | None:
+    """Refuse a request whose ``Host`` clipgen does not know; None to go on.
+
+    Runs in the dispatcher, ahead of the boot page and the app, so no route,
+    static file, stream or error page answers a rebound hostname.
+    """
+    header = environ.get("HTTP_HOST", "")
+    if collab.host_allowed(header):
+        return None
+    parsed = collab.split_host(header)
+    name = parsed[0] if parsed else ""
+    if (
+        name
+        and name not in _reported_hosts
+        and len(_reported_hosts) < _MAX_REPORTED_HOSTS
+    ):
+        _reported_hosts.add(name)
+        utils.warning_print(
+            f"Refused the unknown name {name[:80]}. "
+            "If it is yours, allow it in Settings → Collaboration."
+        )
+    path = environ.get("PATH_INFO", "")
+    if "/api/" in path or path == "/collab/ws":
+        kind = "application/json"
+        text = json.dumps(
+            {"ok": False, "error": _UNKNOWN_HOST, "reason": "unknown_host"}
+        )
+    else:
+        kind, text = "text/plain; charset=utf-8", _UNKNOWN_HOST
+    return _boot_wsgi_response(
+        start_response, "403 Forbidden", kind, text.encode("utf-8")
+    )
+
+
 def _make_boot_dispatcher(boot_state: dict[str, Any]) -> Callable:
     """WSGI dispatcher that serves a boot page until the real app is built.
 
@@ -5497,6 +5542,9 @@ def _make_boot_dispatcher(boot_state: dict[str, Any]) -> Callable:
     """
 
     def dispatcher(environ: dict[str, Any], start_response: Callable) -> Any:
+        refusal = _refuse_unknown_host(environ, start_response)
+        if refusal is not None:
+            return refusal
         path = environ.get("PATH_INFO", "")
         if path == "/api/boot-status":
             if not boot_state.get("first_poll_seen"):

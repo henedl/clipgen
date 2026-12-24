@@ -410,8 +410,8 @@ def test_guests_get_read_only_host_controls():
         "_buildRedactModelBlock", "_modelEntries"
     )
     assert "HOST_MODELS_NOTE" in _fn("_buildModelsBlock", "_refreshModelsBlock")
-    # The folder list reads the same helper.
-    assert "var guest = _isGuest();" in _fn("_buildFolderListRow", "_findSetting")
+    # The folder and name lists read the same helper.
+    assert "var guest = _isGuest();" in _fn("_buildListRow", "_findSetting")
     # Resets and model picks are host-only too.
     assert "if (!_isGuest()) actions.appendChild(resetAll);" in _JS
     assert "if (!_isGuest()) panel.appendChild(resetTabBtn);" in _JS

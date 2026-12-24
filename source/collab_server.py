@@ -16,7 +16,6 @@ import queue
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from flask import Blueprint, Response, request
 
@@ -306,7 +305,7 @@ def ws_channel() -> Any:
     """Upgrade to the live channel; ``?tab=`` names the browser tab."""
     # The cross-origin hook covers writes only, so the handshake checks itself.
     origin = request.headers.get("Origin")
-    if origin and urlsplit(origin).netloc != request.host:
+    if origin and not collab.same_origin(origin, request.headers.get("Host", "")):
         return err("Cross-origin request refused", 403)
     user = server_utils.current_user()
     if user is None:

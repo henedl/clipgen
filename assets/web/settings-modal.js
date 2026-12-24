@@ -1384,8 +1384,25 @@
     return wrap;
   }
 
-  // Shared folders: one path per line, typed or picked, with remove.
-  function _buildFolderListRow(s) {
+  // What each list row says; only folders can also be picked.
+  var LIST_ROWS = {
+    folder_list: {
+      empty: "No folders shared yet.",
+      placeholder: "Folder path",
+      inputLabel: "Folder path to share",
+      browse: true,
+    },
+    host_list: {
+      empty: "No extra names allowed.",
+      placeholder: "studio.example.com",
+      inputLabel: "Name to allow",
+      browse: false,
+    },
+  };
+
+  // Shared folders and allowed names: one entry per line, with remove.
+  function _buildListRow(s) {
+    var kind = LIST_ROWS[s.type];
     var guest = _isGuest();
     var row = el("div", "settings-row settings-row-stacked");
     if (_isChanged(s)) row.classList.add("settings-changed");
@@ -1408,16 +1425,16 @@
 
     function paint() {
       items.innerHTML = "";
-      var folders = s.value || [];
-      if (!folders.length) items.appendChild(el("div", "settings-label-desc", "No folders shared yet."));
-      folders.forEach(function (folder, index) {
+      var entries = s.value || [];
+      if (!entries.length) items.appendChild(el("div", "settings-label-desc", kind.empty));
+      entries.forEach(function (entry, index) {
         var line = el("div", "settings-folder-item");
-        line.appendChild(el("code", "settings-agent-command-text cg-mono", folder));
+        line.appendChild(el("code", "settings-agent-command-text cg-mono", entry));
         var removeBtn = el("button", "btn btn-small", "Remove");
         removeBtn.type = "button";
         removeBtn.disabled = guest;
         removeBtn.addEventListener("click", function () {
-          s.value = folders.slice(0, index).concat(folders.slice(index + 1));
+          s.value = entries.slice(0, index).concat(entries.slice(index + 1));
           commit();
         });
         line.appendChild(removeBtn);
@@ -1425,11 +1442,11 @@
       });
     }
 
-    function add(path) {
-      path = (path || "").trim();
-      if (!path) return;
-      var folders = s.value || [];
-      if (folders.indexOf(path) === -1) s.value = folders.concat([path]);
+    function add(text) {
+      text = (text || "").trim();
+      if (!text) return;
+      var entries = s.value || [];
+      if (entries.indexOf(text) === -1) s.value = entries.concat([text]);
       commit();
     }
 
@@ -1438,8 +1455,8 @@
       var input = document.createElement("input");
       input.type = "text";
       input.autocomplete = "off";
-      input.placeholder = "Folder path";
-      input.setAttribute("aria-label", "Folder path to share");
+      input.placeholder = kind.placeholder;
+      input.setAttribute("aria-label", kind.inputLabel);
       var addBtn = el("button", "btn btn-small", "Add");
       addBtn.type = "button";
       addBtn.addEventListener("click", function () { add(input.value); input.value = ""; });
@@ -1449,6 +1466,11 @@
         add(input.value);
         input.value = "";
       });
+      addLine.appendChild(input);
+      addLine.appendChild(addBtn);
+      control.appendChild(addLine);
+    }
+    if (!guest && kind.browse) {
       var browseBtn = el("button", "btn btn-small", "Browse\u2026");
       browseBtn.type = "button";
       browseBtn.addEventListener("click", function () {
@@ -1456,10 +1478,7 @@
           if (r && r.ok && r.path) add(r.path);
         }).catch(function () { _setStatus("No folder dialog here; type the path"); });
       });
-      addLine.appendChild(input);
-      addLine.appendChild(addBtn);
       addLine.appendChild(browseBtn);
-      control.appendChild(addLine);
     }
     row.appendChild(control);
     paint();
@@ -2513,7 +2532,7 @@
         if (gitem.type === "ai_switch") parent.appendChild(_buildAiSwitchRow(gitem));
         else if (gitem.type === "agent_switch") parent.appendChild(_buildAgentSwitchRow(gitem));
         else if (gitem.type === "collab_switch") parent.appendChild(_buildCollabSwitchRow(gitem));
-        else if (gitem.type === "folder_list") parent.appendChild(_buildFolderListRow(gitem));
+        else if (LIST_ROWS[gitem.type]) parent.appendChild(_buildListRow(gitem));
         else parent.appendChild(_buildRow(gitem));
       }
     }
