@@ -77,6 +77,20 @@ jobs:
           uv run --no-sync python build/redact_parity.py --fetch "$REDACT_DIR"
           || { rm -rf "$REDACT_DIR"; echo "::warning::Redact model fetch failed; its reference tests skip"; }
 
+      - name: Cache OCR and speaker models
+        id: vendor-models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/vendor
+          key: vendor-models-${{ hashFiles('build/fetch_binaries.py') }}
+
+      - name: Fetch OCR and speaker models
+        # The script a Linux source install runs. A failed download skips the model tests.
+        if: steps.vendor-models.outputs.cache-hit != 'true'
+        run: >-
+          uv run --no-sync build/fetch_binaries.py
+          || { rm -rf build/vendor; echo "::warning::Model fetch failed; the OCR and speaker model tests skip"; }
+
       - name: Run tests with coverage gate
         # Always the full suite, in parallel; pyproject.toml holds the coverage floor.
         env:

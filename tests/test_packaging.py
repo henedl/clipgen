@@ -24,6 +24,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parent.parent
 _SOURCE = _ROOT / "source"
 
@@ -89,6 +91,28 @@ def _fetch_binaries_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "tools"),
+    [
+        ("linux", "x86_64", []),
+        ("darwin", "x86_64", []),
+        ("darwin", "arm64", ["macos-arm64"]),
+        ("win32", "AMD64", ["windows-x64"]),
+    ],
+)
+def test_models_are_fetched_on_every_platform(monkeypatch, system, machine, tools):
+    """Source installs on Linux need the OCR and speaker models too."""
+    fetch = _fetch_binaries_module()
+    fetched, models = [], []
+    monkeypatch.setattr(fetch.sys, "platform", system)
+    monkeypatch.setattr(fetch.platform, "machine", lambda: machine)
+    monkeypatch.setattr(fetch, "fetch_tools", fetched.append)
+    monkeypatch.setattr(fetch, "fetch_model_pins", lambda _p, sub: models.append(sub))
+    fetch.fetch_vendor()
+    assert fetched == tools
+    assert models == ["ocr", "speakers"]
 
 
 def test_vendor_pins_cover_both_platforms_and_are_wellformed() -> None:

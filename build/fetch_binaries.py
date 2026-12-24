@@ -11,8 +11,9 @@ platform-independent) into build/vendor/ocr/ and the speaker-embedding model
 (SPEAKER_MODEL_PINS) into build/vendor/speakers/ so the frozen bundle never
 downloads a model at runtime. The extracted-file hashes double as the
 idempotency check: when the files are already present and hash-clean the
-script exits without downloading. clipgen.spec refuses to build if any of
-these files are missing.
+script exits without downloading. Linux and Intel Macs have no pinned tools, so
+a source install there gets the models only. clipgen.spec refuses to build if
+any of these files are missing.
 
 Provenance (THIRD-PARTY-LICENSES cites this block):
   macos-arm64: Martin Riedl's FFmpeg build server, https://ffmpeg.martin-riedl.de
@@ -303,21 +304,13 @@ def _request(
     )
 
 
-def host_platform() -> str:
-    """Map the host to a PINS key, refusing hosts with no pinned build."""
-    if sys.platform == "darwin":
-        if platform.machine() != "arm64":
-            raise SystemExit(
-                "fetch_binaries: no pinned ffmpeg build for macOS "
-                f"{platform.machine()} — only arm64 is pinned."
-            )
+def host_platform() -> str | None:
+    """Map the host to a PINS key; None where no tools are pinned."""
+    if sys.platform == "darwin" and platform.machine() == "arm64":
         return "macos-arm64"
     if sys.platform == "win32":
         return "windows-x64"
-    raise SystemExit(
-        f"fetch_binaries: no pinned ffmpeg build for {sys.platform}. The "
-        "desktop bundle is only built for macOS and Windows."
-    )
+    return None
 
 
 def file_sha256(path: Path) -> str:
@@ -664,6 +657,16 @@ def main() -> None:
 
 def fetch_vendor() -> None:
     plat = host_platform()
+    if plat is None:
+        print("fetch_binaries: no pinned ffmpeg or llama-server here; models only.")
+    else:
+        fetch_tools(plat)
+    fetch_model_pins(OCR_MODEL_PINS, "ocr")
+    fetch_model_pins(SPEAKER_MODEL_PINS, "speakers")
+
+
+def fetch_tools(plat: str) -> None:
+    """Fetch *plat*'s pinned archives into build/vendor/<plat>/bin/."""
     archives = PINS[plat]
     vendor_bin = Path(__file__).resolve().parent / "vendor" / plat / "bin"
     if vendor_up_to_date(vendor_bin, archives):
@@ -685,8 +688,6 @@ def fetch_vendor() -> None:
             finally:
                 archive_path.unlink(missing_ok=True)
         print(f"fetch_binaries: done — {vendor_bin} is ready.")
-    fetch_model_pins(OCR_MODEL_PINS, "ocr")
-    fetch_model_pins(SPEAKER_MODEL_PINS, "speakers")
 
 
 if __name__ == "__main__":
