@@ -50,15 +50,13 @@ Notable changes per release. One level-2 heading per version — `## <version> �
 **Upgrading:** Scans at intervals under a second can find more events than before. For Text, Numbers and Multitool, an interval of 0 now means the usual interval instead of every frame.
 **Upgrading:** Saved scans that used Consecutive ignore it now. Edit them and set Must last instead.
 **Upgrading:** Scanning Japanese, German, French or Spanish text again can give different results. Capital ẞ, ¡ and „ can't be read, so a search for a short word with ẞ can miss it.
-**Upgrading:** A Filename row that points to a video outside the input folder no longer works. Put the video in the input folder.
 **Upgrading:** If people open your clipgen by a custom network name, such as a VPN or proxy name, add it under Allowed names in Settings, Collaboration. IP addresses and the computer's own name still work.
 **Upgrading:** An older version may have left its AI server running. Quit llama-server once in Activity Monitor or Task Manager, or restart the computer.
 **Upgrading:** Many command-line options were merged. Use --open PAGE for --studio and the other page options, --window for --desktop and --browser, and --set for the titlecard, Whisper, speaker and AI model options.
 **Upgrading:** Also on the command line, --analyze replaces --summarize, --citations and --friction, --transcribe-sources replaces --pre-transcribe, --pad replaces --clip-pre and --clip-post, and --participants replaces the separate participant filters. Run --help for the full list.
 **Upgrading:** Scripts that pass --manifest now fail, so remove it. clipgen always records its clips in clipgen.json.
 **Upgrading:** --no-input no longer replaces existing summaries, citations or friction moments. Add --overwrite to replace them.
-**Upgrading:** If you run clipgen from source, run uv sync and then uv run build/fetch_binaries.py, which now also gets the models that read on-screen text. The AI features need a llama.cpp from July 2026 or later. ffprobe is no longer needed.
-**Upgrading:** On Linux you need glibc 2.28 or later. Text and Numbers scans don't work there yet, because fetch_binaries.py supports only Apple Silicon Macs and Windows.
+**Upgrading:** If you run clipgen from source, run uv sync and then uv run build/fetch_binaries.py, which now also gets the models that read on-screen text. The AI features need a llama.cpp from July 2026 or later. ffprobe is no longer needed. Linux needs glibc 2.28 or later.
 
 ## v0.19.0 — 2026-11-24
 **Core:** Feat: Two switches in Settings, General turn off AI features and transcription everywhere. Saved results stay readable, and each switch can remove its downloaded models.

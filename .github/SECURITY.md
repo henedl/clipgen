@@ -20,7 +20,8 @@ are served on `127.0.0.1` unless you share them on your network (Settings → Co
 Reports that matter most:
 
 - A web page or a file (spreadsheet, video, manifest) that makes clipgen run code or
-  read or write outside its input and output folders.
+  read or write outside its input and output folders. A `Filename` row may name a video
+  elsewhere, except while sharing.
 - The in-app updater accepting a download it should reject.
 - PII redaction leaving text it claims to hide.
 
