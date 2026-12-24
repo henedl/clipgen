@@ -14,8 +14,10 @@ Include the clipgen version, your operating system, and steps to reproduce.
 
 ## Scope
 
-clipgen runs on your own machine. Its web tools are served on `127.0.0.1` only, and
-recordings and transcripts stay on disk. Reports that matter most:
+clipgen runs on your own machine, and recordings and transcripts stay on disk. Its web tools
+are served on `127.0.0.1` unless you share them on your network (Settings → Collaboration, or
+`--host`). Sharing has no passwords: anyone who can reach the computer can open the study.
+Reports that matter most:
 
 - A web page or a file (spreadsheet, video, manifest) that makes clipgen run code or
   read or write outside its input and output folders.
