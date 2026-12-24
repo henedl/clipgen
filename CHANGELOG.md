@@ -6,7 +6,57 @@ Notable changes per release. One level-2 heading per version — `## <version> �
 **<Tool>:** <Feat|Fix>: <what you can now do, in one plain sentence>
 ```
 
-`<Tool>` is one of `Core`, `Studio`, `Screenspace`, `Transcripts`, `Workflows`, `Composer`, `Overview`. Write for someone using clipgen, not building it: name the thing by what it is called in the interface, say what changed for them, and leave the internals in the commit. Add a second sentence only when the first leaves an obvious "so what". Lines render as **plain text** in the Start overlay's Recent updates tab — no backticks or markdown inside them, or it shows up literally.
+`<Tool>` is one of `Core`, `Studio`, `Screenspace`, `Transcripts`, `Workflows`, `Composer`, `Overview`. Notes for people updating use `**Upgrading:** <note>`, with no `Feat` or `Fix`, and become their own section of the GitHub release. Write for someone using clipgen, not building it: name the thing by what it is called in the interface, say what changed for them, and leave the internals in the commit. Add a second sentence only when the first leaves an obvious "so what". Lines render as **plain text** in the Start overlay's Recent updates tab — no backticks or markdown inside them, or it shows up literally.
+
+## v0.20.0 — 2026-12-24
+**Core:** Feat: Share a study on your network. Turn on Share on your network in Settings, Collaboration, and colleagues open it in their browser and work in it with you. There are no passwords, so anyone who can reach your computer gets in.
+**Core:** Feat: While sharing, see who is on which line, scan or cut, leave comments, follow a colleague around the app and read an activity feed.
+**Core:** Feat: Connect an outside AI agent that can scan videos, mark transcripts, cut clips and write summaries. Access is off until you turn on Agent access in Settings, General. Everything it makes carries its name.
+**Core:** Feat: Agents read only transcripts that Redact has checked, unless you change that in Settings.
+**Core:** Feat: Settings has a sidebar, clearer names, an Advanced switch and a Models page where you assign AI models to jobs.
+**Core:** Feat: The Open tab can join a colleague's shared clipgen under Remote host.
+**Core:** Feat: The Mac download is about a third smaller and the Windows download about a fifth smaller.
+**Core:** Feat: On the command line, --set changes any setting for one run, and --analyze writes summaries, citations, friction moments and reports.
+**Core:** Fix: Other websites open in your browser can no longer read or change your study, or show clipgen inside their own page.
+**Core:** Fix: Other websites can no longer use the local AI server while it runs. The server and several other bundled packages also have security updates.
+**Core:** Fix: Settings marks the value it can't save and saves the rest.
+**Core:** Fix: Command-line options now override saved settings when they open the app.
+**Core:** Fix: Switching between dark and light recolors timelines, annotations and the coverage table.
+**Overview:** Feat: Investigate answers questions about your study with a local AI model. It searches transcripts, scans and notes, links its evidence, and takes follow-up questions.
+**Overview:** Feat: Investigate can also look at video frames, transcribe a session, and cut clips and reels from what it finds. Looking at frames needs a Qwen model and an extra download.
+**Transcripts:** Feat: Transcription runs on the graphics chip of Apple Silicon Macs. An 81-minute session took 71 seconds with the base model, down from 112.
+**Transcripts:** Feat: Transcript lines follow whole sentences more often.
+**Transcripts:** Feat: Two participants can transcribe at once on faster computers.
+**Transcripts:** Feat: Two more Whisper models, large-v3-turbo and distil-large-v3.
+**Transcripts:** Feat: Summaries read much more of a long session: up to about 92,000 characters, depending on the model and your computer, instead of 6,000.
+**Transcripts:** Fix: Transcription goes online only to download a model. Before, it contacted the download site each time a model loaded.
+**Transcripts:** Fix: Speaker labels tell voices apart more reliably. A bug in a bundled library could put different people under one label.
+**Transcripts:** Fix: Stopping an AI task no longer unloads a model that another task is using.
+**Screenspace:** Feat: Text and Numbers scans are much faster. Nine scans of real recordings took 32 seconds instead of 114, and a later change cut 14 scans of synthetic video from 432 to 238 seconds.
+**Screenspace:** Feat: The Preview tab shows what the tool measures on the current frame, such as each line of text it reads, and can box matches on the video.
+**Screenspace:** Feat: Tools have plainer setting names, with rarely used ones under Advanced. Must last drops matches shorter than the seconds you set.
+**Screenspace:** Feat: One scan can read any mix of English, Chinese, Japanese, German, French and Spanish.
+**Screenspace:** Feat: Scroll over a slider or number to change it. Hold Shift for bigger steps.
+**Screenspace:** Feat: Pin a false match as a miss to get better threshold suggestions.
+**Screenspace:** Fix: Scans at short intervals take every sample instead of skipping some.
+**Screenspace:** Fix: Long Text scans no longer use many gigabytes of memory on M4 and newer Macs. A 10-minute synthetic test peaked at 0.9 GB instead of 27.
+**Screenspace:** Fix: Attention scans find faces in the desktop app, which left out a file they need.
+**Studio:** Fix: Cards you clear from the artifact queue stay cleared after a reload.
+**Studio:** Fix: The participant count includes everyone in the sheet, the mind map and the video folder.
+**Composer:** Feat: Drag the corner of the video to resize it. Double-click the corner to reset.
+**Upgrading:** Re-run speaker labels made in earlier versions, because a library bug could put different people under one label. In Transcripts, open the participant's menu and choose Re-run beside Speakers.
+**Upgrading:** Check Titlecard in Settings, Video & Clips, and Clip transcripts in Settings, Transcription. Each is now one menu with an off choice, so either can turn on or off after the update.
+**Upgrading:** Check Run automatically in Settings, Summaries. Summaries and citations are on and friction moments and reports are off, whatever you had before. Heatmap, speaker and silence choices may also be back at their defaults.
+**Upgrading:** Scans at intervals under a second can find more events than before. For Text, Numbers and Multitool, an interval of 0 now means the usual interval instead of every frame.
+**Upgrading:** Saved scans that used Consecutive ignore it now. Edit them and set Must last instead.
+**Upgrading:** Scanning Japanese, German, French or Spanish text again can give different results. Capital ẞ, ¡ and „ can't be read, so a search for a short word with ẞ can miss it.
+**Upgrading:** If people open your clipgen by a custom network name, such as a VPN or proxy name, add it under Allowed names in Settings, Collaboration. IP addresses and the computer's own name still work.
+**Upgrading:** An older version may have left its AI server running. Quit llama-server once in Activity Monitor or Task Manager, or restart the computer.
+**Upgrading:** Many command-line options were merged. Use --open PAGE for --studio and the other page options, --window for --desktop and --browser, and --set for the titlecard, Whisper, speaker and AI model options.
+**Upgrading:** Also on the command line, --analyze replaces --summarize, --citations and --friction, --transcribe-sources replaces --pre-transcribe, --pad replaces --clip-pre and --clip-post, and --participants replaces the separate participant filters. Run --help for the full list.
+**Upgrading:** Scripts that pass --manifest now fail, so remove it. clipgen always records its clips in clipgen.json.
+**Upgrading:** --no-input no longer replaces existing summaries, citations or friction moments. Add --overwrite to replace them.
+**Upgrading:** If you run clipgen from source, run uv sync and then uv run build/fetch_binaries.py, which now also gets the models that read on-screen text. The AI features need a llama.cpp from July 2026 or later. ffprobe is no longer needed. Linux needs glibc 2.28 or later.
 
 ## v0.19.0 — 2026-11-24
 **Core:** Feat: Two switches in Settings, General turn off AI features and transcription everywhere. Saved results stay readable, and each switch can remove its downloaded models.

@@ -255,6 +255,19 @@ def _body(*subjects: str, initial: bool = False) -> str:
     )
 
 
+def test_upgrade_notes_get_their_own_section() -> None:
+    entries = _highlight_entry(("Upgrading", "", "redo it"), ("Core", "Feat", "a"))
+    body = rn.render_body(entries, _commits("feat: x"), "v1.0.0", "v0.9.0", "o/r")
+    assert "## Upgrading\n\n- redo it\n" in body
+    assert "### Upgrading" not in body
+    assert (
+        body.index("## Highlights")
+        < body.index("## Upgrading")
+        < body.index("## What's Changed")
+    )
+    assert "## Upgrading" not in _body("feat: one (#1)")
+
+
 def test_empty_sections_are_omitted() -> None:
     body = _body("feat: one (#1)")
     assert "### Features" in body

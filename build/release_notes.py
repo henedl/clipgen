@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Render a GitHub Release body for a version tag.
 
-Two sections. **Highlights** comes from the curated CHANGELOG.md, grouped by tool
-and written for someone using clipgen. **What's Changed** comes from the git commits
+Three sections. **Highlights** comes from the curated CHANGELOG.md, grouped by tool
+and written for someone using clipgen. **Upgrading** lists that file's `Upgrading`
+lines, when it has any. **What's Changed** comes from the git commits
 in (previous tag, tag], grouped by conventional-commit type — which works here only
 because every PR title in this repo follows `type(scope): description` and GitHub
 appends `(#NNN)` on squash-merge.
@@ -62,6 +63,9 @@ TOOL_ORDER = (
     "Composer",
     "Overview",
 )
+
+# CHANGELOG.md lines under this name become their own section.
+UPGRADE_TOOL = "Upgrading"
 
 # Only these types reach the release body, in this order.
 SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -188,6 +192,8 @@ def render_highlights(entries: list[dict]) -> str:
     by_tool: dict[str, dict[str, list[str]]] = {}
     for entry in entries:
         for change in entry["changes"]:
+            if change["tool"] == UPGRADE_TOOL:
+                continue
             kinds = by_tool.setdefault(change["tool"], {"Feat": [], "Fix": []})
             kinds.setdefault(change["kind"] or "Feat", []).append(change["text"])
 
@@ -215,6 +221,17 @@ def render_highlights(entries: list[dict]) -> str:
     if not lines:
         return ""
     return "\n".join(["## Highlights", ""] + lines).rstrip() + "\n"
+
+
+def render_upgrading(entries: list[dict]) -> str:
+    """List the upgrade notes across *entries*. None renders as ``""``."""
+    notes = [
+        f"- {change['text']}"
+        for entry in entries
+        for change in entry["changes"]
+        if change["tool"] == UPGRADE_TOOL
+    ]
+    return "\n".join(["## Upgrading", "", *notes]) + "\n" if notes else ""
 
 
 # --------------------------------------------------------------------------- #
@@ -326,6 +343,9 @@ def render_body(
         blocks.append(highlights)
     else:
         _warn(f"no CHANGELOG entries in range for {tag}; Highlights omitted")
+    upgrading = render_upgrading(entries)
+    if upgrading:
+        blocks.append(upgrading)
 
     commits_url = f"https://github.com/{repo}/commits/{tag}"
     if initial_release:

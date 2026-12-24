@@ -103,12 +103,14 @@ def test_real_changelog_is_wellformed():
         "Workflows",
         "Composer",
         "Overview",
+        "Upgrading",
     }
     entries = changelog.load_entries(limit=999)
     assert entries, "CHANGELOG.md present but no entries parsed"
     changes = [c for e in entries for c in e["changes"]]
     assert changes
     assert {c["tool"] for c in changes} <= known
-    assert {c["kind"] for c in changes} == {"Feat", "Fix"}
+    assert {c["kind"] for c in changes if c["tool"] != "Upgrading"} == {"Feat", "Fix"}
+    assert {c["kind"] for c in changes if c["tool"] == "Upgrading"} == {""}
     # Markdown inside a line would render literally in the Start overlay.
     assert not [c for c in changes if "**" in c["text"] or "`" in c["text"]]
