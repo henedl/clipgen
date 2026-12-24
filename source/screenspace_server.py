@@ -2781,7 +2781,7 @@ def _coerce_ocr_controls(params: dict[str, Any], *, context: str = "") -> None:
             raise ValueError(
                 f"{context}languages must be a non-empty list drawn from {valid}"
             )
-        # Known codes can still need two rec models (ja+ko); refuse before queueing.
+        # Known codes can still need two rec models (de+ko); refuse before queueing.
         try:
             screenspace._resolve_ocr_model([str(lang) for lang in langs])
         except ValueError as exc:

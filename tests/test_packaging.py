@@ -172,6 +172,15 @@ def test_ocr_model_pins_match_the_ocr_module() -> None:
         assert re.fullmatch(r"[0-9a-f]{64}", pin["sha256"])
 
 
+def test_installer_removes_retired_ocr_models() -> None:
+    """Inno overlays the old folder, so a model no longer pinned would stay."""
+    installer = (_ROOT / "build" / "clipgen.iss").read_text(encoding="utf-8")
+    removed = set(re.findall(r"lib\\ocr_models\\(\w+\.onnx)", installer))
+    pinned = {pin["target"] for pin in _fetch_binaries_module().OCR_MODEL_PINS}
+    assert removed == {"latin_rec.onnx", "japan_rec.onnx"}
+    assert not removed & pinned
+
+
 def _pyproject() -> dict:
     return tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 

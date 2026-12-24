@@ -78,6 +78,9 @@ Type: filesandordirs; Name: "{app}\lib\simple_websocket*"
 Type: filesandordirs; Name: "{app}\lib\wsproto*"
 ; clipgen reads media with ffmpeg alone now.
 Type: files; Name: "{app}\lib\bin\ffprobe.exe"
+; default_rec.onnx reads these languages now.
+Type: files; Name: "{app}\lib\ocr_models\latin_rec.onnx"
+Type: files; Name: "{app}\lib\ocr_models\japan_rec.onnx"
 
 [Run]
 ; The in-app updater runs this installer silently with /RELAUNCH=1 and quits;

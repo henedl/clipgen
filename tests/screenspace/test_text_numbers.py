@@ -823,6 +823,25 @@ class TestFuzzyMatchRatio:
         # An empty needle must not degenerate into ratio("", "") == 1.0.
         assert screenspace_ocr._fuzzy_match_ratio("", "anything") == 0.0
 
+    @pytest.mark.parametrize(
+        ("search", "read"),
+        [
+            ("¡Sí", "Sí!"),
+            ("¡Hola", "iHola, amigo!"),
+            ("„Ja", 'Ja"'),
+            ("¡Hola", "¡Hola"),
+        ],
+    )
+    def test_search_ignores_marks_ocr_cannot_read(self, search, read):
+        params = {"search_string": search}
+        passed, detail = screenspace._score_text_readings([(None, read, 0.99)], params)
+        assert passed and detail["fuzzy_ratio"] == 1.0
+
+    def test_search_of_only_such_marks_matches_nothing_else(self):
+        params = {"search_string": "¡"}
+        passed, _ = screenspace._score_text_readings([(None, "Hola", 0.99)], params)
+        assert passed is False
+
     def test_unrelated_text_still_scores_low(self):
         readings = [(None, "You loot 2 Copper", 0.99)]
         params = {"search_string": "Ironforge", "fuzzy_threshold": 0.75}
@@ -834,25 +853,28 @@ class TestFuzzyMatchRatio:
 class TestResolveOcrModel:
     def test_language_table(self):
         assert screenspace._resolve_ocr_model(None) == "default"
-        assert screenspace._resolve_ocr_model(["en"]) == "default"
-        assert screenspace._resolve_ocr_model(["zh"]) == "default"
-        for lang in ("es", "fr", "de"):
-            assert screenspace._resolve_ocr_model([lang]) == "latin"
-        assert screenspace._resolve_ocr_model(["ja"]) == "japan"
+        for lang in ("en", "zh", "es", "fr", "de", "ja"):
+            assert screenspace._resolve_ocr_model([lang]) == "default"
         assert screenspace._resolve_ocr_model(["ko"]) == "korean"
 
-    def test_english_plus_latin_resolves_to_latin(self):
-        # The latin model covers English glyphs, so the mix is servable.
-        assert screenspace._resolve_ocr_model(["en", "de"]) == "latin"
+    @pytest.mark.parametrize(
+        ("langs", "model"),
+        [
+            (["en", "ja"], "default"),
+            (["zh", "de", "ja"], "default"),
+            (["fr", "es", "de"], "default"),
+            (["en", "ko"], "korean"),
+        ],
+    )
+    def test_mix_one_model_can_read(self, langs, model):
+        assert screenspace._resolve_ocr_model(langs) == model
+        assert screenspace._resolve_ocr_model(langs[::-1]) == model
 
-    def test_chinese_plus_latin_is_incompatible(self):
-        # default covers Chinese+English; latin does not cover Chinese.
-        with pytest.raises(ValueError, match="incompatible"):
-            screenspace._resolve_ocr_model(["zh", "de"])
-
-    def test_incompatible_mix_raises(self):
-        with pytest.raises(ValueError, match="incompatible"):
-            screenspace._resolve_ocr_model(["ja", "ko"])
+    @pytest.mark.parametrize("other", ["ja", "zh", "de", "fr", "es"])
+    def test_korean_mixes_only_with_english(self, other):
+        with pytest.raises(ValueError, match="Korean can only") as refused:
+            screenspace._resolve_ocr_model(["en", "ko", other])
+        assert len(str(refused.value).split()) <= 10
 
     def test_unknown_language_raises(self):
         with pytest.raises(ValueError, match="Unsupported"):

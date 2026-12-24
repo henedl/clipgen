@@ -1191,7 +1191,8 @@ def test_create_ocr_task_rejects_invalid_languages(client, monkeypatch, value):
     assert "languages" in resp.get_json()["error"]
 
 
-def test_create_ocr_task_accepts_known_language(client, monkeypatch):
+@pytest.mark.parametrize("langs", [["de"], ["ja"], ["en", "ja"], ["ko", "en"]])
+def test_create_ocr_task_accepts_known_languages(client, monkeypatch, langs):
     _create_region(client, "r")
     _enable_video_task_setup(monkeypatch, "P01")
     resp = client.post(
@@ -1200,11 +1201,11 @@ def test_create_ocr_task_accepts_known_language(client, monkeypatch):
             "type": "text",
             "participant": "P01",
             "region": "r",
-            "parameters": {"search_string": "score", "languages": ["de"]},
+            "parameters": {"search_string": "score", "languages": langs},
         },
     )
     assert resp.status_code == 200
-    assert resp.get_json()["task"]["parameters"]["languages"] == ["de"]
+    assert resp.get_json()["task"]["parameters"]["languages"] == langs
 
 
 def test_create_ocr_task_rejects_incompatible_languages(client, monkeypatch):
@@ -1221,7 +1222,7 @@ def test_create_ocr_task_rejects_incompatible_languages(client, monkeypatch):
         },
     )
     assert resp.status_code == 400
-    assert "incompatible" in resp.get_json()["error"]
+    assert "Korean can only be combined with English" in resp.get_json()["error"]
 
 
 @pytest.mark.parametrize("task_type", ["template", "shape", "flow", "scene"])

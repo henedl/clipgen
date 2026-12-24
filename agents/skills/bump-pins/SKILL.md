@@ -70,6 +70,12 @@ old and the new pins and compare the readings. RapidOCR's `config.yaml` for that
 shows whether any pipeline default moved; mirror a moved one in `ocr_engine.py`, but keep
 `DET_LIMIT_SIDE` and the one-line runs unless new measurements say otherwise.
 
+To move a language to another recognition model, compare the two on synthetic text with
+`tests/perf/ocr_languages.py` (its docstring has the commands). The default model reads
+every language but Korean. Known limits: it has no `¡`, `„` or `ẞ`, drops word gaps in
+faint text and mixes up some small accents. A retired model file also needs an
+`[InstallDelete]` line in `build/clipgen.iss`.
+
 ## Procedure (Redact model)
 
 clipgen runs the model on its own numpy evaluator (`source/tflite_numpy.py`), so a new
