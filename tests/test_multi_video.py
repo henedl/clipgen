@@ -1120,7 +1120,7 @@ def _stub_whisper_load(monkeypatch):
     next. That shared cache is what made them fail intermittently depending on
     file order.
     """
-    monkeypatch.setattr(transcripts, "_load_model", lambda name=None: object())
+    monkeypatch.setattr(transcripts, "_load_model", lambda name=None, **_k: object())
 
 
 def test_transcript_worker_multi_video_builds_timeline(monkeypatch):

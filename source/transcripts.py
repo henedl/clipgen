@@ -57,8 +57,11 @@ Timestamp tightening (both on by default):
 
 import copy
 import csv
+import errno
 import functools
+import hashlib
 import io
+import json
 import os
 import queue
 import re
@@ -197,8 +200,8 @@ _SLOW_MODEL_LOAD_SECONDS = 15.0
 
 
 def is_transcription_model_loading() -> bool:
-    """True while a WhisperModel construction is in flight (any trigger)."""
-    return _model_loading
+    """True while a Whisper model is downloading or being built (any trigger)."""
+    return _model_loading or _download_state is not None
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +300,7 @@ def is_transcription_model_loaded() -> bool:
     )
 
 
-# Mirrors faster_whisper.utils.download_model so the cache check skips the ~600 ms faster_whisper import; tests/test_transcripts.py pins it.
+# Mirrors faster_whisper.utils.download_model without its ~600 ms import; tests/test_transcripts.py pins it.
 _WHISPER_REPO_PREFIX = "Systran/faster-whisper-"
 _WHISPER_ALLOW_PATTERNS = [
     "config.json",
@@ -348,38 +351,239 @@ def unload_transcription_model() -> None:
         gc.collect()
 
 
+class WhisperModelError(Exception):
+    """A Whisper model is missing or unusable; the text is shown to the user."""
+
+
+def model_folder(name: str) -> Path | None:
+    """The folder *name* points at, or None when it is a model name or repo id."""
+    if "/" not in name and "\\" not in name:
+        return None
+    path = Path(name).expanduser()
+    looks_local = name[0] in "~." or "\\" in name or name.count("/") > 1
+    return path if path.is_dir() or path.is_absolute() or looks_local else None
+
+
+def _hub_snapshots(repo_id: str) -> list[Path]:
+    """Downloaded revisions of *repo_id*, the current one first; reads files only."""
+    try:
+        from huggingface_hub.constants import HF_HUB_CACHE
+    except ImportError:
+        return []
+    base = Path(HF_HUB_CACHE) / ("models--" + repo_id.replace("/", "--"))
+    try:
+        current = (base / "refs" / "main").read_text(encoding="utf-8").strip()
+    except OSError:
+        current = ""
+    try:
+        found = [p for p in (base / "snapshots").iterdir() if p.is_dir()]
+    except OSError:
+        return []
+    return sorted(found, key=lambda p: (p.name != current, p.name))
+
+
+def _has_model_files(folder: Path, name: str) -> bool:
+    """True when *name*'s files, tokenizer aside, are in *folder*; broken links are missing."""
+    names = ["config.json", "model.bin"]
+    # These listen in 128 bands and fail mid-run without the file saying so.
+    if "large-v3" in name.replace("\\", "/").rpartition("/")[2]:
+        names.append("preprocessor_config.json")
+    return all((folder / n).is_file() for n in names) and any(
+        p.is_file() for p in folder.glob("vocabulary.*")
+    )
+
+
+def _tokenizer_repo(folder: Path) -> str:
+    """The repo faster-whisper borrows a tokenizer from when *folder* has none."""
+    vocabulary = next(folder.glob("vocabulary.*"))
+    if vocabulary.suffix == ".json":
+        size = len(json.loads(vocabulary.read_text(encoding="utf-8")))
+    else:
+        size = vocabulary.read_bytes().count(b"\n")
+    return "openai/whisper-tiny" + ("" if size >= 51865 else ".en")
+
+
+def _tokenizer_file(folder: Path) -> Path | None:
+    """The model's own tokenizer, else the borrowed one if it was downloaded."""
+    own = folder / "tokenizer.json"
+    if own.is_file():
+        return own
+    try:
+        snapshots = _hub_snapshots(_tokenizer_repo(folder))
+    except (OSError, ValueError):
+        return None
+    files = (p / "tokenizer.json" for p in snapshots)
+    return next((p for p in files if p.is_file()), None)
+
+
+def whisper_model_path(name: str) -> Path | None:
+    """Folder of the complete installed copy of *name*, or None. Never goes online."""
+    folder = model_folder(name)
+    for path in [folder] if folder else _hub_snapshots(whisper_repo(name)):
+        if _has_model_files(path, name) and _tokenizer_file(path):
+            return path
+    return None
+
+
 def is_whisper_model_cached(model_name: str | None = None) -> bool:
-    """Return True if *model_name* is already downloaded to the local HF cache.
+    """Return True if *model_name* is loaded, or completely downloaded.
 
     Used to gate silent downloads: a non-cached model requires explicit user
-    confirmation before transcription pulls it (40 MB-2.9 GB). Mirrors
-    faster-whisper's ``download_model(local_files_only=True)`` — the same
-    ``snapshot_download`` call on the same repo id and file patterns — without
-    importing faster_whisper itself; it only inspects the cache and does
-    **not** load model weights.
+    confirmation before transcription pulls it (40 MB-2.9 GB). An interrupted
+    download counts as missing.
     """
     if config.DEBUGGING:
         return True
     model_name = model_name or config.TRANSCRIBE_MODEL
     if _cached_model is not None and _cached_model_name == model_name:
         return True
+    return whisper_model_path(model_name) is not None
+
+
+def missing_folder_error(name: str) -> str | None:
+    """Why the model folder *name* cannot load; None for downloadable models."""
+    folder = model_folder(name)
+    if folder is None or whisper_model_path(name):
+        return None
+    if not folder.is_dir():
+        return f"Whisper model folder not found: {folder}"
+    if _has_model_files(folder, name):
+        return f"Whisper model folder has no tokenizer.json: {folder}"
+    return f"Whisper model folder is incomplete: {folder}"
+
+
+# ---- Model download: the only code here that goes online ----
+
+_download_lock = threading.Lock()
+# {"model", "completed", "total"} in bytes while a download runs.
+_download_state: dict[str, Any] | None = None
+_download_stop = threading.Event()
+
+
+def model_download_state() -> dict[str, Any] | None:
+    """Progress of the running Whisper download, or None."""
+    state = _download_state
+    return dict(state) if state else None
+
+
+def stop_model_download() -> None:
+    """End a running download; the next try resumes it."""
+    _download_stop.set()
+
+
+def _fetch_model_files(repo_id: str, name: str, stop: threading.Event) -> None:
+    """Fetch *repo_id* into the Hugging Face cache, resuming partial files."""
+    from huggingface_hub import hf_hub_download, snapshot_download
+    from tqdm import tqdm
+
+    class _Progress(tqdm):
+        """Silent bar that reports bytes and ends the download once *stop* is set."""
+
+        monitor_interval = 0  # no refresh thread for a bar nobody sees
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            # Only the byte counter is named; the other bar counts files.
+            self._bytes = kwargs.pop("name", None) is not None
+            kwargs["disable"] = True
+            super().__init__(*args, **kwargs)
+
+        def update(self, n: float | None = 1) -> None:
+            if stop.is_set():
+                raise InterruptedError("download stopped")
+            if self._bytes:
+                self.n += n or 0
+                state = _download_state
+                if state is not None and not stop.is_set():
+                    state.update(completed=self.n, total=self.total or 0)
+
+    # Public models need no login; a custom repo may be private.
+    token = None if "/" in name else False
+    bar: Any = _Progress
+    snapshot = snapshot_download(
+        repo_id,
+        allow_patterns=_WHISPER_ALLOW_PATTERNS,
+        tqdm_class=bar,
+        token=token,
+    )
+    folder = Path(snapshot)
+    if _has_model_files(folder, name) and _tokenizer_file(folder) is None:
+        hf_hub_download(_tokenizer_repo(folder), "tokenizer.json", token=False)
+
+
+def _download_error(name: str, exc: Exception | None) -> str:
+    """User-facing reason a download left no usable model; *exc* is None when none was raised."""
+    from huggingface_hub.errors import RepositoryNotFoundError
+
+    if isinstance(exc, RepositoryNotFoundError):
+        return f"Whisper model not found on Hugging Face: {name}"
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EACCES):
+        return f"Whisper model '{name}' could not be saved: {exc.strerror}"
+    if exc is not None:
+        utils.warning_print(f"Whisper download failed: {exc}")
+    check = "the name and your connection" if "/" in name else "your connection"
+    return f"Could not download Whisper model '{name}'. Check {check}."
+
+
+def download_whisper_model(
+    name: str,
+    *,
+    on_progress: Callable[[float], None] | None = None,
+    cancel_flag: Callable[[], bool] | None = None,
+) -> Path:
+    """Download *name* and return its folder; callers get the user's consent first.
+
+    The transfer runs on its own thread so a cancel, Ctrl-C or the AI switch
+    ends the wait at once. *on_progress* gets the finished fraction. Raises
+    ``WhisperModelError``, or ``_TranscriptionCancelled`` on a cancel.
+    """
+    global _download_state
+
+    def _check_cancel() -> None:
+        if cancel_flag is not None and cancel_flag():
+            raise _TranscriptionCancelled
+        if utils.ai_blocked("transcription"):
+            raise WhisperModelError(utils.ai_off_message("transcription"))
+
+    while not _download_lock.acquire(timeout=0.2):
+        _check_cancel()
+    stop = threading.Event()
     try:
-        from huggingface_hub import snapshot_download
-    except ImportError:
-        return False
-    # download_model's rule: anything with a "/" is already a full repo id.
-    repo_id = whisper_repo(model_name)
-    try:
-        snapshot_download(
-            repo_id,
-            local_files_only=True,
-            allow_patterns=_WHISPER_ALLOW_PATTERNS,
-        )
-        return True
-    except Exception:
-        # huggingface_hub raises (LocalEntryNotFoundError/FileNotFoundError)
-        # when the snapshot is absent or incomplete in the cache.
-        return False
+        # The caller we waited for may have fetched it.
+        path = whisper_model_path(name)
+        if path is not None:
+            return path
+        _download_stop.clear()
+        _download_state = {"model": name, "completed": 0, "total": 0}
+        failure: list[Exception] = []
+
+        def _run() -> None:
+            try:
+                _fetch_model_files(whisper_repo(name), name, stop)
+            except Exception as exc:
+                failure.append(exc)
+
+        thread = threading.Thread(target=_run, daemon=True, name="whisper-download")
+        thread.start()
+        least = (whisper_size_mb(name) or 0) * 1_000_000
+        while thread.is_alive():
+            thread.join(0.2)
+            _check_cancel()
+            if _download_stop.is_set():
+                raise WhisperModelError(f"Whisper model '{name}' download stopped.")
+            if on_progress is not None:
+                # The total grows as file sizes arrive; the catalog size bounds it.
+                total = max(_download_state["total"], least)
+                done = _download_state["completed"]
+                on_progress(min(done / total, 1.0) if total else 0.0)
+    finally:
+        stop.set()
+        _download_state = None
+        _download_lock.release()
+    # Offline, the library can return a partial folder without raising.
+    path = whisper_model_path(name)
+    if path is not None:
+        return path
+    raise WhisperModelError(_download_error(name, failure[0] if failure else None))
 
 
 def warmup_transcription_model() -> bool:
@@ -392,7 +596,11 @@ def warmup_transcription_model() -> bool:
         return False
     if config.DEBUGGING:
         return True
-    return _load_model() is not None
+    try:
+        return _load_model() is not None
+    except WhisperModelError as exc:
+        utils.warning_print(str(exc))
+        return False
 
 
 def _stdin_is_interactive() -> bool:
@@ -525,13 +733,76 @@ def _resolve_compute_type(device: str) -> str:
     return compute_type
 
 
-def _load_model(model_name: str | None = None) -> Any:
+# (model name, reason) of the last failed load; None after a good one.
+_model_error: tuple[str, str] | None = None
+
+
+def transcription_model_error() -> str | None:
+    """Why the selected model cannot load, or None."""
+    if _model_error is not None and _model_error[0] == config.TRANSCRIBE_MODEL:
+        return _model_error[1]
+    return missing_folder_error(config.TRANSCRIBE_MODEL)
+
+
+def _find_or_download(
+    model_name: str,
+    on_progress: Callable[[float], None] | None,
+    cancel_flag: Callable[[], bool] | None,
+) -> Path | None:
+    """Folder to load *model_name* from; None when the user declined the download."""
+    path = whisper_model_path(model_name)
+    if path is not None:
+        return path
+    if error := missing_folder_error(model_name):
+        raise WhisperModelError(error)
+    if not _confirm_model_download(model_name):
+        return None
+    label = f"Downloading transcription model '{model_name}'"
+    with utils.progress_scope(label, total=100) as scope:
+
+        def _relay(done: float) -> None:
+            scope.update(completed=done * 100)
+            if on_progress is not None:
+                on_progress(done)
+
+        return download_whisper_model(
+            model_name, on_progress=_relay, cancel_flag=cancel_flag
+        )
+
+
+def _load_model(
+    model_name: str | None = None,
+    *,
+    on_download: Callable[[float], None] | None = None,
+    cancel_flag: Callable[[], bool] | None = None,
+) -> Any:
+    """``_load_model_files``, remembering why it failed for the status endpoint."""
+    global _model_error
+    try:
+        model = _load_model_files(model_name, on_download, cancel_flag)
+    except _TranscriptionCancelled:
+        raise
+    except Exception as exc:
+        _model_error = (model_name or config.TRANSCRIBE_MODEL, str(exc))
+        raise
+    _model_error = None
+    return model
+
+
+def _load_model_files(
+    model_name: str | None,
+    on_download: Callable[[float], None] | None,
+    cancel_flag: Callable[[], bool] | None,
+) -> Any:
     """Lazy-load the WhisperModel, caching it for reuse (thread-safe).
 
     When *model_name* is None, uses ``config.TRANSCRIBE_MODEL``. Passing a
     different name swaps the cached model — as does changing any other setting
     the construction reads (device, compute type, thread count); see
     :func:`_model_load_key`.
+
+    ``WhisperModel`` always gets a folder: given a name, it asks Hugging Face
+    for a newer revision on every load, installed or not.
     """
     global _cached_model, _cached_model_name, _cached_model_key
 
@@ -543,6 +814,11 @@ def _load_model(model_name: str | None = None) -> Any:
     if _cached_model is not None and _cached_model_key == load_key:
         profiling.count("transcribe.model_cache.hit")
         return _cached_model
+
+    # Outside the load lock, so a cancelled task never waits for a download.
+    folder = _find_or_download(model_name, on_download, cancel_flag)
+    if folder is None:
+        return None
 
     # Lock-wait n counts fast-path misses; a high n means settings churn is thrashing the cache.
     _t_lock = time.perf_counter() if config.PROFILING else 0.0
@@ -559,7 +835,7 @@ def _load_model(model_name: str | None = None) -> Any:
             # Its voice detection imports onnxruntime later, on its own.
             config.load_onnxruntime()
             _ensure_av_stub()
-            from faster_whisper import WhisperModel
+            import faster_whisper  # noqa: F401
         except ImportError:
             utils.error_print(
                 "faster-whisper is not installed.",
@@ -579,10 +855,9 @@ def _load_model(model_name: str | None = None) -> Any:
             # One replica per concurrent job; weights are shared, each adds ~250 MB.
             if jobs > 1:
                 load_kwargs["num_workers"] = jobs
-            # Spans the construction only, excluding _confirm_model_download's interactive wait. A cold HF cache includes the download.
             with profiling.span("transcribe.model_load"):
                 try:
-                    return WhisperModel(model_name, **load_kwargs)
+                    return _build_model(folder, load_kwargs)
                 except Exception as exc:
                     if device != "mps":
                         raise
@@ -590,16 +865,12 @@ def _load_model(model_name: str | None = None) -> Any:
                     utils.warning_print(f"GPU transcription failed ({exc}); using CPU.")
                     load_kwargs.update(device="cpu", compute_type="int8")
                     load_kwargs["cpu_threads"] = _auto_cpu_threads()
-                    return WhisperModel(model_name, **load_kwargs)
+                    return _build_model(folder, load_kwargs)
 
         global _model_loading
         _model_loading = True
         try:
-            was_cached = is_whisper_model_cached(model_name)
-            if not _confirm_model_download(model_name):
-                return None
-
-            # Evict only after consent (declining must keep the warm model); gc.collect() also prods CUDA/MPS.
+            # gc.collect() also prods CUDA/MPS to free the old weights.
             if _cached_model is not None:
                 import gc
 
@@ -611,12 +882,17 @@ def _load_model(model_name: str | None = None) -> Any:
             where = {"mps": "Mac GPU", "cuda": "GPU"}.get(load_key[1], "CPU")
             utils.info_print(f"Loading transcription model '{model_name}' ({where})...")
             started = time.monotonic()
-            _cached_model = utils.run_with_spinner(
-                "Loading transcription model...", _do_load
-            )
+            try:
+                _cached_model = utils.run_with_spinner(
+                    "Loading transcription model...", _do_load
+                )
+            except Exception as exc:
+                if message := _damaged_message(model_name, folder, exc):
+                    raise WhisperModelError(message) from exc
+                raise
             took = time.monotonic() - started
-            if was_cached and took > _SLOW_MODEL_LOAD_SECONDS:
-                # A cached model loads in a second; name the outlier for diagnosis.
+            if took > _SLOW_MODEL_LOAD_SECONDS:
+                # A model loads in a second; name the outlier for diagnosis.
                 utils.warning_print(
                     f"Transcription model '{model_name}' took {took:.0f}s to load."
                 )
@@ -625,6 +901,46 @@ def _load_model(model_name: str | None = None) -> Any:
             return _cached_model
         finally:
             _model_loading = False
+
+
+def _damaged_message(name: str, folder: Path, exc: Exception) -> str | None:
+    """What to do when *exc* came from a broken ``model.bin``; None for other failures.
+
+    The cache names the file by its SHA-256. A mismatch proves the damage, so
+    the file is deleted and the next try offers the download again.
+    """
+    weights = (folder / "model.bin").resolve()
+    if re.fullmatch(r"[0-9a-f]{64}", weights.name) and weights.is_file():
+        with weights.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        if digest == weights.name:
+            return None
+        weights.unlink()
+        return f"Whisper model '{name}' was damaged. Try again to download it."
+    if not re.search(r"model\.bin|payload", str(exc)):
+        return None
+    if model_folder(name):
+        return f"Whisper model folder is damaged: {name}"
+    return f"Whisper model '{name}' is damaged. Remove it in Settings, then try again."
+
+
+def _build_model(folder: Path, load_kwargs: dict[str, Any]) -> Any:
+    """Build a ``WhisperModel`` from *folder* without a network lookup."""
+    from faster_whisper import WhisperModel
+
+    if (folder / "tokenizer.json").is_file():
+        return WhisperModel(str(folder), local_files_only=True, **load_kwargs)
+    # Without its own tokenizer the class would fetch one; hand it ours in memory.
+    tokenizer = _tokenizer_file(folder)
+    if tokenizer is None:
+        raise WhisperModelError(f"Whisper model has no tokenizer: {folder}")
+    files = {
+        p.name: p.read_bytes()
+        for pattern in _WHISPER_ALLOW_PATTERNS
+        for p in folder.glob(pattern)
+    }
+    files["tokenizer.json"] = tokenizer.read_bytes()
+    return WhisperModel(str(folder), files=files, **load_kwargs)
 
 
 def _build_transcribe_kwargs(
@@ -1264,7 +1580,11 @@ def _transcribe_span(
             f"({tracks[idx].get('label') or 'unnamed'}) in {Path(video_path).name}"
         )
 
-    model = _load_model(resolved_model)
+    try:
+        model = _load_model(resolved_model, cancel_flag=cancel_flag)
+    except WhisperModelError as exc:
+        utils.error_print(str(exc))
+        return None
     if model is None:
         return None
     if _is_cancelled():
@@ -2063,7 +2383,7 @@ def _new_task(
         "start_seconds": None,
         "end_seconds": None,
         "status": TASK_STATUS_QUEUED,
-        # Running sub-state: "loading_model" (~10s cold), then "transcribing".
+        # Running sub-state: "downloading_model", "loading_model", then "transcribing".
         "phase": "queued",
         "progress": 0.0,
         "partial_segments": [],
@@ -2397,6 +2717,41 @@ class TranscriptWorker:
             task["partial_segments"] = []
             task["completed_at"] = datetime.now(UTC).isoformat()
 
+    def _load_task_model(self, task: dict[str, Any]) -> bool:
+        """Preload *task*'s model as its own phase; False once the task has ended."""
+        # DEBUGGING never touches Whisper (worker tests).
+        if config.DEBUGGING or task.get("_cancelled"):
+            return True
+        with self._lock:
+            task["phase"] = "loading_model"
+
+        def _on_download(done: float) -> None:
+            with self._lock:
+                # A finished download still has the load ahead of it.
+                task["phase"] = "downloading_model" if done < 1 else "loading_model"
+                task["download_progress"] = done
+
+        # _load_model also raises (CTranslate2 DLL, compute_type); an escape here kills the worker.
+        try:
+            loaded = _load_model(
+                task.get("model"),
+                on_download=_on_download,
+                cancel_flag=lambda: bool(task.get("_cancelled")),
+            )
+        except _TranscriptionCancelled:
+            self._mark_cancelled(task)
+            return False
+        except WhisperModelError as exc:
+            self._fail(task, str(exc))
+            return False
+        except Exception as exc:
+            self._fail(task, f"Transcription model failed to load: {exc}")
+            return False
+        if loaded is None:
+            self._fail(task, "Transcription model failed to load.")
+            return False
+        return True
+
     def _mark_cancelled(self, task: dict[str, Any]) -> None:
         with self._lock:
             task["status"] = TASK_STATUS_CANCELLED
@@ -2604,21 +2959,8 @@ class TranscriptWorker:
         context_kw = get_corrections_keywords(corrections) or None
         known_terms = get_known_terms(manifest) or None
 
-        # Preload so the cold load gets its own phase; DEBUGGING never touches Whisper (worker tests).
-        if not config.DEBUGGING and not task.get("_cancelled"):
-            with self._lock:
-                task["phase"] = "loading_model"
-            # _load_model also raises (CTranslate2 DLL, compute_type, download errors); an escape here kills the worker.
-            try:
-                loaded = _load_model(task.get("model"))
-            except Exception as exc:
-                loaded = None
-                load_error = f"Transcription model failed to load: {exc}"
-            else:
-                load_error = "Transcription model failed to load."
-            if loaded is None:
-                self._fail(task, load_error)
-                return
+        if not self._load_task_model(task):
+            return
         with self._lock:
             task["phase"] = "transcribing"
             # Progress/ETA baseline: excludes queue-wait and the model load.

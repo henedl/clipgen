@@ -333,6 +333,7 @@ def _task_info(task: dict[str, Any]) -> dict[str, Any]:
         "status": task["status"],
         "phase": task["phase"],
         "progress": task["progress"],
+        "download_progress": task.get("download_progress", 0.0),
         "error": task["error"],
         "created_at": task["created_at"],
         "completed_at": task["completed_at"],
@@ -3042,6 +3043,8 @@ def api_transcribe_warmup() -> FlaskResponse:
     if force and not server_utils.is_local_request():
         return server_utils.host_only_refusal()
     model = config.TRANSCRIBE_MODEL
+    if error := transcripts.missing_folder_error(model):
+        return ok(skipped=True, reason="model_folder_missing", error=error)
     if not force and not transcripts.is_whisper_model_cached(model):
         return ok(
             skipped=True,
@@ -3083,6 +3086,8 @@ def api_transcribe_model_status() -> FlaskResponse:
         # OR in on-demand loads, or a healthy load reads as "failed to load".
         warming=warming or transcripts.is_transcription_model_loading(),
         model=config.TRANSCRIBE_MODEL,
+        error=transcripts.transcription_model_error(),
+        download=transcripts.model_download_state(),
         prewarm=_transcribe_prewarm_setting(),
     )
 
@@ -3486,6 +3491,8 @@ def queue_transcription(
             ):
                 raise ApiError(f"Invalid marker range for {pid}")
             effective_model = model_override or config.TRANSCRIBE_MODEL
+            if error := transcripts.missing_folder_error(effective_model):
+                raise ApiError(error)
             entry = src.get(pid) or {}
             diarize = _diarize_wanted(entry) and not utils.ai_blocked()
             if diarize and not _speaker_model_ready():

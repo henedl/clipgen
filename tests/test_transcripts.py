@@ -532,7 +532,7 @@ class TestTranscribeVideoWhisperKwargs:
 
         monkeypatch.setattr(config, "DEBUGGING", False)
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         monkeypatch.setattr(
             video_mod, "decode_audio_pcm", lambda _path, _idx=0, **_kw: _FAKE_AUDIO
@@ -566,7 +566,7 @@ class TestTranscribeVideoWhisperKwargs:
 
         monkeypatch.setattr(config, "DEBUGGING", False)
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         monkeypatch.setattr(
             video_mod, "decode_audio_pcm", lambda _path, _idx=0, **_kw: _FAKE_AUDIO
@@ -603,7 +603,7 @@ class TestTranscribeVideoWhisperKwargs:
         monkeypatch.setattr(config, "DEBUGGING", False)
         monkeypatch.setattr(config, "TRANSCRIBE_EDGE_SNAP", False)
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         monkeypatch.setattr(
             video_mod, "decode_audio_pcm", lambda _path, _idx=0, **_kw: _FAKE_AUDIO
@@ -642,7 +642,7 @@ class TestTranscribeVideoWhisperKwargs:
         monkeypatch.setattr(config, "DEBUGGING", False)
         monkeypatch.setattr(config, "TRANSCRIBE_EDGE_SNAP", False)
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         monkeypatch.setattr(
             video_mod, "decode_audio_pcm", lambda _path, _idx=0, **_kw: _FAKE_AUDIO
@@ -687,7 +687,7 @@ class TestTranscribeVideoWhisperKwargs:
             transcripts, "_build_energy_snapper", lambda _audio: _fake_snapper
         )
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         monkeypatch.setattr(
             video_mod, "decode_audio_pcm", lambda _path, _idx=0, **_kw: _FAKE_AUDIO
@@ -732,7 +732,7 @@ class TestTranscribeVideoWhisperKwargs:
         monkeypatch.setattr(config, "DEBUGGING", False)
         monkeypatch.setattr(config, "TRANSCRIBE_EDGE_SNAP", False)
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         monkeypatch.setattr(video_mod, "decode_audio_pcm", fake_decode)
 
@@ -785,7 +785,7 @@ class TestTranscribeVideoWhisperKwargs:
             transcripts, "_build_energy_snapper", lambda _audio: _fake_snapper
         )
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         monkeypatch.setattr(
             video_mod, "decode_audio_pcm", lambda _path, _idx=0, **_kw: _FAKE_AUDIO
@@ -1012,7 +1012,7 @@ class TestTranscribeVideoAudioTrack:
 
         monkeypatch.setattr(config, "DEBUGGING", False)
         monkeypatch.setattr(
-            transcripts, "_load_model", lambda model_name=None: FakeModel()
+            transcripts, "_load_model", lambda model_name=None, **_k: FakeModel()
         )
         return captured
 
@@ -2238,9 +2238,10 @@ class TestLoadModelCpuThreads:
         fake_fw: Any = types.ModuleType("faster_whisper")
         fake_fw.WhisperModel = FakeModel
         monkeypatch.setitem(sys.modules, "faster_whisper", fake_fw)
-        monkeypatch.setattr(
-            transcripts, "is_whisper_model_cached", lambda *_a, **_k: True
-        )
+        folder = Path("model")
+        folder.mkdir()
+        (folder / "tokenizer.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(transcripts, "whisper_model_path", lambda _name: folder)
         monkeypatch.setattr(transcripts, "_cached_model", None)
         monkeypatch.setattr(transcripts, "_cached_model_name", None)
         monkeypatch.setattr(transcripts, "_cached_model_key", None)
@@ -2418,66 +2419,12 @@ class TestIsWhisperModelCached:
         monkeypatch.setattr(config, "DEBUGGING", True)
         assert transcripts.is_whisper_model_cached("large-v3") is True
 
-    def test_true_when_snapshot_resolves(self, monkeypatch):
-        monkeypatch.setattr(config, "DEBUGGING", False)
-        import huggingface_hub
-
-        monkeypatch.setattr(
-            huggingface_hub, "snapshot_download", lambda *a, **k: "/cache/path"
-        )
-        assert transcripts.is_whisper_model_cached("base") is True
-
-    def test_false_when_snapshot_raises(self, monkeypatch):
-        monkeypatch.setattr(config, "DEBUGGING", False)
-        import huggingface_hub
-
-        def _boom(*a, **k):
-            raise FileNotFoundError("not in cache")
-
-        monkeypatch.setattr(huggingface_hub, "snapshot_download", _boom)
-        assert transcripts.is_whisper_model_cached("large-v3") is False
-
-    def test_passes_local_files_only_and_repo_id(self, monkeypatch):
-        monkeypatch.setattr(config, "DEBUGGING", False)
-        import huggingface_hub
-
-        seen: dict = {}
-
-        def _capture(repo_id, **kwargs):
-            seen["repo_id"] = repo_id
-            seen["local_files_only"] = kwargs.get("local_files_only")
-            return "/cache/path"
-
-        monkeypatch.setattr(huggingface_hub, "snapshot_download", _capture)
-        transcripts.is_whisper_model_cached("medium")
-        assert seen["repo_id"] == "Systran/faster-whisper-medium"
-        assert seen["local_files_only"] is True
-
-    def test_full_repo_id_is_passed_through(self, monkeypatch):
-        """download_model's rule: anything with a '/' is already a repo id."""
-        monkeypatch.setattr(config, "DEBUGGING", False)
-        import huggingface_hub
-
-        seen: dict = {}
-
-        def _capture(repo_id, **kwargs):
-            seen["repo_id"] = repo_id
-            return "/cache/path"
-
-        monkeypatch.setattr(huggingface_hub, "snapshot_download", _capture)
-        transcripts.is_whisper_model_cached("mobiuslabs/faster-whisper-large-v3-turbo")
-        assert seen["repo_id"] == "mobiuslabs/faster-whisper-large-v3-turbo"
-
     def test_mirror_stays_pinned_to_faster_whisper(self):
-        """The hf-direct check must keep matching faster_whisper's own logic.
+        """Repo ids and file patterns must keep matching faster_whisper's own.
 
-        is_whisper_model_cached deliberately avoids importing faster_whisper
-        (~600 ms package import on the /api/models request path) and mirrors
-        download_model instead: repo id from the Systran prefix, cache probe
-        via snapshot_download with the same allow_patterns. This test pays the
-        import once to pin both halves of that mirror, so a faster-whisper
-        upgrade that remaps a curated model or fetches different files fails
-        here instead of silently mis-gating downloads.
+        transcripts.py finds and downloads models itself, since importing
+        faster_whisper takes ~600 ms and its loader goes online. An upgrade that
+        remaps a curated model or needs different files fails here.
         """
         import inspect
         import re
@@ -2571,13 +2518,10 @@ class TestConfirmModelDownload:
         monkeypatch.setattr(utils, "read_user_input", lambda _p: "n")
         monkeypatch.setattr(transcripts, "_cached_model", None)
         monkeypatch.setattr(transcripts, "_cached_model_name", None)
-        transcripts._ensure_av_stub()  # av is deliberately not installed
-        import faster_whisper
-
         monkeypatch.setattr(
-            faster_whisper,
-            "WhisperModel",
-            lambda *a, **k: pytest.fail("must not load after a decline"),
+            transcripts,
+            "download_whisper_model",
+            lambda *a, **k: pytest.fail("must not download after a decline"),
         )
         assert transcripts._load_model("large-v3") is None
 
