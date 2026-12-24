@@ -9,7 +9,6 @@ import pytest
 
 import config
 import screenspace
-import screenspace_ocr
 import screenspace_worker
 
 
@@ -903,94 +902,6 @@ class TestWorkerParallel:
             assert worker.get_task(task["id"]) is None
         finally:
             worker.stop()
-
-
-class TestOcrReaderPool:
-    def test_pool_caps_reader_creation(self, monkeypatch):
-        """At most pool-size Readers are built, even under concurrent checkout."""
-        monkeypatch.setattr(config, "SCREENSPACE_OCR_POOL_SIZE", 1)
-        screenspace_ocr._ocr_pools.clear()
-
-        build_count = {"n": 0}
-
-        def fake_build(languages):
-            build_count["n"] += 1
-            time.sleep(0.05)  # simulate slow init
-            return mock.MagicMock()
-
-        monkeypatch.setattr(screenspace_ocr, "_build_ocr_reader", fake_build)
-
-        def _use():
-            with screenspace_ocr._checkout_ocr_reader(["en"]):
-                time.sleep(0.02)
-
-        threads = [threading.Thread(target=_use) for _ in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        # Pool size 1 => exactly one Reader ever built, reused by all callers.
-        assert build_count["n"] == 1
-        screenspace_ocr._ocr_pools.clear()
-
-    def test_sequential_checkouts_reuse_one_reader(self, monkeypatch):
-        """A single-threaded scan reuses the engine it just returned.
-
-        The pool is seeded with pool-size None placeholders; a FIFO queue
-        rotates through them and builds one engine per slot even when only one
-        caller ever holds an engine at a time (measured: a second ~800 MB
-        engine on every sequential text scan). LIFO hands back the engine the
-        caller just returned.
-        """
-        monkeypatch.setattr(config, "SCREENSPACE_OCR_POOL_SIZE", 2)
-        screenspace_ocr._ocr_pools.clear()
-
-        build_count = {"n": 0}
-
-        def fake_build(languages):
-            build_count["n"] += 1
-            return object()
-
-        monkeypatch.setattr(screenspace_ocr, "_build_ocr_reader", fake_build)
-
-        for _ in range(4):
-            with screenspace_ocr._checkout_ocr_reader(["en"]):
-                pass
-
-        assert build_count["n"] == 1
-        screenspace_ocr._ocr_pools.clear()
-
-    def test_pool_hands_distinct_readers_to_concurrent_callers(self, monkeypatch):
-        """Two concurrent checkouts hold distinct Readers — OCR is no longer serialized."""
-        monkeypatch.setattr(config, "SCREENSPACE_OCR_POOL_SIZE", 2)
-        screenspace_ocr._ocr_pools.clear()
-
-        monkeypatch.setattr(
-            screenspace_ocr, "_build_ocr_reader", lambda _langs: object()
-        )
-
-        # Both threads must be inside the context at once; a serializing pool
-        # (size 1) would deadlock here and fail the test via the barrier timeout.
-        barrier = threading.Barrier(2, timeout=5)
-        held: list[int] = []
-        held_lock = threading.Lock()
-
-        def _use():
-            with screenspace_ocr._checkout_ocr_reader(["en"]) as reader:
-                with held_lock:
-                    held.append(id(reader))
-                barrier.wait()
-
-        threads = [threading.Thread(target=_use) for _ in range(2)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        assert len(held) == 2
-        assert held[0] != held[1]
-        screenspace_ocr._ocr_pools.clear()
 
 
 # ---------------------------------------------------------------------------

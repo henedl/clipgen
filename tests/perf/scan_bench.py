@@ -36,8 +36,7 @@ compares medians; a repetition that exits non-zero, records no callback, or
 leaves the task short of `completed` invalidates the tool's row. Template
 and Shape use a fixed top-left 20% region for a non-degenerate reference and
 bounded search workload. `text` is excluded from the default sweep: OCR is an
-order of magnitude slower than every other tool and pins ~0.8 GB of RSS per
-pooled OCR engine (measured 3.3 GB at the default auto pool of 4).
+order of magnitude slower than every other tool.
 
 Row reduction and validity are unit-tested in test_scan_bench_parse.py; the
 shared compare/aggregate logic lives in bench_common.py.

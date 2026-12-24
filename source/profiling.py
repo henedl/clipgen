@@ -94,7 +94,7 @@ _MAX_STARTUP_MARKS = 64
 _ENV_SETTINGS = (
     "CLIP_PARALLEL_WORKERS",
     "SCREENSPACE_PARALLEL_WORKERS",
-    "SCREENSPACE_OCR_POOL_SIZE",
+    "SCREENSPACE_OCR_READS",
     "SCREENSPACE_CV_RESOLUTION_SCALE",
     "SCREENSPACE_DECODE_SKIP",
     "FFMPEG_VIDEO_ENCODER",
@@ -517,7 +517,7 @@ def peak_rss_mb() -> float | None:
 
     Deliberately process-global and monotonic: it puts a number behind the
     "multiplies peak RAM/VRAM" claims on Whisper model size and
-    ``SCREENSPACE_OCR_POOL_SIZE`` without pretending to attribute memory to
+    ``SCREENSPACE_OCR_READS`` without pretending to attribute memory to
     labels — so ``?reset=1`` does not and cannot reset it. ``RUSAGE_SELF``
     excludes ffmpeg subprocesses; for clipgen the memory that hurts (Whisper
     weights, OCR engines, decoded frames) is all in-process.

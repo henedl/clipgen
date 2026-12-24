@@ -8,14 +8,16 @@ call each other.
 
 import os
 import subprocess
+from collections import deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Any
 
 import cv2
 import numpy as np
 
 import config
+import profiling
 import utils
 import video
 from screenspace_primitives import (
@@ -61,6 +63,7 @@ from screenspace_ocr import (
     _ocr_region_readings,
     _score_numbers_readings,
     _score_text_readings,
+    parallel_ocr_reads,
     require_models,
 )
 from screenspace_frames import (
@@ -478,8 +481,10 @@ def _run_ocr_scan(
 ) -> list[dict[str, Any]]:
     """OCR every sampled frame of *region* and keep the ones *scorer* passes.
 
-    Shared body of :func:`scan_text` and :func:`scan_numbers`: static-frame
-    skipping, the consecutive-hit buffer, and progress/cancel plumbing.
+    Shared body of :func:`scan_text` and :func:`scan_numbers`. Several frames are
+    read at once, but scored, buffered and reported strictly in frame order on
+    this thread, so the results match reading one at a time. Frames read past a
+    stop are dropped.
     """
     if languages is None:
         languages = ["en"]
@@ -495,48 +500,85 @@ def _run_ocr_scan(
     buf = _ConsecutiveBuffer(require_consecutive)
     mask_points = region.get("mask_points")
 
-    def _cb(ts: float, pixels: np.ndarray) -> bool | None:
-        if cancel_flag and cancel_flag():
-            return False
-        if _is_static_skip(
-            ts,
-            pixels,
-            prev_gray,
-            buf,
-            results,
-            on_result,
-            report,
-        ):
-            return None
-        readings = _ocr_region_readings(
-            pixels,
-            languages=languages,
-            preprocess=ocr_preprocess,
-            mask_points=mask_points,
-        )
-        passed, detail = scorer(readings, params)
-        if passed:
-            emitted = buf.push(ts, {"timestamp": ts, **detail})
+    reads = parallel_ocr_reads(region["w"], region["h"], ocr_preprocess)
+    # Frames in order; None marks one skipped as static.
+    pending: deque[tuple[float, Future[list[Any]] | None]] = deque()
+    failure: list[BaseException] = []
+
+    def _stop() -> bool:
+        for _, reading in pending:
+            if reading is not None:
+                reading.cancel()
+        pending.clear()
+        return False
+
+    def _settle(keep: int) -> bool:
+        """Settle frames in order, waiting until *keep* reads remain; False on a stop."""
+        while pending:
+            ts, reading = pending[0]
+            if reading is not None and not reading.done():
+                if sum(r is not None for _, r in pending) <= keep:
+                    return True
+                wait([reading])
+            if cancel_flag and cancel_flag():
+                return _stop()
+            pending.popleft()
+            if reading is None:
+                # Unchanged since the last read, so a match on screen still is.
+                emitted = buf.carry(ts)
+            elif (error := reading.exception()) is not None:
+                failure.append(error)
+                return _stop()
+            else:
+                emitted = None
+                passed, detail = scorer(reading.result(), params)
+                if passed:
+                    emitted = buf.push(ts, {"timestamp": ts, **detail})
+                else:
+                    buf.reset()
             if emitted is not None:
                 results.append(emitted)
                 if on_result:
                     on_result(emitted)
-        else:
-            buf.reset()
-        report(ts)
-        return None
+            report(ts)
+        return True
 
-    scan_video_frames(
-        video_path,
-        region,
-        interval_seconds,
-        _cb,
-        start_seconds=start_seconds,
-        end_seconds=end_seconds,
-        duration=vid_duration,
-        fast_opts=fast_opts,
-        profile_kind=profile_kind,
-    )
+    def _cb(ts: float, pixels: np.ndarray) -> bool:
+        if cancel_flag and cancel_flag():
+            return _stop()
+        if _is_static_skip(pixels, prev_gray):
+            pending.append((ts, None))
+        else:
+            reading = pool.submit(
+                read,
+                pixels,
+                languages=languages,
+                preprocess=ocr_preprocess,
+                mask_points=mask_points,
+            )
+            pending.append((ts, reading))
+        # Spare frames queue behind the running reads, so a slow one stalls nobody.
+        return _settle(2 * (reads - 1))
+
+    read = profiling.bind(_ocr_region_readings)
+    with ThreadPoolExecutor(reads, thread_name_prefix="ocr-read") as pool:
+        try:
+            scan_video_frames(
+                video_path,
+                region,
+                interval_seconds,
+                _cb,
+                start_seconds=start_seconds,
+                end_seconds=end_seconds,
+                duration=vid_duration,
+                fast_opts=fast_opts,
+                profile_kind=profile_kind,
+            )
+            _settle(0)
+        finally:
+            _stop()
+    if failure:
+        raise failure[0]
 
     if on_progress:
         on_progress(1.0)

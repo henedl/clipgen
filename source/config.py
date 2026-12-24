@@ -316,7 +316,12 @@ SCREENSPACE_OCR_MIN_CONFIDENCE: float = 0.6  # min OCR confidence for Text/Numbe
 SCREENSPACE_OCR_MIN_HEIGHT: int = (
     60  # target px height for upscaling small ROIs in opt-in OCR preprocessing
 )
-SCREENSPACE_OCR_POOL_SIZE: int = 0  # OCR engines per rec model (0 = SCREENSPACE_PARALLEL_WORKERS); each holds ONNX sessions, so RAM scales
+SCREENSPACE_OCR_READS: int = (
+    0  # frames OCR reads at once, app-wide (0 = from CPU cores, at most 8)
+)
+SCREENSPACE_OCR_MAX_PIXELS: int = (
+    5_000_000  # detection pixels in flight, app-wide: two whole frames; RAM scales
+)
 SCREENSPACE_MASK_FALLBACK_TOOLS: tuple[str, ...] = (
     "similarity",
     "inactivity",

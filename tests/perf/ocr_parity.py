@@ -269,10 +269,8 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
     sys.path.insert(0, str(ROOT / "source"))
     import cv2
 
-    import config
     import screenspace_ocr
 
-    config.SCREENSPACE_OCR_POOL_SIZE = 1
     stages: Counter[str] = Counter()
     engines: dict[str, Any] = {}
 
