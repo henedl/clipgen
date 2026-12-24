@@ -53,15 +53,34 @@ jobs:
           fi
           echo "no published release for $GITHUB_REF_NAME"
 
+  # macOS runners are scarce; opencv-wheel takes one only when this finds no wheel.
+  # The full restore also resets the cache's 7-day expiry.
+  macos-wheel-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      hit: ${{ steps.restore.outputs.cache-hit }}
+    steps:
+      - name: Look for the macOS OpenCV wheel
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/opencv-wheel
+          # The same key as the macOS leg below.
+          key: opencv-slim-4.14.0.94-cp312-macos13-arm64-v2
+
   # Slim OpenCV, no FFmpeg; see plans/archive/OPENCV-SELF-COMPILE-PLAN.md.
   # A separate job, so scheduled runs touch the cache without building clipgen.
   opencv-wheel:
+    # If the lookup fails, the macOS leg uses a macOS runner.
+    if: ${{ !cancelled() }}
+    needs: macos-wheel-cache
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Bump a leg's rev when its build below changes.
+          # Bump a leg's rev when its build below changes; macOS also in the key above.
           - os: macos-latest
             platform: macos13-arm64
             rev: v2
@@ -69,7 +88,8 @@ jobs:
           - os: windows-2022
             platform: win-x64
             rev: v3
-    runs-on: ${{ matrix.os }}
+    # On a cache hit the macOS leg only passes the wheel on, so Linux will do.
+    runs-on: ${{ matrix.os == 'macos-latest' && needs.macos-wheel-cache.outputs.hit == 'true' && 'ubuntu-latest' || matrix.os }}
     defaults:
       run:
         shell: bash
@@ -94,6 +114,9 @@ jobs:
         if: steps.opencv-wheel.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          # Never build or cache a Linux wheel under the macOS key.
+          [[ "$RUNNER_OS" != "Linux" ]] \
+            || { echo "::error::the macOS wheel left the cache after the lookup; re-run all jobs"; exit 1; }
           OUT="$PWD/build/opencv-wheel"
           mkdir -p "$OUT"
           # A short path: the Windows build nests deep.
@@ -165,7 +188,7 @@ jobs:
         if: github.event_name != 'schedule'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: opencv-wheel-${{ runner.os }}
+          name: opencv-wheel-${{ matrix.os == 'macos-latest' && 'macOS' || 'Windows' }}
           path: build/opencv-wheel/*.whl
           if-no-files-found: error
           retention-days: 7

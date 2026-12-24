@@ -214,6 +214,18 @@ def test_opencv_pin_agrees_across_pyproject_and_ci() -> None:
     assert other == {version}, other
 
 
+def test_macos_wheel_lookup_uses_the_build_key() -> None:
+    """The Linux lookup decides whether macOS builds, so the keys must agree."""
+    workflow = (_ROOT / ".github" / "workflows" / "build-binaries.yml").read_text(
+        encoding="utf-8"
+    )
+    leg = re.search(r"platform: (macos\S+)\n\s+rev: (v\d+)", workflow)
+    template = re.search(r"key: (opencv-slim-\S+-)\$\{\{ matrix\.platform", workflow)
+    assert leg and template
+    key = f"{template.group(1)}{leg.group(1)}-{leg.group(2)}"
+    assert workflow.count(f"key: {key}\n") == 1
+
+
 def test_opencv_wheel_build_pins_scikit_build() -> None:
     """The sdist requires ``scikit-build>=0.14.0`` with no ceiling, and 1.0
     removed ``cmaker.CMaker``: one upstream release broke every cold build."""
