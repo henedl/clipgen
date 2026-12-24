@@ -97,7 +97,8 @@ re-run step 3.
   - The app ships a slim build on both platforms: `BUILD_LIST` names the modules clipgen calls,
     and only PNG and JPEG are readable. `tests/test_cv2_surface.py` fails when `source/` calls a
     name outside `tests/fixtures/cv2_names.txt`. To add a module, extend `BUILD_LIST` and that
-    test's `_ASKED`, raise both legs' `rev` in the wheel job's matrix, build the wheel locally
+    test's `_ASKED`, raise both legs' `rev` in the wheel job's matrix and the
+    `macos-wheel-cache` key, build the wheel locally
     with the workflow's flags, `uv pip install --force-reinstall --no-deps` it, then rewrite the
     fixture with `uv run --no-sync python tests/test_cv2_surface.py --write`. `uv sync
     --reinstall-package opencv-python-headless` puts the PyPI wheel back.
