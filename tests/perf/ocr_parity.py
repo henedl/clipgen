@@ -21,6 +21,9 @@ opted-in task would) and writes readings plus per-image and per-stage times
 ``MEMORY_READS`` whole frames, no two alike, and how far each one past the
 warm-up raises the process's peak.
 
+``--model`` reads everything with one recognition model, for comparing two;
+``ocr_languages.py`` builds and scores a corpus for that.
+
 ``diff`` compares readings: identical, same text, or changed, with the worst
 score and box drift, then prints each changed image, both timings and both
 memory readings. It exits 1 when any text changed, or when the second run grew
@@ -258,13 +261,14 @@ def build_corpus(out: Path, videos: list[Path], frames: int) -> int:
         font = _first_font(paths)
         if font:
             img = _text_image(CJK_SAMPLES[model], font, 28, (0, 0, 0), (255, 255, 255))
-            save(f"syn_cjk_{model}", img, model)
+            # The default model reads Japanese too.
+            save(f"syn_cjk_{model}", img, model if model == "korean" else "default")
     save("syn_blank", np.full((60, 200, 3), 128, np.uint8))
     (out / "manifest.tsv").write_text("\n".join(manifest) + "\n")
     return len(manifest)
 
 
-def run_corpus(corpus: Path) -> dict[str, Any]:
+def run_corpus(corpus: Path, only_model: str | None = None) -> dict[str, Any]:
     """Read every corpus image; returns readings, per-image and per-stage seconds."""
     sys.path.insert(0, str(ROOT / "source"))
     import cv2
@@ -283,7 +287,7 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
         return engines[model]
 
     # First, while the process is fresh: the check reads the lifetime peak.
-    memory = _memory_check(engine("default"))
+    memory = _memory_check(engine(only_model or "default"))
     stages.clear()
     results: dict[str, list] = {}
     timing: dict[str, float] = {}
@@ -297,7 +301,7 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
             variants[f"{name}+pp"] = screenspace_ocr._preprocess_for_ocr(img)
         for key, image in variants.items():
             start = time.perf_counter()
-            readings = engine(model)(image)
+            readings = engine(only_model or model)(image)
             timing[key] = time.perf_counter() - start
             results[key] = [
                 [[list(p) for p in box], text, conf] for box, text, conf in readings
@@ -401,6 +405,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="read a corpus to JSON")
     run.add_argument("corpus", type=Path)
     run.add_argument("out", type=Path)
+    run.add_argument("--model", help="read every image with this recognition model")
     diff = sub.add_parser("diff", help="compare two run outputs")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
@@ -411,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{count} images in {args.out}")
         return 0
     if args.cmd == "run":
-        data = run_corpus(args.corpus)
+        data = run_corpus(args.corpus, args.model)
         args.out.write_text(json.dumps(data, ensure_ascii=False))
         total = sum(data["timing"].values())
         print(f"{len(data['results'])} images, {total:.1f}s")
