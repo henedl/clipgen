@@ -467,3 +467,12 @@ def test_no_native_color_inputs():
         source = path.read_text(encoding="utf-8")
         hits = [m.group(0) for m in pattern.finditer(source)]
         assert not hits, f"{path.name}: use window.ClipgenColorPicker"
+
+
+def test_enter_adds_a_list_entry():
+    # The modal's capture handler must let Enter through to the list row.
+    assert 'input.setAttribute("data-list-entry", "")' in _fn(
+        "_buildListRow", "_findSetting"
+    )
+    entry = _JS.index('e.key === "Enter" && t.hasAttribute("data-list-entry")')
+    assert entry < _JS.index('e.key === "Enter" && t.tagName !== "TEXTAREA"')

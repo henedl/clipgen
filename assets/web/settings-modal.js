@@ -1456,6 +1456,7 @@
       input.type = "text";
       input.autocomplete = "off";
       input.placeholder = kind.placeholder;
+      input.setAttribute("data-list-entry", "");
       input.setAttribute("aria-label", kind.inputLabel);
       var addBtn = el("button", "btn btn-small", "Add");
       addBtn.type = "button";
@@ -2740,6 +2741,8 @@
         e.preventDefault();
         e.stopPropagation(); // beat the modal-close (bubble) listener below
         _selectNavRow(t.closest ? t.closest(".settings-row") : _navRow);
+      } else if (e.key === "Enter" && t.hasAttribute("data-list-entry")) {
+        return; // the list row's own handler adds the entry
       } else if (e.key === "Enter" && t.tagName !== "TEXTAREA") {
         e.preventDefault();
         e.stopPropagation();
