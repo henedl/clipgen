@@ -225,6 +225,15 @@ def _normalize_ocr_text(s: str, mode: str) -> str:
     return s
 
 
+# The default model can't read these, so a search must not expect them.
+_OCR_UNREAD_MARKS = str.maketrans("", "", "¡„")
+
+
+def _normalize_search(search: str, mode: str) -> str:
+    """Normalize a search string like a reading, without marks OCR never returns."""
+    return _normalize_ocr_text(search.translate(_OCR_UNREAD_MARKS) or search, mode)
+
+
 def _effective_ocr_confidence_threshold(value: Any = None) -> float:
     """Return OCR confidence cutoff, using config default only when omitted."""
     if value is None:
@@ -350,7 +359,7 @@ def _score_text_readings(
         params.get("ocr_confidence_threshold")
     )
     ocr_normalize = params.get("ocr_normalize") or "off"
-    search_cmp = _normalize_ocr_text(search_string, ocr_normalize)
+    search_cmp = _normalize_search(search_string, ocr_normalize)
     best_ratio = 0.0
     best_text = ""
     best_conf = 0.0
@@ -440,7 +449,7 @@ def explain_text_readings(
         params.get("ocr_confidence_threshold")
     )
     ocr_normalize = params.get("ocr_normalize") or "off"
-    search_cmp = _normalize_ocr_text(search_string, ocr_normalize)
+    search_cmp = _normalize_search(search_string, ocr_normalize)
     rows: list[dict[str, Any]] = []
     best: dict[str, Any] | None = None
     for points, text, conf in readings:

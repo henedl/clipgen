@@ -823,6 +823,25 @@ class TestFuzzyMatchRatio:
         # An empty needle must not degenerate into ratio("", "") == 1.0.
         assert screenspace_ocr._fuzzy_match_ratio("", "anything") == 0.0
 
+    @pytest.mark.parametrize(
+        ("search", "read"),
+        [
+            ("¡Sí", "Sí!"),
+            ("¡Hola", "iHola, amigo!"),
+            ("„Ja", 'Ja"'),
+            ("¡Hola", "¡Hola"),
+        ],
+    )
+    def test_search_ignores_marks_ocr_cannot_read(self, search, read):
+        params = {"search_string": search}
+        passed, detail = screenspace._score_text_readings([(None, read, 0.99)], params)
+        assert passed and detail["fuzzy_ratio"] == 1.0
+
+    def test_search_of_only_such_marks_matches_nothing_else(self):
+        params = {"search_string": "¡"}
+        passed, _ = screenspace._score_text_readings([(None, "Hola", 0.99)], params)
+        assert passed is False
+
     def test_unrelated_text_still_scores_low(self):
         readings = [(None, "You loot 2 Copper", 0.99)]
         params = {"search_string": "Ironforge", "fuzzy_threshold": 0.75}
