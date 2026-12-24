@@ -81,7 +81,7 @@ def test_detection_input_stays_near_the_crop_size(height, width, expected):
     engine.det = "det"
     seen = []
 
-    def run(_sess, batch):
+    def run(sess, batch):
         seen.append(batch)
         return np.zeros((1, 1, *batch.shape[2:]), dtype=np.float32)
 
@@ -114,7 +114,7 @@ def test_detect_pixels_matches_what_detection_gets(height, width):
     engine.det = "det"
     seen = []
 
-    def run(_sess, batch):
+    def run(sess, batch):
         seen.append(batch.shape[2] * batch.shape[3])
         return np.zeros((1, 1, *batch.shape[2:]), dtype=np.float32)
 
@@ -128,7 +128,7 @@ def _engine_with_rec(preds):
     engine = object.__new__(ocr_engine.Engine)
     engine.chars = ["blank", "a", "b", "1", " "]
     engine.rec = "rec"
-    engine._run = lambda _sess, batch: preds[: len(batch)]
+    engine._run = lambda sess, batch: preds[: len(batch)]
     return engine
 
 

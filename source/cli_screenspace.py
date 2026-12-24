@@ -267,11 +267,9 @@ def _ss_build_params(
             raise ValueError("inactivity task requires --ss-threshold FLOAT")
         params["threshold"] = args.ss_threshold
 
-    elif task_type == "attention":
-        # All knobs have config defaults; --ss-threshold optionally overrides
-        # the normalized peak-jump distance for shift events.
-        if args.ss_threshold is not None:
-            params["shift_threshold"] = args.ss_threshold
+    # Optional here: overrides the normalized peak-jump distance for shift events.
+    elif task_type == "attention" and args.ss_threshold is not None:
+        params["shift_threshold"] = args.ss_threshold
 
     params.setdefault("cv_resolution_scale", config.SCREENSPACE_CV_RESOLUTION_SCALE)
     screenspace.extract_tool_media(params, task_type, frame_at, region_coords)

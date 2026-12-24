@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
@@ -445,7 +445,7 @@ _POOL_CAP_MIN_PIXELS = 2560 * 1440
 
 
 @contextlib.contextmanager
-def encode_pool(width: int) -> Iterator[None]:
+def encode_pool(width: int) -> Generator[None]:
     """Declare that *width* encodes are about to run side by side.
 
     libx264 starts 1.5 frame threads per core no matter what else is running,
@@ -853,7 +853,7 @@ def _finalize_ffmpeg_output(
 
 
 @contextlib.contextmanager
-def _concat_list_file(clip_paths: list[str]) -> Iterator[str]:
+def _concat_list_file(clip_paths: list[str]) -> Generator[str]:
     """Write an ffmpeg concat-demuxer list file; unlink it on exit.
 
     Yields the temp path; each clip is a `file '...'` line with single

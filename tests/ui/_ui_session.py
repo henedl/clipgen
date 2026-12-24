@@ -29,7 +29,7 @@ What is pinned in the init script, and why each one:
   the page boots *already* in the target theme instead of repainting into it.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,7 +169,7 @@ def ui_session(
     input_dir: Path | None = None,
     output_dir: Path | None = None,
     sheet: Path | None = None,
-) -> Iterator[Session]:
+) -> Generator[Session]:
     """Boot fixtures, server and browser once; yield a context to drive.
 
     Raises :class:`_ui_fixtures.UiUnavailable` when playwright, a Chromium build,

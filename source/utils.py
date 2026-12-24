@@ -14,7 +14,7 @@ import string
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from datetime import datetime
 from numbers import Integral, Real
 from pathlib import Path
@@ -346,7 +346,7 @@ class ProgressScope:
 
 
 @contextlib.contextmanager
-def progress_scope(label: str, total: int) -> Iterator[ProgressScope]:
+def progress_scope(label: str, total: int) -> Generator[ProgressScope]:
     """Run a block under one progress task; callers never branch on styling."""
     progress = create_progress_bar()
     if progress is None:
@@ -671,7 +671,7 @@ def _unlock_fd(fd: int) -> None:
 
 
 @contextlib.contextmanager
-def file_lock(key: str | Path) -> Iterator[None]:
+def file_lock(key: str | Path) -> Generator[None]:
     """Cross-process exclusive lock keyed by the path *key*.
 
     Pairs with a ``threading.Lock`` for in-process callers. Lock files live in
