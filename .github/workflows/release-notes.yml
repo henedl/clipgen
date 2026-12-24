@@ -120,7 +120,7 @@ jobs:
           else
             # Only the highest v* tag may hold "Latest" — a backfill of an older tag
             # must not steal the badge from the current release.
-            NEWEST=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+            NEWEST=$(git tag --list 'v*' --sort=-v:refname | sed -n 1p)
             if [[ "$NEWEST" == "$TAG" ]]; then LATEST=(--latest); else LATEST=(--latest=false); fi
             gh release edit "$TAG" --repo "$REPO" --verify-tag \
               --title "$TAG" --notes-file "$NOTES" "${LATEST[@]}"

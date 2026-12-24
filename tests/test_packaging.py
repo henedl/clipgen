@@ -226,6 +226,19 @@ def test_macos_wheel_lookup_uses_the_build_key() -> None:
     assert workflow.count(f"key: {key}\n") == 1
 
 
+def test_workflow_pipes_read_all_their_input() -> None:
+    """``grep -q`` and ``head`` stop reading early: under ``pipefail`` the
+    writer's SIGPIPE then fails a good build, or hides a forbidden file."""
+    early_exit = re.compile(r"(?<!\|)\|\s*(?:head\b|grep\b[^|\n]*\s-(?:\w*q|m))")
+    assert early_exit.search("ffmpeg -filters | grep -q drawtext")
+    assert early_exit.search("            | grep -E -qx foo; then")
+    assert not early_exit.search('ffmpeg || grep -q "$flag" <<<"$out"')
+    for workflow in (_ROOT / ".github" / "workflows").glob("*.yml"):
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            if not line.lstrip().startswith("#"):
+                assert not early_exit.search(line), f"{workflow.name}: {line.strip()}"
+
+
 def test_opencv_wheel_build_pins_scikit_build() -> None:
     """The sdist requires ``scikit-build>=0.14.0`` with no ceiling, and 1.0
     removed ``cmaker.CMaker``: one upstream release broke every cold build."""
