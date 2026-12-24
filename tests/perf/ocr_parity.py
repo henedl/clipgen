@@ -17,11 +17,17 @@ names each image and the recognition model it reads with.
 
 ``run`` reads every image (crops also through ``_preprocess_for_ocr``, as an
 opted-in task would) and writes readings plus per-image and per-stage times
-(detection, upside-down check, recognition).
+(detection, upside-down check, recognition). It starts with a memory check:
+``MEMORY_READS`` whole frames, no two alike, and how far each one past the
+warm-up raises the process's peak.
 
 ``diff`` compares readings: identical, same text, or changed, with the worst
-score and box drift, then prints each changed image and both timings. It
-exits 1 when any text changed, so it can gate a change meant to keep output.
+score and box drift, then prints each changed image, both timings and both
+memory readings. It exits 1 when any text changed, or when the second run grew
+more than ``GROWTH_LIMIT_MB`` per read, so it can gate a change meant to keep
+output. On Macs with SME (M4 and newer) onnxruntime 1.24.4 gained about 60 MB
+per read, 1.32.0 none. Other chips skip that code path, so check an
+onnxruntime bump on such a Mac.
 
 Needs the vendored models (``uv run build/fetch_binaries.py``) and, for
 ``corpus``, ffprobe on PATH. Keep corpora outside the repo (a workspace's
@@ -42,6 +48,9 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+# Whole-frame reads in the memory check; the first ones only warm up.
+MEMORY_READS, MEMORY_WARMUP = 25, 5
+GROWTH_LIMIT_MB = 5.0
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
 FONTS = {
@@ -275,6 +284,9 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
             engines[model] = eng
         return engines[model]
 
+    # First, while the process is fresh: the check reads the lifetime peak.
+    memory = _memory_check(engine("default"))
+    stages.clear()
     results: dict[str, list] = {}
     timing: dict[str, float] = {}
     for line in (corpus / "manifest.tsv").read_text().splitlines():
@@ -292,7 +304,47 @@ def run_corpus(corpus: Path) -> dict[str, Any]:
             results[key] = [
                 [[list(p) for p in box], text, conf] for box, text, conf in readings
             ]
-    return {"results": results, "timing": timing, "stages": dict(stages)}
+    return {
+        "results": results,
+        "timing": timing,
+        "stages": dict(stages),
+        "memory": memory,
+    }
+
+
+def _memory_check(engine: Any) -> dict[str, float] | None:
+    """Peak MB and MB the peak gains per new frame; None where the OS won't say."""
+    import cv2
+    import numpy as np
+
+    import profiling_sampler
+
+    if "peak_footprint_mb" not in profiling_sampler.os_usage():
+        return None
+    rng = np.random.default_rng(0)
+    warm = 0.0
+    for i in range(MEMORY_READS):
+        # Textured and never repeated, like game footage behind a HUD.
+        noise = rng.integers(0, 90, (68, 120, 3), np.uint8)
+        frame = cv2.resize(noise, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+        for row in range(8):
+            at = (80 + 200 * (row % 4), 120 + 110 * row)
+            text = f"Score {row} {i:02}34"
+            cv2.putText(frame, text, at, cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255,) * 3, 3)
+        engine(frame)
+        if i == MEMORY_WARMUP - 1:
+            warm = profiling_sampler.os_usage()["peak_footprint_mb"]
+    peak = profiling_sampler.os_usage()["peak_footprint_mb"]
+    return {
+        "peak_mb": round(peak),
+        "growth_mb_per_read": round((peak - warm) / (MEMORY_READS - MEMORY_WARMUP), 1),
+    }
+
+
+def _memory_line(memory: dict[str, float] | None) -> str:
+    if memory is None:
+        return "not measured"
+    return f"peak {memory['peak_mb']} MB, {memory['growth_mb_per_read']:+} MB per read"
 
 
 def _timed(fn: Any, stage: str, totals: Counter[str]) -> Any:
@@ -335,6 +387,9 @@ def diff_runs(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
             round(sum(before["timing"].values()), 1),
             round(sum(after["timing"].values()), 1),
         ),
+        "memory": (before["memory"], after["memory"]),
+        "memory_grows": after["memory"] is not None
+        and after["memory"]["growth_mb_per_read"] > GROWTH_LIMIT_MB,
     }
 
 
@@ -364,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(data['results'])} images, {total:.1f}s")
         for stage, secs in sorted(data["stages"].items(), key=lambda kv: -kv[1]):
             print(f"  {stage.strip('_'):18s} {secs:6.1f}s  {secs / total:5.0%}")
+        print(f"memory: {_memory_line(data['memory'])}")
         return 0
     report = diff_runs(
         json.loads(args.before.read_text()), json.loads(args.after.read_text())
@@ -376,7 +432,13 @@ def main(argv: list[str] | None = None) -> int:
     for item in report["changed"]:
         print(f"{item['image']}\n  before: {item['before']}\n  after:  {item['after']}")
     print(f"seconds: before {report['seconds'][0]}  after {report['seconds'][1]}")
-    return 1 if report["changed"] else 0
+    print(
+        f"memory: before {_memory_line(report['memory'][0])}; "
+        f"after {_memory_line(report['memory'][1])}"
+    )
+    if report["memory_grows"]:
+        print(f"memory grows past {GROWTH_LIMIT_MB} MB per read")
+    return 1 if report["changed"] or report["memory_grows"] else 0
 
 
 if __name__ == "__main__":

@@ -114,6 +114,13 @@ re-run step 3.
     fail the Windows build, and adds the license files of the compiled libraries as
     `cv2/licenses`. If upstream moves either line, the step stops with an error. Do not bundle
     the wheel's `LICENSE-3RD-PARTY.txt`: it describes the PyPI builds, FFmpeg included.
+- onnxruntime: raise the floor in `pyproject.toml`, `uv lock --upgrade-package onnxruntime`. Then:
+  - Run `tests/perf/ocr_parity.py` with the old and the new version on an M4 or newer Mac. Only
+    those chips showed the memory growth its `diff` checks for.
+  - Compare `speakers.embed` against a session with `ORT_DISABLE_ALL`. The two must match: 1.24.4's
+    graph optimizer changed the speaker model's output, and nothing reported it.
+  - `config.py` sets `ORT_DISABLE_TELEMETRY`, since the official wheels send usage data to
+    Microsoft by default. Check that the new version still reads that variable.
 - ruff / ty: edit the `lint` dependency group in `pyproject.toml`, `uv lock`. Local `uv run`
   and CI both read that pin. For ruff, move the `required-version` floor to match.
 

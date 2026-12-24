@@ -18,6 +18,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+import config
+
 Reading = tuple[list[tuple[float, float]], str, float]
 
 # RapidOCR's Global, Det, Cls and Rec defaults.
@@ -190,7 +192,7 @@ class Engine:
     def __init__(
         self, det: Path, cls: Path, rec: Path, threads: int, min_score: float
     ) -> None:
-        import onnxruntime as ort
+        ort = config.load_onnxruntime()
 
         opts = ort.SessionOptions()
         opts.log_severity_level = 4

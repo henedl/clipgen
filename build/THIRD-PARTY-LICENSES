@@ -54,11 +54,9 @@ fsspec                                     BSD-3-Clause
 httpcore                                   BSD-3-Clause
 httpx                                      BSD-3-Clause
 idna                                       BSD-3-Clause
-mpmath                                     BSD-3-Clause
 oauthlib                                   BSD-3-Clause
 protobuf                                   BSD-3-Clause
 pycparser                                  BSD-3-Clause
-sympy                                      BSD-3-Clause
 Pillow                                     MIT-CMU
 RapidOCR (pipeline in ocr_engine.py)       Apache-2.0
   PP-OCR models (bundled)                  Apache-2.0
@@ -206,6 +204,10 @@ onnxruntime
 Copyright (c) Microsoft Corporation
 
 Licensed under the MIT License (same text as reproduced for gspread above).
+
+The libraries compiled into it have their own licenses. Its notice file ships
+inside the app: Contents/Resources/onnxruntime/ThirdPartyNotices.txt on macOS,
+lib/onnxruntime/ThirdPartyNotices.txt on Windows.
 
 ---
 
@@ -467,8 +469,8 @@ BSD-3-CLAUSE LICENSE
 
 The following components are licensed under the BSD 3-Clause License:
   Flask, Werkzeug, Jinja2, MarkupSafe, NumPy, pywebview, click,
-  itsdangerous, colorama, fsspec, httpcore, httpx, idna, mpmath, oauthlib,
-  protobuf, pycparser, sympy
+  itsdangerous, colorama, fsspec, httpcore, httpx, idna, oauthlib,
+  protobuf, pycparser
 
 ---
 
@@ -725,14 +727,6 @@ for Flask above; substitute the copyright holder's name in clause 3).
 
 ---
 
-mpmath
-Copyright (c) 2005-2021 Fredrik Johansson and mpmath contributors
-
-Licensed under the BSD 3-Clause License (same conditions text as reproduced
-for Flask above; substitute the copyright holder's name in clause 3).
-
----
-
 oauthlib
 Copyright (c) The OAuthlib Community
 
@@ -751,14 +745,6 @@ for Flask above; substitute the copyright holder's name in clause 3).
 
 pycparser
 Copyright (c) 2008-2022, Eli Bendersky
-
-Licensed under the BSD 3-Clause License (same conditions text as reproduced
-for Flask above; substitute the copyright holder's name in clause 3).
-
----
-
-sympy
-Copyright (c) 2006-2023 SymPy Development Team
 
 Licensed under the BSD 3-Clause License (same conditions text as reproduced
 for Flask above; substitute the copyright holder's name in clause 3).

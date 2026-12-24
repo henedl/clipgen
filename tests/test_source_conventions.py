@@ -8,7 +8,10 @@ One pass: every ``source/*.py`` is read exactly once (test-perf budget).
 """
 
 import ast
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,6 +77,59 @@ def test_prompts_go_through_read_user_input() -> None:
         "utils.py": 1,  # read_user_input's own input() call
     }
     _assert_frozen(_count_input_calls(), baseline, "bare input()")
+
+
+_ORT_IMPORT = re.compile(
+    r"^\s*(?:import|from) (onnxruntime|faster_whisper)\b", re.MULTILINE
+)
+
+
+def test_onnxruntime_loads_only_with_telemetry_off() -> None:
+    """clipgen is local: config.load_onnxruntime() is the only way to onnxruntime."""
+    files = [*SOURCE.glob("*.py"), *(ROOT / "tests").rglob("*.py")]
+    files += [*(ROOT / "build").glob("*.py"), ROOT / "clipgen.py"]
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        found = set(_ORT_IMPORT.findall(text))
+        if "onnxruntime" in found:
+            assert path == SOURCE / "config.py", (
+                f"{path}: use config.load_onnxruntime()"
+            )
+        if "faster_whisper" in found and path.parent == SOURCE:
+            loader = text.find("config.load_onnxruntime()")
+            assert 0 <= loader < text.index("from faster_whisper"), path
+
+
+# Drives a real session with faster-whisper's own voice model, always installed.
+_ORT_SESSION = """
+import importlib, os, sys
+for name in ("config", "ocr_engine", "speakers", "transcripts"):
+    importlib.import_module(name)
+    assert os.environ["ORT_DISABLE_TELEMETRY"] == "1", name
+    assert "onnxruntime" not in sys.modules, name
+os.environ.pop("ORT_DISABLE_TELEMETRY")
+import config, transcripts
+config.load_onnxruntime()
+assert os.environ["ORT_DISABLE_TELEMETRY"] == "1"
+transcripts._ensure_av_stub()
+from faster_whisper.vad import get_speech_timestamps
+import numpy as np
+get_speech_timestamps(np.zeros(16000, np.float32))
+"""
+
+
+def test_onnxruntime_leaves_no_telemetry_files(tmp_path: Path) -> None:
+    """A real run writes no device ID or event store under the home folder."""
+    # CI variables switch telemetry off too, which would hide a failure.
+    keep = {"PATH", "SYSTEMROOT", "TEMP", "TMP", "LD_LIBRARY_PATH"}
+    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+    homes = ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME")
+    env |= dict.fromkeys(homes, str(tmp_path))
+    subprocess.run(
+        [sys.executable, "-c", _ORT_SESSION], cwd=SOURCE, env=env, check=True
+    )
+    left = [p for p in tmp_path.rglob("*") if re.search("onnxruntime|deviceid", p.name)]
+    assert not left
 
 
 def test_no_type_ignore_suppressions() -> None:

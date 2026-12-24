@@ -243,6 +243,12 @@ jobs:
         # dependencies.
         run: uv run --no-sync build/fetch_binaries.py
 
+      - name: Test the vendored models
+        # tests.yml has no model files, so these tests skip there.
+        run: >-
+          uv run --no-sync --with pytest pytest -c tests/pytest.ini -ra
+          tests/test_speakers.py tests/test_ocr_engine.py
+
       - name: Build executable
         # --no-sync: see Install dependencies.
         run: uv run --no-sync pyinstaller --clean --noconfirm build/clipgen.spec

@@ -14,6 +14,8 @@ import pytest
 # locally (uv.lock records it as virtual). It must stay ahead of site-packages
 # so CI, which *does* `uv pip install .`, still tests the source tree.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
+# Tests that import faster_whisper directly could load onnxruntime before config.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 
 @pytest.fixture(scope="session", autouse=True)

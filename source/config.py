@@ -20,10 +20,25 @@ Sections
 """
 
 import linecache
+import os
 import re
 import sys
 import threading
 from typing import Any
+
+# onnxruntime sends usage data to Microsoft unless this is set before it loads.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
+
+def load_onnxruntime() -> Any:
+    """Import onnxruntime with its usage reporting off; every load goes through here."""
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+    import onnxruntime
+
+    # Windows builds trace through the OS and ignore the variable.
+    onnxruntime.disable_telemetry_events()
+    return onnxruntime
+
 
 # ── Core Runtime ─────────────────────────────────────────────────────
 # Project home, shown in /api/status and credited in every exported viewer.
