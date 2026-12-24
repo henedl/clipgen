@@ -3937,6 +3937,38 @@ def _reject_cross_origin() -> FlaskResponse | None:
     return err("Cross-origin request refused", 403)
 
 
+def _from_another_site() -> bool:
+    """True when the browser says a page outside this server made the request.
+
+    ``none`` is a typed URL, a bookmark or a link from another app. Clients that
+    send no such header (curl, the CLI, browsers on a plain-http LAN address)
+    count as ours.
+    """
+    return request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")
+
+
+def _reject_cross_site_read() -> FlaskResponse | None:
+    """before_request hook: refuse API reads another site's page triggers.
+
+    An image tag elsewhere could make this server cut thumbnails or hold a
+    stream open, though that page never sees the answer. A link that opens in
+    a tab still works; a frame or a speculative prefetch is no such link.
+    """
+    if (
+        request.method in _STATE_CHANGING_METHODS
+        or "/api/" not in request.path
+        or not _from_another_site()
+    ):
+        return None
+    if (
+        request.headers.get("Sec-Fetch-Mode") == "navigate"
+        and request.headers.get("Sec-Fetch-Dest") == "document"
+        and "Sec-Purpose" not in request.headers
+    ):
+        return None
+    return err("Cross-site request refused", 403, reason="cross_site")
+
+
 def _profile_request_end(response):
     """after_request hook: accumulate per-route wall time under ``route <rule>``.
 
@@ -4091,7 +4123,11 @@ def api_profile() -> FlaskResponse:
     """
     if not config.PROFILING:
         return err("profiling is off (launch with --profile)", 404)
-    return ok(**profiling.export(reset=request.args.get("reset") == "1"))
+    reset = request.args.get("reset") == "1"
+    # A link elsewhere may open this page, but never clear the numbers.
+    if reset and _from_another_site():
+        return err("Cross-site request refused", 403, reason="cross_site")
+    return ok(**profiling.export(reset=reset))
 
 
 def api_profile_deep() -> FlaskResponse:
@@ -5365,6 +5401,7 @@ def build_combined_app(
     combined.before_request(_name_actor)
     combined.teardown_request(_forget_actor)
     combined.before_request(_reject_cross_origin)
+    combined.before_request(_reject_cross_site_read)
     combined.before_request(_profile_request_start)
     combined.after_request(_profile_request_end)
 
@@ -5527,6 +5564,14 @@ def _refuse_unknown_host(
     )
 
 
+# clipgen never frames its own pages, so no page may, which stops clickjacking.
+_NO_FRAMING = [
+    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    # For browsers that predate frame-ancestors; the others ignore it.
+    ("X-Frame-Options", "DENY"),
+]
+
+
 def _make_boot_dispatcher(boot_state: dict[str, Any]) -> Callable:
     """WSGI dispatcher that serves a boot page until the real app is built.
 
@@ -5538,10 +5583,13 @@ def _make_boot_dispatcher(boot_state: dict[str, Any]) -> Callable:
     get a 503 in the standard envelope; afterwards everything is delegated to
     the installed Flask app. ``/api/boot-status`` stays dispatcher-owned
     forever so a poll landing just after the swap cannot 404 against the real
-    app.
+    app. Every answer that leaves here, the app's included, forbids framing.
     """
 
-    def dispatcher(environ: dict[str, Any], start_response: Callable) -> Any:
+    def dispatcher(environ: dict[str, Any], respond: Callable) -> Any:
+        def start_response(status: str, headers: list, *exc_info: Any) -> Any:
+            return respond(status, [*headers, *_NO_FRAMING], *exc_info)
+
         refusal = _refuse_unknown_host(environ, start_response)
         if refusal is not None:
             return refusal
