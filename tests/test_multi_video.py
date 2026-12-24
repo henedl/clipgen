@@ -182,9 +182,29 @@ def test_resolve_source_video_paths_override(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["/etc/hosts.mp4", "../secret.mp4", "sub/../../x.mp4"])
-def test_override_never_leaves_the_input_folder(tmp_path, name):
+def test_override_stays_in_the_input_folder_while_sharing(monkeypatch, tmp_path, name):
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
     paths = files.resolve_source_video_paths("study", "P01", name, tmp_path)
     assert all(p.is_relative_to(tmp_path) for p in paths)
+
+
+def test_override_may_name_another_folder(tmp_path):
+    other = tmp_path / "other" / "a.mp4"
+    name = f"{other} + ../b.mp4"
+    paths = files.resolve_source_video_paths("study", "P01", name, tmp_path / "in")
+    assert [p.resolve() for p in paths] == [
+        other.resolve(),
+        (tmp_path / "b.mp4").resolve(),
+    ]
+
+
+def test_override_may_name_a_shared_folder_while_sharing(monkeypatch, tmp_path):
+    shared = tmp_path / "shared"
+    monkeypatch.setattr(config, "COLLAB_ENABLED", True)
+    monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", [str(shared)])
+    name = str(shared / "a.mp4")
+    paths = files.resolve_source_video_paths("study", "P01", name, tmp_path / "in")
+    assert paths == [shared / "a.mp4"]
 
 
 def test_override_may_name_a_subfolder(tmp_path):

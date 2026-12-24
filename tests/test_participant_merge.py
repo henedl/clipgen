@@ -245,6 +245,30 @@ def test_refresh_picks_up_a_new_file(monkeypatch, input_dir, module_name, bp_nam
     assert data["has_sheet"] is False
 
 
+def test_turning_sharing_on_drops_videos_outside_the_study(monkeypatch, input_dir):
+    import screenspace_server
+
+    outside = input_dir.parent / "elsewhere" / "P01.mp4"
+    outside.parent.mkdir()
+    outside.write_text("v")
+    monkeypatch.setattr(config, "FILENAME_OVERRIDES", {"P01": str(outside)})
+    monkeypatch.setattr(screenspace_server, "_participants", [])
+    monkeypatch.setattr(
+        screenspace_server,
+        "_participant_source",
+        {"sheet_context": None, "dir": "", "mtime": None},
+    )
+    for sharing, folders, found in (
+        (False, [], True),
+        (True, [], False),
+        (True, [str(outside.parent)], True),
+    ):
+        monkeypatch.setattr(config, "COLLAB_ENABLED", sharing)
+        monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", folders)
+        record = screenspace_server._find_participant_record("P01")
+        assert record is not None and record["has_video"] is found
+
+
 def test_screenspace_path_lookup_refreshes(monkeypatch, input_dir):
     """The video/frame/task routes resolve a video that landed after page load.
 

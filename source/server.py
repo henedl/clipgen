@@ -3818,7 +3818,7 @@ def _remote_path_allowed(path: str) -> bool:
     """Shared folders and the open study's own folders are open to remote users."""
     # Relative paths resolve against the working folder, as the routes do.
     target = Path.cwd() / Path(path).expanduser()
-    if server_utils.path_is_shared(target):
+    if collab.path_is_shared(target):
         return True
     try:
         resolved = target.resolve()

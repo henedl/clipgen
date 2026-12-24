@@ -115,7 +115,7 @@ def api_folders() -> Any:
     path = (request.args.get("path") or "").strip()
     if not path:
         return ok(path="", parent="", folders=list(config.COLLAB_SHARED_FOLDERS))
-    if not server_utils.path_is_shared(path):
+    if not collab.path_is_shared(path):
         return err("That folder is not shared.", 403, reason="not_shared")
     target = Path(path).expanduser().resolve()
     try:
@@ -127,7 +127,7 @@ def api_folders() -> Any:
     except OSError:
         return err("Could not read that folder.", 404)
     # Above a shared root there is only the list of roots.
-    parent = str(target.parent) if server_utils.path_is_shared(target.parent) else ""
+    parent = str(target.parent) if collab.path_is_shared(target.parent) else ""
     return ok(path=str(target), parent=parent, folders=children)
 
 
