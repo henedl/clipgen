@@ -38,7 +38,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -140,6 +142,10 @@ SUGGESTED_MODELS: list[dict[str, Any]] = [
 
 # Serializes start_server() so concurrent connection-refused threads spawn one router.
 _start_server_lock = threading.Lock()
+
+# Open requests per router model id. An unload holds the lock while it is sent.
+_open_requests: Counter[str] = Counter()
+_open_requests_lock = threading.Lock()
 
 # Last generation failure, per thread: each agent run owns a daemon thread.
 _thread_state = threading.local()
@@ -663,6 +669,39 @@ def unload_model(model: str) -> bool:
             return True
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         return False
+
+
+def models_in_use() -> set[str]:
+    """Router ids of the models with an open request, whoever sent it."""
+    with _open_requests_lock:
+        return set(_open_requests)
+
+
+def unload_if_idle(model: str) -> bool:
+    """:func:`unload_model` unless a request uses *model*; False when one does.
+
+    A request that starts meanwhile waits, then loads the model again.
+    """
+    with _open_requests_lock:
+        if model_name(model) in _open_requests:
+            return False
+        unload_model(model)
+        return True
+
+
+@contextmanager
+def _open_request(model: str) -> Iterator[None]:
+    """Count a request on *model* for :func:`unload_if_idle`."""
+    name = model_name(model)
+    with _open_requests_lock:
+        _open_requests[name] += 1
+    try:
+        yield
+    finally:
+        with _open_requests_lock:
+            _open_requests[name] -= 1
+            if not _open_requests[name]:
+                del _open_requests[name]
 
 
 def _is_connection_refused(exc: Exception) -> bool:
@@ -1468,25 +1507,26 @@ def _request(
     # Whatever an earlier call on this thread left is not this call's reason.
     take_last_error()
 
-    try:
-        return _generate_attempt(
-            body, resolved_model, cancel_event, on_token, tool_calls=tool_calls
-        )
-    except (urllib.error.URLError, OSError, http.client.HTTPException):
-        # Connection refused: start the server and retry once.
-        if not start_server():
-            # start_server records specific reasons; this covers a silent False.
-            if not getattr(_thread_state, "last_error", ""):
-                _fail("The AI server is not running and would not start.")
-            return None
-        return _generate_attempt(
-            body,
-            resolved_model,
-            cancel_event,
-            on_token,
-            retried=True,
-            tool_calls=tool_calls,
-        )
+    with _open_request(resolved_model):
+        try:
+            return _generate_attempt(
+                body, resolved_model, cancel_event, on_token, tool_calls=tool_calls
+            )
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
+            # Connection refused: start the server and retry once.
+            if not start_server():
+                # start_server records specific reasons; this covers a silent False.
+                if not getattr(_thread_state, "last_error", ""):
+                    _fail("The AI server is not running and would not start.")
+                return None
+            return _generate_attempt(
+                body,
+                resolved_model,
+                cancel_event,
+                on_token,
+                retried=True,
+                tool_calls=tool_calls,
+            )
 
 
 def _split_hf_ref(ref: str) -> tuple[str, str]:

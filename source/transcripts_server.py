@@ -176,35 +176,47 @@ _llm_downloads = JobRegistry(
 _UNLOAD_RETRY_SECONDS = 5.0
 
 
+def _model_busy(model: str) -> bool:
+    """True while an agent, an investigation or any open request uses *model*."""
+    busy = {llm_client.model_name(m) for m in _orchestrator.busy_models()}
+    return llm_client.model_name(model) in busy | llm_client.models_in_use()
+
+
 def _schedule_model_unload(model: str) -> None:
     """Schedule a model unload after ``config.LLM_UNLOAD_DELAY_SECONDS``.
 
     Replaces any pending unload timer for the same model so the delay always
     measures from the most recent Stop. While another run uses the model, the
-    unload retries until that run ends; a new run cancels it.
+    unload retries until that run ends; a new agent run cancels it.
     """
-    delay = float(config.LLM_UNLOAD_DELAY_SECONDS)
-    if delay <= 0:
-        if model not in _orchestrator.busy_models():
-            llm_client.unload_model(model)
-            return
-        delay = _UNLOAD_RETRY_SECONDS
+    if float(config.LLM_UNLOAD_DELAY_SECONDS) <= 0 and not _model_busy(model):
+        llm_client.unload_if_idle(model)
+        return
+    with _pending_model_unloads_lock:
+        _start_unload_timer(model)
+
+
+def _start_unload_timer(model: str) -> None:
+    """Set *model*'s unload timer; the caller holds ``_pending_model_unloads_lock``."""
 
     def _unload() -> None:
         with _pending_model_unloads_lock:
-            _pending_model_unloads.pop(model, None)
-        if model in _orchestrator.busy_models():
-            _schedule_model_unload(model)  # retry once the other run ends
-            return
-        llm_client.unload_model(model)
+            if _pending_model_unloads.get(model) is not timer:
+                return  # cancelled or replaced while it fired
+            if _model_busy(model):
+                _start_unload_timer(model)  # retry once the other run ends
+                return
+            del _pending_model_unloads[model]
+        # False when a run started just now; it keeps the model.
+        llm_client.unload_if_idle(model)
 
-    timer = threading.Timer(delay, _unload)
+    delay = float(config.LLM_UNLOAD_DELAY_SECONDS)
+    timer = threading.Timer(delay if delay > 0 else _UNLOAD_RETRY_SECONDS, _unload)
     timer.daemon = True
-    with _pending_model_unloads_lock:
-        existing = _pending_model_unloads.pop(model, None)
-        if existing is not None:
-            existing.cancel()
-        _pending_model_unloads[model] = timer
+    existing = _pending_model_unloads.get(model)
+    if existing is not None:
+        existing.cancel()
+    _pending_model_unloads[model] = timer
     timer.start()
 
 
@@ -3176,10 +3188,8 @@ def api_llm_delete(name: str) -> FlaskResponse:
         target.is_file() or target.is_symlink()
     ):
         return err("Model not found", 404)
-    busy = {llm_client.model_name(m) for m in _orchestrator.busy_models()}
-    if llm_client.model_name(name) in busy:
+    if _model_busy(name) or not llm_client.unload_if_idle(name):
         return err("Model is in use")
-    llm_client.unload_model(name)
     try:
         target.unlink()
         # Its vision file is useless without it.
@@ -3231,11 +3241,9 @@ def api_projector_delete(name: str) -> FlaskResponse:
     target = llm_client.projector_file((name or "").strip())
     if target.parent != llm_client.projectors_dir() or not target.is_file():
         return err("Vision is not installed for this model", 404)
-    busy = {llm_client.model_name(m) for m in _orchestrator.busy_models()}
-    if llm_client.model_name(name) in busy:
-        return err("Model is in use")
     # The loaded instance holds the file; the next request restarts the router.
-    llm_client.unload_model(name)
+    if _model_busy(name) or not llm_client.unload_if_idle(name):
+        return err("Model is in use")
     try:
         target.unlink()
     except OSError as exc:
@@ -3324,7 +3332,7 @@ def _models_in_use(kind: str) -> bool:
     )
     return (
         downloading
-        or bool(_orchestrator.busy_models())
+        or bool(_orchestrator.busy_models() | llm_client.models_in_use())
         or bool(_active_tasks("redact"))
     )
 
@@ -4073,7 +4081,7 @@ class AgentOrchestrator:
             return any(self._in_flight.values())
 
     def busy_models(self) -> set[str]:
-        """Model values of agents with an in-flight run (delete-route guard)."""
+        """Model values of agents with an in-flight run, and of the live investigation."""
         with self._lock:
             keys = [k for k, pids in self._in_flight.items() if pids]
         models = set()
@@ -4081,6 +4089,8 @@ class AgentOrchestrator:
             model = _agent_model(key)
             if model:
                 models.add(model)
+        if agent_loop.running_id():
+            models.add(agent_loop.investigate_model())
         return models
 
     def stop_all(self) -> None:

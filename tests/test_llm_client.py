@@ -554,6 +554,40 @@ class TestUnloadModel:
         mock_urlopen.side_effect = urllib.error.URLError("refused")
         assert llm_client.unload_model("m") is False
 
+    def test_a_request_waits_for_an_unload_being_sent(self, monkeypatch):
+        """The request must reach the router after the unload, never before."""
+        sending, finish = threading.Event(), threading.Event()
+        order: list[str] = []
+
+        def unload(_model):
+            sending.set()
+            finish.wait(5.0)
+            order.append("unload")
+            return True
+
+        monkeypatch.setattr(llm_client, "unload_model", unload)
+        monkeypatch.setattr(llm_client, "_materialize_external", lambda model: False)
+        monkeypatch.setattr(llm_client, "_ensure_registered", lambda model: None)
+        monkeypatch.setattr(
+            llm_client,
+            "_generate_attempt",
+            lambda *a, **k: order.append("request") or "ok",
+        )
+        unloader = threading.Thread(target=llm_client.unload_if_idle, args=("m",))
+        unloader.start()
+        assert sending.wait(5.0)
+        request = threading.Thread(
+            target=llm_client.generate, args=("hi",), kwargs={"model": "m"}
+        )
+        request.start()
+        request.join(0.05)
+        assert order == []
+        finish.set()
+        unloader.join(5.0)
+        request.join(5.0)
+        assert order == ["unload", "request"]
+        assert llm_client.models_in_use() == set()
+
 
 class TestGenerate:
     @patch("llm_client.urllib.request.urlopen")

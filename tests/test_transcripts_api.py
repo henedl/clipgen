@@ -1326,7 +1326,13 @@ def test_unload_waits_for_model_in_use(_agent_state_clean, monkeypatch, delay):
     monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", delay)
     monkeypatch.setattr(transcripts_server, "_UNLOAD_RETRY_SECONDS", 0.01)
     busy = {"test-model"}
-    monkeypatch.setattr(transcripts_server._orchestrator, "busy_models", lambda: busy)
+    checks: list[None] = []
+
+    def busy_models() -> set[str]:
+        checks.append(None)
+        return set(busy)
+
+    monkeypatch.setattr(transcripts_server._orchestrator, "busy_models", busy_models)
     calls: list[str] = []
     monkeypatch.setattr(
         transcripts_server.llm_client,
@@ -1334,18 +1340,138 @@ def test_unload_waits_for_model_in_use(_agent_state_clean, monkeypatch, delay):
         lambda m: calls.append(m) or True,
     )
 
+    def wait_until(done) -> None:
+        deadline = time.monotonic() + 5.0
+        while not done():
+            assert time.monotonic() < deadline
+            time.sleep(0.001)
+
     transcripts_server._schedule_model_unload("test-model")
-    time.sleep(0.1)  # several retry periods while busy
+    wait_until(lambda: len(checks) >= 4)  # several retries while busy
     assert calls == []
     assert "test-model" in transcripts_server._pending_model_unloads
     busy.clear()  # the other run ends
+    wait_until(lambda: calls)
+    assert calls == ["test-model"]
+    assert "test-model" not in transcripts_server._pending_model_unloads
+
+
+# ---- Unload against runs the orchestrator does not track ----
+
+
+class _Request:
+    """A model request that stays open until ``release`` is set."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.open = threading.Event()
+        self.release = threading.Event()
+        self.unloads: list[bool] = []  # was a request open when the unload went out?
+        client = transcripts_server.llm_client
+        monkeypatch.setattr(client, "context_tokens", lambda model: 8192)
+        monkeypatch.setattr(client, "_materialize_external", lambda model: False)
+        monkeypatch.setattr(client, "_ensure_registered", lambda model: None)
+        monkeypatch.setattr(client, "_generate_attempt", self._answer)
+        monkeypatch.setattr(client, "unload_model", self._unload)
+
+    def _answer(self, *_args, **_kwargs) -> str:
+        self.open.set()
+        self.release.wait(5.0)
+        self.open.clear()
+        return "A summary.\n- A point."
+
+    def _unload(self, _model: str) -> bool:
+        self.unloads.append(self.open.is_set())
+        return True
+
+    def start(self) -> threading.Thread:
+        """Summarize the way a Workflows node does, on its own thread."""
+        thread = threading.Thread(
+            target=thinking_agents.summarize_transcript,
+            args=([{"start": 0.0, "end": 9.0, "text": "A long enough line. " * 5}],),
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+
+@pytest.mark.parametrize("delay", [0, 0.01])
+def test_unload_misses_a_run_that_just_started(_agent_state_clean, monkeypatch, delay):
+    """A run that starts between the busy check and the unload keeps its model."""
+    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", delay)
+    request = _Request(monkeypatch)
+    threads: list[threading.Thread] = []
+    checked = threading.Event()
+
+    def busy_then_run() -> set[str]:
+        if not threads:
+            threads.append(request.start())
+            assert request.open.wait(5.0)
+        checked.set()
+        return set()  # what the check saw before the run started
+
+    monkeypatch.setattr(transcripts_server._orchestrator, "busy_models", busy_then_run)
+    try:
+        transcripts_server._schedule_model_unload(config.LLM_SUMMARY_MODEL)
+        assert checked.wait(5.0)
+        for timer in threading.enumerate():
+            if isinstance(timer, threading.Timer):
+                timer.join(0.5)
+        assert True not in request.unloads
+    finally:
+        request.release.set()
+        threads[0].join(5.0)
+
+
+def test_workflows_run_keeps_its_model(_agent_state_clean, tr_client, monkeypatch):
+    """The node's request blocks an unload until it is answered."""
+    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0)
+    monkeypatch.setattr(transcripts_server, "_UNLOAD_RETRY_SECONDS", 0.01)
+    request = _Request(monkeypatch)
+    thread = request.start()
+    try:
+        assert request.open.wait(5.0)
+        transcripts_server._schedule_model_unload(config.LLM_SUMMARY_MODEL)
+        assert request.unloads == []
+        assert transcripts_server._models_in_use("ai")
+        name = transcripts_server.llm_client.model_name(config.LLM_SUMMARY_MODEL)
+        directory = transcripts_server.llm_client.models_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{name}.gguf").write_bytes(b"GGUF")
+        resp = tr_client.delete(f"/transcripts/api/models/llm/{name}")
+        assert "in use" in resp.get_json()["error"]
+    finally:
+        request.release.set()
+        thread.join(5.0)
     deadline = time.monotonic() + 5.0
-    while not calls:
+    while not request.unloads:
         assert time.monotonic() < deadline
         time.sleep(0.01)
-    assert calls == ["test-model"]
-    time.sleep(0.05)
-    assert "test-model" not in transcripts_server._pending_model_unloads
+    assert request.unloads == [False]
+
+
+def test_investigation_keeps_its_model(_agent_state_clean, tmp_path, monkeypatch):
+    """A Stop elsewhere waits for the live question, also between its requests."""
+    import agent_loop
+
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0)
+    request = _Request(monkeypatch)
+    release = threading.Event()
+
+    def investigate(*_args) -> dict[str, Any]:
+        release.wait(5.0)
+        return {"status": "done", "answer": "", "evidence": [], "error": ""}
+
+    monkeypatch.setattr(agent_loop, "run_investigation", investigate)
+    assert agent_loop.start_investigation("Why?", {}, lambda *_a: None)
+    try:
+        transcripts_server._schedule_model_unload(agent_loop.investigate_model())
+        assert request.unloads == []
+    finally:
+        release.set()
+        for thread in threading.enumerate():
+            if thread.name == "investigation":
+                thread.join(5.0)
 
 
 # ---- Embed subtitle endpoints ----
