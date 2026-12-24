@@ -9,18 +9,16 @@ import http.client
 import io
 import json
 import socket
-import time
 import urllib.error
 
 import pytest
 
+import _live_server
 import _ws_client
 import agent_server
 import cli
 import collab
 import config
-import manifest
-import screenspace_server
 import server
 import utils
 
@@ -32,28 +30,12 @@ ANNA = "00000000000000aa.200.Anna"
 def live(tmp_path_factory):
     """One real server for the module, with collaboration and agent access on."""
     root = tmp_path_factory.mktemp("host_check")
-    with pytest.MonkeyPatch.context() as mp:
-        for name in ("in", "out"):
-            (root / name).mkdir()
-        mp.setattr(config, "INPUT_DIR", str(root / "in"), raising=False)
-        mp.setattr(config, "OUTPUT_DIR", str(root / "out"), raising=False)
+    # Forced, not the settings: the build reloads those from disk.
+    with _live_server.live_server(
+        root, COLLAB_FORCED=True, AGENT_ACCESS_FORCED=True
+    ) as live:
         (root / "out" / "clip.mp4").write_bytes(b"0123456789")
-        # Forced, not the settings: the build reloads those from disk.
-        mp.setattr(config, "COLLAB_FORCED", True)
-        mp.setattr(config, "AGENT_ACCESS_FORCED", True)
-        mp.setattr(utils, "preload_vision_libs_quietly", lambda **_kw: None)
-        mp.setattr(manifest, "sweep_stale_temp_artifacts", lambda: None)
-        mp.setattr(server, "_SERVER_POLL_INTERVAL", 0.01)
-        live = server.serve_combined_app(port=0, block_until_ready=True)
         yield live
-        # A stream notices its closed socket on the next write.
-        deadline = time.monotonic() + 5
-        while screenspace_server._sse_clients and time.monotonic() < deadline:
-            screenspace_server._notify_sse_clients()
-            time.sleep(0.01)
-        collab.stop()
-        server.stop_combined_app(live)
-        agent_server._token, agent_server._port = "", 0
 
 
 @pytest.fixture(autouse=True)
