@@ -23,7 +23,8 @@ clipgen turns user research recordings into clips, screenshots, GIFs and highlig
 1. Clone the repository.
 2. Install [uv](https://docs.astral.sh/uv/) and run `uv sync`.
 3. Install ffmpeg, and llama.cpp for the AI features: `scripts/install-deps.sh` (macOS/Linux) or `scripts/install-deps.bat` (Windows), or install them yourself.
-4. Run `uv run clipgen.py`.
+4. Run `uv run build/fetch_binaries.py` for the models that read on-screen text and label speakers.
+5. Run `uv run clipgen.py`.
 
 ## Set up a study
 
