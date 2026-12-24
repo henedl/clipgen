@@ -620,7 +620,8 @@ the `check` skill before every commit.
 - Behind `ssh -L` or a reverse proxy every client looks like loopback, so host-only gates
   fail open. Document it; trust no forwarding headers.
 - Name-only identity makes author-only edit/delete and ownership an honour system.
-- DNS rebinding passes the Origin/Host comparison; exposure widens on a LAN.
+- DNS rebinding passed the Origin/Host comparison. Resolved: the dispatcher refuses a `Host`
+  it does not know (`collab.host_allowed`); `COLLAB_ALLOWED_NAMES` adds VPN, DNS and proxy names.
 - Closing the desktop window still ends the session for everyone (confirm naming users is
   deferred).
 - A CLI re-transcription in another process skips the re-anchor hook; those comments become

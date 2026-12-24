@@ -3706,7 +3706,11 @@ def test_settings_reset_reports_what_it_kept(client, monkeypatch):
     ).get_json()
     assert data["ok"] is True
     assert data["applied"] == {}
-    assert sorted(data["skipped"]) == ["COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"]
+    assert sorted(data["skipped"]) == [
+        "COLLAB_ALLOWED_NAMES",
+        "COLLAB_ENABLED",
+        "COLLAB_SHARED_FOLDERS",
+    ]
     everything = client.put("/studio/api/settings", json={"reset": "all"}).get_json()
     assert {"AI_ENABLED", "AGENT_ACCESS_ENABLED", "LLM_VISION_ENABLED"} <= set(
         everything["skipped"]

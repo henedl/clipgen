@@ -71,14 +71,14 @@ class Client:
         self.sock.close()
 
 
-def connect(url: str, headers: dict[str, str] | None = None) -> Client:
+def connect(url: str, headers: dict[str, str] | None = None, host: str = "") -> Client:
     parts = urlsplit(url)
     sock = socket.create_connection((parts.hostname, parts.port), timeout=5)
     sock.settimeout(None)
     key = base64.b64encode(os.urandom(16)).decode()
     lines = [
         f"GET {parts.path}?{parts.query} HTTP/1.1",
-        f"Host: {parts.hostname}:{parts.port}",
+        f"Host: {host or f'{parts.hostname}:{parts.port}'}",
         "Upgrade: websocket",
         "Connection: Upgrade",
         f"Sec-WebSocket-Key: {key}",

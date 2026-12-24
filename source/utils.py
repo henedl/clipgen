@@ -2052,6 +2052,7 @@ def validate_source_filename_pattern(text: str) -> str | None:
     return None
 
 
+_MAX_HOST_NAMES = 20
 _SETTING_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -2085,6 +2086,21 @@ def coerce_setting(
         if bad:
             return False, None, f"Invalid {name}: expected some of {', '.join(options)}"
         return True, [o for o in options if o in picked], None
+    if stype == "host_list":
+        typed = value.split(",") if isinstance(value, str) else value
+        if not isinstance(typed, list) or len(typed) > _MAX_HOST_NAMES:
+            return False, None, f"Invalid {name}: expected a list of names"
+        # Imported here: collab pulls in urllib.request, which --help never needs.
+        import collab
+
+        hosts: list[str] = []
+        for entry in (str(v).strip() for v in typed):
+            host = collab.host_name(entry)
+            if entry and not host:
+                return False, None, f"Invalid {name}: {entry} is not a hostname"
+            if host and host not in hosts:
+                hosts.append(host)
+        return True, hosts, None
     if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
         color = str(value)
         if not _SETTING_COLOR_RE.match(color):

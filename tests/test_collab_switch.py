@@ -190,7 +190,11 @@ def test_collaboration_tab_holds_the_switch_and_folders():
     names = [
         n for n, m in config.STUDIO_SETTINGS.items() if m["tab"] == "Collaboration"
     ]
-    assert names == ["COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"]
+    assert names == [
+        "COLLAB_ENABLED",
+        "COLLAB_SHARED_FOLDERS",
+        "COLLAB_ALLOWED_NAMES",
+    ]
     assert config.STUDIO_SETTINGS["COLLAB_ENABLED"]["type"] == "collab_switch"
     assert not set(names) & config.GUEST_SETTINGS
 
@@ -703,8 +707,10 @@ def test_agent_command_stays_on_the_host(client, collab_on):
 
 def test_settings_modal_knows_the_new_row_types():
     source = (WEB / "settings-modal.js").read_text(encoding="utf-8")
-    for row_type in ("collab_switch", "folder_list"):
-        assert f'gitem.type === "{row_type}"' in source
+    assert 'gitem.type === "collab_switch"' in source
+    lists = source[source.index("var LIST_ROWS") :]
+    for row_type in ("folder_list", "host_list"):
+        assert f"{row_type}: {{" in lists
     # Sharing keys leave ordinary saves, as the AI group does.
     assert 's.group === "Sharing" && !_collabDirty' in source
     assert json.dumps("Collaboration") in source
