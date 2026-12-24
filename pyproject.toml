@@ -39,7 +39,7 @@ ui = ["playwright>=1.55"]
 # PyInstaller for the desktop bundle (agents/skills/build/SKILL.md). Pinned
 # exactly, and only here: CI and the build docs install it with
 # `uv sync --extra build`, so a bump is a one-line change plus `uv lock`.
-build = ["pyinstaller==6.19.0"]
+build = ["pyinstaller==6.22.3"]
 
 # Ruff and ty, pinned once for local runs and CI. A default group, so plain
 # `uv run ruff` / `uv run ty` use these versions. Bump both here, then `uv lock`.
