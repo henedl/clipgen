@@ -463,6 +463,8 @@ def _post(live: LiveServer, path: str, body: dict[str, Any]) -> Any:
 
 
 def test_studio_stash_and_clip_comments(shared: LiveServer, browser: Any) -> None:
+    # Studio queues cut clips at load; the click below would then unqueue the cell.
+    manifest.save_manifest_section("clips", None)
     item = {"participant": "P01", "row": 6, "segIdx": 0, "start": 1, "end": 4}
     stash = _post(shared, "/studio/api/stashes", {"items": [item], "name": "Best bits"})
     stash_id = stash["stash"]["id"]
