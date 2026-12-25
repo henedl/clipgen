@@ -51,9 +51,7 @@ Combined app-level routes (registered by start_combined_server, not under /studi
   POST /api/spreadsheets/google/auth, /api/spreadsheets/open – Google auth + open
 """
 
-import concurrent.futures
 import copy
-import functools
 import hashlib
 import json
 import os
@@ -1129,28 +1127,17 @@ def _generate_intake_clips(
     the video was missing or ffmpeg failed) plus an ``"_error"`` string so
     callers can report per-item results without duplicating the loop.
 
-    *cancel_flag* is forwarded to each ``_process_intake_item`` so a cancelled
-    timeline-viewer build stops spawning ffmpeg for the remaining items.
+    A cancel leaves ``{}`` for each item that never started.
     """
-    workers = pipeline._resolve_clip_workers()
-    if workers < 2 or len(items) < 2:
-        return [
-            _process_intake_item(
-                item, output_format, study, index=idx, cancel_flag=cancel_flag
-            )
-            for idx, item in enumerate(items)
-        ]
-
     results: list[dict[str, Any]] = [{} for _ in items]
-    pipeline._parallel_map_ordered(
-        list(enumerate(items)),
-        lambda pair: _process_intake_item(
-            pair[1], output_format, study, index=pair[0], cancel_flag=cancel_flag
+    for idx, result, error in pipeline.cut_each(
+        range(len(items)),
+        lambda idx: _process_intake_item(
+            items[idx], output_format, study, index=idx, cancel_flag=cancel_flag
         ),
-        workers=workers,
-        results=results,
-        on_error=lambda _idx, exc: {"_ok": False, "_error": str(exc)},
-    )
+        cancel_flag=cancel_flag,
+    ):
+        results[idx] = {"_ok": False, "_error": str(error)} if error else result
     return results
 
 
@@ -1784,11 +1771,12 @@ def api_generate() -> FlaskResponse:
             else:
                 to_generate.append((clip, cell_str, stale))
 
-        # Pass 2: parallel generate. Each worker self-persists, so results survive a
-        # client disconnect.
+        # Pass 2: generate. Each worker self-persists, so results survive a client
+        # disconnect.
         def _generate_and_persist(
-            clip: Any, stale: list[dict[str, Any]]
+            item: tuple[Any, str, list[dict[str, Any]]],
         ) -> tuple[int, list[dict[str, Any]]]:
+            clip, _cell_str, stale = item
             # A cancelled build keeps its old cache; nothing would replace it.
             if cancel_flag():
                 return 0, []
@@ -1810,68 +1798,37 @@ def api_generate() -> FlaskResponse:
             _extend_generated_artifacts(artifacts, stale if complete else ())
             return generated, artifacts
 
-        def _cell_result(clip: Any, cell_str: str, fn: Callable[[], Any]) -> str:
-            try:
-                generated, artifacts = fn()
-                # One flag per segment, so the client greens only the cards that cut.
-                produced = Counter((a.get("start"), a.get("end")) for a in artifacts)
-                segments: list[bool] = []
-                for s, e in clip.get("times") or []:
-                    span = (
-                        utils.timestamp_to_seconds(s),
-                        utils.timestamp_to_seconds(e),
-                    )
-                    segments.append(produced[span] > 0)
-                    produced[span] -= 1
-                return _ndjson_line(
-                    {
-                        "cell": cell_str,
-                        "ok": generated > 0 and all(segments),
-                        "generated": generated,
-                        "artifacts": artifacts,
-                        "segments": segments,
-                    }
-                )
-            except Exception as e:
-                return _ndjson_line({"cell": cell_str, "ok": False, "error": str(e)})
-
-        if to_generate:
-            workers = pipeline._resolve_clip_workers()
-            # Same labels as pipeline._parallel_map_ordered: CLIP_PARALLEL_WORKERS
-            # drives this pool too.
-            _worker = profiling.bind(
-                profiling.timed("pipeline.clip")(_generate_and_persist)
+        def _cell_result(
+            clip: Any, cell_str: str, generated: int, artifacts: list[dict[str, Any]]
+        ) -> str:
+            # One flag per segment, so the client greens only the cards that cut.
+            produced = Counter((a.get("start"), a.get("end")) for a in artifacts)
+            segments: list[bool] = []
+            for s, e in clip.get("times") or []:
+                span = (utils.timestamp_to_seconds(s), utils.timestamp_to_seconds(e))
+                segments.append(produced[span] > 0)
+                produced[span] -= 1
+            return _ndjson_line(
+                {
+                    "cell": cell_str,
+                    "ok": generated > 0 and all(segments),
+                    "generated": generated,
+                    "artifacts": artifacts,
+                    "segments": segments,
+                }
             )
-            if workers >= 2 and len(to_generate) >= 2:
-                with (
-                    profiling.span("pipeline.pool_wall"),
-                    video.encode_pool(min(workers, len(to_generate))),
-                    concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
-                ):
-                    future_to_cell: dict[concurrent.futures.Future, tuple[Any, str]] = {
-                        pool.submit(_worker, clip, stale): (clip, cell_str)
-                        for clip, cell_str, stale in to_generate
-                    }
-                    for future in concurrent.futures.as_completed(future_to_cell):
-                        if cancel_flag():
-                            for f in future_to_cell:
-                                f.cancel()
-                            break
-                        clip, cell_str = future_to_cell[future]
-                        _bump_job_done(
-                            _generate_job_state, len(clip.get("times") or [])
-                        )
-                        yield _cell_result(clip, cell_str, future.result)
+
+        for index, result, error in pipeline.cut_each(
+            to_generate, _generate_and_persist, cancel_flag=cancel_flag
+        ):
+            if cancel_flag():
+                continue
+            clip, cell_str, _stale = to_generate[index]
+            _bump_job_done(_generate_job_state, len(clip.get("times") or []))
+            if error:
+                yield _ndjson_line({"cell": cell_str, "ok": False, "error": str(error)})
             else:
-                for clip, cell_str, stale in to_generate:
-                    if cancel_flag():
-                        break
-                    _bump_job_done(_generate_job_state, len(clip.get("times") or []))
-                    yield _cell_result(
-                        clip,
-                        cell_str,
-                        functools.partial(_generate_and_persist, clip, stale),
-                    )
+                yield _cell_result(clip, cell_str, *result)
 
         for cs in cell_strings:
             if str(cs).lower() not in clip_cells:
@@ -2879,16 +2836,14 @@ def api_generate_intake() -> FlaskResponse:
     _intake_cancel_event.clear()
     cancel_flag = _intake_cancel_event.is_set
 
-    def _run_item(idx: int, item: dict[str, Any]) -> str:
+    def _run_item(idx: int) -> str:
         # Record in the worker, so a client disconnect never discards finished work.
-        result: dict[str, Any]
         try:
             result = _process_intake_item(
-                item, output_format, study, index=idx, cancel_flag=cancel_flag
+                items[idx], output_format, study, index=idx, cancel_flag=cancel_flag
             )
-        except Exception as exc:
-            result = {"_ok": False, "_error": str(exc)}
-        _bump_job_done(_intake_job_state)
+        finally:
+            _bump_job_done(_intake_job_state)
         ok = result.pop("_ok", False)
         error = result.pop("_error", "")
         result.pop("_cancelled", None)
@@ -2906,33 +2861,14 @@ def api_generate_intake() -> FlaskResponse:
         started["stream"] = True
         _reset_job_state(_intake_job_state, len(items))
         try:
-            workers = pipeline._resolve_clip_workers()
-            # Same labels as pipeline._parallel_map_ordered: CLIP_PARALLEL_WORKERS
-            # drives this pool too.
-            _worker = profiling.bind(profiling.timed("pipeline.clip")(_run_item))
-            if workers >= 2 and len(items) >= 2:
-                with (
-                    profiling.span("pipeline.pool_wall"),
-                    video.encode_pool(min(workers, len(items))),
-                    concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
-                ):
-                    futures = [
-                        pool.submit(_worker, idx, item)
-                        for idx, item in enumerate(items)
-                    ]
-                    for future in concurrent.futures.as_completed(futures):
-                        yield future.result()
-                        if cancel_flag():
-                            # Cancel pending futures so workers see cancel_flag; stop
-                            # yielding once set.
-                            for f in futures:
-                                f.cancel()
-                            break
-            else:
-                for idx, item in enumerate(items):
-                    if cancel_flag():
-                        break
-                    yield _run_item(idx, item)
+            for idx, line, error in pipeline.cut_each(
+                range(len(items)), _run_item, cancel_flag=cancel_flag
+            ):
+                if error:
+                    line = _ndjson_line(
+                        {"index": idx, "ok": False, "error": str(error)}
+                    )
+                yield line
             if cancel_flag():
                 yield _ndjson_line({"cancelled": True})
         finally:
