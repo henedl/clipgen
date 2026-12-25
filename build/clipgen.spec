@@ -285,14 +285,11 @@ if sys.platform == "darwin":
             # OpenCV wheel is MACOSX_DEPLOYMENT_TARGET=13.0. Advertising 11
             # let Gatekeeper install on 11–13, then import failed at launch.
             "LSMinimumSystemVersion": "14.0",
-            # macOS raises a "find devices on your local network?" prompt on
-            # first launch because the app binds a TCP socket (the UI is served
-            # over loopback to the embedded webview). Without this key the
-            # prompt has no explanation, which reads as spyware. Denying it does
-            # not break anything: nothing outside 127.0.0.1 is ever contacted.
+            # macOS shows this when clipgen connects to another computer,
+            # such as a shared study.
             "NSLocalNetworkUsageDescription": (
-                "clipgen serves its own interface to the app window on this "
-                "Mac. Nothing is sent off your machine."
+                "clipgen connects to other computers on your network when you "
+                "join a shared study."
             ),
         },
     )
