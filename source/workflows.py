@@ -626,47 +626,32 @@ def _detector_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, A
     return out
 
 
-def _attach_ss_reference(
+def _reference_media(
     tool_name: str,
-    base_params: dict[str, Any],
-    params: dict[str, Any],
+    seconds: float,
     video_paths: list[str],
     region_coords: dict[str, Any],
-) -> bool:
-    """Self-extract a reference frame from the recording at ``reference_seconds``.
-
-    Similarity/scene/template/shape need reference image data that the canvas
-    can't upload; instead we crop the node's region from a frame at
-    ``reference_seconds``. Returns False when the frame can't be read so the
-    executor can short-circuit.
-    """
+) -> dict[str, Any]:
+    """Cut a detector's reference images from the recording; ValueError if unreadable."""
     import screenspace
     import video as video_mod
 
-    ref_ts = float(params.get("reference_seconds", 0.0) or 0.0)
-    source: tuple[str, float] | None = (video_paths[0], ref_ts)
     timeline = video_mod.timeline_or_none(video_paths)
-    if timeline is not None:
-        source = utils.resolve_timeline_segment(timeline, ref_ts)
-    frame = video_mod.extract_frame_at_timestamp(*source) if source else None
-    if frame is None:
-        return False
-    crop = screenspace.extract_region(frame, region_coords)
-    if tool_name == "similarity":
-        base_params["reference_frame"] = crop
-    elif tool_name == "template":
-        base_params["template_image"] = crop
-        screenspace.attach_capture_mask(
-            base_params, "template_image", "template_mask", region_coords
-        )
-    elif tool_name == "shape":
-        base_params["shape_image"] = crop
-        screenspace.attach_capture_mask(
-            base_params, "shape_image", "shape_mask", region_coords
-        )
-    elif tool_name == "scene":
-        base_params["reference_scenes"] = [{"name": "ref", "frame": crop}]
-    return True
+
+    def frame_at(at: float) -> Any | None:
+        source: tuple[str, float] | None = (video_paths[0], at)
+        if timeline is not None:
+            source = utils.resolve_timeline_segment(timeline, at)
+        return video_mod.extract_frame_at_timestamp(*source) if source else None
+
+    media: dict[str, Any] = {
+        "reference_timestamp": seconds,
+        "scene_references": [{"name": "ref", "timestamp": seconds}],
+    }
+    screenspace.extract_tool_media(media, tool_name, frame_at, region_coords)
+    # Left in, these would change the names of the events.
+    del media["reference_timestamp"], media["scene_references"]
+    return media
 
 
 def _run_ss_detector(
@@ -693,12 +678,16 @@ def _run_ss_detector(
     )
 
     base_params = _detector_scan_params(tool_name, params)
-    if "reference_seconds" in _DETECTOR_FIELDS[tool_name] and not _attach_ss_reference(
-        tool_name, base_params, params, paths, region_coords
-    ):
-        return _events_out(
-            src, __degraded__="Couldn't read the reference frame at the given time"
-        )
+    if "reference_seconds" in _DETECTOR_FIELDS[tool_name]:
+        seconds = float(params.get("reference_seconds") or 0)
+        try:
+            base_params.update(
+                _reference_media(tool_name, seconds, paths, region_coords)
+            )
+        except ValueError:
+            return _events_out(
+                src, __degraded__="Couldn't read the reference frame at the given time"
+            )
 
     task = screenspace_manifest.create_task(
         tool_name,

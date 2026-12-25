@@ -145,7 +145,7 @@ def test_region_forwards_polygon_points(tmp_path, monkeypatch):
     assert coords["shape"] == "polygon"
 
 
-def test_attach_ss_reference_keeps_shaped_capture_mask(monkeypatch):
+def test_reference_media_keeps_shaped_capture_mask(monkeypatch):
     import numpy as np
 
     frame = np.zeros((80, 80, 3), dtype=np.uint8)
@@ -157,11 +157,9 @@ def test_attach_ss_reference_keeps_shaped_capture_mask(monkeypatch):
         "h": 40,
         "mask_points": [[[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]]],
     }
-    params: dict[str, Any] = {}
-    assert workflows._attach_ss_reference(
-        "shape", params, {"reference_seconds": 0}, ["v.mp4"], coords
-    )
-    assert params["shape_mask"].shape == (40, 40)
+    media = workflows._reference_media("shape", 0, ["v.mp4"], coords)
+    assert set(media) == {"shape_image", "shape_mask"}
+    assert media["shape_mask"].shape == (40, 40)
 
 
 def test_workflow_resolve_videos_honours_filename_overrides(tmp_path, monkeypatch):
