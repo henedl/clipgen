@@ -621,7 +621,7 @@ the `check` skill before every commit.
   fail open. Document it; trust no forwarding headers.
 - Name-only identity makes author-only edit/delete and ownership an honour system.
 - DNS rebinding passed the Origin/Host comparison. Resolved: the dispatcher refuses a `Host`
-  it does not know (`collab.host_allowed`); `COLLAB_ALLOWED_NAMES` adds VPN, DNS and proxy names.
+  it does not know (`collab.host_allowed`); `COLLAB_ALLOWED_NAMES` adds VPN and DNS names.
 - Closing the desktop window still ends the session for everyone (confirm naming users is
   deferred).
 - A CLI re-transcription in another process skips the re-anchor hook; those comments become
