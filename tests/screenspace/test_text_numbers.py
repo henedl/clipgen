@@ -621,3 +621,82 @@ class TestResolveOcrModel:
     def test_unknown_language_raises(self):
         with pytest.raises(ValueError, match="Unsupported"):
             screenspace._resolve_ocr_model(["ch_sim"])
+
+
+class TestIconReadings:
+    CROP = np.zeros((20, 60, 3), dtype=np.uint8)
+
+    @staticmethod
+    def _fake_reads(monkeypatch, *texts):
+        engine = _FakeEngine([(_BOX, text, 0.9) for text in texts])
+        monkeypatch.setattr(screenspace_ocr, "_build_ocr_reader", lambda _m: engine)
+
+    @pytest.mark.parametrize(
+        ("text", "kept"),
+        [
+            ("自", False),
+            ("スタート", False),
+            ("自 十", False),
+            ("十 +", False),
+            ("金 1234", True),
+            ("王伟: hello", True),
+            ("Café", True),
+            ("†", True),
+        ],
+    )
+    def test_lone_characters_dropped(self, monkeypatch, text, kept):
+        self._fake_reads(monkeypatch, text)
+        readings = screenspace_ocr._ocr_region_readings(self.CROP)
+        assert [r[1] for r in readings] == ([text] if kept else [])
+
+    @pytest.mark.parametrize(
+        ("langs", "kept"),
+        [
+            (["en"], False),
+            (["es"], False),
+            (["fr"], False),
+            (["de"], False),
+            (["en", "fr"], False),
+            (["zh"], True),
+            (["ja"], True),
+            (["en", "ja"], True),
+            (["ko"], True),
+        ],
+    )
+    def test_only_western_languages_filter(self, monkeypatch, langs, kept):
+        self._fake_reads(monkeypatch, "自")
+        readings = screenspace_ocr._ocr_region_readings(self.CROP, languages=langs)
+        assert bool(readings) is kept
+
+    def test_numbers_keep_their_value(self, monkeypatch):
+        self._fake_reads(monkeypatch, "自", "金 1234")
+        region = {"x": 0, "y": 0, "w": 60, "h": 20}
+        params = {"operator": "eq", "target_value": 1234}
+        tool = screenspace.TOOLS["numbers"]
+        readout = tool.explain_frame(self.CROP, region, params, {})
+        assert [(r["text"], r["value"]) for r in readout["readings"]] == [
+            ("金 1234", 1234.0)
+        ]
+
+    def test_chinese_search_still_matches(self, monkeypatch):
+        self._fake_reads(monkeypatch, "开始")
+        monkeypatch.setattr(
+            screenspace_frames, "_probe_video_meta", lambda p: (30.0, 1.0)
+        )
+        monkeypatch.setattr(
+            screenspace_scans,
+            "scan_video_frames",
+            lambda v, r, i, cb, **k: cb(0.0, self.CROP),
+        )
+        region = {"x": 0, "y": 0, "w": 60, "h": 20}
+        found = screenspace.scan_text("/v.mp4", region, search_string="开始")
+        assert [r["text_found"] for r in found] == ["开始"]
+        step = {"type": "text", "search_string": "开始"}
+        matched, _detail = screenspace.check_frame_for_tool(
+            self.CROP, None, region, "text", step, {}, None
+        )
+        assert matched
+
+    def test_korean_never_gains_chinese(self):
+        params = {"languages": ["ko"], "search_string": "开始"}
+        assert screenspace.ocr_languages(params) == ["ko"]

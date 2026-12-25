@@ -96,6 +96,7 @@ from screenspace_ocr import (
     _resolve_ocr_model,
     _score_numbers_readings,
     _score_text_readings,
+    ocr_languages,
     run_calibration_ocr,
 )
 

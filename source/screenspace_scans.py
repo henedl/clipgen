@@ -63,6 +63,7 @@ from screenspace_ocr import (
     _ocr_region_readings,
     _score_numbers_readings,
     _score_text_readings,
+    ocr_languages,
     parallel_ocr_reads,
 )
 from screenspace_frames import (
@@ -618,7 +619,7 @@ def scan_text(
         profile_kind="text",
         ocr_preprocess=ocr_preprocess,
         require_consecutive=require_consecutive,
-        languages=languages,
+        languages=ocr_languages({**text_params, "languages": languages}),
         start_seconds=start_seconds,
         end_seconds=end_seconds,
         on_progress=on_progress,

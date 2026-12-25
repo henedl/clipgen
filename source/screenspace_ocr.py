@@ -269,6 +269,23 @@ def _number_matches(
     return False
 
 
+_CJK_RE = re.compile("[\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+
+
+def ocr_languages(params: dict[str, Any]) -> list[str]:
+    """The task's languages, plus Chinese when its search text needs it."""
+    langs = params.get("languages") or ["en"]
+    if "ko" not in langs and _CJK_RE.search(params.get("search_string") or ""):
+        return [*langs, "zh"]
+    return langs
+
+
+def _is_icon_reading(text: str) -> bool:
+    """Whether *text* holds Chinese or Japanese and no other letter or digit."""
+    rest = _CJK_RE.sub("", text)
+    return rest != text and not any(c.isalnum() for c in rest)
+
+
 def _ocr_region_readings(
     region_pixels: np.ndarray,
     *,
@@ -285,6 +302,8 @@ def _ocr_region_readings(
     bbox center falls outside every contour. OCR still sees the full rect, since
     masking glyph pixels would corrupt recognition. Centers normalize by the
     *post-preprocess* shape so the test survives the OCR upscale.
+
+    Scans of Western languages drop Chinese-only readings, mostly misread icons.
     """
     langs = languages or ["en"]
     pixels = _preprocess_for_ocr(region_pixels) if preprocess else region_pixels
@@ -301,6 +320,8 @@ def _ocr_region_readings(
                     mask_points,
                 )
             ]
+    if {"en", "es", "fr", "de"}.issuperset(langs):
+        readings = [r for r in readings if not _is_icon_reading(r[1])]
     return readings
 
 
@@ -530,11 +551,10 @@ def run_calibration_ocr(
     pins share readings — ``integers_only`` and the numeric operators are
     applied at scoring time, not here.
     """
-    languages = params.get("languages") or ["en"]
     pixels = extract_region(frame, region)
     return _ocr_region_readings(
         pixels,
-        languages=languages,
+        languages=ocr_languages(params),
         preprocess=params.get("ocr_preprocess", False),
         mask_points=region.get("mask_points"),
     )
