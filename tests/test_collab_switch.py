@@ -1024,6 +1024,21 @@ def test_guest_folder_listing_stays_inside_shared_roots(
     assert outside.status_code == 403
 
 
+@pytest.mark.parametrize(
+    "route", ["/collab/api/folders", "/api/spreadsheets/mindnode/thumb"]
+)
+def test_unshared_guest_path_is_never_touched(
+    client, collab_on, monkeypatch, tmp_path, touched_paths, route
+):
+    monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", [str(tmp_path / "shared")])
+    for path, touched in (("/away/outsider", False), ("shared/outsider", True)):
+        reply = client.get(
+            route, query_string={"path": str(tmp_path / path)}, environ_base=REMOTE
+        )
+        assert (reply.status_code == 403) is not touched
+        assert any("outsider" in seen for seen in touched_paths) is touched
+
+
 def test_folder_listing_is_absent_while_off(client):
     assert client.get("/collab/api/folders").status_code == 404
 
