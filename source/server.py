@@ -70,7 +70,7 @@ import traceback
 import uuid
 import webbrowser
 from collections import Counter
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -336,12 +336,17 @@ def _rebuild_artifact_index() -> None:
         _index_artifact(a)
 
 
-def _extend_generated_artifacts(artifacts: list[dict[str, Any]]) -> None:
-    """Upsert *artifacts* by id; a re-cut's old file is unlinked."""
+def _extend_generated_artifacts(
+    artifacts: list[dict[str, Any]], replaces: Sequence[dict[str, Any]] = ()
+) -> None:
+    """Upsert *artifacts* by id and drop *replaces*; their old files are unlinked."""
     if not artifacts:
         return
-    ids = {a.get("id") for a in artifacts if a.get("id")}
+    new_ids = {a.get("id") for a in artifacts if a.get("id")}
+    dropped = {a["id"] for a in replaces} - new_ids
+    ids = new_ids | dropped
     with _generated_output_lock:
+        _manifest_removals.update(dropped)
         superseded = [a for a in _generated_artifacts if a.get("id") in ids]
         collab.bump("clips")
         if superseded:
@@ -359,11 +364,17 @@ def _extend_generated_artifacts(artifacts: list[dict[str, Any]]) -> None:
 
 
 def _extend_generated_reels(reels: list[dict[str, Any]]) -> None:
+    """Upsert *reels* by id; a rebuilt reel's old file is unlinked."""
     if not reels:
         return
+    ids = {r["id"] for r in reels}
     with _generated_output_lock:
+        superseded = [r for r in _generated_reels if r.get("id") in ids]
+        _generated_reels[:] = [r for r in _generated_reels if r.get("id") not in ids]
         _generated_reels.extend(reels)
     collab.bump("clips")
+    new_files = {r.get("file") for r in reels}
+    _discard_artifact_files([r for r in superseded if r.get("file") not in new_files])
 
 
 def _release_busy(slot: str, token: str | None = None) -> None:
@@ -1580,6 +1591,7 @@ def _stream_process_reel(
             titlecard_duration_seconds=titlecard_duration_seconds,
         )
         if cancel_flag and cancel_flag():
+            _discard_artifact_files(reel_records)
             emit_event(
                 {
                     "ok": False,
@@ -1804,17 +1816,6 @@ def api_generate() -> FlaskResponse:
             # A cancelled build keeps its old cache; nothing would replace it.
             if cancel_flag():
                 return 0, []
-            # Drop stale records and files so regeneration reuses the same filename/id.
-            if stale:
-                pipeline.require_whisper_model([clip])
-                stale_ids = {a.get("id") for a in stale}
-                with _generated_output_lock:
-                    _generated_artifacts[:] = [
-                        a for a in _generated_artifacts if a.get("id") not in stale_ids
-                    ]
-                    _rebuild_artifact_index()
-                    _manifest_removals.update(str(i) for i in stale_ids if i)
-                _discard_artifact_files(stale)
             generated, artifacts = pipeline.process_clips(
                 [clip],
                 output_format=output_format,
@@ -1828,8 +1829,9 @@ def api_generate() -> FlaskResponse:
             if cancel_flag():
                 _discard_artifact_files(artifacts)
                 return 0, []
-            if generated > 0:
-                _extend_generated_artifacts(artifacts)
+            # A failed segment keeps its old clip.
+            complete = generated == len(clip.get("times") or [])
+            _extend_generated_artifacts(artifacts, stale if complete else ())
             return generated, artifacts
 
         def _cell_result(clip: Any, cell_str: str, fn: Callable[[], Any]) -> str:
@@ -2011,7 +2013,7 @@ def api_reel() -> FlaskResponse:
                 )
                 _apply_time_overrides(clips, reel_overrides)
 
-                # Cancelled during the sheet fetch: stop before a stale reel is deleted.
+                # Cancelled during the sheet fetch: stop before cutting.
                 if _reel_cancel_event.is_set():
                     yield _ndjson_line(
                         {
@@ -2065,19 +2067,6 @@ def api_reel() -> FlaskResponse:
                                 }
                             )
                             return
-                        # Stale reel (e.g. titlecards toggled): drop record + file.
-                        with _generated_output_lock:
-                            stale_id = reel.get("id")
-                            _generated_reels[:] = [
-                                r for r in _generated_reels if r.get("id") != stale_id
-                            ]
-                            _manifest_removals.add(str(stale_id))
-                        try:
-                            reel_path.unlink(missing_ok=True)
-                        except OSError:
-                            pass
-                        # Save now: a cancelled rebuild never saves.
-                        _save_manifest_quiet()
 
                 _reset_reel_job_state("reel")
                 cancel_flag = _reel_cancel_event.is_set

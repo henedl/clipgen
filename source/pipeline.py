@@ -1039,7 +1039,7 @@ def _transcribe_segments(
     ext = transcripts.get_transcript_extension()
     times = clip.get("times", [])
 
-    for seg_idx, (out_path, time_idx) in enumerate(segment_details):
+    for out_path, time_idx in segment_details:
         start_str, end_str = times[time_idx]
         start_sec = utils.timestamp_to_seconds(start_str) or 0.0
         end_sec = utils.timestamp_to_seconds(end_str) or 0.0
@@ -1055,7 +1055,7 @@ def _transcribe_segments(
                 start_str,
                 end_str,
                 artifact_type="transcript",
-                seg_idx=seg_idx,
+                seg_idx=time_idx,
             )
             artifact["id"] += "_transcript"
             artifact["transcriptFormat"] = config.TRANSCRIBE_FORMAT
