@@ -33,7 +33,6 @@ STYLES: dict[str, str] = {
     "mode.reellate": "bold magenta",
     "mode.format": "bold yellow",
     "mode.chronologic": "bold green",
-    "mode.browse": "bold white",
     "mode.batch": "bold purple",
     "mode.range": "bold plum3",
     "mode.category": "bold cyan",
@@ -62,7 +61,6 @@ _CODES = {
     "magenta": "35",
     "purple": "35",
     "cyan": "36",
-    "white": "37",
     "orange3": "38;5;172",
     "light_pink3": "38;5;174",
     "plum3": "38;5;176",
@@ -235,13 +233,11 @@ class Progress:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def add_task(self, description: str, total: float | None = None) -> int:
+    def add_task(self, description: str, total: float | None = None) -> None:
         self.description, self.total, self.completed = description, total, 0.0
-        return 0
 
     def update(
         self,
-        task: int = 0,
         *,
         advance: float = 0,
         completed: float | None = None,

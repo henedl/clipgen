@@ -363,7 +363,6 @@ def test_probe_video_properties_parses_output(monkeypatch, tmp_path):
         "audio_track_count": 1,
         "fps": 0.0,
         "duration": 0.0,
-        "nb_frames": 0,
         "start_time": 0.0,
         "video_timescale": 15360,
     }
@@ -1114,7 +1113,6 @@ def test_get_file_duration_returns_rounded_probe_duration(monkeypatch, tmp_path)
             "audio_tracks": [],
             "fps": 30.0,
             "duration": 99.4,
-            "nb_frames": 0,
         }
 
     monkeypatch.setattr(video, "probe_video_properties", fake_probe)

@@ -1003,7 +1003,7 @@ def test_process_reel_releases_reservation_on_concat_failure(
         lambda clips_list, **kwargs: ([([(str(part_path), 0)], [], [], True)], set()),
     )
     monkeypatch.setattr(pipeline.video, "concatenate_clips", lambda *a, **k: False)
-    monkeypatch.setattr(pipeline.utils, "use_progress", lambda: False)
+    monkeypatch.setattr(pipeline.utils, "use_styling", lambda: False)
 
     clips = [make_clip()]
     result, records = pipeline.process_reel(clips)
@@ -1031,7 +1031,7 @@ def test_process_reel_releases_output_when_concat_raises(
         raise KeyboardInterrupt
 
     monkeypatch.setattr(pipeline.video, "concatenate_clips", interrupted)
-    monkeypatch.setattr(pipeline.utils, "use_progress", lambda: False)
+    monkeypatch.setattr(pipeline.utils, "use_styling", lambda: False)
     with pytest.raises(KeyboardInterrupt):
         pipeline.process_reel([make_clip()])
     assert not [p for p in output_dir.iterdir() if "reel" in p.name]
@@ -1048,7 +1048,7 @@ def test_process_reel_releases_caller_reserved_output_when_no_clips(
     monkeypatch.setattr(
         pipeline, "_run_clip_pipeline", lambda clips_list, **kwargs: ([], set())
     )
-    monkeypatch.setattr(pipeline.utils, "use_progress", lambda: False)
+    monkeypatch.setattr(pipeline.utils, "use_styling", lambda: False)
 
     reserved = pipeline.files.get_unique_filename("study_P01_chronologic.mp4")
     assert pipeline.Path(reserved).is_file()  # 0-byte placeholder created

@@ -817,7 +817,6 @@ class TestTranscribeVideoWhisperKwargs:
                 "audio_tracks": [],
                 "fps": 60.0,
                 "duration": 10.0,
-                "nb_frames": 600,
             }
 
         import video as video_mod
@@ -849,7 +848,6 @@ def _multitrack_probe(*labels):
             "video_codec": "h264",
             "fps": 60.0,
             "duration": 10.0,
-            "nb_frames": 600,
             "audio_tracks": [
                 {"index": i, "title": label, "handler": "", "label": label}
                 for i, label in enumerate(labels)

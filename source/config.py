@@ -8,7 +8,6 @@ Sections
   Files & Durations    Clip limits, gallery, manifests, server port, workers
   Screenspace          Analysis thresholds, sampling, matching, performance
   Highlights Reel      Duration budget and scoring weights
-  Browse Mode          Interactive table display settings
   Spreadsheet Commands Special command keywords for document selection
   Display / Preview    Text truncation limits
   Timestamps           Format constants for timestamp parsing
@@ -19,10 +18,7 @@ Sections
   Settings Metadata    Descriptions and Studio UI metadata
 """
 
-import linecache
 import os
-import re
-import sys
 import threading
 from typing import Any
 
@@ -76,7 +72,7 @@ WORKSHEET_PRIORITY: list[str] = [  # tried in order before falling back to first
     "Dataset",
 ]
 DEBUGGING: bool = (
-    False  # enables debug_ic output, skips ffmpeg execution, returns stub transcripts
+    False  # prints debug lines, skips ffmpeg execution, returns stub transcripts
 )
 PROFILING: bool = False  # opt-in perf instrumentation (--profile); never changes behavior, only measures
 PROFILE_DEEP: str = (
@@ -88,37 +84,6 @@ QUIET: int = 0
 STANDARD: int = 1
 VERBOSE: int = 2
 VERBOSITY: int = STANDARD
-
-
-def debug_ic(*args: Any) -> Any:
-    """Print each argument's source text and value to stderr while DEBUGGING."""
-    if not DEBUGGING:
-        return None
-    caller = sys._getframe(1)
-    line = linecache.getline(caller.f_code.co_filename, caller.f_lineno)
-    match = re.search(r"debug_ic\((.*)\)", line)
-    names = _split_args(match.group(1)) if match else []
-    if len(names) != len(args):
-        names = [""] * len(args)
-    parts = [f"{n}: {a!r}" if n else repr(a) for n, a in zip(names, args, strict=True)]
-    sys.stderr.write("! DEBUG ic| " + ", ".join(parts) + "\n")
-    return args[0] if len(args) == 1 else args or None
-
-
-def _split_args(text: str) -> list[str]:
-    """Split call-argument text on top-level commas."""
-    parts, depth, start = [], 0, 0
-    for i, ch in enumerate(text):
-        if ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth -= 1
-        elif ch == "," and depth == 0:
-            parts.append(text[start:i].strip())
-            start = i + 1
-    parts.append(text[start:].strip())
-    return [p for p in parts if p]
-
 
 # Request-thread writers of this module hold it; readers snapshot attributes.
 SETTINGS_LOCK = threading.RLock()
@@ -479,12 +444,6 @@ HIGHLIGHTS_WEIGHT_SEVERITY: float = (
 )
 HIGHLIGHTS_WEIGHT_UNIQUENESS: float = 0.5  # scoring weight for participant uniqueness
 HIGHLIGHTS_WEIGHT_KEYWORD: float = 0.3  # scoring weight for !key annotation
-
-# ── Browse Mode ──────────────────────────────────────────────────────
-BROWSE_LINES_TO_DISPLAY: int = 5  # Number of rows to show at once when browsing
-BROWSE_LINES_TO_SCROLL: int = 5  # Number of rows to move when scrolling up/down
-BROWSE_DESCRIPTION_MAX_WIDTH: int = 40  # Max width for description column in table
-BROWSE_TIMESTAMP_MAX_WIDTH: int = 15  # Max width for each timestamp column
 
 # ── Spreadsheet Commands ─────────────────────────────────────────────
 COMMAND_LIST_ALL: str = "all"

@@ -58,7 +58,6 @@ KNOWN_LONG: dict[str, int] = {
     "source/cli.py::main": 211,
     "source/cli_args.py::_add_screenspace_args": 215,
     "source/composer_server.py::_run_overlay_export": 155,
-    "source/interactive.py::browse_spreadsheet": 331,
     "source/pipeline.py::_process_reel": 271,
     "source/pipeline.py::_process_single_clip_segments": 199,
     "source/pipeline.py::process_clips": 227,

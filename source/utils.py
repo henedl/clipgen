@@ -132,15 +132,6 @@ class ReelInput(TypedDict):
     participants: list[str]
 
 
-class BrowseRow(TypedDict, total=False):
-    """Row data for browse mode display."""
-
-    row_num: int
-    category: str
-    description: str
-    timestamps: dict[str, str]
-
-
 # ---- Terminal styling ----
 
 
@@ -152,11 +143,6 @@ def use_styling() -> bool:
     if sys.stdout is None or not sys.stdout.isatty():
         return False
     return term.ansi_ok()
-
-
-def use_progress() -> bool:
-    """Check if live progress bars should be used."""
-    return use_styling()
 
 
 def style_print(text: str, style: str | None = None) -> None:
@@ -271,73 +257,14 @@ def info_print(message: str) -> None:
     _styled_print(message, message_style="info")
 
 
-# ---- Browse table and progress helpers ----
-
-
-def print_browse_table(
-    rows_data: list[BrowseRow], participant_headers: list[str]
-) -> None:
-    """Print browse rows as a styled table."""
-    columns: list[dict[str, Any]] = [
-        {"name": "Row", "justify": "right", "style": "bold", "width": 4},
-        {"name": "Category", "style": "yellow", "max_width": 15},
-        {"name": "Description", "max_width": config.BROWSE_DESCRIPTION_MAX_WIDTH},
-    ]
-    columns += [
-        {"name": p, "max_width": config.BROWSE_TIMESTAMP_MAX_WIDTH, "overflow": "fold"}
-        for p in participant_headers
-    ]
-    rows = [
-        [str(row["row_num"]), row["category"], row["description"]]
-        + [row["timestamps"].get(p) or "-" for p in participant_headers]
-        for row in rows_data
-    ]
-    print_table(columns, rows)
-
-
-def format_browse_rows_plain(
-    rows_data: list[BrowseRow], participant_headers: list[str]
-) -> str:
-    """Format browse rows as plain text for a pipe or NO_COLOR terminal.
-
-    Args:
-        rows_data: List of dicts with keys: row_num, category, description, timestamps (dict)
-        participant_headers: List of participant IDs
-
-    Returns:
-        Formatted plain text string
-    """
-    lines = ["-" * 60]
-
-    for row in rows_data:
-        lines.append(f"Row {row['row_num']}")
-        lines.append(f"  Category: {row['category']}")
-        lines.append(f"  Description: {row['description']}")
-
-        # Get participant timestamps
-        participant_data = []
-        for participant_id in participant_headers:
-            timestamp = row["timestamps"].get(participant_id)
-            if timestamp:
-                participant_data.append(f"    {participant_id}: {timestamp}")
-
-        if participant_data:
-            lines.append("  Participants:")
-            lines.extend(participant_data)
-        else:
-            lines.append("  Participants: (no timestamps)")
-
-        lines.append("  ---")
-
-    return "\n".join(lines)
+# ---- Progress helpers ----
 
 
 class ProgressScope:
     """One progress task, or an inert stand-in when progress bars are off."""
 
-    def __init__(self, progress: term.Progress | None, task: int | None) -> None:
+    def __init__(self, progress: term.Progress | None) -> None:
         self.progress = progress
-        self.task = task
         self.live = progress is not None
 
     def update(self, **kwargs: Any) -> None:
@@ -350,15 +277,16 @@ def progress_scope(label: str, total: int) -> Generator[ProgressScope]:
     """Run a block under one progress task; callers never branch on styling."""
     progress = create_progress_bar()
     if progress is None:
-        yield ProgressScope(None, None)
+        yield ProgressScope(None)
         return
     with progress:
-        yield ProgressScope(progress, progress.add_task(label, total=total))
+        progress.add_task(label, total=total)
+        yield ProgressScope(progress)
 
 
 def create_progress_bar() -> term.Progress | None:
     """A live progress bar, or None when progress bars are off."""
-    return term.Progress() if use_progress() else None
+    return term.Progress() if use_styling() else None
 
 
 T = TypeVar("T")
@@ -366,7 +294,7 @@ T = TypeVar("T")
 
 def run_with_spinner(message: str, callback: Callable[[], T]) -> T:
     """Run callback under a spinner; if progress is off, run callback only."""
-    if not use_progress():
+    if not use_styling():
         return callback()
     with term.Progress() as progress:
         progress.add_task(message)
@@ -1403,13 +1331,12 @@ def parse_timestamps(
     ``tests/test_js_helpers.py``.
     """
     if config.DEBUGGING:
-        config.debug_ic(cell_value, cell_ref)
+        debug_print(f"{cell_value=} {cell_ref=}")
     parsed_timestamps = []
     skipped_timestamps = []
     ignored_tokens = get_ignored_timestamp_tokens()
     raw_times = _split_timestamp_tokens(cell_value)
     if config.DEBUGGING:
-        config.debug_ic(raw_times)
         debug_print(f"raw_times content after split is {raw_times}")
         debug_print(f"Timestamp list raw_times is {len(raw_times)} entries long")
 
@@ -1421,7 +1348,7 @@ def parse_timestamps(
         pair = _parse_single_timestamp_token(token, clock=clock)
         if pair is not None:
             if config.DEBUGGING and len(pair) == 2:
-                config.debug_ic(pair)
+                debug_print(f"{pair=}")
             parsed_timestamps.append(pair)
         elif token and token not in ignored_tokens:
             skipped_timestamps.append(token)
@@ -1429,7 +1356,7 @@ def parse_timestamps(
     # Report skipped timestamps: list up to MAX_SKIPPED_TIMESTAMPS_TO_SHOW, then "... and N more"
     if skipped_timestamps:
         if config.DEBUGGING:
-            config.debug_ic(skipped_timestamps)
+            debug_print(f"{skipped_timestamps=}")
         # Only show detailed skipped-timestamp warnings at verbose verbosity.
         if config.VERBOSITY >= config.VERBOSE:
             cell_info = f" in cell {cell_ref}" if cell_ref else ""
@@ -1449,7 +1376,7 @@ def parse_timestamps(
             )
 
     if config.DEBUGGING:
-        config.debug_ic(parsed_timestamps)
+        debug_print(f"{parsed_timestamps=}")
     return parsed_timestamps
 
 

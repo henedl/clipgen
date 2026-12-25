@@ -73,7 +73,6 @@ def _count_input_calls() -> dict[str, int]:
 def test_prompts_go_through_read_user_input() -> None:
     """Interactive prompts use utils.read_user_input(), which handles keywords."""
     baseline = {
-        "interactive.py": 1,  # raw-terminal key echo: reads the rest of a line
         "utils.py": 1,  # read_user_input's own input() call
     }
     _assert_frozen(_count_input_calls(), baseline, "bare input()")

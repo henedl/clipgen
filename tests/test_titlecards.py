@@ -123,7 +123,6 @@ def test_wrap_clip_with_cards_single_encode_happy_path(monkeypatch, make_clip):
             ],
             "fps": 30.0,
             "duration": 12.0,
-            "nb_frames": 360,
         },
     )
     monkeypatch.setattr(
@@ -193,7 +192,6 @@ def test_wrap_clip_with_cards_title_only_fallback(monkeypatch, make_clip):
             ],
             "fps": 30.0,
             "duration": 8.0,
-            "nb_frames": 240,
         },
     )
     monkeypatch.setattr(
@@ -239,7 +237,6 @@ def test_wrap_clip_with_cards_no_audio_drops_audio_stream(monkeypatch, make_clip
             "audio_tracks": [],
             "fps": 30.0,
             "duration": 4.0,
-            "nb_frames": 120,
         },
     )
     monkeypatch.setattr(
@@ -295,7 +292,6 @@ def test_wrap_clip_with_cards_no_cards_is_noop(monkeypatch, make_clip):
             ],
             "fps": 30.0,
             "duration": 4.0,
-            "nb_frames": 120,
         },
     )
     monkeypatch.setattr(titlecards, "build_titlecard_frame", lambda *_a, **_k: None)
@@ -330,7 +326,6 @@ _COPY_SAFE_PROBE = {
     ],
     "fps": 30.0,
     "duration": 12.0,
-    "nb_frames": 360,
     "video_timescale": 15360,
 }
 
@@ -785,7 +780,6 @@ def test_wrap_reencode_uses_fast_preset(monkeypatch, make_clip):
             ],
             "fps": 30.0,
             "duration": 12.0,
-            "nb_frames": 360,
         },
     )
     monkeypatch.setattr(
@@ -854,7 +848,6 @@ def test_pipeline_wraps_clip_without_forcing_source_resolution(monkeypatch, make
             ],
             "fps": 30.0,
             "duration": 60.0,
-            "nb_frames": 1800,
         }
 
     monkeypatch.setattr(pipeline.video, "probe_video_properties", fake_probe)

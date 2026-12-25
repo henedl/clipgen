@@ -144,7 +144,8 @@ _orchestrator: "AgentOrchestrator"
 
 # Delayed post-Stop unload per model name; a new run for it cancels the timer.
 _pending_model_unloads: dict[str, threading.Timer] = {}
-_pending_model_unloads_lock = threading.Lock()
+# Reentrant: a timer reschedules itself while holding it.
+_pending_model_unloads_lock = threading.RLock()
 
 
 def _download_state() -> dict[str, Any]:
@@ -172,10 +173,6 @@ _llm_downloads = JobRegistry(
 )
 
 
-# Retry period for an unload deferred by another run on the model.
-_UNLOAD_RETRY_SECONDS = 5.0
-
-
 def _model_busy(model: str) -> bool:
     """True while an agent, an investigation or any open request uses *model*."""
     busy = {llm_client.model_name(m) for m in _orchestrator.busy_models()}
@@ -183,41 +180,30 @@ def _model_busy(model: str) -> bool:
 
 
 def _schedule_model_unload(model: str) -> None:
-    """Schedule a model unload after ``config.LLM_UNLOAD_DELAY_SECONDS``.
+    """Unload *model* after ``config.LLM_UNLOAD_DELAY_SECONDS``.
 
-    Replaces any pending unload timer for the same model so the delay always
-    measures from the most recent Stop. While another run uses the model, the
-    unload retries until that run ends; a new agent run cancels it.
+    Replaces a pending timer, and retries while another run uses the model.
     """
-    if float(config.LLM_UNLOAD_DELAY_SECONDS) <= 0 and not _model_busy(model):
-        llm_client.unload_if_idle(model)
-        return
-    with _pending_model_unloads_lock:
-        _start_unload_timer(model)
-
-
-def _start_unload_timer(model: str) -> None:
-    """Set *model*'s unload timer; the caller holds ``_pending_model_unloads_lock``."""
 
     def _unload() -> None:
         with _pending_model_unloads_lock:
             if _pending_model_unloads.get(model) is not timer:
                 return  # cancelled or replaced while it fired
             if _model_busy(model):
-                _start_unload_timer(model)  # retry once the other run ends
+                _schedule_model_unload(model)
                 return
             del _pending_model_unloads[model]
         # False when a run started just now; it keeps the model.
         llm_client.unload_if_idle(model)
 
-    delay = float(config.LLM_UNLOAD_DELAY_SECONDS)
-    timer = threading.Timer(delay if delay > 0 else _UNLOAD_RETRY_SECONDS, _unload)
-    timer.daemon = True
-    existing = _pending_model_unloads.get(model)
-    if existing is not None:
-        existing.cancel()
-    _pending_model_unloads[model] = timer
-    timer.start()
+    with _pending_model_unloads_lock:
+        timer = threading.Timer(config.LLM_UNLOAD_DELAY_SECONDS, _unload)
+        timer.daemon = True
+        existing = _pending_model_unloads.get(model)
+        if existing is not None:
+            existing.cancel()
+        _pending_model_unloads[model] = timer
+        timer.start()
 
 
 def _cancel_pending_unload(model: str) -> None:
