@@ -58,6 +58,7 @@ from screenspace_ocr import (
     _VALID_OPERATORS,
     _ocr_input_size,
     _ocr_region_readings,
+    _resolve_ocr_model,
     _score_numbers_readings,
     _score_text_readings,
     explain_numbers_readings,
@@ -944,7 +945,7 @@ class ChangeTool(AnalysisTool):
         },
         "noise_threshold": {
             "label": "Noise floor",
-            "min": 0,
+            "min": 1,
             "max": 100,
             "step": 1,
             "advanced": True,
@@ -1797,7 +1798,7 @@ class InactivityTool(AnalysisTool):
         "threshold": {
             "label": "Sensitivity",
             "help": "How much change still counts as still; raise for more hits",
-            "min": 0,
+            "min": 1,
             "max": 30,
             "step": 1,
         },
@@ -1871,7 +1872,7 @@ class BoundaryTool(AnalysisTool):
         "threshold": {
             "label": "Min jump",
             "help": "Smallest frame-to-frame change that marks a screen change",
-            "min": 0,
+            "min": 1,
             "max": 64,
             "step": 1,
         },
@@ -2194,6 +2195,53 @@ def tool_param_schema(tool: AnalysisTool) -> dict[str, Any] | None:
         "required": list(tool.required_params),
         "additionalProperties": False,
     }
+
+
+def _check_pairs(params: dict[str, Any], context: str) -> None:
+    """Refuse settings that are valid alone but not together."""
+    cap = params.get("max_matches")
+    if cap and params.get("min_matches", 1) > cap:
+        raise ValueError(f"{context}min_matches must not exceed max_matches")
+    for low, high in (("scale_min", "scale_max"), ("scale_y_min", "scale_y_max")):
+        if low in params and high in params and params[low] > params[high]:
+            raise ValueError(f"{context}{low} must not exceed {high}")
+    if "languages" in params:
+        try:
+            _resolve_ocr_model(params["languages"])
+        except ValueError as exc:
+            raise ValueError(f"{context}{exc}") from exc
+
+
+def check_params(
+    tool_type: str, params: dict[str, Any], context: str = "", partial: bool = False
+) -> None:
+    """Check *params* against the tool's schema and drop unset ones, in place.
+
+    Raises ``ValueError``, its message starting with *context*. Undeclared keys
+    pass. *partial* lets required settings be missing or blank.
+    """
+    tool = TOOLS[tool_type]
+    schema = tool_param_schema(tool)
+    assert schema is not None  # multitool has none; its steps are checked instead
+    # An uploaded image replaces the reference frame.
+    uploaded = tool.reference is not None and params.get(tool.reference[0])
+    for name, spec in schema["properties"].items():
+        value = params.get(name)
+        if value is None or (partial and value == ""):
+            params.pop(name, None)
+            optional = partial or (uploaded and name == "reference_timestamp")
+            if name in schema["required"] and not optional:
+                raise ValueError(f"{context}{name} is required")
+        else:
+            utils.check_schema(spec, value, f"{context}{name}")
+    _check_pairs(params, context)
+    # Values that change nothing stay out of the saved task.
+    if params.get("color_mode") != "presence":
+        params.pop("color_mode", None)
+        params.pop("min_coverage", None)
+    for name in ("min_hold", "min_coverage"):
+        if not params.get(name):
+            params.pop(name, None)
 
 
 def tool_param_ui(tool: AnalysisTool) -> dict[str, dict[str, Any]]:

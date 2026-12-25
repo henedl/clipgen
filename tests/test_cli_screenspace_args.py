@@ -360,17 +360,56 @@ def test_ss_parse_scene_ref_valid(raw, expected):
 
 
 @pytest.mark.parametrize(
-    "raw,match",
+    "raw",
     [
-        pytest.param("menu", None, id="missing-timestamp"),
-        pytest.param("menu:soon", None, id="nonnumeric-timestamp"),
-        pytest.param("menu:12.5:1.5", "between 0 and 1", id="threshold-too-high"),
-        pytest.param("menu:12.5:-0.1", "between 0 and 1", id="threshold-negative"),
+        pytest.param("menu", id="missing-timestamp"),
+        pytest.param("menu:soon", id="nonnumeric-timestamp"),
     ],
 )
-def test_ss_parse_scene_ref_invalid_raises(raw, match):
-    with pytest.raises(ValueError, match=match):
+def test_ss_parse_scene_ref_invalid_raises(raw):
+    with pytest.raises(ValueError):
         cli_screenspace._ss_parse_scene_ref(raw)
+
+
+@pytest.mark.parametrize(
+    ("task_type", "flags", "message"),
+    [
+        ("change", {"ss_threshold": 1.5}, "threshold must be at most 1"),
+        ("change", {"ss_threshold": 0.5, "ss_interval": 0}, "interval must be greater"),
+        ("inactivity", {"ss_threshold": 0.5}, "threshold must be greater than 0"),
+        ("timelapse", {"ss_speedup": 0.5}, "speedup_factor must be at least 1"),
+        (
+            "shape",
+            {"ss_reference_timestamp": 1.0, "ss_scale_steps": 99},
+            "scale_steps must be at most 12",
+        ),
+        (
+            "color",
+            {
+                "ss_target_color": "#FF0000",
+                "ss_tolerance": "20,30,30",
+                "ss_color_mode": "presence",
+                "ss_min_area": 150.0,
+            },
+            "min_coverage must be at most 1",
+        ),
+        ("scene", {"ss_scene_ref": ["menu:12.5:1.5"]}, "threshold must be at most 1"),
+        ("scene", {"ss_scene_ref": ["menu:12.5:-0.1"]}, "threshold must be greater"),
+    ],
+)
+def test_ss_build_params_refuses_out_of_range(task_type, flags, message):
+    with pytest.raises(ValueError, match=message):
+        cli_screenspace._ss_build_params(
+            _ss_args(**flags), task_type, {}, lambda _ts: None
+        )
+
+
+def test_ss_threshold_is_whole_for_inactivity():
+    params = cli_screenspace._ss_build_params(
+        _ss_args(ss_threshold=12.0), "inactivity", {}, lambda _ts: None
+    )
+    assert params["threshold"] == 12
+    assert isinstance(params["threshold"], int)
 
 
 # ---- Listing helpers ----

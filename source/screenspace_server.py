@@ -723,16 +723,8 @@ def _make_pin_ocr_reader(
 
 def _calibration_interval(task_type: str, parameters: dict[str, Any]) -> float:
     """Companion-frame interval for change/flow/inactivity (and multitool step 0)."""
-    if task_type == "multitool":
-        steps = parameters.get("steps", [])
-        raw = steps[0].get("interval") if steps else None
-    else:
-        raw = parameters.get("interval")
-    try:
-        val = float(raw) if raw is not None else 0.0
-    except (TypeError, ValueError):
-        val = 0.0
-    return val if val > 0 else float(config.SCREENSPACE_DEFAULT_INTERVAL)
+    source = parameters["steps"][0] if task_type == "multitool" else parameters
+    return float(source.get("interval") or config.SCREENSPACE_DEFAULT_INTERVAL)
 
 
 def _scoring_request(
@@ -804,6 +796,7 @@ def _scoring_request(
         all_known_regions,
         region_coords,
         resolve_region,
+        partial=True,
     )
     return task_type, participant, parameters, region_coords
 
@@ -2004,16 +1997,8 @@ def _validate_task_request(
             logic = step_v.get("logic")
             if logic is not None and logic not in ("AND", "NOT"):
                 raise ApiError(f"Step {i}: logic must be 'AND' or 'NOT'")
-            offset = step_v.get("offset")
-            if offset is not None:
-                if i == 0:
-                    raise ApiError("Step 0: offset is not allowed on the first step")
-                if (
-                    not isinstance(offset, dict)
-                    or offset.get("min") is None
-                    or offset.get("max") is None
-                ):
-                    raise ApiError(f"Step {i}: offset requires numeric min and max")
+            if i == 0 and step_v.get("offset") is not None:
+                raise ApiError("Step 0: offset is not allowed on the first step")
 
     all_known_regions = _combined_region_lookup()
     requested_region: dict[str, Any] | None = None
@@ -2050,59 +2035,36 @@ def _validate_task_request(
     )
 
 
-def _coerce_tool_spec(spec: dict[str, Any], tool_type: str, context: str = "") -> None:
-    """Coerce one tool spec's type-specific fields (task params or a multitool step).
-
-    Mutates *spec* in place; raises ``ValueError`` on bad input. *context* prefixes
-    error messages (e.g. ``"Step 0: "``). Shared by the task-level and per-step paths.
-    """
-    tool_spec = screenspace.TOOLS.get(tool_type)
-    needs_reference_ts = tool_spec is not None and (
-        bool(tool_spec.reference_region_param)
-        or (tool_spec.reference is not None and not spec.get(tool_spec.reference[0]))
-    )
-    if needs_reference_ts:
-        spec["reference_timestamp"] = _coerce_float(
-            spec.get("reference_timestamp"),
-            "reference_timestamp",
-            required=True,
-            context=context,
-        )
-    elif tool_type == "scene":
-        spec["scene_references"] = _validate_scene_references(
-            spec.get("scene_references"),
-            context=context,
-        )
-    elif tool_type in ("text", "numbers"):
-        _coerce_ocr_controls(spec, context=context)
-    elif tool_type == "color":
-        _coerce_color_controls(spec, context=context)
-    if tool_type == "template":
-        _coerce_template_controls(spec, context=context)
-    elif tool_type == "shape":
-        _coerce_shape_controls(spec, context=context)
+def _check_offset(step: dict[str, Any], context: str) -> None:
+    """Check a multitool step's time window, in seconds from the previous match."""
+    if step.get("offset") is None:
+        return
+    bound = config.SCREENSPACE_MULTITOOL_MAX_OFFSET_SECONDS
+    side = {"type": "number", "minimum": -bound, "maximum": bound}
+    schema = {
+        "type": "object",
+        "properties": {"min": side, "max": side},
+        "required": ["min", "max"],
+    }
+    utils.check_schema(schema, step["offset"], f"{context}offset")
+    if step["offset"]["min"] > step["offset"]["max"]:
+        raise ValueError(f"{context}offset min must be <= max")
 
 
-def _coerce_task_params(task_type: str, parameters: dict[str, Any]) -> dict[str, Any]:
-    """Coerce and validate type-specific parameter values.
-
-    Returns the updated parameters; raises ``ApiError`` (400) on a bad value.
-    """
+def _check_task_params(
+    task_type: str, parameters: dict[str, Any], partial: bool = False
+) -> None:
+    """Check a task's settings, or each multitool step's; ``ApiError`` (400) if bad."""
     try:
         if task_type == "multitool":
-            for i, step in enumerate(parameters.get("steps", [])):
-                step_context = f"Step {i}: "
-                _coerce_tool_spec(step, step.get("type", ""), context=step_context)
-                _coerce_offset(step, context=step_context)
+            for i, step in enumerate(parameters["steps"]):
+                context = f"Step {i}: "
+                screenspace.check_params(step["type"], step, context, partial)
+                _check_offset(step, context)
         else:
-            _coerce_tool_spec(parameters, task_type)
-            tool_spec = screenspace.TOOLS.get(task_type)
-            if tool_spec and "min_hold" in tool_spec.param_schema:
-                _coerce_min_hold(parameters)
+            screenspace.check_params(task_type, parameters, partial=partial)
     except ValueError as exc:
         raise ApiError(str(exc)) from exc
-
-    return parameters
 
 
 def _prepare_multitool_steps(
@@ -2175,14 +2137,16 @@ def _prepare_task_media(
     all_known_regions: dict[str, Any],
     region_coords: dict[str, Any],
     resolve_region_fn: Callable[..., dict[str, Any]],
+    partial: bool = False,
 ) -> dict[str, Any]:
-    """Coerce params, extract reference media, and resolve multitool steps.
+    """Check params, extract reference media, and resolve multitool steps.
 
     Shared preparation pipeline for the task-creation and calibration routes: each
     resolves ``region_coords`` its own way (their region-naming rules differ) then
     hands off here. Returns the enriched parameters; raises ``ApiError`` (400).
+    *partial* lets required settings be missing, for scores on a half-filled panel.
     """
-    parameters = _coerce_task_params(task_type, parameters)
+    _check_task_params(task_type, parameters, partial)
 
     frame_at = _participant_frame_extractor(participant)
     # Template/shape cut the sample from ``reference_region`` (persisted for re-runs) while
@@ -2648,223 +2612,17 @@ def api_events_bulk_include() -> FlaskResponse:
 # ---- Helpers ----
 
 
-def _coerce_float(
-    value: Any,
-    field_name: str,
-    *,
-    required: bool = False,
-    context: str = "",
-) -> float | None:
-    """Validate and coerce a request field to a finite float.
-
-    Returns None when value is None and required=False.
-    """
+def _coerce_float(value: Any, field_name: str) -> float | None:
+    """A request field as a finite float; None stays None."""
     if value is None:
-        if required:
-            raise ValueError(f"{context}{field_name} is required")
         return None
     try:
         number = float(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"{context}{field_name} must be a number") from exc
+        raise ValueError(f"{field_name} must be a number") from exc
     if not math.isfinite(number):
-        raise ValueError(f"{context}{field_name} must be a finite number")
+        raise ValueError(f"{field_name} must be a finite number")
     return number
-
-
-def _coerce_offset(step: dict[str, Any], *, context: str = "") -> None:
-    """Validate a multitool step's offset window in place.
-
-    A step's ``offset`` (idx > 0 only) declares a time window ``{min, max}`` in
-    seconds, relative to the previous step's matched frame. Both bounds must be
-    finite, ``min <= max``, and within ``±SCREENSPACE_MULTITOOL_MAX_OFFSET_SECONDS``
-    (clamped). Absence of ``offset`` means same-frame matching (unchanged behavior).
-    """
-    offset = step.get("offset")
-    if offset is None:
-        return
-    off_min = _coerce_float(
-        offset.get("min"), "offset min", required=True, context=context
-    )
-    off_max = _coerce_float(
-        offset.get("max"), "offset max", required=True, context=context
-    )
-    assert off_min is not None and off_max is not None  # required=True guarantees this
-    if off_min > off_max:
-        raise ValueError(f"{context}offset min must be <= max")
-    bound = config.SCREENSPACE_MULTITOOL_MAX_OFFSET_SECONDS
-    off_min = max(-bound, min(bound, off_min))
-    off_max = max(-bound, min(bound, off_max))
-    step["offset"] = {"min": off_min, "max": off_max}
-
-
-def _coerce_match_range(params: dict[str, Any], *, context: str = "") -> None:
-    """Validate min_matches / max_matches in place; a zero max means no cap."""
-    for key, floor in (("min_matches", 1), ("max_matches", 0)):
-        if params.get(key) is None:
-            params.pop(key, None)
-            continue
-        try:
-            count = int(params[key])
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(f"{context}{key} must be an integer") from exc
-        if count < floor:
-            raise ValueError(f"{context}{key} must be at least {floor}")
-        params[key] = count
-    cap = params.get("max_matches", 0)
-    if cap and params.get("min_matches", 1) > cap:
-        raise ValueError(f"{context}min_matches must not exceed max_matches")
-
-
-def _coerce_template_controls(params: dict[str, Any], *, context: str = "") -> None:
-    """Validate template-tool controls: template_scale and the match range."""
-    _coerce_match_range(params, context=context)
-    if "template_scale" in params and params["template_scale"] is not None:
-        scale = _coerce_float(
-            params["template_scale"], "template_scale", context=context
-        )
-        if scale is None or scale <= 0:
-            raise ValueError(f"{context}template_scale must be a positive number")
-        lo = config.SCREENSPACE_TEMPLATE_SCALE_MIN
-        hi = config.SCREENSPACE_TEMPLATE_SCALE_MAX
-        params["template_scale"] = max(lo, min(hi, scale))
-
-
-def _coerce_shape_controls(params: dict[str, Any], *, context: str = "") -> None:
-    """Validate shape-tool controls: scale ladders and the match range."""
-    _coerce_match_range(params, context=context)
-    for min_key, max_key, steps_key in (
-        ("scale_min", "scale_max", "scale_steps"),
-        ("scale_y_min", "scale_y_max", "scale_y_steps"),
-    ):
-        for key in (min_key, max_key):
-            if params.get(key) is None:
-                params.pop(key, None)
-                continue
-            val = _coerce_float(params[key], key, context=context)
-            if val is None or val <= 0:
-                raise ValueError(f"{context}{key} must be a positive number")
-            params[key] = max(
-                config.SCREENSPACE_SHAPE_SCALE_LIMIT_MIN,
-                min(config.SCREENSPACE_SHAPE_SCALE_LIMIT_MAX, val),
-            )
-        if (
-            min_key in params
-            and max_key in params
-            and params[min_key] > params[max_key]
-        ):
-            raise ValueError(f"{context}{min_key} must not exceed {max_key}")
-        if params.get(steps_key) is None:
-            params.pop(steps_key, None)
-            continue
-        try:
-            steps = int(params[steps_key])
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{context}{steps_key} must be an integer") from exc
-        params[steps_key] = max(1, min(config.SCREENSPACE_SHAPE_SCALE_STEPS_MAX, steps))
-
-
-def _coerce_ocr_controls(params: dict[str, Any], *, context: str = "") -> None:
-    """Validate optional OCR controls shared by Text and Numbers tools."""
-    langs = params.get("languages")
-    if langs is not None:
-        # Closed set (screenspace_ocr._OCR_LANG_TO_MODEL): unknown codes used to die mid-scan;
-        # refuse at creation.
-        valid = tuple(screenspace._OCR_LANG_TO_MODEL)
-        if (
-            not isinstance(langs, list)
-            or not langs
-            or any(lang not in valid for lang in langs)
-        ):
-            raise ValueError(
-                f"{context}languages must be a non-empty list drawn from {valid}"
-            )
-        # Known codes can still need two rec models (de+ko); refuse before queueing.
-        try:
-            screenspace._resolve_ocr_model([str(lang) for lang in langs])
-        except ValueError as exc:
-            raise ValueError(f"{context}{exc}") from exc
-    if "ocr_confidence_threshold" not in params:
-        return
-    threshold = _coerce_float(
-        params.get("ocr_confidence_threshold"),
-        "ocr_confidence_threshold",
-        required=True,
-        context=context,
-    )
-    if threshold is None or threshold < 0 or threshold > 1:
-        raise ValueError(f"{context}ocr_confidence_threshold must be between 0 and 1")
-    params["ocr_confidence_threshold"] = threshold
-
-
-def _coerce_min_hold(params: dict[str, Any], *, context: str = "") -> None:
-    """Clamp min_hold seconds to its limit; drop the default of 0."""
-    hold = _coerce_float(params.get("min_hold"), "min_hold", context=context)
-    if hold is None or hold <= 0:
-        params.pop("min_hold", None)
-        return
-    params["min_hold"] = min(config.SCREENSPACE_MIN_HOLD_MAX_SECONDS, hold)
-
-
-def _coerce_color_controls(params: dict[str, Any], *, context: str = "") -> None:
-    """Validate the optional Color mode controls.
-
-    ``color_mode`` is clamped to {"average", "presence"} (default "average",
-    dropped to keep the manifest clean). ``min_coverage`` (presence-only minimum
-    matching-pixel fraction) is clamped to [0, 1]; dropped when not in presence
-    mode or when it resolves to 0 (the default).
-    """
-    mode = params.get("color_mode")
-    if mode != "presence":
-        params.pop("color_mode", None)
-        params.pop("min_coverage", None)
-        return
-    params["color_mode"] = "presence"
-    raw = params.get("min_coverage")
-    if raw is None:
-        params.pop("min_coverage", None)
-        return
-    coverage = _coerce_float(raw, "min_coverage", required=True, context=context)
-    if coverage is None or coverage < 0 or coverage > 1:
-        raise ValueError(f"{context}min_coverage must be between 0 and 1")
-    if coverage == 0:
-        params.pop("min_coverage", None)
-    else:
-        params["min_coverage"] = coverage
-
-
-def _validate_scene_references(
-    scene_refs: Any, *, context: str = ""
-) -> list[dict[str, Any]]:
-    """Validate scene reference payloads and normalize numeric fields."""
-    if not scene_refs or not isinstance(scene_refs, list):
-        raise ValueError(f"{context}scene_references must be a non-empty list")
-    validated_refs = []
-    for i, ref_raw in enumerate(scene_refs):
-        if not isinstance(ref_raw, dict):
-            # ValueError by contract: the calling route turns it into a 400.
-            raise ValueError(f"{context}scene_references[{i}] must be an object")  # noqa: TRY004
-        ref_data = cast(dict[str, Any], ref_raw)
-        name = str(ref_data.get("name", "")).strip()
-        if not name:
-            raise ValueError(f"{context}scene_references[{i}].name is required")
-        ref: dict[str, Any] = {
-            "name": name,
-            "timestamp": _coerce_float(
-                ref_data.get("timestamp"),
-                f"scene_references[{i}].timestamp",
-                required=True,
-                context=context,
-            ),
-        }
-        if "threshold" in ref_data and ref_data.get("threshold") is not None:
-            ref["threshold"] = _coerce_float(
-                ref_data.get("threshold"),
-                f"scene_references[{i}].threshold",
-                context=context,
-            )
-        validated_refs.append(ref)
-    return validated_refs
 
 
 def _clean_task(task: dict[str, Any]) -> dict[str, Any]:

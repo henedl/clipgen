@@ -113,26 +113,7 @@ def _ss_parse_scene_ref(raw: str) -> dict[str, Any]:
         raise ValueError(
             f"Scene reference TIMESTAMP/THRESHOLD must be numeric (got {raw!r})"
         ) from exc
-    if "threshold" in ref and not (0.0 <= ref["threshold"] <= 1.0):
-        raise ValueError(
-            f"Scene reference THRESHOLD must be between 0 and 1 (got {raw!r})"
-        )
     return ref
-
-
-def _ss_match_range(args: argparse.Namespace, params: dict[str, Any]) -> None:
-    """Copy --ss-min-matches / --ss-max-matches into *params*, validated."""
-    low, cap = args.ss_min_matches, args.ss_max_matches
-    if low is not None:
-        if low < 1:
-            raise ValueError("--ss-min-matches must be at least 1")
-        params["min_matches"] = low
-    if cap is not None:
-        if cap < 0:
-            raise ValueError("--ss-max-matches must be 0 (no limit) or more")
-        params["max_matches"] = cap
-    if cap and (low or 1) > cap:
-        raise ValueError("--ss-min-matches must not exceed --ss-max-matches")
 
 
 def _ss_build_params(
@@ -143,7 +124,8 @@ def _ss_build_params(
 ) -> dict[str, Any]:
     """Build a `parameters` dict for create_task() from per-tool CLI flags.
 
-    Validates the flags ``task_type`` needs, then extracts reference media via *frame_at*.
+    Checks the flags ``task_type`` needs and their limits, then extracts
+    reference media via *frame_at*.
     """
     import screenspace
 
@@ -226,7 +208,6 @@ def _ss_build_params(
             raise ValueError("template task requires --ss-threshold FLOAT")
         params["reference_timestamp"] = args.ss_reference_timestamp
         params["threshold"] = args.ss_threshold
-        _ss_match_range(args, params)
 
     elif task_type == "shape":
         if args.ss_reference_timestamp is None:
@@ -244,7 +225,6 @@ def _ss_build_params(
         ):
             if getattr(args, f"ss_{key}") is not None:
                 params[key] = getattr(args, f"ss_{key}")
-        _ss_match_range(args, params)
 
     elif task_type == "scene":
         raw_refs = getattr(args, "ss_scene_ref", None) or []
@@ -265,12 +245,17 @@ def _ss_build_params(
     elif task_type == "inactivity":
         if args.ss_threshold is None:
             raise ValueError("inactivity task requires --ss-threshold FLOAT")
-        params["threshold"] = args.ss_threshold
+        params["threshold"] = int(args.ss_threshold)
 
     # Optional here: overrides the normalized peak-jump distance for shift events.
     elif task_type == "attention" and args.ss_threshold is not None:
         params["shift_threshold"] = args.ss_threshold
 
+    if task_type in ("template", "shape"):
+        params["min_matches"] = args.ss_min_matches
+        params["max_matches"] = args.ss_max_matches
+
+    screenspace.check_params(task_type, params)
     params.setdefault("cv_resolution_scale", config.SCREENSPACE_CV_RESOLUTION_SCALE)
     screenspace.extract_tool_media(params, task_type, frame_at, region_coords)
     return params

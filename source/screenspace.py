@@ -140,6 +140,7 @@ from screenspace_heatmap import (
 )
 from screenspace_tools import (
     TOOLS,
+    check_params,
     task_uses_ai,
     tool_catalog,
     tool_label,

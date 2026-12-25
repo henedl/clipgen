@@ -1128,7 +1128,7 @@ def test_create_task_numbers_type_accepted(client):
     assert "video" in data["error"].lower()
 
 
-@pytest.mark.parametrize("value", [None, -0.1, 1.1, "not-a-number"])
+@pytest.mark.parametrize("value", [-0.1, 1.1, "not-a-number"])
 def test_create_ocr_task_rejects_invalid_confidence_threshold(
     client, monkeypatch, value
 ):
@@ -1845,7 +1845,7 @@ def test_create_shape_task_invalid_scale_params(client, monkeypatch, params, fra
     [
         ({"min_matches": 0}, "min_matches must be at least 1"),
         ({"max_matches": -1}, "max_matches must be at least 0"),
-        ({"min_matches": "two"}, "min_matches must be an integer"),
+        ({"min_matches": "two"}, "min_matches must be of type integer"),
         ({"min_matches": 3, "max_matches": 2}, "must not exceed max_matches"),
     ],
 )
@@ -1865,17 +1865,14 @@ def test_create_task_invalid_match_range(client, monkeypatch, tool, params, frag
     assert fragment in resp.get_json()["error"]
 
 
-def test_coerce_match_range_normalizes():
-    params = {"min_matches": "2", "max_matches": 4.0}
-    screenspace_server._coerce_match_range(params)
-    assert params == {"min_matches": 2, "max_matches": 4}
+def test_check_params_accepts_open_match_range():
     # A zero max means no cap, so any minimum is valid beside it.
-    unbounded = {"min_matches": 5, "max_matches": 0}
-    screenspace_server._coerce_match_range(unbounded)
-    assert unbounded == {"min_matches": 5, "max_matches": 0}
-    absent = {"min_matches": None}
-    screenspace_server._coerce_match_range(absent)
-    assert absent == {}
+    params = {"reference_timestamp": 0, "min_matches": 5, "max_matches": 0}
+    screenspace.check_params("template", params)
+    assert (params["min_matches"], params["max_matches"]) == (5, 0)
+    unset = {"reference_timestamp": 0, "min_matches": None}
+    screenspace.check_params("template", unset)
+    assert unset == {"reference_timestamp": 0}
 
 
 def test_create_scene_task_invalid_scene_references(client, monkeypatch):
@@ -1928,7 +1925,7 @@ def test_create_task_persists_manifest(client, monkeypatch):
     calls = _install_persist_spy(monkeypatch)
     resp = client.post(
         "/screenspace/api/tasks",
-        json={"type": "color", "participant": "P01", "region": "r"},
+        json={"type": "change", "participant": "P01", "region": "r"},
     )
     assert resp.status_code == 200
     assert calls == [{"drain_events": False}]
@@ -1957,7 +1954,7 @@ def test_create_task_region_ref_prefers_active_duplicate(client, monkeypatch):
     resp = client.post(
         "/screenspace/api/tasks",
         json={
-            "type": "color",
+            "type": "change",
             "participant": "P01",
             "region": "target",
             "region_ref": {"source": "active", "name": "target"},
@@ -1993,7 +1990,7 @@ def test_create_task_region_ref_resolves_stash_duplicate(client, monkeypatch):
     resp = client.post(
         "/screenspace/api/tasks",
         json={
-            "type": "color",
+            "type": "change",
             "participant": "P01",
             "region": "target",
             "region_ref": {
@@ -2040,7 +2037,7 @@ def test_create_multitool_step_region_ref_resolves_stash_duplicate(client, monke
             "parameters": {
                 "steps": [
                     {
-                        "type": "color",
+                        "type": "change",
                         "region": "target",
                         "region_ref": {
                             "source": "stash",
@@ -2073,7 +2070,7 @@ def test_create_task_full_frame_region_ref(client, monkeypatch):
     resp = client.post(
         "/screenspace/api/tasks",
         json={
-            "type": "color",
+            "type": "change",
             "participant": "P01",
             "region": "full_frame",
             "region_ref": {"source": "full_frame"},
@@ -2100,7 +2097,7 @@ def test_create_multitool_step_full_frame_region_ref(client, monkeypatch):
             "parameters": {
                 "steps": [
                     {
-                        "type": "color",
+                        "type": "change",
                         "region": "full_frame",
                         "region_ref": {"source": "full_frame"},
                     },
@@ -2990,15 +2987,6 @@ def test_events_bulk_exclude_empty_ids(client):
             },
             "not allowed on the first step",
         ),
-        (
-            {
-                "steps": [
-                    {"type": "color", "region": "healthbar"},
-                    {"type": "change", "region": "healthbar", "offset": {"min": 0}},
-                ]
-            },
-            "offset requires numeric min and max",
-        ),
     ],
     ids=[
         "too_few_steps",
@@ -3008,7 +2996,6 @@ def test_events_bulk_exclude_empty_ids(client):
         "missing_step_region",
         "unknown_step_region",
         "offset_on_first_step",
-        "offset_missing_max",
     ],
 )
 def test_create_multitool_task_400_for_invalid_payload(
@@ -3057,10 +3044,12 @@ def test_create_multitool_task_no_global_region_ok(client):
     "offset,expected_err",
     [
         ({"min": 5, "max": 1}, "offset min must be <= max"),
-        ({"min": "abc", "max": 5}, "offset min must be a number"),
-        ({"min": 0, "max": float("inf")}, "offset max must be a finite number"),
+        ({"min": "abc", "max": 5}, "offset.min must be of type number"),
+        ({"min": 0, "max": float("inf")}, "offset.max must be a finite number"),
+        ({"min": 0}, "offset needs 'max'"),
+        ({"min": -31, "max": 2}, "offset.min must be at least -30"),
     ],
-    ids=["min_gt_max", "non_numeric_min", "non_finite_max"],
+    ids=["min_gt_max", "non_numeric_min", "non_finite_max", "no_max", "past_limit"],
 )
 def test_create_multitool_task_400_for_invalid_offset(
     client, monkeypatch, offset, expected_err
@@ -3076,7 +3065,7 @@ def test_create_multitool_task_400_for_invalid_offset(
             "region": "healthbar",
             "parameters": {
                 "steps": [
-                    {"type": "color", "region": "healthbar"},
+                    {"type": "change", "region": "healthbar"},
                     {"type": "change", "region": "statusbar", "offset": offset},
                 ]
             },
@@ -3084,39 +3073,6 @@ def test_create_multitool_task_400_for_invalid_offset(
     )
     assert resp.status_code == 400
     assert expected_err in resp.get_json()["error"]
-
-
-def test_create_multitool_task_offset_coerced_and_clamped(client, monkeypatch):
-    """A valid offset is coerced to floats and clamped to the configured bound."""
-    import config
-
-    _create_region(client, "healthbar")
-    _create_region(client, "statusbar", x=0, y=0, w=100, h=20)
-    _enable_video_task_setup(monkeypatch, "P01")
-    bound = config.SCREENSPACE_MULTITOOL_MAX_OFFSET_SECONDS
-    resp = client.post(
-        "/screenspace/api/tasks",
-        json={
-            "type": "multitool",
-            "participant": "P01",
-            "region": "healthbar",
-            "parameters": {
-                "steps": [
-                    {"type": "color", "region": "healthbar"},
-                    {
-                        "type": "change",
-                        "region": "statusbar",
-                        "offset": {"min": -(bound + 100), "max": 2},
-                    },
-                ]
-            },
-        },
-    )
-    assert resp.status_code == 200
-    worker = screenspace_server._worker
-    assert worker is not None
-    task = worker.get_all_tasks()[0]
-    assert task["parameters"]["steps"][1]["offset"] == {"min": -bound, "max": 2.0}
 
 
 def test_create_multitool_template_step_upload_no_region(client):
@@ -3500,23 +3456,18 @@ def test_calibrate_color_presence_scores_pins(calib_client, monkeypatch):
     assert by_polarity["positive"]["score"] >= by_polarity["negative"]["score"]
 
 
-def test_coerce_color_controls_normalizes():
-    # presence + valid coverage is kept; average and out-of-set modes are dropped.
-    presence = {"color_mode": "presence", "min_coverage": 0.02}
-    screenspace_server._coerce_color_controls(presence)
-    assert presence == {"color_mode": "presence", "min_coverage": 0.02}
+def test_check_params_drops_color_defaults():
+    target = {"target_color": {"h": 0, "s": 0, "v": 0}}
+    presence = {**target, "color_mode": "presence", "min_coverage": 0.02}
+    screenspace.check_params("color", presence)
+    assert presence == {**target, "color_mode": "presence", "min_coverage": 0.02}
 
-    average = {"color_mode": "average", "min_coverage": 0.5}
-    screenspace_server._coerce_color_controls(average)
-    assert "color_mode" not in average and "min_coverage" not in average
+    average = {**target, "color_mode": "average", "min_coverage": 0.5}
+    screenspace.check_params("color", average)
+    assert average == target
 
-    bogus = {"color_mode": "weird"}
-    screenspace_server._coerce_color_controls(bogus)
-    assert bogus == {}
-
-    bad_coverage = {"color_mode": "presence", "min_coverage": 5}
-    with pytest.raises(ValueError):
-        screenspace_server._coerce_color_controls(bad_coverage)
+    with pytest.raises(ValueError, match="color_mode must be one of"):
+        screenspace.check_params("color", {**target, "color_mode": "weird"})
 
 
 def test_calibrate_unknown_participant(calib_client):
@@ -4401,7 +4352,7 @@ def test_tools_catalog_serves_param_schemas(client):
 def test_enqueue_task_tags_the_agents_scan(client, monkeypatch):
     _create_region(client, "r")
     _enable_video_task_setup(monkeypatch, "P01")
-    body = {"type": "color", "participant": "P01", "region": "r"}
+    body = {"type": "change", "participant": "P01", "region": "r"}
 
     tagged = screenspace_server.enqueue_task(dict(body), "agent:scout")
     plain = client.post("/screenspace/api/tasks", json=body).get_json()["task"]

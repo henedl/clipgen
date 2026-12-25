@@ -92,7 +92,7 @@ def scan_multitool(
     interval = max(interval, 1.0 / vid_fps)
 
     # Direct callers (MultitoolTool.scan, Workflows ss_scan) bypass the route's
-    # _coerce_offset check.
+    # _check_offset check.
     for i in range(1, len(steps)):
         off = steps[i].get("offset")
         if not isinstance(off, dict):

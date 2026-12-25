@@ -1,13 +1,13 @@
 """The per-tool parameter schema must describe what the server accepts."""
 
 import copy
+import json
 
 import config
 import pytest
 import screenspace
-import screenspace_server
 import screenspace_tools
-from server_utils import ApiError
+import utils
 
 DESCRIBED = sorted(n for n, t in screenspace.TOOLS.items() if t.param_schema)
 
@@ -88,36 +88,52 @@ def test_schema_is_a_private_copy():
 
 
 @pytest.mark.parametrize("name", DESCRIBED)
-def test_defaults_pass_coercion(name):
+def test_defaults_pass_and_run_again(name):
+    """A saved task's settings pass unchanged when it is sent again."""
     params = _default_params(name)
     sent = copy.deepcopy(params)
-    coerced = screenspace_server._coerce_task_params(name, params)
-    for key, value in coerced.items():
+    screenspace.check_params(name, params)
+    for key, value in params.items():
         assert value == sent[key], key
+    saved = json.loads(json.dumps(params))
+    screenspace.check_params(name, saved)
+    assert saved == params
 
 
 @pytest.mark.parametrize(
-    ("name", "overrides", "key"),
+    ("name", "overrides"),
     [
-        ("text", {"ocr_confidence_threshold": 1.5}, None),
-        ("numbers", {"languages": ["xx"]}, None),
-        ("color", {"color_mode": "presence", "min_coverage": 1.5}, None),
-        ("template", {"min_matches": 0}, None),
-        ("change", {"min_hold": 99}, "min_hold"),
-        ("template", {"template_scale": 99}, "template_scale"),
-        ("shape", {"scale_max": 99}, "scale_max"),
-        ("shape", {"scale_steps": 99}, "scale_steps"),
+        ("text", {"ocr_confidence_threshold": 1.5}),
+        ("numbers", {"languages": ["xx"]}),
+        ("color", {"color_mode": "presence", "min_coverage": 1.5}),
+        ("template", {"min_matches": 0}),
+        ("change", {"min_hold": 99}),
+        ("template", {"template_scale": 99}),
+        ("shape", {"scale_max": 99}),
+        ("shape", {"scale_steps": 99}),
+        ("shape", {"scale_min": 2, "scale_max": 1}),
+        ("similarity", {"threshold": 1.5}),
+        ("flow", {"interval": 0}),
+        ("scene", {"scene_references": [{"name": "menu", "timestamp": -1}]}),
     ],
 )
-def test_declared_bounds_match_coercion(name, overrides, key):
-    """Out-of-range values are refused, or clamped to the declared maximum."""
+def test_out_of_range_is_refused(name, overrides):
     params = {**_default_params(name), **overrides}
-    if key is None:
-        with pytest.raises(ApiError):
-            screenspace_server._coerce_task_params(name, params)
-        return
-    coerced = screenspace_server._coerce_task_params(name, params)
-    assert coerced[key] == _schema(name)["properties"][key]["maximum"]
+    with pytest.raises(ValueError, match="^Step 1: "):
+        screenspace.check_params(name, params, "Step 1: ")
+
+
+@pytest.mark.parametrize("name", DESCRIBED)
+def test_required_params_may_be_missing_when_partial(name):
+    screenspace.check_params(name, {}, partial=True)
+    for key in _schema(name)["required"]:
+        with pytest.raises(ValueError, match=f"{key} is required"):
+            screenspace.check_params(name, {})
+
+
+@pytest.mark.parametrize("name", ["template", "shape"])
+def test_uploaded_image_replaces_the_reference_time(name):
+    screenspace.check_params(name, {f"{name}_image_data": "png"})
 
 
 def test_workflow_scan_params_are_declared():
@@ -139,6 +155,17 @@ def test_param_ui_names_real_params(name):
     assert not set(ui) - known, f"{name}: param_ui names {sorted(set(ui) - known)}"
     for param, entry in ui.items():
         assert entry.get("label"), f"{name}.{param} has no label"
+
+
+@pytest.mark.parametrize("name", DESCRIBED)
+def test_panel_limits_pass_the_schema(name):
+    """Both ends of every slider and number field are values a scan accepts."""
+    properties = _schema(name)["properties"]
+    for param, ui in screenspace_tools.tool_param_ui(screenspace.TOOLS[name]).items():
+        for end in ("min", "max"):
+            if end in ui:
+                value = ui[end] / ui["scale"] if "scale" in ui else ui[end]
+                utils.check_schema(properties[param], value, f"{param} {end}")
 
 
 @pytest.mark.parametrize("name", DESCRIBED)
