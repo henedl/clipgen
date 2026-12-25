@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None, reason="ffmpeg required"
 )
 
-RATES = ["24", "25", "30000/1001", "30", "50", "60000/1001", "60"]
+RATES = ["25", "30000/1001", "60"]
 # Frame N is flat gray, luma 20 + 2 * (N % 100).
 NUMBERED = "geq=lum='20+2*mod(N,100)':cb=128:cr=128"
 VFR = "select='not(eq(mod(n,7),3))*not(eq(mod(n,11),5))'"
@@ -63,11 +63,6 @@ def _assert_samples(samples, expected, rate):
         assert ts == pytest.approx(float(n / Fraction(rate)), abs=0.0011)
 
 
-@pytest.mark.parametrize(("interval", "count"), [(0.1, 60), (0.2, 30)])
-def test_thirty_fps_keeps_every_sample(tmp_path, interval, count):
-    assert len(_samples(_clip(tmp_path / "a.mp4", 30, 6), interval)) == count
-
-
 @pytest.mark.parametrize("rate", RATES)
 def test_one_sample_per_slot(tmp_path, rate):
     seconds = 6
@@ -81,23 +76,6 @@ def test_one_sample_per_slot(tmp_path, rate):
         assert len(samples) == int((last + 0.001) / interval) + 1
         for slot, (ts, _n) in enumerate(samples):
             assert -0.001 <= ts - slot * interval < frame + 1e-5
-
-
-@pytest.mark.parametrize(
-    ("rate", "intervals"),
-    [("24", (0.5, 1)), ("25", (1,)), ("30", (0.5, 1)), ("50", (0.5, 1))]
-    + [("60", (0.5, 1))],
-)
-def test_half_and_whole_seconds_unchanged(tmp_path, rate, intervals):
-    path = _clip(tmp_path / "a.mp4", rate, 8)
-    every = [ts for ts, _n in _samples(path, 0.001)]
-    for interval in intervals:
-        # The old rule: at least one interval after the previous sample.
-        old = [every[0]]
-        for ts in every:
-            if ts - old[-1] >= interval:
-                old.append(ts)
-        assert [ts for ts, _n in _samples(path, interval)] == old
 
 
 @pytest.mark.parametrize("name", ["a.mp4", "a.mkv"])

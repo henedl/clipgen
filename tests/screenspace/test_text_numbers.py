@@ -1,6 +1,6 @@
 """Tests for OCR text/number scanning and confidence scoring."""
 
-from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -9,7 +9,6 @@ import config
 import screenspace
 import screenspace_frames
 import screenspace_ocr
-import screenspace_primitives
 import screenspace_scans
 
 
@@ -138,163 +137,6 @@ class TestOcrPreprocess:
 
 
 class TestScanText:
-    def test_low_confidence_rejected(self, monkeypatch):
-        """OCR readings below ocr_confidence_threshold should not match."""
-        frame = np.full((20, 60, 3), 128, dtype=np.uint8)
-
-        monkeypatch.setattr(
-            screenspace_ocr,
-            "_build_ocr_reader",
-            lambda _m: _FakeEngine([(_BOX, "hello", 0.2)]),
-        )
-        monkeypatch.setattr(
-            screenspace_frames, "_probe_video_meta", lambda p: (30.0, 1.0)
-        )
-
-        def fake_scan(video_path, region, interval, callback, **kwargs):
-            callback(0.0, frame)
-
-        monkeypatch.setattr(screenspace_scans, "scan_video_frames", fake_scan)
-
-        rejected = screenspace.scan_text(
-            "/fake.mp4",
-            {"x": 0, "y": 0, "w": 60, "h": 20},
-            search_string="hello",
-            ocr_confidence_threshold=0.5,
-        )
-        assert rejected == []
-
-        accepted = screenspace.scan_text(
-            "/fake.mp4",
-            {"x": 0, "y": 0, "w": 60, "h": 20},
-            search_string="hello",
-            ocr_confidence_threshold=0.1,
-        )
-        assert len(accepted) == 1
-        assert accepted[0]["text_found"] == "hello"
-        assert accepted[0]["confidence"] == 0.2
-
-    def test_normalize_letters_to_digits(self, monkeypatch):
-        """ocr_normalize="digits" folds l→1 so "l00" matches a search for "100"."""
-        frame = np.full((20, 60, 3), 128, dtype=np.uint8)
-
-        monkeypatch.setattr(
-            screenspace_ocr,
-            "_build_ocr_reader",
-            lambda _m: _FakeEngine([(_BOX, "l00", 0.9)]),
-        )
-        monkeypatch.setattr(
-            screenspace_frames, "_probe_video_meta", lambda p: (30.0, 1.0)
-        )
-
-        def fake_scan(video_path, region, interval, callback, **kwargs):
-            callback(0.0, frame)
-
-        monkeypatch.setattr(screenspace_scans, "scan_video_frames", fake_scan)
-
-        region = {"x": 0, "y": 0, "w": 60, "h": 20}
-
-        # Default (ocr_normalize="off"): "l00" vs "100" stays below threshold.
-        rejected = screenspace.scan_text(
-            "/fake.mp4", region, search_string="100", fuzzy_threshold=0.9
-        )
-        assert rejected == []
-
-        # ocr_normalize="digits": l→1 makes it an exact match.
-        accepted = screenspace.scan_text(
-            "/fake.mp4",
-            region,
-            search_string="100",
-            fuzzy_threshold=0.9,
-            ocr_normalize="digits",
-        )
-        assert len(accepted) == 1
-        assert accepted[0]["text_found"] == "l00"
-
-    def test_normalize_digits_to_letters(self, monkeypatch):
-        """ocr_normalize="letters" folds 5→s so "5top" matches a search for "stop"."""
-        frame = np.full((20, 60, 3), 128, dtype=np.uint8)
-
-        monkeypatch.setattr(
-            screenspace_ocr,
-            "_build_ocr_reader",
-            lambda _m: _FakeEngine([(_BOX, "5top", 0.9)]),
-        )
-        monkeypatch.setattr(
-            screenspace_frames, "_probe_video_meta", lambda p: (30.0, 1.0)
-        )
-
-        def fake_scan(video_path, region, interval, callback, **kwargs):
-            callback(0.0, frame)
-
-        monkeypatch.setattr(screenspace_scans, "scan_video_frames", fake_scan)
-
-        region = {"x": 0, "y": 0, "w": 60, "h": 20}
-
-        # Default ("off"): "5top" vs "stop" stays below threshold.
-        assert (
-            screenspace.scan_text(
-                "/fake.mp4", region, search_string="stop", fuzzy_threshold=0.9
-            )
-            == []
-        )
-
-        # ocr_normalize="letters": 5→s makes it an exact match.
-        accepted = screenspace.scan_text(
-            "/fake.mp4",
-            region,
-            search_string="stop",
-            fuzzy_threshold=0.9,
-            ocr_normalize="letters",
-        )
-        assert len(accepted) == 1
-        assert accepted[0]["text_found"] == "5top"
-
-    def test_normalize_direction_is_distinct(self, monkeypatch):
-        """The two fold directions differ: i→1 is digits-only (no 1→i inverse)."""
-        frame = np.full((20, 60, 3), 128, dtype=np.uint8)
-
-        monkeypatch.setattr(
-            screenspace_ocr,
-            "_build_ocr_reader",
-            lambda _m: _FakeEngine([(_BOX, "1n", 0.9)]),
-        )
-        monkeypatch.setattr(
-            screenspace_frames, "_probe_video_meta", lambda p: (30.0, 1.0)
-        )
-
-        def fake_scan(video_path, region, interval, callback, **kwargs):
-            callback(0.0, frame)
-
-        monkeypatch.setattr(screenspace_scans, "scan_video_frames", fake_scan)
-
-        region = {"x": 0, "y": 0, "w": 60, "h": 20}
-
-        # "digits" folds search i→1, matching OCR "1n"; "letters" folds OCR 1→l
-        # ("ln") which stays below threshold against "in".
-        assert (
-            len(
-                screenspace.scan_text(
-                    "/fake.mp4",
-                    region,
-                    search_string="in",
-                    fuzzy_threshold=0.9,
-                    ocr_normalize="digits",
-                )
-            )
-            == 1
-        )
-        assert (
-            screenspace.scan_text(
-                "/fake.mp4",
-                region,
-                search_string="in",
-                fuzzy_threshold=0.9,
-                ocr_normalize="letters",
-            )
-            == []
-        )
-
     def test_require_consecutive(self, monkeypatch):
         """require_consecutive=N coalesces N consecutive matches into one median event."""
         # Distinct fills so the static-frame-skip never fires between frames.
@@ -377,6 +219,43 @@ class TestScanText:
         assert out[0]["timestamp"] == 1.0  # median([0, 1, 2]) across carried frames
 
 
+def test_scans_pass_their_options_on(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        screenspace_scans, "_run_ocr_scan", lambda *_a, **kw: calls.append(kw) or []
+    )
+    shared: dict[str, Any] = {
+        "ocr_preprocess": True,
+        "require_consecutive": 3,
+        "languages": ["ja"],
+        "start_seconds": 1.0,
+        "end_seconds": 9.0,
+    }
+    region = {"x": 0, "y": 0, "w": 60, "h": 20}
+    text: dict[str, Any] = {"ocr_confidence_threshold": 0.0, "ocr_normalize": "digits"}
+    numbers: dict[str, Any] = {"range_min": 1, "range_max": 5, "integers_only": True}
+    screenspace.scan_text("/v.mp4", region, "hi", **text, **shared)
+    screenspace.scan_numbers("/v.mp4", region, "range", 2, **numbers, **shared)
+    for call in calls:
+        assert {key: call[key] for key in shared} == shared
+    default_fuzzy = config.SCREENSPACE_OCR_FUZZY_THRESHOLD
+    assert [(call["scorer"], call["params"]) for call in calls] == [
+        (
+            screenspace._score_text_readings,
+            {"search_string": "hi", "fuzzy_threshold": default_fuzzy, **text},
+        ),
+        (
+            screenspace._score_numbers_readings,
+            {
+                "operator": "range",
+                "target_value": 2,
+                "ocr_confidence_threshold": config.SCREENSPACE_OCR_MIN_CONFIDENCE,
+                **numbers,
+            },
+        ),
+    ]
+
+
 class TestConsecutiveBuffer:
     def test_n1_emits_immediately(self):
         buf = screenspace._ConsecutiveBuffer(1)
@@ -442,20 +321,6 @@ class TestConsecutiveBuffer:
         assert out["v"] in ("a", "b")  # nearest real frame to the median
 
 
-def test_static_skip_uses_config():
-    """The static-frame-skip sites reference the config constant, not a 2.0
-    literal. scan_text/scan_numbers share the _is_static_skip helper and
-    similarity/flow/inactivity/boundaries/scene/template share the
-    _frame_is_static predicate (both in screenspace_primitives)."""
-    src = Path(screenspace_primitives.__file__).read_text(encoding="utf-8")
-    src += Path(screenspace_scans.__file__).read_text(encoding="utf-8")
-    # Both shared helpers (_is_static_skip, _frame_is_static) live in
-    # screenspace_primitives and reference the constant; every scan routes
-    # through one of them rather than inlining the threshold.
-    assert src.count("config.SCREENSPACE_STATIC_FRAME_SKIP_THRESHOLD") >= 2
-    assert "< 2.0" not in src
-
-
 class TestScanNumbers:
     def test_unknown_operator_raises(self):
         with pytest.raises(ValueError, match="Unknown.*operator"):
@@ -485,25 +350,6 @@ class TestScanNumbers:
             )
             assert result == []
 
-    def test_dispatch_routes_numbers(self, monkeypatch):
-        # Same reason as test_valid_operators_accepted: avoid loading real OCR.
-        monkeypatch.setattr(
-            screenspace_ocr, "_build_ocr_reader", lambda _m: _FakeEngine()
-        )
-        worker = screenspace.ScreenspaceWorker()
-        task = screenspace.create_task(
-            "numbers",
-            "P01",
-            "s_P01.mp4",
-            ["/nonexistent.mp4"],
-            "r",
-            {"x": 0, "y": 0, "w": 10, "h": 10},
-            parameters={"operator": "gt", "target_value": 50},
-        )
-        # Should not raise -- dispatches to scan_numbers, returns [] for bad video
-        result = worker._dispatch(task, lambda p: None, lambda: False)
-        assert result == []
-
     def test_dispatch_unknown_type_raises(self):
         worker = screenspace.ScreenspaceWorker()
         task = screenspace.create_task(
@@ -516,61 +362,6 @@ class TestScanNumbers:
         )
         with pytest.raises(ValueError, match="Unknown task type"):
             worker._dispatch(task, lambda p: None, lambda: False)
-
-    def test_low_confidence_rejected(self, monkeypatch):
-        """OCR readings below ocr_confidence_threshold should not match."""
-        frame = np.full((20, 60, 3), 128, dtype=np.uint8)
-
-        monkeypatch.setattr(
-            screenspace_ocr,
-            "_build_ocr_reader",
-            lambda _m: _FakeEngine([(_BOX, "5", 0.2)]),
-        )
-        monkeypatch.setattr(
-            screenspace_frames, "_probe_video_meta", lambda p: (30.0, 1.0)
-        )
-
-        def fake_scan(video_path, region, interval, callback, **kwargs):
-            callback(0.0, frame)
-
-        monkeypatch.setattr(screenspace_scans, "scan_video_frames", fake_scan)
-
-        default_rejected = screenspace.scan_numbers(
-            "/fake.mp4",
-            {"x": 0, "y": 0, "w": 60, "h": 20},
-            operator="gte",
-            target_value=5,
-        )
-        assert default_rejected == []
-
-        rejected = screenspace.scan_numbers(
-            "/fake.mp4",
-            {"x": 0, "y": 0, "w": 60, "h": 20},
-            operator="gte",
-            target_value=5,
-            ocr_confidence_threshold=0.5,
-        )
-        assert rejected == []
-
-        accepted = screenspace.scan_numbers(
-            "/fake.mp4",
-            {"x": 0, "y": 0, "w": 60, "h": 20},
-            operator="gte",
-            target_value=5,
-            ocr_confidence_threshold=0.1,
-        )
-        assert len(accepted) == 1
-        assert accepted[0]["number_found"] == 5.0
-        assert accepted[0]["confidence"] == 0.2
-
-        accepted_zero = screenspace.scan_numbers(
-            "/fake.mp4",
-            {"x": 0, "y": 0, "w": 60, "h": 20},
-            operator="gte",
-            target_value=5,
-            ocr_confidence_threshold=0.0,
-        )
-        assert len(accepted_zero) == 1
 
     @pytest.mark.parametrize("threshold", [-0.1, 1.1])
     def test_invalid_ocr_confidence_threshold_raises(self, monkeypatch, threshold):
@@ -585,68 +376,6 @@ class TestScanNumbers:
                 target_value=5,
                 ocr_confidence_threshold=threshold,
             )
-
-    def test_integers_only_rejects_decimals_and_signs(self, monkeypatch):
-        """integers_only post-filters extracted values: no decimals, no signs.
-
-        (Replaces the old English-only EasyOCR recognition allowlist — the
-        filter now applies to every language.)
-        """
-        frame = np.full((20, 60, 3), 128, dtype=np.uint8)
-
-        monkeypatch.setattr(
-            screenspace_ocr,
-            "_build_ocr_reader",
-            lambda _m: _FakeEngine(
-                [(_BOX, "3.5", 0.9), (_BOX, "-12", 0.9), (_BOX, "1,234", 0.9)]
-            ),
-        )
-        monkeypatch.setattr(
-            screenspace_frames, "_probe_video_meta", lambda p: (30.0, 1.0)
-        )
-
-        def fake_scan(video_path, region, interval, callback, **kwargs):
-            callback(0.0, frame)
-
-        monkeypatch.setattr(screenspace_scans, "scan_video_frames", fake_scan)
-
-        region = {"x": 0, "y": 0, "w": 60, "h": 20}
-
-        # integers_only=True: "3.5" and "-12" are rejected outright; the
-        # comma-separated "1,234" is a whole number and survives.
-        results = screenspace.scan_numbers(
-            "/fake.mp4",
-            region,
-            operator="gt",
-            target_value=0,
-            integers_only=True,
-            ocr_confidence_threshold=0.5,
-        )
-        assert len(results) == 1
-        assert results[0]["number_found"] == 1234.0
-
-        # integers_only=False: the decimal reading matches too (best-satisfying
-        # reading wins; all confidences are equal so any is acceptable).
-        loose = screenspace.scan_numbers(
-            "/fake.mp4",
-            region,
-            operator="gt",
-            target_value=0,
-            ocr_confidence_threshold=0.5,
-        )
-        assert len(loose) == 1
-
-        # The filter is language-independent now.
-        non_english = screenspace.scan_numbers(
-            "/fake.mp4",
-            region,
-            operator="lt",
-            target_value=0,
-            integers_only=True,
-            languages=["ja"],
-            ocr_confidence_threshold=0.5,
-        )
-        assert non_english == []  # only "-12" satisfies lt 0, and it's rejected
 
 
 # ---------------------------------------------------------------------------
@@ -736,6 +465,23 @@ class TestScoreOcrReadings:
         assert passed is False
         assert detail["fuzzy_ratio"] == 0.0
         assert detail["text_found"] == ""
+
+    @pytest.mark.parametrize(
+        ("read", "search", "modes"),
+        [
+            ("l00", "100", {"digits", "letters"}),
+            ("5top", "stop", {"digits", "letters"}),
+            ("1n", "in", {"digits"}),  # letters turns 1 into l, never i
+        ],
+    )
+    def test_look_alikes_match_only_when_folded(self, read, search, modes):
+        params = {"search_string": search, "fuzzy_threshold": 0.9}
+        for mode in ("off", "digits", "letters"):
+            passed, detail = screenspace._score_text_readings(
+                [(None, read, 0.9)], {**params, "ocr_normalize": mode}
+            )
+            assert passed is (mode in modes)
+            assert detail["text_found"] == read
 
     def test_numbers_matching_conf_is_scalar_operator_is_polarity(self):
         readings = [(None, "5", 0.9), (None, "99", 0.6)]
