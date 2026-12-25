@@ -22,7 +22,6 @@ Deliberately small — higher-level reasoning lives in
 import atexit
 import hashlib
 import http.client
-import ipaddress
 import itertools
 import json
 import os
@@ -44,6 +43,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import collab
 import config
 import hardware
 import profiling
@@ -759,14 +759,6 @@ def _base_host_port() -> tuple[str, str]:
     return parsed.hostname or "127.0.0.1", str(parsed.port or 8790)
 
 
-def _is_loopback(host: str) -> bool:
-    """True when *host* can only mean this computer."""
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return host == "localhost"
-
-
 def _api_key(create: bool = False) -> str:
     """The key our router asks for, or "" when none was made yet.
 
@@ -781,16 +773,12 @@ def _api_key(create: bool = False) -> str:
         key = ""
     if key or not create:
         return key
-    with utils.file_lock(path):
-        # Another process may have made it while we waited.
-        key = _api_key()
-        if key:
-            return key
-        key = secrets.token_urlsafe(32)
-        path.unlink(missing_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="ascii") as handle:
-            handle.write(key)
+    key = secrets.token_urlsafe(32)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as handle:
+        handle.write(key)
     return key
 
 
@@ -803,7 +791,7 @@ def _server_request(
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    if _is_loopback(_base_host_port()[0]):
+    if collab.is_loopback(_base_host_port()[0]):
         key = _api_key()
         if key:
             headers["Authorization"] = f"Bearer {key}"
@@ -1027,7 +1015,7 @@ def start_server() -> bool:
             return False
 
         host, port = _base_host_port()
-        if not _is_loopback(host):
+        if not collab.is_loopback(host):
             _fail("The LLM server URL is not on this computer.")
             return False
         try:

@@ -212,22 +212,12 @@ def test_the_host_flag_names_itself(named, monkeypatch):
     assert not collab.host_allowed("other.example:8089")
 
 
-def test_bonjour_name_is_read_again_after_a_while(monkeypatch):
-    replies = iter(["Mac\n", "Mac-2\n"])
-    clock = [100.0]
-    monkeypatch.setattr(collab, "_bonjour", ("", 0.0))
+def test_the_announced_name_comes_from_macos(monkeypatch):
+    reply = argparse.Namespace(stdout="Mac-2\n")
     monkeypatch.setattr(collab.sys, "platform", "darwin")
-    monkeypatch.setattr(collab.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(
-        collab.subprocess,
-        "run",
-        lambda *_a, **_kw: argparse.Namespace(stdout=next(replies)),
-    )
-    assert collab._bonjour_name() == "mac"
-    clock[0] += collab._BONJOUR_TTL - 1
-    assert collab._bonjour_name() == "mac"
-    clock[0] += 2
-    assert collab._bonjour_name() == "mac-2"
+    monkeypatch.setattr(collab.subprocess, "run", lambda *_a, **_kw: reply)
+    # Past the cache, so other tests keep this computer's real name.
+    assert collab._bonjour_name.__wrapped__() == "mac-2"
 
 
 @pytest.mark.parametrize("hosts", [[], ["localhost", EVIL], [EVIL, "localhost"]])
@@ -236,11 +226,9 @@ def test_missing_and_repeated_hosts_are_refused(live, hosts):
     assert status == 403
 
 
-def test_the_refusal_says_what_to_do(live, capsys, monkeypatch):
-    monkeypatch.setattr(server, "_reported_hosts", set())
-    for _ in range(2):
-        _, page = _send(live, "GET", "/studio/", [EVIL])
-        _, reply = _send(live, "GET", "/api/status", [EVIL])
+def test_the_refusal_says_what_to_do(live):
+    _, page = _send(live, "GET", "/studio/", [EVIL])
+    _, reply = _send(live, "GET", "/api/status", [EVIL])
     assert page.decode() == server._UNKNOWN_HOST
     assert json.loads(reply) == {
         "ok": False,
@@ -248,18 +236,6 @@ def test_the_refusal_says_what_to_do(live, capsys, monkeypatch):
         "reason": "unknown_host",
     }
     assert len(server._UNKNOWN_HOST.split()) <= 15
-    # Named once on the console, so the host learns which name to allow.
-    captured = capsys.readouterr()
-    assert (captured.out + captured.err).count(EVIL) == 1
-
-
-def test_console_reports_are_capped(live, monkeypatch):
-    seen: list[str] = []
-    monkeypatch.setattr(server, "_reported_hosts", set())
-    monkeypatch.setattr(utils, "warning_print", lambda text, **_kw: seen.append(text))
-    for n in range(server._MAX_REPORTED_HOSTS + 5):
-        _send(live, "GET", "/api/status", [f"n{n}.{EVIL}"])
-    assert len(seen) == server._MAX_REPORTED_HOSTS
 
 
 def test_the_boot_page_is_covered():

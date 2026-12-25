@@ -5552,9 +5552,6 @@ def _boot_page_html(local: bool = True) -> str:
 _UNKNOWN_HOST = (
     "clipgen refused this name. Use its IP address, or allow it in Settings."
 )
-# Names already reported on the console, capped so a page cannot flood it.
-_reported_hosts: set[str] = set()
-_MAX_REPORTED_HOSTS = 10
 
 
 def _refuse_unknown_host(
@@ -5565,21 +5562,8 @@ def _refuse_unknown_host(
     Runs in the dispatcher, ahead of the boot page and the app, so no route,
     static file, stream or error page answers a rebound hostname.
     """
-    header = environ.get("HTTP_HOST", "")
-    if collab.host_allowed(header):
+    if collab.host_allowed(environ.get("HTTP_HOST", "")):
         return None
-    parsed = collab.split_host(header)
-    name = parsed[0] if parsed else ""
-    if (
-        name
-        and name not in _reported_hosts
-        and len(_reported_hosts) < _MAX_REPORTED_HOSTS
-    ):
-        _reported_hosts.add(name)
-        utils.warning_print(
-            f"Refused the unknown name {name[:80]}. "
-            "If it is yours, allow it in Settings → Collaboration."
-        )
     path = environ.get("PATH_INFO", "")
     if "/api/" in path or path == "/collab/ws":
         kind = "application/json"
