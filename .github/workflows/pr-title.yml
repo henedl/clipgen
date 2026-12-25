@@ -9,17 +9,12 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: pr-title-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   title:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      # Read through env, never inlined: a PR title is untrusted text.
-      TITLE: ${{ github.event.pull_request.title }}
+      # Steps read the live title; the event's copy can be stale. Never inline it: untrusted.
       PR: ${{ github.event.pull_request.number }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -27,6 +22,7 @@ jobs:
       - name: Check the title format
         run: |
           set -euo pipefail
+          TITLE=$(gh api "repos/${GH_REPO}/pulls/${PR}" --jq .title)
           types='feat|fix|refactor|perf|docs|test|chore|ci|build|style'
           if [[ ! "$TITLE" =~ ^($types)(\([^()]+\))?!?:\ [^[:space:]] ]]; then
             echo "::error::Title must read 'type(scope): description'; type is one of ${types//|/, }"
@@ -45,6 +41,7 @@ jobs:
       - name: Check that a feat PR bumps build/VERSION
         run: |
           set -euo pipefail
+          TITLE=$(gh api "repos/${GH_REPO}/pulls/${PR}" --jq .title)
           if [[ ! "$TITLE" =~ ^feat(\(|!|:) ]]; then
             echo "Not a feat PR; no version bump needed"
             exit 0
