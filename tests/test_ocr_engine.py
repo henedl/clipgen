@@ -7,55 +7,6 @@ import ocr_engine
 import screenspace_ocr
 
 
-@pytest.mark.parametrize(
-    ("box", "expected"),
-    [
-        # Reference outputs from pyclipper + cv2.minAreaRect, as RapidOCR ran them.
-        (
-            [
-                [197.957275, 441.977203],
-                [430.887266, 441.977203],
-                [430.887266, 456.264435],
-                [197.957275, 456.264435],
-            ],
-            [[186.0, 430.0], [441.0, 430.0], [441.0, 467.0], [186.0, 467.0]],
-        ),
-        (
-            [
-                [144.788330, 460.554443],
-                [159.925563, 413.475647],
-                [162.376317, 414.263617],
-                [147.239071, 461.342406],
-            ],
-            [
-                [141.211, 461.472],
-                [157.567, 410.223],
-                [164.789, 412.528],
-                [148.433, 463.776],
-            ],
-        ),
-        (
-            [
-                [194.111846, 149.417176],
-                [278.221832, 144.574157],
-                [279.143737, 160.584930],
-                [195.033752, 165.427947],
-            ],
-            [
-                [182.324, 138.635],
-                [288.412, 132.321],
-                [290.676, 170.365],
-                [184.588, 176.679],
-            ],
-        ),
-    ],
-)
-def test_unclip_matches_pyclipper(box, expected):
-    grown = ocr_engine._unclip(np.array(box, dtype=np.float32), ocr_engine.DET_UNCLIP)
-    corners, _side = ocr_engine._mini_box(grown)
-    assert np.allclose(corners, expected, atol=1e-3)
-
-
 def test_lines_sort_top_to_bottom_then_left_to_right():
     def box(x, y):
         return [[x, y], [x + 10, y], [x + 10, y + 5], [x, y + 5]]

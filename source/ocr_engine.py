@@ -3,8 +3,7 @@
 A port of the RapidOCR 3.9.2 pipeline, tuned for screen regions, so readings
 differ from it: detection scales the short side up to 160 px instead of 736,
 recognition reads one line at a time, and a low-scoring line is also read turned
-by 180 degrees instead of asking an angle model. The DB "unclip" step ports Clipper's
-round-join polygon offset, which RapidOCR ran through pyclipper.
+by 180 degrees instead of asking an angle model.
 Models are PP-OCR ONNX exports; a recognition model carries its character
 list in the ``character`` metadata key. Pure cv2/numpy; onnxruntime loads at
 engine construction.
@@ -33,7 +32,6 @@ LINE_Y_GAP = 10
 REC_HEIGHT, REC_WIDTH = 48, 320
 # A line turned by 180 degrees must score this much higher to win.
 TURN_GAIN = 0.1
-ARC_TOLERANCE = 0.25
 
 
 def _round32(n: float) -> int:
@@ -70,15 +68,6 @@ def detect_pixels(h: int, w: int) -> int:
     return int(high * wide * grow * grow)
 
 
-def _mini_box(points: np.ndarray) -> tuple[np.ndarray, float]:
-    """Corners of the min-area rectangle, ordered top-left first, and its short side."""
-    rect = cv2.minAreaRect(points)
-    pts = sorted(cv2.boxPoints(rect), key=lambda p: p[0])
-    first, fourth = (0, 1) if pts[1][1] > pts[0][1] else (1, 0)
-    second, third = (2, 3) if pts[3][1] > pts[2][1] else (3, 2)
-    return np.array([pts[first], pts[second], pts[third], pts[fourth]]), min(rect[1])
-
-
 def _box_score(pred: np.ndarray, box: np.ndarray) -> float:
     """Mean probability inside the box."""
     h, w = pred.shape
@@ -90,72 +79,6 @@ def _box_score(pred: np.ndarray, box: np.ndarray) -> float:
     shifted = box - np.array([xmin, ymin], dtype=box.dtype)
     cv2.fillPoly(mask, shifted.reshape(1, -1, 2).astype(np.int32), 1)
     return cv2.mean(pred[ymin : ymax + 1, xmin : xmax + 1], mask)[0]
-
-
-def _clipper_round(v: float) -> int:
-    return int(v - 0.5) if v < 0 else int(v + 0.5)
-
-
-def _unclip(box: np.ndarray, ratio: float) -> np.ndarray:
-    """Grow a quad by ``area * ratio / perimeter`` with Clipper's round-join offset.
-
-    A line-for-line port of ClipperOffset for one closed path, as pyclipper
-    runs it: integer (truncated) corners, arc tolerance 0.25, rounded output.
-    It skips Clipper's closing union, which only matters below a 3 px short
-    side, and the detector drops those boxes first.
-    """
-    x, y = box[:, 0].astype(np.float64), box[:, 1].astype(np.float64)
-    area = abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2
-    perimeter = float(np.sum(np.hypot(np.roll(x, -1) - x, np.roll(y, -1) - y)))
-    delta = area * ratio / perimeter if perimeter else 0.0
-    pts = [(int(px), int(py)) for px, py in box.tolist()]
-    # Clipper drops repeated points, then orients the path so positive delta grows it.
-    path = [pt for i, pt in enumerate(pts) if pt != pts[i - 1]] or pts[:1]
-    signed = sum(
-        (path[i - 1][0] + p[0]) * (path[i - 1][1] - p[1]) for i, p in enumerate(path)
-    )
-    if -signed < 0:
-        path.reverse()
-    n = len(path)
-    if n < 3 or delta <= 0:
-        return np.array(path, dtype=np.int32).reshape(-1, 1, 2)
-    tol = min(ARC_TOLERANCE, delta * ARC_TOLERANCE)
-    steps = min(math.pi / math.acos(1 - tol / delta), delta * math.pi)
-    sin_s, cos_s = math.sin(2 * math.pi / steps), math.cos(2 * math.pi / steps)
-    per_rad = steps / (2 * math.pi)
-    normals = []
-    for i in range(n):
-        dx, dy = path[(i + 1) % n][0] - path[i][0], path[(i + 1) % n][1] - path[i][1]
-        f = 1 / math.hypot(dx, dy)
-        normals.append((dy * f, -dx * f))
-    out: list[tuple[int, int]] = []
-
-    def push(px: float, py: float, nx: float, ny: float) -> None:
-        out.append((_clipper_round(px + nx * delta), _clipper_round(py + ny * delta)))
-
-    k = n - 1
-    for j in range(n):
-        (px, py), (kx, ky), (jx, jy) = path[j], normals[k], normals[j]
-        sin_a = kx * jy - jx * ky
-        cos_a = kx * jx + ky * jy
-        if abs(sin_a * delta) < 1.0 and cos_a > 0:
-            # Clipper returns here without advancing k.
-            push(px, py, kx, ky)
-            continue
-        sin_a = max(-1.0, min(1.0, sin_a))
-        if sin_a * delta < 0:
-            push(px, py, kx, ky)
-            out.append((px, py))
-            push(px, py, jx, jy)
-        else:
-            turns = max(_clipper_round(per_rad * abs(math.atan2(sin_a, cos_a))), 1)
-            ax, ay = kx, ky
-            for _ in range(turns):
-                push(px, py, ax, ay)
-                ax, ay = ax * cos_s - sin_s * ay, ax * sin_s + ay * cos_s
-            push(px, py, jx, jy)
-        k = j
-    return np.array(out, dtype=np.int32).reshape(-1, 1, 2)
 
 
 def _order_clockwise(pts: np.ndarray) -> np.ndarray:
@@ -282,15 +205,13 @@ class Engine:
         )
         boxes = []
         for contour in contours[:DET_MAX_CANDIDATES]:
-            points, side = _mini_box(contour)
-            if (
-                side < DET_MIN_SIZE
-                or _box_score(pred, points.reshape(-1, 2)) < DET_BOX_THRESH
-            ):
+            center, (w, h), angle = cv2.minAreaRect(contour)
+            points = cv2.boxPoints((center, (w, h), angle))
+            if min(w, h) < DET_MIN_SIZE or _box_score(pred, points) < DET_BOX_THRESH:
                 continue
-            box, side = _mini_box(_unclip(points, DET_UNCLIP))
-            if side < DET_MIN_SIZE + 2:
-                continue
+            # The detector draws text smaller than it is.
+            grow = w * h * DET_UNCLIP / (w + h)
+            box = cv2.boxPoints((center, (w + grow, h + grow), angle))
             box[:, 0] = np.clip(np.round(box[:, 0] / width * src_w), 0, src_w)
             box[:, 1] = np.clip(np.round(box[:, 1] / height * src_h), 0, src_h)
             box = _order_clockwise(box.astype(np.int32))

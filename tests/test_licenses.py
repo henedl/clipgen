@@ -270,9 +270,6 @@ def _non_package_rows() -> dict[str, bool]:
         "RapidOCR (pipeline in ocr_engine.py)": (
             _ROOT / "source" / "ocr_engine.py"
         ).is_file(),
-        "Clipper (offset in ocr_engine.py)": (
-            _ROOT / "source" / "ocr_engine.py"
-        ).is_file(),
         "WeSpeaker CAM++ (bundled)": bool(fetch.SPEAKER_MODEL_PINS),
         "Heroicons": any(icons.glob("*.svg")),
         "Octicons": any((icons / "octicon").glob("*.svg")),
