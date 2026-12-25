@@ -641,7 +641,7 @@ def _ss_rehydrate_task_media(
 
     if task_type == "multitool":
         steps: list[dict[str, Any]] = parameters.get("steps", [])
-        for i, step in enumerate(steps):
+        for i, step in enumerate(steps, 1):
             step_region_name = (step.get("region") or "").strip()
             step_region_ref = step.get("region_ref")
             step_coords = region_coords

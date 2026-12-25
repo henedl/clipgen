@@ -1966,7 +1966,33 @@ def test_create_multitool_task_invalid_step_reference_timestamp(client, monkeypa
         },
     )
     assert resp.status_code == 400
-    assert 'Step 0: "Reference"' in resp.get_json()["error"]
+    assert 'Step 1: "Reference"' in resp.get_json()["error"]
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ({"type": "nope"}, "invalid type"),
+        ({"region": ""}, "region is required"),
+        ({"min_hold": 40}, '"Must last (s)" must be at most 30'),
+    ],
+)
+def test_multitool_errors_count_from_one(client, monkeypatch, bad, message):
+    """An error names the step by the number its card shows."""
+    _create_region(client, "healthbar")
+    _enable_video_task_setup(monkeypatch, "P01")
+    step = {"type": "change", "region": "healthbar"}
+    resp = client.post(
+        "/screenspace/api/tasks",
+        json={
+            "type": "multitool",
+            "participant": "P01",
+            "parameters": {"steps": [step, {**step, **bad}]},
+        },
+    )
+    assert resp.status_code == 400
+    error = resp.get_json()["error"]
+    assert error.startswith("Step 2: ") and message in error
 
 
 def test_create_task_persists_manifest(client, monkeypatch):
