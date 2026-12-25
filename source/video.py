@@ -1801,6 +1801,14 @@ def _parse_probe_log(log: str) -> dict[str, Any]:
         if more and stream is not None and tag:
             stream[tag] += "\n" + more[1]
             continue
+        turned = re.match(r"(?i) {6}display ?matrix: rotation of (-?[\d.]+)", line)
+        if turned and stream is not None and stream["kind"] == "Video":
+            stream["rotation"] = round(float(turned[1])) % 360
+            # ffmpeg turns frames upright on decode, so report the upright size.
+            if stream["rotation"] in (90, 270):
+                size = stream["width"], stream["height"]
+                stream["height"], stream["width"] = size
+            continue
         named = re.match(r" {6}(\S+) *: (.*)", line)
         tag = named[1] if named and named[1] in ("title", "handler_name") else ""
         if named and stream is not None and tag:
@@ -2072,7 +2080,8 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
     """Probe video file for stream properties (resolution, codecs, timing).
 
     Returns:
-        Dict with 'width' (int), 'height' (int), 'video_codec' (str),
+        Dict with 'width' (int), 'height' (int), both as displayed,
+        'rotation' (degrees the file asks players to turn it), 'video_codec' (str),
         'audio_tracks' (list of per-audio-stream dicts: index/codec/channels/
         sample_rate/channel_layout/title/language/handler/label),
         'audio_track_count' (int),
@@ -2086,6 +2095,7 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
         result = {
             "width": 1920,
             "height": 1080,
+            "rotation": 0,
             "video_codec": "h264",
             "pix_fmt": "yuv420p",
             "audio_tracks": [
@@ -2202,6 +2212,7 @@ def _probe_video_properties_uncached(
     result = {
         "width": picture["width"],
         "height": picture["height"],
+        "rotation": picture.get("rotation", 0),
         "video_codec": picture["codec"],
         "pix_fmt": picture["pix_fmt"],
         "audio_tracks": audio_tracks,
@@ -3410,6 +3421,7 @@ def _detect_clip_mismatches(
         return (
             p["width"],
             p["height"],
+            p.get("rotation"),
             p["video_codec"],
             p.get("pix_fmt"),
             round(p.get("fps") or 0.0, 3),

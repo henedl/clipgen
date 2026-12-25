@@ -577,10 +577,13 @@
       }
     }
 
-    // Before rendering so the Template row shows the time; an upload would win the re-run.
+    // Clear any loaded image first, or a re-run would search for it instead.
     var refParams = task.parameters || {};
-    if ((task.type === "template" || task.type === "shape") && refParams.reference_timestamp !== undefined) {
-      state.referenceTimestamp = refParams.reference_timestamp;
+    var needsUpload = false;
+    if (task.type === "template" || task.type === "shape") {
+      // The server keeps no uploaded image, so such a task has no time either.
+      needsUpload = refParams.reference_timestamp === undefined;
+      state.referenceTimestamp = needsUpload ? null : refParams.reference_timestamp;
       // Re-arm the capture region (name only) so a re-run samples the same region.
       state.capturedRefPreview = refParams.reference_region
         ? { region: refParams.reference_region, ts: refParams.reference_timestamp, dataUrl: null }
@@ -588,6 +591,7 @@
       state.uploadedTemplate = null;
       state.uploadedTemplateImg = null;
       state.templateOverlayPos = null;
+      renderOverlay();
     }
 
     // For scene, restore references into state before rendering so the list shows them.
@@ -692,7 +696,9 @@
     updateRunButton();
     // Re-evaluate pins so the strip and Run hint reflect the restored params.
     refreshCalibration();
-    showToast("Restored " + task.type + " task parameters");
+    showToast(needsUpload
+      ? "Upload the reference image again"
+      : "Restored " + task.type + " task parameters");
   }
 
   // POST a task and list it once; failMsg toasts failures (or the server error).

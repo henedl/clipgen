@@ -342,7 +342,7 @@ def test_task_restore_sets_template_reference_before_rendering():
     """The Template row reads referenceTimestamp at render time, and a leftover
     upload beats the reference on Run."""
     body = _tasks_fn("restoreTaskToWorkflow")
-    ref = body.index("state.referenceTimestamp = refParams.reference_timestamp;")
+    ref = body.index("state.referenceTimestamp = needsUpload")
     assert ref < body.index("renderWorkflowParams({ defaults: true });")
     tail = body[ref:]
     for key in ("uploadedTemplate", "uploadedTemplateImg", "templateOverlayPos"):
