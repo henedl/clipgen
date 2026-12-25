@@ -957,7 +957,7 @@ def test_preview_google_requires_auth(client):
     assert resp.get_json()["ok"] is False
 
 
-def _write_valid_workbook(path, tabs):
+def _write_valid_workbook(path, tabs, study="Study"):
     """Write an .xlsx whose every tab has a minimal valid clipgen layout."""
     import openpyxl
 
@@ -965,7 +965,7 @@ def _write_valid_workbook(path, tabs):
     for i, (title, pid) in enumerate(tabs):
         ws = wb.active if i == 0 else wb.create_sheet()
         ws.title = title
-        ws["A1"] = "Study"
+        ws["A1"] = study
         ws["A2"] = "ID"
         ws["B2"] = pid
         ws["D2"] = "Observation"
@@ -976,6 +976,83 @@ def _write_valid_workbook(path, tabs):
         ws["E3"] = "CatA"
     wb.save(path)
     wb.close()
+
+
+def _open_excel(client, path):
+    return client.post(
+        "/api/spreadsheets/open", json={"type": "excel", "id_or_path": str(path)}
+    )
+
+
+def _sheet_seen_by_tools(client):
+    """The sheet participants each tool shows, and the study a workflow run gets."""
+    import threading
+
+    import workflows_server
+
+    seen = {"studio": client.get("/studio/api/sheet").get_json()["participants"]}
+    for tool in ("screenspace", "transcripts", "composer"):
+        listed = client.get(f"/{tool}/api/participants").get_json()
+        seen[tool] = [p["id"] for p in listed["participants"] if p["in_sheet"]]
+        assert listed["has_sheet"] is bool(seen["studio"])
+    run = workflows_server._build_node_context(threading.Event())
+    assert (run.worksheet is None) is (run.sheet_context is None)
+    return seen, getattr(run.sheet_context, "study_name", None)
+
+
+def _on_sheet(pid):
+    tools = ("studio", "screenspace", "transcripts", "composer")
+    return {tool: [pid] for tool in tools}
+
+
+@pytest.fixture
+def two_sheets(tmp_path):
+    """Two workbooks with one participant each, and a video for both."""
+    for study, pid in (("alpha", "P01"), ("beta", "P02")):
+        _write_valid_workbook(tmp_path / f"{study}.xlsx", [("Data", pid)], study)
+        (tmp_path / "in" / f"{study}_{pid}.mp4").write_bytes(b"")
+    return tmp_path / "alpha.xlsx", tmp_path / "beta.xlsx"
+
+
+def test_every_tool_follows_the_open_sheet(client, two_sheets):
+    """Opening, switching and closing a sheet reaches all five tools."""
+    first, second = two_sheets
+    assert _open_excel(client, first).status_code == 200
+    assert _sheet_seen_by_tools(client) == (_on_sheet("P01"), "alpha")
+
+    assert _open_excel(client, second).status_code == 200
+    assert _sheet_seen_by_tools(client) == (_on_sheet("P02"), "beta")
+
+    assert client.post("/api/spreadsheets/close").status_code == 200
+    seen, study = _sheet_seen_by_tools(client)
+    assert study is None and not any(seen.values())
+
+
+def test_a_failed_open_keeps_the_old_sheet_everywhere(client, two_sheets, tmp_path):
+    import openpyxl
+
+    assert _open_excel(client, two_sheets[0]).status_code == 200
+    version = client.get("/studio/api/sheet").get_json()["sheet_version"]
+    broken = tmp_path / "broken.xlsx"
+    openpyxl.Workbook().save(broken)
+
+    reply = _open_excel(client, broken)
+
+    assert reply.status_code == 500
+    assert reply.get_json()["error"] == "Could not parse the spreadsheet"
+    assert _sheet_seen_by_tools(client) == (_on_sheet("P01"), "alpha")
+    assert client.get("/api/status").get_json()["spreadsheet_label"] == "alpha (Data)"
+    after = client.get("/studio/api/sheet").get_json()["sheet_version"]
+    assert after >= version
+
+
+def test_an_edit_made_before_a_switch_survives_it(client, two_sheets, tmp_path):
+    client.post("/transcripts/api/known-terms", json={"term": "Aterm"})
+    assert _open_excel(client, two_sheets[1]).status_code == 200
+
+    terms = client.get("/transcripts/api/known-terms").get_json()["terms"]
+    saved = json.loads((tmp_path / "out" / "clipgen.json").read_text())
+    assert terms == saved["transcripts"]["known_terms"] == ["Aterm"]
 
 
 def test_open_excel_with_worksheet_reflected_in_status(client, tmp_path):
