@@ -5,9 +5,10 @@ chain capabilities across domains (artifact generation, Screenspace analysis,
 transcription + thinking agents); ``WorkflowRunner`` executes the resulting DAG.
 See ``plans/archive/WORKFLOWS-PLAN.md``.
 
-Owned here: the per-node ``execute`` callables, each a thin adapter over an
-existing pure function and keyed by output-port name. Every domain value a node
-emits embeds a "source descriptor", which is what keeps ``ADAPTERS`` pure.
+Owned here: the detector nodes, built from the Screenspace tool schemas, and the
+per-node ``execute`` callables, each a thin adapter over an existing pure function
+and keyed by output-port name. Every domain value a node emits embeds a "source
+descriptor", which is what keeps ``ADAPTERS`` pure.
 
 The declarative catalog (``NODE_TYPES``, ``BUILTIN_STASHES``, ``ADAPTERS``) lives
 in ``workflows_catalog``, the run engine in ``workflows_runner``; this facade
@@ -44,15 +45,18 @@ from typing import Any, cast
 
 import config
 import manifest as manifest_io
+import screenspace_tools
 import utils
 
 # Catalog names used below; every import here is also facade surface.
 from workflows_catalog import (
     NODE_TYPES,
     NodeContext,
+    NodeType,
     ParamSpec,
-    _SS_DETECTOR_SPECS,
-    _SS_REFERENCE_DETECTORS,
+    _DETECTOR_DESCRIPTIONS,
+    _DETECTOR_FIELDS,
+    _FIELD_LABELS,
     _clip_source_filename,
     _source_descriptor,
 )
@@ -62,7 +66,6 @@ from workflows_catalog import (
 from workflows_catalog import (  # noqa: F401
     ADAPTERS,
     BUILTIN_STASHES,
-    NodeType,
     Port,
     serialize_adapters,
     serialize_catalog,
@@ -606,7 +609,8 @@ def _build_ss_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, A
     """
 
     defaults = {
-        spec["name"]: spec["default"] for spec in _SS_DETECTOR_SPECS.get(tool_name, [])
+        spec["name"]: spec["default"]
+        for spec in NODE_TYPES[f"ss_{tool_name}"]["params"]
     }
 
     def _num(key: str) -> float:
@@ -782,7 +786,7 @@ def _run_ss_detector(
     )
 
     base_params = _build_ss_scan_params(tool_name, params)
-    if tool_name in _SS_REFERENCE_DETECTORS and not _attach_ss_reference(
+    if "reference_seconds" in _DETECTOR_FIELDS[tool_name] and not _attach_ss_reference(
         tool_name, base_params, params, paths, region_coords
     ):
         return _events_out(
@@ -2318,9 +2322,100 @@ _EXECUTORS: dict[
     "gate_collection": _exec_gate_collection,
 }
 
-# Per-detector nodes and the unified ``detect`` node share one body.
-for _ss_tool in _SS_DETECTOR_SPECS:
-    _EXECUTORS[f"ss_{_ss_tool}"] = _make_ss_executor(_ss_tool)
+_FIELD_TYPES = {
+    "number": "number",
+    "integer": "number",
+    "string": "string",
+    "boolean": "bool",
+}
+
+
+def _detector_params(tool: screenspace_tools.AnalysisTool) -> list[ParamSpec]:
+    """A detector's node parameters: the tool's schema plus Workflows' changes."""
+    schema = cast(dict[str, Any], screenspace_tools.tool_param_schema(tool))
+    ui = screenspace_tools.tool_param_ui(tool)
+    params: list[ParamSpec] = []
+    for name, changes in _DETECTOR_FIELDS[tool.name].items():
+        spec = schema["properties"].get(name, {})
+        param = {
+            "name": name,
+            "type": "enum" if "enum" in spec else _FIELD_TYPES.get(spec.get("type")),
+            "default": spec.get("default"),
+            "choices": spec.get("enum"),
+            "min": spec.get("minimum", spec.get("exclusiveMinimum")),
+            "max": spec.get("maximum"),
+            "label": _FIELD_LABELS.get(f"{tool.name}.{name}")
+            or ui.get(name, {}).get("label"),
+            **changes,
+        }
+        params.append(
+            cast(ParamSpec, {k: v for k, v in param.items() if v is not None})
+        )
+    return params
+
+
+def _detector_node(
+    node_id: str, label: str, description: str, params: list[ParamSpec]
+) -> NodeType:
+    return {
+        "id": node_id,
+        "label": label,
+        "description": description,
+        "domain": "screenspace",
+        "category": "Screenspace",
+        "inputs": [
+            {"name": "video", "type": "video"},
+            {"name": "region", "type": "region", "optional": True},
+            {"name": "timeRange", "type": "timeRange", "optional": True},
+        ],
+        "outputs": [{"name": "events", "type": "events"}],
+        "params": params,
+        "requires": ["videoDir"],
+    }
+
+
+for _name in _DETECTOR_FIELDS:
+    _tool = screenspace_tools.TOOLS[_name]
+    _node = _detector_node(
+        f"ss_{_name}",
+        f"Detect {screenspace_tools.tool_label(_name).title()}",
+        _DETECTOR_DESCRIPTIONS[_name],
+        _detector_params(_tool),
+    )
+    # ``detect`` fronts these in the palette; saved blueprints may still hold them.
+    _node["hidden"] = True
+    # Steps judge one frame at a time and can't hold a reference.
+    _node["multitoolStep"] = (
+        type(_tool).check_frame is not screenspace_tools.AnalysisTool.check_frame
+        and "reference_seconds" not in _DETECTOR_FIELDS[_name]
+    )
+    if _tool.uses_ai:
+        _node["ai"] = "ai"
+    NODE_TYPES[_node["id"]] = _node
+    _EXECUTORS[_node["id"]] = _make_ss_executor(_name)
+
+# The palette's detector; its dropdown swaps in the ss_<tool> params.
+NODE_TYPES["detect"] = _detector_node(
+    "detect",
+    "Detect",
+    "Detect a region condition (text, colour, motion, numbers). Pick the detector.",
+    [
+        {
+            "name": "detector",
+            "type": "enum",
+            "default": "text",
+            "choices": list(_DETECTOR_FIELDS),
+            "label": "Detector",
+        }
+    ],
+)
+# Gated only while the chosen detector is an OCR one.
+NODE_TYPES["detect"]["ai"] = "ai"
+NODE_TYPES["detect"]["aiWhen"] = {
+    "param": "detector",
+    "values": [n for n in _DETECTOR_FIELDS if screenspace_tools.TOOLS[n].uses_ai],
+    "default": "text",
+}
 _EXECUTORS["detect"] = _exec_detect
 
 # Per-type collection families keep every port exact-typed; registered before

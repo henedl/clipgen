@@ -61,7 +61,7 @@
     return col;
   }
 
-  // Step types come from the catalog's `multitoolStep` flag; _MULTITOOL_STEP_TOOLS is the source.
+  // Step types come from the catalog's `multitoolStep` flag.
   function multitoolStepTypes() {
     var out = [];
     (state.catalog || []).forEach(function (n) {

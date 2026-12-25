@@ -5,8 +5,8 @@
 ``serialize_catalog``), ``BUILTIN_STASHES``, the source-descriptor helpers, and
 the pure ``ADAPTERS`` coercion table.
 
-**Wiring caveat:** the collection-algebra node types and every node's ``execute``
-key are attached by ``workflows.py`` at import time, which mutates the
+**Wiring caveat:** the detector and collection-algebra node types and every node's
+``execute`` key are attached by ``workflows.py`` at import time, which mutates the
 ``NODE_TYPES`` dict imported from here. Import ``workflows``, not this module,
 before running graphs — on its own this is an unwired catalog.
 """
@@ -120,8 +120,7 @@ class NodeType(TypedDict):
     # Hidden from the palette, kept in the catalog (the per-detector ss_<tool>
     # nodes).
     hidden: NotRequired[bool]
-    # Detector usable as a Multitool step; the frontend's step list derives from
-    # this (see _MULTITOOL_STEP_TOOLS).
+    # Detector usable as a Multitool step; the frontend's step list derives from this.
     multitoolStep: NotRequired[bool]
     # AI switch that blocks the node: "ai" or "transcription".
     ai: NotRequired[str]
@@ -444,8 +443,7 @@ NODE_TYPES: dict[str, NodeType] = {
         "requires": [],
     },
     # ---- Screenspace ----
-    # Per-detector ss_<tool> nodes are appended after this literal from
-    # ``_SS_DETECTOR_SPECS``.
+    # ``workflows`` adds the ss_<tool> nodes, built from ``_DETECTOR_FIELDS``.
     "multitool": {
         "id": "multitool",
         "label": "Multitool",
@@ -830,24 +828,7 @@ NODE_TYPES: dict[str, NodeType] = {
 }
 
 
-# Per-detector params, lifted from each ``screenspace_tools`` class; reference
-# detectors self-extract at ``reference_seconds``.
-_SS_DETECTOR_LABELS: dict[str, str] = {
-    "text": "Detect Text",
-    "color": "Detect Color",
-    "change": "Detect Change",
-    "similarity": "Detect Similarity",
-    "numbers": "Detect Numbers",
-    "template": "Detect Template",
-    "shape": "Detect Shape",
-    "flow": "Detect Motion",
-    "scene": "Detect Scene",
-    "inactivity": "Detect Inactivity",
-    "boundary": "Detect Screen Changes",
-    "attention": "Detect Attention",
-}
-
-_SS_DETECTOR_DESCRIPTIONS: dict[str, str] = {
+_DETECTOR_DESCRIPTIONS: dict[str, str] = {
     "text": "Detect when target text appears in the region via OCR.",
     "color": "Detect when a target color appears or covers enough of the region.",
     "change": "Detect visual change between frames in the region.",
@@ -862,444 +843,135 @@ _SS_DETECTOR_DESCRIPTIONS: dict[str, str] = {
     "attention": "Track predicted visual attention (saliency) and detect focus shifts. Full-frame.",
 }
 
-_INTERVAL_PARAM: ParamSpec = {
-    "name": "interval",
+_AUTO: dict[str, Any] = {"default": 0, "min": 0}
+_INTERVAL: dict[str, Any] = {"label": "Interval (s, 0=auto)"}
+_AUTO_INTERVAL = {**_INTERVAL, "default": 0}
+_REFERENCE: dict[str, Any] = {
     "type": "number",
     "default": 0,
     "min": 0,
-    "label": "Interval (s, 0=auto)",
-}
-
-# Template and shape: bounds on matches per frame.
-_MATCH_RANGE_PARAMS: list[ParamSpec] = [
-    {
-        "name": "min_matches",
-        "type": "number",
-        "default": 1,
-        "min": 1,
-        "label": "Min matches",
-    },
-    {
-        "name": "max_matches",
-        "type": "number",
-        "default": 0,
-        "min": 0,
-        "label": "Max matches (0=any)",
-    },
-]
-
-_REFERENCE_PARAM: ParamSpec = {
-    "name": "reference_seconds",
-    "type": "number",
-    "default": 0.0,
-    "min": 0,
     "label": "Reference time (s)",
 }
+_MATCH_RANGE: dict[str, dict[str, Any]] = {
+    "min_matches": {},
+    "max_matches": {"label": "Max matches (0=any)"},
+}
+_RANGE_ONLY = {"default": 0, "showIf": {"param": "operator", "equals": "range"}}
 
-_SS_DETECTOR_SPECS: dict[str, list[ParamSpec]] = {
-    "text": [
-        {
-            "name": "search_string",
-            "type": "string",
-            "default": "",
-            "label": "Search text",
-            "required": True,
-        },
-        {
-            "name": "fuzzy_threshold",
-            "type": "number",
-            "default": 80,
-            "min": 0,
-            "max": 100,
-            "label": "Fuzzy match %",
-        },
-        {
-            "name": "interval",
-            "type": "number",
-            "default": 2.0,
-            "min": 0,
-            "label": "Interval (s, 0=auto)",
-        },
-    ],
-    "color": [
-        {
-            "name": "color_h",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "max": 179,
-            "label": "Hue",
-        },
-        {
-            "name": "color_s",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "max": 255,
-            "label": "Saturation",
-        },
-        {
-            "name": "color_v",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "max": 255,
-            "label": "Value",
-        },
-        {
-            "name": "tol_h",
-            "type": "number",
-            "default": 10,
-            "min": 0,
-            "max": 179,
-            "label": "Hue tol",
-        },
-        {
-            "name": "tol_s",
-            "type": "number",
-            "default": 50,
-            "min": 0,
-            "max": 255,
-            "label": "Sat tol",
-        },
-        {
-            "name": "tol_v",
-            "type": "number",
-            "default": 50,
-            "min": 0,
-            "max": 255,
-            "label": "Val tol",
-        },
-        {
-            "name": "color_mode",
-            "type": "enum",
-            "default": "average",
-            "choices": ["average", "presence"],
-            "label": "Mode",
-        },
-        {
-            "name": "min_coverage",
-            "type": "number",
-            "default": 0.0,
-            "min": 0,
-            "max": 1,
-            "label": "Min coverage",
-        },
-        _INTERVAL_PARAM,
-    ],
-    "change": [
-        {
-            "name": "threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_CHANGE_RATIO_THRESHOLD,
-            "min": 0,
-            "max": 1,
-            "label": "Change ratio",
-        },
-        {
-            "name": "noise_threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_NOISE_THRESHOLD,
-            "min": 0,
-            "label": "Noise threshold",
-        },
-        {
-            "name": "min_hold",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "label": "Must last (s)",
-        },
-        _INTERVAL_PARAM,
-    ],
-    "similarity": [
-        _REFERENCE_PARAM,
-        {
-            "name": "threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_SSIM_THRESHOLD,
-            "min": 0,
-            "max": 1,
-            "label": "SSIM threshold",
-        },
-        _INTERVAL_PARAM,
-    ],
-    "numbers": [
-        {
-            "name": "operator",
-            "type": "enum",
+
+def _hsv_field(label: str, default: int, top: int) -> dict[str, Any]:
+    return {"type": "number", "default": default, "min": 0, "max": top, "label": label}
+
+
+# Each field's changes to the tool's schema; None drops a limit.
+_DETECTOR_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
+    "text": {
+        "search_string": {"default": "", "required": True},
+        "fuzzy_threshold": {"default": 80, "max": 100},
+        "interval": _INTERVAL,
+    },
+    "color": {
+        "color_h": _hsv_field("Hue", 0, 179),
+        "color_s": _hsv_field("Saturation", 0, 255),
+        "color_v": _hsv_field("Value", 0, 255),
+        "tol_h": _hsv_field("Hue tol", 10, 179),
+        "tol_s": _hsv_field("Sat tol", 50, 255),
+        "tol_v": _hsv_field("Val tol", 50, 255),
+        "color_mode": {},
+        "min_coverage": {},
+        "interval": _AUTO_INTERVAL,
+    },
+    "change": {
+        "threshold": {},
+        "noise_threshold": {"max": None},
+        "min_hold": {"max": None},
+        "interval": _AUTO_INTERVAL,
+    },
+    "similarity": {
+        "reference_seconds": _REFERENCE,
+        "threshold": {},
+        "interval": _AUTO_INTERVAL,
+    },
+    "numbers": {
+        "operator": {
             "default": "gt",
             "choices": ["gt", "lt", "gte", "lte", "eq", "range"],
-            "label": "Operator",
         },
-        {
-            "name": "target_value",
-            "type": "number",
-            "default": 0,
-            "label": "Target value",
-            "showIf": {"param": "operator", "not": "range"},
-        },
-        {
-            "name": "range_min",
-            "type": "number",
-            "default": 0,
-            "label": "Range min",
-            "showIf": {"param": "operator", "equals": "range"},
-        },
-        {
-            "name": "range_max",
-            "type": "number",
-            "default": 0,
-            "label": "Range max",
-            "showIf": {"param": "operator", "equals": "range"},
-        },
-        {
-            "name": "integers_only",
-            "type": "bool",
-            "default": False,
-            "label": "Integers only",
-        },
-        {
-            "name": "interval",
-            "type": "number",
-            "default": 2.0,
-            "min": 0,
-            "label": "Interval (s, 0=auto)",
-        },
-    ],
-    "template": [
-        _REFERENCE_PARAM,
-        {
-            "name": "threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_TEMPLATE_MATCH_THRESHOLD,
-            "min": 0,
-            "max": 1,
-            "label": "Match threshold",
-        },
-        {
-            "name": "template_scale",
-            "type": "number",
-            "default": 1.0,
-            "min": 0,
-            "label": "Template scale",
-        },
-        *_MATCH_RANGE_PARAMS,
-        _INTERVAL_PARAM,
-    ],
-    "shape": [
-        _REFERENCE_PARAM,
-        {
-            "name": "threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_SHAPE_MATCH_THRESHOLD,
-            "min": 0,
-            "max": 1,
-            "label": "Match threshold",
-        },
-        {
-            "name": "scale_min",
-            "type": "number",
-            "default": config.SCREENSPACE_SHAPE_SCALE_MIN,
-            "min": 0.1,
-            "max": 4,
-            "label": "Scale min",
-        },
-        {
-            "name": "scale_max",
-            "type": "number",
-            "default": config.SCREENSPACE_SHAPE_SCALE_MAX,
-            "min": 0.1,
-            "max": 4,
-            "label": "Scale max",
-        },
-        {
-            "name": "scale_steps",
-            "type": "number",
-            "default": config.SCREENSPACE_SHAPE_SCALE_STEPS,
-            "min": 1,
-            "max": 12,
-            "label": "Scale steps",
-        },
-        {
-            "name": "scale_y_min",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "max": 4,
-            "label": "V scale min (0=linked)",
-        },
-        {
-            "name": "scale_y_max",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "max": 4,
-            "label": "V scale max (0=linked)",
-        },
-        {
-            "name": "scale_y_steps",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "max": 12,
-            "label": "V scale steps",
-        },
-        *_MATCH_RANGE_PARAMS,
-        _INTERVAL_PARAM,
-    ],
-    "flow": [
-        {
-            "name": "magnitude_threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_FLOW_MAGNITUDE_THRESHOLD,
-            "min": 0,
-            "label": "Magnitude threshold",
-        },
-        {
-            "name": "min_hold",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "label": "Must last (s)",
-        },
-        _INTERVAL_PARAM,
-    ],
-    "scene": [
-        _REFERENCE_PARAM,
-        {
-            "name": "threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_SCENE_SIMILARITY_THRESHOLD,
-            "min": 0,
-            "max": 1,
-            "label": "Scene threshold",
-        },
-        _INTERVAL_PARAM,
-    ],
-    "inactivity": [
-        {
-            "name": "threshold",
-            "type": "number",
-            "default": config.SCREENSPACE_INACTIVITY_PHASH_THRESHOLD,
-            "min": 0,
-            "label": "Phash threshold",
-        },
-        {
-            "name": "min_duration",
-            "type": "number",
-            "default": 0.0,
-            "min": 0,
-            "label": "Min duration (s)",
-        },
-        _INTERVAL_PARAM,
-    ],
-    "boundary": [
-        {
-            "name": "threshold",
-            "type": "number",
-            "default": 0,
-            "min": 0,
-            "label": "Threshold (0=auto)",
-        },
-        {
-            "name": "min_gap",
-            "type": "number",
-            "default": 0.0,
-            "min": 0,
-            "label": "Min gap (s)",
-        },
-        {
-            "name": "metric",
-            "type": "enum",
-            "default": config.SCREENSPACE_BOUNDARY_METRIC,
-            "choices": ["hybrid", "phash", "scene"],
-            "label": "Metric",
-        },
-        _INTERVAL_PARAM,
-    ],
-    "attention": [
-        {
-            "name": "shift_threshold",
-            "type": "number",
-            "default": 0.0,
-            "min": 0,
-            "label": "Shift threshold (0=auto)",
-        },
-        {
-            "name": "ema_alpha",
-            "type": "number",
-            "default": 0.0,
-            "min": 0,
-            "max": 1,
-            "label": "Smoothing α (0=auto)",
-        },
-        _INTERVAL_PARAM,
-    ],
+        "target_value": {"showIf": {"param": "operator", "not": "range"}},
+        "range_min": {**_RANGE_ONLY, "label": "Range min"},
+        "range_max": {**_RANGE_ONLY, "label": "Range max"},
+        "integers_only": {},
+        "interval": _INTERVAL,
+    },
+    "template": {
+        "reference_seconds": _REFERENCE,
+        "threshold": {},
+        "template_scale": {"min": 0, "max": None},
+        **_MATCH_RANGE,
+        "interval": _AUTO_INTERVAL,
+    },
+    "shape": {
+        "reference_seconds": _REFERENCE,
+        "threshold": {},
+        "scale_min": {},
+        "scale_max": {},
+        "scale_steps": {},
+        "scale_y_min": _AUTO,
+        "scale_y_max": _AUTO,
+        "scale_y_steps": _AUTO,
+        **_MATCH_RANGE,
+        "interval": _AUTO_INTERVAL,
+    },
+    "flow": {
+        "magnitude_threshold": {},
+        "min_hold": {"max": None},
+        "interval": _AUTO_INTERVAL,
+    },
+    "scene": {
+        "reference_seconds": _REFERENCE,
+        "threshold": {"label": "Scene threshold"},
+        "interval": _AUTO_INTERVAL,
+    },
+    "inactivity": {
+        "threshold": {},
+        "min_duration": _AUTO,
+        "interval": _AUTO_INTERVAL,
+    },
+    "boundary": {
+        "threshold": _AUTO,
+        "min_gap": _AUTO,
+        "metric": {"choices": ["hybrid", "phash", "scene"]},
+        "interval": _AUTO_INTERVAL,
+    },
+    "attention": {
+        "shift_threshold": {**_AUTO, "max": None},
+        "ema_alpha": _AUTO,
+        "interval": _AUTO_INTERVAL,
+    },
 }
 
-# Detectors whose scan needs a reference frame self-extracted from the node region.
-_SS_REFERENCE_DETECTORS = frozenset({"similarity", "template", "shape", "scene"})
-
-# Per-frame detectors needing no reference; tests/test_workflows_executors
-# cross-checks against the tool classes.
-_MULTITOOL_STEP_TOOLS = frozenset(
-    {"color", "change", "flow", "text", "numbers", "inactivity"}
-)
-
-# OCR detectors; the AI switch blocks them.
-_AI_DETECTORS = ("text", "numbers")
-
-for _ss_tool, _ss_param_spec in _SS_DETECTOR_SPECS.items():
-    NODE_TYPES[f"ss_{_ss_tool}"] = {
-        "id": f"ss_{_ss_tool}",
-        "label": _SS_DETECTOR_LABELS[_ss_tool],
-        "description": _SS_DETECTOR_DESCRIPTIONS[_ss_tool],
-        "domain": "screenspace",
-        "category": "Screenspace",
-        "inputs": [
-            {"name": "video", "type": "video"},
-            {"name": "region", "type": "region", "optional": True},
-            {"name": "timeRange", "type": "timeRange", "optional": True},
-        ],
-        "outputs": [{"name": "events", "type": "events"}],
-        "params": list(_ss_param_spec),
-        "requires": ["videoDir"],
-        # The unified ``detect`` node fronts the palette; these remain the spec
-        # source and stay runnable.
-        "hidden": True,
-        "multitoolStep": _ss_tool in _MULTITOOL_STEP_TOOLS,
-    }
-    if _ss_tool in _AI_DETECTORS:
-        NODE_TYPES[f"ss_{_ss_tool}"]["ai"] = "ai"
-
-# Palette-facing detector; its ``detector`` dropdown swaps in the hidden ss_<tool>
-# param sets.
-NODE_TYPES["detect"] = {
-    "id": "detect",
-    "label": "Detect",
-    "description": "Detect a region condition (text, colour, motion, numbers). Pick the detector.",
-    "domain": "screenspace",
-    "category": "Screenspace",
-    "inputs": [
-        {"name": "video", "type": "video"},
-        {"name": "region", "type": "region", "optional": True},
-        {"name": "timeRange", "type": "timeRange", "optional": True},
-    ],
-    "outputs": [{"name": "events", "type": "events"}],
-    "params": [
-        {
-            "name": "detector",
-            "type": "enum",
-            "default": "text",
-            "choices": list(_SS_DETECTOR_SPECS.keys()),
-            "label": "Detector",
-        }
-    ],
-    "requires": ["videoDir"],
-    # Gated only while the chosen detector is an OCR one.
-    "ai": "ai",
-    "aiWhen": {"param": "detector", "values": list(_AI_DETECTORS), "default": "text"},
+# Labels that differ from Screenspace's; delete an entry to use Screenspace's.
+_FIELD_LABELS: dict[str, str] = {
+    "text.fuzzy_threshold": "Fuzzy match %",
+    "color.min_coverage": "Min coverage",
+    "change.threshold": "Change ratio",
+    "change.noise_threshold": "Noise threshold",
+    "similarity.threshold": "SSIM threshold",
+    "numbers.integers_only": "Integers only",
+    "template.threshold": "Match threshold",
+    "template.template_scale": "Template scale",
+    "shape.threshold": "Match threshold",
+    "shape.scale_min": "Scale min",
+    "shape.scale_max": "Scale max",
+    "shape.scale_steps": "Scale steps",
+    "shape.scale_y_min": "V scale min (0=linked)",
+    "shape.scale_y_max": "V scale max (0=linked)",
+    "shape.scale_y_steps": "V scale steps",
+    "flow.magnitude_threshold": "Magnitude threshold",
+    "inactivity.threshold": "Phash threshold",
+    "boundary.threshold": "Threshold (0=auto)",
+    "attention.shift_threshold": "Shift threshold (0=auto)",
+    "attention.ema_alpha": "Smoothing α (0=auto)",
 }
 
 

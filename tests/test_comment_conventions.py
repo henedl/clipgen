@@ -283,7 +283,7 @@ _TEST_BASELINE: dict[str, int] = {
     "tests/test_viewer_inline.py": 5,
     "tests/test_workflows_api.py": 39,
     "tests/test_workflows_collection_ops.py": 1,
-    "tests/test_workflows_executors.py": 15,
+    "tests/test_workflows_executors.py": 14,
     "tests/test_workflows_frontend_source.py": 19,
     "tests/test_workflows_runner.py": 24,
     "tests/ui/_ui_browser.py": 1,

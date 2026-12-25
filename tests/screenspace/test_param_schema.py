@@ -125,7 +125,7 @@ def test_workflow_scan_params_are_declared():
     import workflows
     import workflows_catalog
 
-    for name in workflows_catalog._SS_DETECTOR_SPECS:
+    for name in workflows_catalog._DETECTOR_FIELDS:
         built = workflows._build_ss_scan_params(name, {})
         assert set(built) <= set(_schema(name)["properties"]), name
 
