@@ -5,9 +5,10 @@ chain capabilities across domains (artifact generation, Screenspace analysis,
 transcription + thinking agents); ``WorkflowRunner`` executes the resulting DAG.
 See ``plans/archive/WORKFLOWS-PLAN.md``.
 
-Owned here: the per-node ``execute`` callables, each a thin adapter over an
-existing pure function and keyed by output-port name. Every domain value a node
-emits embeds a "source descriptor", which is what keeps ``ADAPTERS`` pure.
+Owned here: the detector nodes, built from the Screenspace tool schemas, and the
+per-node ``execute`` callables, each a thin adapter over an existing pure function
+and keyed by output-port name. Every domain value a node emits embeds a "source
+descriptor", which is what keeps ``ADAPTERS`` pure.
 
 The declarative catalog (``NODE_TYPES``, ``BUILTIN_STASHES``, ``ADAPTERS``) lives
 in ``workflows_catalog``, the run engine in ``workflows_runner``; this facade
@@ -44,15 +45,17 @@ from typing import Any, cast
 
 import config
 import manifest as manifest_io
+import screenspace_tools
 import utils
 
 # Catalog names used below; every import here is also facade surface.
 from workflows_catalog import (
     NODE_TYPES,
     NodeContext,
+    NodeType,
     ParamSpec,
-    _SS_DETECTOR_SPECS,
-    _SS_REFERENCE_DETECTORS,
+    _DETECTOR_DESCRIPTIONS,
+    _DETECTOR_FIELDS,
     _clip_source_filename,
     _source_descriptor,
 )
@@ -62,7 +65,6 @@ from workflows_catalog import (
 from workflows_catalog import (  # noqa: F401
     ADAPTERS,
     BUILTIN_STASHES,
-    NodeType,
     Port,
     serialize_adapters,
     serialize_catalog,
@@ -596,165 +598,59 @@ def _exec_report(
 # ---- Screenspace ----
 
 
-def _build_ss_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
-    """Assemble a detector's flat node params into the scan's ``parameters`` dict.
-
-    Flat number/enum/bool params from the canvas are reshaped into the nested
-    structure each ``screenspace_tools`` scan reads (e.g. color's ``target_color``
-    /``tolerance`` HSV dicts). Reference-frame extraction is handled separately by
-    the caller (it needs the video path + region).
-    """
-
-    defaults = {
-        spec["name"]: spec["default"] for spec in _SS_DETECTOR_SPECS.get(tool_name, [])
-    }
-
-    def _num(key: str) -> float:
-        val = params.get(key)
-        return float(val) if val not in (None, "") else float(defaults.get(key, 0.0))
-
-    def _match_range() -> dict[str, int]:
-        # An inverted range rejects every frame, so fail the node instead.
-        low, cap = int(_num("min_matches")), int(_num("max_matches"))
-        if cap > 0 and low > cap:
-            raise ValueError("Min matches must not exceed max matches")
-        return {"min_matches": low, "max_matches": cap}
-
+def _detector_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Convert a node's flat values into the scan's ``parameters`` dict."""
+    casts: dict[str, Callable[[Any], Any]] = {"number": float, "bool": bool}
+    out: dict[str, Any] = {}
+    for spec in NODE_TYPES[f"ss_{tool_name}"]["params"]:
+        name = spec["name"]
+        value = params.get(name)
+        if value in (None, ""):
+            # The scan tells an unset range bound from 0.
+            if name in ("range_min", "range_max"):
+                continue
+            value = spec["default"]
+        value = casts.get(spec["type"], str)(value)
+        out[name] = int(value) if name.endswith(("_matches", "_steps")) else value
+    out.pop("reference_seconds", None)
     if tool_name == "color":
-        return {
-            "target_color": {
-                "h": _num("color_h"),
-                "s": _num("color_s"),
-                "v": _num("color_v"),
-            },
-            "tolerance": {
-                "h": _num("tol_h"),
-                "s": _num("tol_s"),
-                "v": _num("tol_v"),
-            },
-            "color_mode": str(params.get("color_mode", "average") or "average"),
-            "min_coverage": _num("min_coverage"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "change":
-        return {
-            "threshold": _num("threshold"),
-            "noise_threshold": _num("noise_threshold"),
-            "min_hold": _num("min_hold"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "flow":
-        return {
-            "magnitude_threshold": _num("magnitude_threshold"),
-            "min_hold": _num("min_hold"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "text":
-        # The node stores a percentage; the scan compares a 0-1 ratio.
-        match = _num("fuzzy_threshold")
-        return {
-            "search_string": str(params.get("search_string", "") or ""),
-            "fuzzy_threshold": match / 100 if match > 1 else match,
-            "interval": _num("interval"),
-        }
-    if tool_name == "numbers":
-        out: dict[str, Any] = {
-            "operator": str(params.get("operator", "gt") or "gt"),
-            "target_value": _num("target_value"),
-            "integers_only": bool(params.get("integers_only", False)),
-            "interval": _num("interval"),
-        }
-        if params.get("range_min") not in (None, ""):
-            out["range_min"] = _num("range_min")
-        if params.get("range_max") not in (None, ""):
-            out["range_max"] = _num("range_max")
-        return out
-    if tool_name in ("similarity", "scene"):
-        return {"threshold": _num("threshold"), "interval": _num("interval")}
-    if tool_name == "template":
-        return {
-            "threshold": _num("threshold"),
-            "template_scale": _num("template_scale"),
-            **_match_range(),
-            "interval": _num("interval"),
-        }
-    if tool_name == "shape":
-        return {
-            "threshold": _num("threshold"),
-            "scale_min": _num("scale_min"),
-            "scale_max": _num("scale_max"),
-            "scale_steps": int(_num("scale_steps")),
-            "scale_y_min": _num("scale_y_min"),
-            "scale_y_max": _num("scale_y_max"),
-            "scale_y_steps": int(_num("scale_y_steps")),
-            **_match_range(),
-            "interval": _num("interval"),
-        }
-    if tool_name == "inactivity":
-        return {
-            "threshold": _num("threshold"),
-            "min_duration": _num("min_duration"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "boundary":
-        return {
-            "threshold": _num("threshold"),
-            "min_gap": _num("min_gap"),
-            "metric": str(
-                params.get("metric", "") or config.SCREENSPACE_BOUNDARY_METRIC
-            ),
-            "interval": _num("interval"),
-        }
-    if tool_name == "attention":
-        return {
-            "shift_threshold": _num("shift_threshold"),
-            "ema_alpha": _num("ema_alpha"),
-            "interval": _num("interval"),
-        }
-    return {"interval": _num("interval")}
+        out["target_color"] = {c: out.pop(f"color_{c}") for c in "hsv"}
+        out["tolerance"] = {c: out.pop(f"tol_{c}") for c in "hsv"}
+    # The node stores a percentage; the scan compares a 0-1 ratio.
+    if tool_name == "text" and out["fuzzy_threshold"] > 1:
+        out["fuzzy_threshold"] /= 100
+    # An inverted range rejects every frame, so fail the node instead.
+    if 0 < out.get("max_matches", 0) < out["min_matches"]:
+        raise ValueError("Min matches must not exceed max matches")
+    return out
 
 
-def _attach_ss_reference(
+def _reference_media(
     tool_name: str,
-    base_params: dict[str, Any],
-    params: dict[str, Any],
+    seconds: float,
     video_paths: list[str],
     region_coords: dict[str, Any],
-) -> bool:
-    """Self-extract a reference frame from the recording at ``reference_seconds``.
-
-    Similarity/scene/template/shape need reference image data that the canvas
-    can't upload; instead we crop the node's region from a frame at
-    ``reference_seconds``. Returns False when the frame can't be read so the
-    executor can short-circuit.
-    """
+) -> dict[str, Any]:
+    """Cut a detector's reference images from the recording; ValueError if unreadable."""
     import screenspace
     import video as video_mod
 
-    ref_ts = float(params.get("reference_seconds", 0.0) or 0.0)
-    source: tuple[str, float] | None = (video_paths[0], ref_ts)
     timeline = video_mod.timeline_or_none(video_paths)
-    if timeline is not None:
-        source = utils.resolve_timeline_segment(timeline, ref_ts)
-    frame = video_mod.extract_frame_at_timestamp(*source) if source else None
-    if frame is None:
-        return False
-    crop = screenspace.extract_region(frame, region_coords)
-    if tool_name == "similarity":
-        base_params["reference_frame"] = crop
-    elif tool_name == "template":
-        base_params["template_image"] = crop
-        screenspace.attach_capture_mask(
-            base_params, "template_image", "template_mask", region_coords
-        )
-    elif tool_name == "shape":
-        base_params["shape_image"] = crop
-        screenspace.attach_capture_mask(
-            base_params, "shape_image", "shape_mask", region_coords
-        )
-    elif tool_name == "scene":
-        base_params["reference_scenes"] = [{"name": "ref", "frame": crop}]
-    return True
+
+    def frame_at(at: float) -> Any | None:
+        source: tuple[str, float] | None = (video_paths[0], at)
+        if timeline is not None:
+            source = utils.resolve_timeline_segment(timeline, at)
+        return video_mod.extract_frame_at_timestamp(*source) if source else None
+
+    media: dict[str, Any] = {
+        "reference_timestamp": seconds,
+        "scene_references": [{"name": "ref", "timestamp": seconds}],
+    }
+    screenspace.extract_tool_media(media, tool_name, frame_at, region_coords)
+    # Left in, these would change the names of the events.
+    del media["reference_timestamp"], media["scene_references"]
+    return media
 
 
 def _run_ss_detector(
@@ -769,10 +665,9 @@ def _run_ss_detector(
 
     src = inputs.get("video") or {}
     paths = list(src.get("video_paths") or [])
-    tool = screenspace.TOOLS.get(tool_name)
-    if not paths or tool is None:
-        if not paths:
-            return _events_out(src, __note__="No video wired")
+    if not paths:
+        return _events_out(src, __note__="No video wired")
+    if tool_name not in _DETECTOR_FIELDS:
         return _events_out(src, __degraded__=f"Unknown detector: {tool_name}")
 
     # _resolve_region_coords supplies the full frame when unwired; zero-size coords
@@ -781,13 +676,17 @@ def _run_ss_detector(
         inputs.get("region") or {}, paths[0]
     )
 
-    base_params = _build_ss_scan_params(tool_name, params)
-    if tool_name in _SS_REFERENCE_DETECTORS and not _attach_ss_reference(
-        tool_name, base_params, params, paths, region_coords
-    ):
-        return _events_out(
-            src, __degraded__="Couldn't read the reference frame at the given time"
-        )
+    base_params = _detector_scan_params(tool_name, params)
+    if "reference_seconds" in _DETECTOR_FIELDS[tool_name]:
+        seconds = float(params.get("reference_seconds") or 0)
+        try:
+            base_params.update(
+                _reference_media(tool_name, seconds, paths, region_coords)
+            )
+        except ValueError:
+            return _events_out(
+                src, __degraded__="Couldn't read the reference frame at the given time"
+            )
 
     task = screenspace_manifest.create_task(
         tool_name,
@@ -830,7 +729,7 @@ def _run_ss_detector(
             ctx.on_progress(_a + p * (_b - _a))
 
         returned = screenspace_worker.dispatch_tool_scan(
-            tool,
+            screenspace.TOOLS[tool_name],
             paths,
             region_coords,
             scan_params,
@@ -920,9 +819,9 @@ def _exec_multitool(
     steps: list[dict[str, Any]] = []
     for idx, raw in enumerate(raw_steps):
         step_type = str(raw.get("type", "") or "")
-        if step_type not in screenspace.TOOLS:
+        if step_type not in _DETECTOR_FIELDS:
             continue
-        step = _build_ss_scan_params(step_type, raw)
+        step = _detector_scan_params(step_type, raw)
         step["type"] = step_type
         step["region_coords"] = region_coords
         if idx > 0:
@@ -2318,9 +2217,99 @@ _EXECUTORS: dict[
     "gate_collection": _exec_gate_collection,
 }
 
-# Per-detector nodes and the unified ``detect`` node share one body.
-for _ss_tool in _SS_DETECTOR_SPECS:
-    _EXECUTORS[f"ss_{_ss_tool}"] = _make_ss_executor(_ss_tool)
+_FIELD_TYPES = {
+    "number": "number",
+    "integer": "number",
+    "string": "string",
+    "boolean": "bool",
+}
+
+
+def _detector_params(tool: screenspace_tools.AnalysisTool) -> list[ParamSpec]:
+    """A detector's node parameters: the tool's schema plus Workflows' changes."""
+    schema = cast(dict[str, Any], screenspace_tools.tool_param_schema(tool))
+    ui = screenspace_tools.tool_param_ui(tool)
+    params: list[ParamSpec] = []
+    for name, changes in _DETECTOR_FIELDS[tool.name].items():
+        spec = schema["properties"].get(name, {})
+        param = {
+            "name": name,
+            "type": "enum" if "enum" in spec else _FIELD_TYPES.get(spec.get("type")),
+            "default": spec.get("default"),
+            "choices": spec.get("enum"),
+            "min": spec.get("minimum", spec.get("exclusiveMinimum")),
+            "max": spec.get("maximum"),
+            "label": ui.get(name, {}).get("label"),
+            **changes,
+        }
+        params.append(
+            cast(ParamSpec, {k: v for k, v in param.items() if v is not None})
+        )
+    return params
+
+
+def _detector_node(
+    node_id: str, label: str, description: str, params: list[ParamSpec]
+) -> NodeType:
+    return {
+        "id": node_id,
+        "label": label,
+        "description": description,
+        "domain": "screenspace",
+        "category": "Screenspace",
+        "inputs": [
+            {"name": "video", "type": "video"},
+            {"name": "region", "type": "region", "optional": True},
+            {"name": "timeRange", "type": "timeRange", "optional": True},
+        ],
+        "outputs": [{"name": "events", "type": "events"}],
+        "params": params,
+        "requires": ["videoDir"],
+    }
+
+
+for _name in _DETECTOR_FIELDS:
+    _tool = screenspace_tools.TOOLS[_name]
+    _node = _detector_node(
+        f"ss_{_name}",
+        f"Detect {screenspace_tools.tool_label(_name).title()}",
+        _DETECTOR_DESCRIPTIONS[_name],
+        _detector_params(_tool),
+    )
+    # ``detect`` fronts these in the palette; saved blueprints may still hold them.
+    _node["hidden"] = True
+    # Steps judge one frame at a time and can't hold a reference.
+    _node["multitoolStep"] = (
+        type(_tool).check_frame is not screenspace_tools.AnalysisTool.check_frame
+        and "reference_seconds" not in _DETECTOR_FIELDS[_name]
+    )
+    if _tool.uses_ai:
+        _node["ai"] = "ai"
+    NODE_TYPES[_node["id"]] = _node
+    _EXECUTORS[_node["id"]] = _make_ss_executor(_name)
+
+# The palette's detector; its dropdown swaps in the ss_<tool> params.
+NODE_TYPES["detect"] = _detector_node(
+    "detect",
+    "Detect",
+    "Detect a region condition (text, colour, motion, numbers). Pick the detector.",
+    [
+        {
+            "name": "detector",
+            "type": "enum",
+            "default": "text",
+            "choices": list(_DETECTOR_FIELDS),
+            "label": "Detector",
+        }
+    ],
+)
+# Gated only while the chosen detector is an OCR one.
+NODE_TYPES["detect"]["ai"] = "ai"
+NODE_TYPES["detect"]["aiWhen"] = {
+    "param": "detector",
+    "values": [n for n in _DETECTOR_FIELDS if screenspace_tools.TOOLS[n].uses_ai],
+    "default": "text",
+}
 _EXECUTORS["detect"] = _exec_detect
 
 # Per-type collection families keep every port exact-typed; registered before

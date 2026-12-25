@@ -145,7 +145,7 @@ def test_region_forwards_polygon_points(tmp_path, monkeypatch):
     assert coords["shape"] == "polygon"
 
 
-def test_attach_ss_reference_keeps_shaped_capture_mask(monkeypatch):
+def test_reference_media_keeps_shaped_capture_mask(monkeypatch):
     import numpy as np
 
     frame = np.zeros((80, 80, 3), dtype=np.uint8)
@@ -157,11 +157,9 @@ def test_attach_ss_reference_keeps_shaped_capture_mask(monkeypatch):
         "h": 40,
         "mask_points": [[[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]]],
     }
-    params: dict[str, Any] = {}
-    assert workflows._attach_ss_reference(
-        "shape", params, {"reference_seconds": 0}, ["v.mp4"], coords
-    )
-    assert params["shape_mask"].shape == (40, 40)
+    media = workflows._reference_media("shape", 0, ["v.mp4"], coords)
+    assert set(media) == {"shape_image", "shape_mask"}
+    assert media["shape_mask"].shape == (40, 40)
 
 
 def test_workflow_resolve_videos_honours_filename_overrides(tmp_path, monkeypatch):
@@ -453,30 +451,6 @@ def test_make_clips_notes_when_nothing_wired(tmp_path):
     result = _run("make_clips", _ctx(tmp_path), {}, {})
     assert result["artifacts"]["count"] == 0
     assert "wire" in result["__note__"].lower()
-
-
-def test_multitool_step_flag_matches_tool_capability():
-    # The catalog's multitoolStep flag must match the actual tool capability —
-    # overrides check_frame AND isn't reference-based — so _MULTITOOL_STEP_TOOLS
-    # can't drift from screenspace_tools.
-    import screenspace
-    import screenspace_tools as st
-
-    def _cls(t):
-        return t if isinstance(t, type) else type(t)
-
-    derived = {
-        name
-        for name, tool in screenspace.TOOLS.items()
-        if _cls(tool).check_frame is not st.AnalysisTool.check_frame
-        and name not in workflows._SS_REFERENCE_DETECTORS
-    }
-    tagged = {
-        n["id"][3:]
-        for n in workflows.NODE_TYPES.values()
-        if n.get("multitoolStep") and n["id"].startswith("ss_")
-    }
-    assert tagged == derived
 
 
 def test_summarize_wires_thinking_agent(tmp_path, monkeypatch):
@@ -1588,16 +1562,16 @@ def test_transcribe_runs_speaker_pass_per_param(
 
 @pytest.mark.parametrize("tool", ["template", "shape"])
 def test_ss_scan_params_carry_match_range(tool):
-    built = workflows._build_ss_scan_params(tool, {"min_matches": 2, "max_matches": 3})
+    built = workflows._detector_scan_params(tool, {"min_matches": 2, "max_matches": 3})
     assert (built["min_matches"], built["max_matches"]) == (2, 3)
     # A blueprint saved before the params existed falls back to the catalog defaults.
-    legacy = workflows._build_ss_scan_params(tool, {})
+    legacy = workflows._detector_scan_params(tool, {})
     assert (legacy["min_matches"], legacy["max_matches"]) == (1, 0)
     # An inverted range would silently reject every frame.
     with pytest.raises(ValueError, match="must not exceed"):
-        workflows._build_ss_scan_params(tool, {"min_matches": 3, "max_matches": 2})
+        workflows._detector_scan_params(tool, {"min_matches": 3, "max_matches": 2})
     # A zero max is no cap, so any minimum sits beside it.
-    open_ended = workflows._build_ss_scan_params(tool, {"min_matches": 3})
+    open_ended = workflows._detector_scan_params(tool, {"min_matches": 3})
     assert (open_ended["min_matches"], open_ended["max_matches"]) == (3, 0)
 
 
@@ -1605,11 +1579,11 @@ def test_detect_text_percent_accepts_perfect_match():
     import screenspace_ocr
 
     readings = [(None, "Save changes", 0.99)]
-    params = workflows._build_ss_scan_params("text", {"search_string": "Save changes"})
+    params = workflows._detector_scan_params("text", {"search_string": "Save changes"})
     assert screenspace_ocr._score_text_readings(readings, params)[0] is True
     # A percentage and a hand-typed ratio mean the same thing.
     for stored in (80, 0.8):
-        built = workflows._build_ss_scan_params("text", {"fuzzy_threshold": stored})
+        built = workflows._detector_scan_params("text", {"fuzzy_threshold": stored})
         assert built["fuzzy_threshold"] == pytest.approx(0.8)
 
 

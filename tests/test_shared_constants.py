@@ -440,9 +440,9 @@ def test_detector_registries_stay_aligned():
         f"{sorted(engine - _CLI_TASK_EXCLUDES)}."
     )
 
-    specs = set(workflows_catalog._SS_DETECTOR_SPECS)
+    specs = set(workflows_catalog._DETECTOR_FIELDS)
     assert specs == engine - _WORKFLOWS_SEPARATE_NODES - _WORKFLOWS_UNWIRED, (
-        f"workflows_catalog._SS_DETECTOR_SPECS drifted from TOOLS. "
+        f"workflows_catalog._DETECTOR_FIELDS drifted from TOOLS. "
         f"specs={sorted(specs)} vs expected="
         f"{sorted(engine - _WORKFLOWS_SEPARATE_NODES - _WORKFLOWS_UNWIRED)}. "
         f"Separate nodes={sorted(_WORKFLOWS_SEPARATE_NODES)}; "
