@@ -1214,7 +1214,7 @@ def test_api_generate_regenerates_when_titlecards_toggled(
     new_artifact = {
         "id": "a5c2s0",
         "type": "clip",
-        "file": "clip.mp4",
+        "file": "clip-1.mp4",
         "cellRow": 5,
         "cellCol": 2,
         "titlecards": True,
@@ -1329,15 +1329,13 @@ def test_api_reel_regenerates_when_titlecards_toggled(client, monkeypatch, tmp_p
     monkeypatch.setattr("files.prepare_clip", lambda clip: clip)
 
     process_called = []
+    new_reel = {**existing_reel, "file": "study_reel-1.mp4", "titlecards": True}
 
-    def fake_stream(clips, cancel_flag, **kwargs):
+    def fake_process_reel(clips, **kwargs):
         process_called.append(kwargs)
-        yield (
-            json.dumps({"ok": True, "generated": 1, "reels": [{"id": expected_id}]})
-            + "\n"
-        )
+        return (1, [new_reel])
 
-    monkeypatch.setattr(server, "_stream_process_reel", fake_stream)
+    monkeypatch.setattr("pipeline.process_reel", fake_process_reel)
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
 
     resp = client.post(
@@ -1349,7 +1347,47 @@ def test_api_reel_regenerates_when_titlecards_toggled(client, monkeypatch, tmp_p
     assert lines[-1]["ok"] is True
     assert process_called
     assert process_called[0]["titlecards_enabled"] is True
+    assert server._generated_reels == [new_reel]
     assert not (tmp_path / "study_reel.mp4").exists()
+
+
+def test_api_reel_keeps_the_old_reel_when_a_remake_fails(client, monkeypatch, tmp_path):
+    """A failed rebuild leaves the outdated reel and its record in place."""
+    import types
+
+    import pipeline
+
+    monkeypatch.setattr(server, "_worksheet", object())
+    monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
+    (tmp_path / "study_reel.mp4").write_bytes(b"old-reel")
+    components = [{"cellRow": 5, "cellCol": 2, "start": 60.0, "end": 90.0}]
+    old_reel = {
+        "id": pipeline.compute_reel_id(components),
+        "file": "study_reel.mp4",
+        "titlecards": False,
+    }
+    monkeypatch.setattr(server, "_generated_reels", [old_reel])
+    clip = {
+        "participant": "P01",
+        "study": "study",
+        "desc": "",
+        "category": "",
+        "cell": types.SimpleNamespace(row=5, col=2, value="1:00-1:30"),
+        "times": [("1:00", "1:30")],
+    }
+    monkeypatch.setattr("spreadsheet.generate_list", lambda *_a, **_k: [clip])
+    monkeypatch.setattr("pipeline.process_reel", lambda *_a, **_k: (0, []))
+
+    lines = _drain_ndjson(
+        client.post(
+            "/studio/api/reel", json={"cells": ["P01.5"], "titlecards_enabled": True}
+        )
+    )
+    assert lines[-1]["ok"] is False
+    assert (tmp_path / "study_reel.mp4").exists()
+    assert server._generated_reels == [old_reel]
+    assert server._manifest_removals == set()
 
 
 def test_api_reel_skips_existing_reel(client, monkeypatch, tmp_path):
@@ -5715,6 +5753,59 @@ def test_api_generate_keeps_the_old_clip_without_a_model(client, monkeypatch, tm
     assert (tmp_path / "trimmed.mp4").exists()
     assert server._generated_artifacts == [trimmed]
     assert "a5c2s0" not in server._manifest_removals
+
+
+def test_api_generate_replaces_only_the_segments_it_cut(client, monkeypatch, tmp_path):
+    """A failed segment keeps its old clip; the one that cut replaces its own."""
+    import types
+
+    monkeypatch.setattr(server, "_worksheet", object())
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
+    monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr("config.INPUT_DIR", str(tmp_path))
+    (tmp_path / "study_P01.mp4").write_bytes(b"video")
+    old = [
+        {
+            "id": f"a5c2s{i}",
+            "type": "clip",
+            "file": f"old{i}.mp4",
+            "cellRow": 5,
+            "cellCol": 2,
+            "start": 1.0 + i,
+            "end": 3.0 + i,
+        }
+        for i in range(2)
+    ]
+    for record in old:
+        (tmp_path / record["file"]).write_bytes(b"video")
+    _set_artifacts(monkeypatch, list(old))
+    clip = {
+        "participant": "P01",
+        "study": "study",
+        "desc": "obs",
+        "category": "cat",
+        "cell": types.SimpleNamespace(row=5, col=2, value="0:00-0:05, 0:10-0:15"),
+        "times": [("0:00", "0:05"), ("0:10", "0:15")],
+    }
+    monkeypatch.setattr("spreadsheet.generate_list", lambda *_a, **_k: [clip])
+    monkeypatch.setattr(
+        "pipeline.cut_global_range",
+        lambda _timeline, _video, start, *_a, **_k: object() if start else None,
+    )
+
+    (line,) = _drain_ndjson(
+        client.post(
+            "/studio/api/generate",
+            json={"cells": ["P01.5"], "titlecards_enabled": False},
+        )
+    )
+    assert line["segments"] == [False, True]
+    kept, remade = server._generated_artifacts
+    assert kept == old[0]
+    assert (remade["id"], remade["start"]) == ("a5c2s1", 10.0)
+    assert (tmp_path / "old0.mp4").exists()
+    assert not (tmp_path / "old1.mp4").exists()
+    assert server._manifest_removals == set()
 
 
 def test_api_reel_cancel_during_sheet_fetch_stops_early(client, monkeypatch):

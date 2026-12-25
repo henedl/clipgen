@@ -270,9 +270,9 @@ def build_artifact_records_for_clip(
             times[time_idx][0],
             times[time_idx][1],
             artifact_type=artifact_type,
-            seg_idx=seg_idx,
+            seg_idx=time_idx,
         )
-        for seg_idx, (out_path, time_idx) in enumerate(segment_details)
+        for out_path, time_idx in segment_details
     ]
     if artifact_type == "clip":
         for record in records:
