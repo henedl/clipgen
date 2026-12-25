@@ -3450,6 +3450,9 @@ def _swap_worksheet(new_worksheet: Any) -> None:
     prev_sheet_context = _sheet_context
     prev_artifacts = _generated_artifacts
     prev_reels = _generated_reels
+    # The re-inits reload from disk and drop any delayed save.
+    screenspace_server._flush_pending_persist()
+    transcripts_server._flush_pending_persist()
     try:
         _init_studio_state(new_worksheet)
         for repin in repins:

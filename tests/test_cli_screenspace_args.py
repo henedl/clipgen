@@ -1021,7 +1021,7 @@ def test_ss_run_task_scene_rerun(monkeypatch):
     cli_screenspace._run_ss_rerun_task(_ss_args(ss_run_task="ss_scene01"))
 
     assert saved_tasks
-    persisted = saved_tasks[0]
+    persisted = saved_tasks[-1]
     assert persisted["type"] == "scene"
     assert persisted["id"] != "ss_scene01"  # fresh run, original preserved
     assert len(persisted["parameters"]["reference_scenes"]) == 1
@@ -1065,7 +1065,7 @@ def test_ss_run_task_multitool_rerun(monkeypatch):
     cli_screenspace._run_ss_rerun_task(_ss_args(ss_run_task="ss_mt01"))
 
     assert saved_tasks
-    persisted = saved_tasks[0]
+    persisted = saved_tasks[-1]
     assert persisted["type"] == "multitool"
     steps = persisted["parameters"]["steps"]
     assert len(steps) == 2
@@ -1136,7 +1136,7 @@ def test_ss_run_task_multitool_full_frame_step(monkeypatch):
     cli_screenspace._run_ss_rerun_task(_ss_args(ss_run_task="ss_ff01"))
 
     assert saved_tasks
-    step = saved_tasks[0]["parameters"]["steps"][0]
+    step = saved_tasks[-1]["parameters"]["steps"][0]
     # Probe stub reports 100x100, so full frame is {0,0,100,100}, not parent's {0,0,50,50}.
     assert step["region_coords"] == {"x": 0, "y": 0, "w": 100, "h": 100}
     assert step["region"] == "full_frame"
@@ -1190,7 +1190,7 @@ def test_ss_run_task_multitool_stash_step_disambiguates(monkeypatch):
     cli_screenspace._run_ss_rerun_task(_ss_args(ss_run_task="ss_stash01"))
 
     assert saved_tasks
-    step = saved_tasks[0]["parameters"]["steps"][0]
+    step = saved_tasks[-1]["parameters"]["steps"][0]
     # stash_a's hud {0.1,0.1,0.1,0.1} at 100x100 -> {10,10,10,10}, not stash_b's {20,...}.
     assert step["region_coords"] == {"x": 10, "y": 10, "w": 10, "h": 10}
 
@@ -1266,7 +1266,7 @@ def test_ss_run_task_parent_stash_disambiguates(monkeypatch):
 
     assert saved_tasks
     # stash_a's hud -> {10,10,10,10}, not stash_b's {20,...} nor the stale saved coords.
-    assert saved_tasks[0]["region_coords"] == {"x": 10, "y": 10, "w": 10, "h": 10}
+    assert saved_tasks[-1]["region_coords"] == {"x": 10, "y": 10, "w": 10, "h": 10}
 
 
 def test_ss_rehydrate_applies_shaped_capture_mask():
@@ -1306,3 +1306,27 @@ def test_ss_span_open_start_parses_with_equals(monkeypatch):
     argv = ["clipgen.py", "--ss-task", "timelapse", "P01", "--ss-span=-1:30"]
     monkeypatch.setattr("sys.argv", argv)
     assert cli.parse_arguments().ss_span == (None, 90.0)
+
+
+def test_ss_run_keeps_edits_made_meanwhile(monkeypatch):
+    """A region or scan the app saves during a CLI scan survives its save."""
+    import screenspace
+
+    region = {"x": 0.0, "y": 0.0, "w": 0.5, "h": 0.5}
+    live = {"id": "ss_app", "type": "color", "status": "running"}
+
+    class EditingWorker(_FakeWorker):
+        def enqueue(self, task):
+            screenspace.save_screenspace_manifest({"added": region}, [live])
+            return super().enqueue(task)
+
+    monkeypatch.setattr(screenspace, "ScreenspaceWorker", EditingWorker)
+    task = {"id": "ss_cli", "type": "color", "participant": "P01"}
+    cli_screenspace._ss_run_and_persist_task(task)
+
+    saved = screenspace.load_screenspace_manifest()
+    assert list(saved["regions"]) == ["added"]
+    assert [(t["id"], t["status"]) for t in saved["tasks"]] == [
+        ("ss_app", "running"),
+        ("ss_cli", "completed"),
+    ]
