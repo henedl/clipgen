@@ -1304,27 +1304,9 @@ def test_unload_fires_after_delay(_agent_state_clean, monkeypatch):
     assert calls == ["test-model"]
 
 
-def test_zero_delay_unloads_immediately(_agent_state_clean, monkeypatch):
-    """LLM_UNLOAD_DELAY_SECONDS=0 unloads synchronously without scheduling."""
-    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0)
-    calls: list[str] = []
-    monkeypatch.setattr(
-        transcripts_server.llm_client,
-        "unload_model",
-        lambda m: calls.append(m) or True,
-    )
-
-    transcripts_server._schedule_model_unload("test-model")
-
-    assert calls == ["test-model"]
-    assert "test-model" not in transcripts_server._pending_model_unloads
-
-
-@pytest.mark.parametrize("delay", [0, 0.01])
-def test_unload_waits_for_model_in_use(_agent_state_clean, monkeypatch, delay):
+def test_unload_waits_for_model_in_use(_agent_state_clean, monkeypatch):
     """A Stop defers the unload while another run uses the model, then unloads."""
-    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", delay)
-    monkeypatch.setattr(transcripts_server, "_UNLOAD_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0.01)
     busy = {"test-model"}
     checks: list[None] = []
 
@@ -1394,22 +1376,21 @@ class _Request:
         return thread
 
 
-@pytest.mark.parametrize("delay", [0, 0.01])
-def test_unload_misses_a_run_that_just_started(_agent_state_clean, monkeypatch, delay):
+def test_unload_misses_a_run_that_just_started(_agent_state_clean, monkeypatch):
     """A run that starts between the busy check and the unload keeps its model."""
-    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", delay)
+    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0.01)
     request = _Request(monkeypatch)
     threads: list[threading.Thread] = []
     checked = threading.Event()
 
-    def busy_then_run() -> set[str]:
+    def idle_then_run(_model: str) -> bool:
         if not threads:
             threads.append(request.start())
             assert request.open.wait(5.0)
         checked.set()
-        return set()  # what the check saw before the run started
+        return False  # what the check saw before the run started
 
-    monkeypatch.setattr(transcripts_server._orchestrator, "busy_models", busy_then_run)
+    monkeypatch.setattr(transcripts_server, "_model_busy", idle_then_run)
     try:
         transcripts_server._schedule_model_unload(config.LLM_SUMMARY_MODEL)
         assert checked.wait(5.0)
@@ -1424,8 +1405,7 @@ def test_unload_misses_a_run_that_just_started(_agent_state_clean, monkeypatch, 
 
 def test_workflows_run_keeps_its_model(_agent_state_clean, tr_client, monkeypatch):
     """The node's request blocks an unload until it is answered."""
-    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0)
-    monkeypatch.setattr(transcripts_server, "_UNLOAD_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0.01)
     request = _Request(monkeypatch)
     thread = request.start()
     try:
@@ -1454,9 +1434,17 @@ def test_investigation_keeps_its_model(_agent_state_clean, tmp_path, monkeypatch
     import agent_loop
 
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
-    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0)
+    monkeypatch.setattr(config, "LLM_UNLOAD_DELAY_SECONDS", 0.01)
     request = _Request(monkeypatch)
     release = threading.Event()
+    checks: list[bool] = []
+    real_busy = transcripts_server._model_busy
+
+    def busy(model: str) -> bool:
+        checks.append(real_busy(model))
+        return checks[-1]
+
+    monkeypatch.setattr(transcripts_server, "_model_busy", busy)
 
     def investigate(*_args) -> dict[str, Any]:
         release.wait(5.0)
@@ -1466,6 +1454,10 @@ def test_investigation_keeps_its_model(_agent_state_clean, tmp_path, monkeypatch
     assert agent_loop.start_investigation("Why?", {}, lambda *_a: None)
     try:
         transcripts_server._schedule_model_unload(agent_loop.investigate_model())
+        deadline = time.monotonic() + 5.0
+        while len(checks) < 3:  # several retries
+            assert time.monotonic() < deadline
+            time.sleep(0.001)
         assert request.unloads == []
     finally:
         release.set()
