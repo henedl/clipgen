@@ -103,12 +103,12 @@ def scan_multitool(
             continue
         if off_min > off_max:
             utils.warning_print(
-                f"Multitool step {i}: offset min ({off_min}s) > max ({off_max}s) — "
+                f"Multitool step {i + 1}: offset min ({off_min}s) > max ({off_max}s) — "
                 "window is empty, this step will match nothing."
             )
         elif off_min > total_range or off_max < -total_range:
             utils.warning_print(
-                f"Multitool step {i}: offset window [{off_min}s, {off_max}s] cannot "
+                f"Multitool step {i + 1}: offset window [{off_min}s, {off_max}s] cannot "
                 f"overlap the {total_range:.1f}s scan span — this step will match nothing."
             )
 

@@ -213,8 +213,8 @@ def test_model_view_previews_focused_multitool_step():
     """The server previews plain tools; multitool must send the focused step."""
     body = MODEL_VIEW_JS[MODEL_VIEW_JS.index("function _doRefreshModelView") :]
     assert "_focusStep()" in body
-    assert 'sfx = "_mt" + stepIdx' in body
-    assert "_collectPreviewParams(tool, sfx)" in body
+    assert "stepIdx = focus.idx;" in body
+    assert "SS.readPanel(tool, stepIdx)" in body
     assert "(state.multitoolSteps || [])[0]" not in MODEL_VIEW_JS
 
 
@@ -353,8 +353,9 @@ def test_task_restore_fills_catalog_rows():
     """Every catalog row restores by its param name, scaled into control units."""
     body = _tasks_fn("restoreTaskToWorkflow")
     assert "restoreCatalogRows(task.type, params);" in body
-    assert 'qs("#workflowIntervalSlot input")' in body
+    assert 'id="workflowIntervalSlot" data-param="interval"' in read("screenspace.html")
     helper = _tasks_fn("restoreCatalogRows")
+    assert "SS.panelRows()" in helper
     assert 'row.getAttribute("data-param")' in helper
     assert "SS.paramSpec(tool, name).ui.scale" in helper
 

@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 
 import config
 import pytest
@@ -128,7 +129,44 @@ def test_required_params_may_be_missing_when_partial(name):
     screenspace.check_params(name, {}, partial=True)
     for key in _schema(name)["required"]:
         with pytest.raises(ValueError, match=f"{key} is required"):
-            screenspace.check_params(name, {})
+            screenspace.check_params(name, {}, stored_names=True)
+
+
+@pytest.mark.parametrize(
+    ("name", "params", "panel", "stored"),
+    [
+        (
+            "change",
+            {"min_hold": 40},
+            '"Must last (s)" must be at most 30',
+            "min_hold must be at most 30.0",
+        ),
+        (
+            "template",
+            {"template_scale": 9},
+            '"Template size" must be at most 200',
+            "template_scale must be at most 2.0",
+        ),
+        (
+            "color",
+            {"color_mode": "presence", "min_coverage": 1.5},
+            '"Min area %" must be at most 100',
+            "min_coverage must be at most 1",
+        ),
+        (
+            "shape",
+            {"scale_min": 2, "scale_max": 1},
+            '"Smallest size" must not exceed "Largest size"',
+            "scale_min must not exceed scale_max",
+        ),
+    ],
+)
+def test_messages_use_the_panel_or_the_stored_name(name, params, panel, stored):
+    for stored_names, message in ((False, panel), (True, stored)):
+        with pytest.raises(ValueError, match=f"^Step 1: {re.escape(message)}$"):
+            screenspace.check_params(
+                name, params, "Step 1: ", partial=True, stored_names=stored_names
+            )
 
 
 @pytest.mark.parametrize("name", ["template", "shape"])

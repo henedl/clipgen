@@ -762,8 +762,16 @@ _JSON_TYPES: dict[str, Any] = {
 }
 
 
-def check_schema(schema: dict[str, Any], value: Any, where: str) -> None:
-    """Check *value* against the JSON Schema subset clipgen uses; ValueError if bad."""
+def check_schema(
+    schema: dict[str, Any],
+    value: Any,
+    where: str,
+    show: Callable[[float], str] = str,
+) -> None:
+    """Check *value* against the JSON Schema subset clipgen uses; ValueError if bad.
+
+    *show* words a limit in the message.
+    """
 
     def fail(text: str) -> ValueError:
         return ValueError(f"{where} {text}")
@@ -782,11 +790,11 @@ def check_schema(schema: dict[str, Any], value: Any, where: str) -> None:
     if "enum" in schema and value not in schema["enum"]:
         raise fail(f"must be one of {schema['enum']}")
     if "minimum" in schema and value < schema["minimum"]:
-        raise fail(f"must be at least {schema['minimum']}")
+        raise fail(f"must be at least {show(schema['minimum'])}")
     if "maximum" in schema and value > schema["maximum"]:
-        raise fail(f"must be at most {schema['maximum']}")
+        raise fail(f"must be at most {show(schema['maximum'])}")
     if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
-        raise fail(f"must be greater than {schema['exclusiveMinimum']}")
+        raise fail(f"must be greater than {show(schema['exclusiveMinimum'])}")
     if "minLength" in schema and len(value) < schema["minLength"]:
         raise fail("must not be empty")
     if "minItems" in schema and len(value) < schema["minItems"]:
@@ -795,7 +803,7 @@ def check_schema(schema: dict[str, Any], value: Any, where: str) -> None:
         raise fail(f"takes at most {schema['maxItems']} items")
     if kind == "array" and "items" in schema:
         for i, item in enumerate(value):
-            check_schema(schema["items"], item, f"{where}[{i}]")
+            check_schema(schema["items"], item, f"{where}[{i}]", show)
     if kind == "object":
         properties = schema.get("properties", {})
         for name in schema.get("required", []):
@@ -803,7 +811,7 @@ def check_schema(schema: dict[str, Any], value: Any, where: str) -> None:
                 raise fail(f"needs '{name}'")
         for name, item in value.items():
             if name in properties:
-                check_schema(properties[name], item, f"{where}.{name}")
+                check_schema(properties[name], item, f"{where}.{name}", show)
             elif schema.get("additionalProperties") is False:
                 known = ", ".join(sorted(properties))
                 raise fail(f"has no field '{name}'; known fields: {known}")

@@ -640,11 +640,11 @@ def _preview_color(
     mean_hsv = screenspace_primitives.average_color_hsv(pixels, mask=region_mask)
 
     # Target swatch from params (falls back to computed mean)
-    tgt_h = float(params.get("h", mean_hsv["h"]))
-    tgt_s = float(params.get("s", mean_hsv["s"]))
-    tgt_v = float(params.get("v", mean_hsv["v"]))
+    target = params.get("target_color", mean_hsv)
     tgt_bgr = cv2.cvtColor(
-        np.array([[[int(tgt_h), int(tgt_s), int(tgt_v)]]], dtype=np.uint8),
+        np.array(
+            [[[int(target["h"]), int(target["s"]), int(target["v"])]]], dtype=np.uint8
+        ),
         cv2.COLOR_HSV2BGR,
     )[0, 0]
     mean_bgr = cv2.cvtColor(

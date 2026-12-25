@@ -588,7 +588,7 @@ _OCR_PARAMS: dict[str, dict[str, Any]] = {
 _SHARED_PARAM_UI: dict[str, dict[str, Any]] = {
     "interval": {"label": "Interval", "min": 0.5, "max": 60, "step": 0.5},
     "event_label": {"label": "Event label"},
-    "detect_first": {"label": "Detect first", "advanced": True},
+    "detect_first": {"label": "Detect first", "default": False, "advanced": True},
 }
 _MATCH_RANGE_UI: dict[str, dict[str, Any]] = {
     "min_matches": {
@@ -672,10 +672,6 @@ class AnalysisTool:
     # Temporal-pair tools preview against a prior frame; the setting names the gap.
     needs_prev_frame: ClassVar[bool] = False
     prev_gap_setting: ClassVar[str] = ""
-    # Preview query args copied into params as floats.
-    preview_float_args: ClassVar[tuple[str, ...]] = ()
-    # Preview query args as (arg, param, kind) with kind int | float | bool.
-    preview_args: ClassVar[tuple[tuple[str, str, str], ...]] = ()
     # Runs a learned model (OCR); the AI switch blocks it.
     uses_ai: ClassVar[bool] = False
     # JSON-Schema properties for the task parameters; empty means undescribed.
@@ -809,7 +805,6 @@ class ColorTool(AnalysisTool):
     name = "color"
     hold_kwarg = "min_run"
     fast_scan_description = "Lower resolution"
-    preview_float_args = ("h", "s", "v")
     fast_scan_region_dim = 32
     score_key = "_confidence"
     scan_fn_name = "scan_color"
@@ -850,7 +845,7 @@ class ColorTool(AnalysisTool):
             "help": "How far from the target color still counts",
         },
         "color_mode": {"label": "Mode"},
-        "min_coverage": {"label": "Min area %"},
+        "min_coverage": {"label": "Min area %", "scale": 100, "default": 0.01},
         "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("target_color",)
@@ -911,7 +906,6 @@ class ChangeTool(AnalysisTool):
     fast_scan_description = "Lower resolution, skips unchanged frames"
     has_confidence = True
     needs_prev_frame = True
-    preview_args = (("noise", "noise_threshold", "int"),)
     fast_scan_region_dim = 128
     score_key = "magnitude"
     scan_fn_name = "scan_changes"
@@ -1044,7 +1038,6 @@ class TextTool(AnalysisTool):
     uses_ai = True
     fast_scan_description = "Skips unchanged frames"
     has_confidence = True
-    preview_args = (("ocr_preprocess", "ocr_preprocess", "bool"),)
     # Fuzzy match quality, a different axis from _extract_confidence's OCR "confidence"; keep them apart.
     score_key = "fuzzy_ratio"
     scan_fn_name = "scan_text"
@@ -1136,7 +1129,6 @@ class NumbersTool(AnalysisTool):
     uses_ai = True
     fast_scan_description = "Skips unchanged frames"
     has_confidence = True
-    preview_args = (("ocr_preprocess", "ocr_preprocess", "bool"),)
     score_key = "confidence"
     scan_fn_name = "scan_numbers"
     scan_interval_default = 2.0
@@ -1172,7 +1164,8 @@ class NumbersTool(AnalysisTool):
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "operator": {"label": "Operator"},
-        "target_value": {"label": "Target value"},
+        # Blank until typed: any default would match on an untouched panel.
+        "target_value": {"label": "Target value", "default": None},
         "range_min": {"label": "Range", "help": "Lowest and highest accepted values"},
         "integers_only": {"label": "Whole numbers"},
         "ocr_confidence_threshold": {
@@ -1215,7 +1208,6 @@ class TemplateTool(AnalysisTool):
     fast_scan_description = "Downscales template 2\u00d7, skips unchanged frames"
     has_confidence = True
     reference = ("template_image_data", "template_image", "template_mask")
-    preview_float_args = ("template_scale",)
     fast_scan_extra_opts: ClassVar[dict[str, Any]] = {"template_downscale": True}
     score_key = "best_score"
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
@@ -1391,15 +1383,6 @@ class ShapeTool(AnalysisTool):
     )
     has_confidence = True
     reference = ("shape_image_data", "shape_image", "shape_mask")
-    preview_float_args = (
-        "threshold",
-        "scale_min",
-        "scale_max",
-        "scale_steps",
-        "scale_y_min",
-        "scale_y_max",
-        "scale_y_steps",
-    )
     fast_scan_extra_opts: ClassVar[dict[str, Any]] = {"template_downscale": True}
     score_key = "best_score"
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
@@ -1601,7 +1584,6 @@ class FlowTool(AnalysisTool):
     fast_scan_description = "Lower resolution, skips unchanged frames"
     has_confidence = True
     needs_prev_frame = True
-    preview_args = (("magnitude", "magnitude_threshold", "float"),)
     fast_scan_region_dim = 128
     score_key = "magnitude"
     scan_fn_name = "scan_flow"
@@ -1900,14 +1882,6 @@ class AttentionTool(AnalysisTool):
     has_confidence = True
     needs_prev_frame = True
     prev_gap_setting = "SCREENSPACE_ATTENTION_INTERVAL"
-    # Saliency overrides so the Model view tunes the scan's math.
-    preview_float_args = (
-        "weight_spectral",
-        "weight_contrast",
-        "weight_motion",
-        "weight_face",
-        "center_bias",
-    )
     # Dwell weighting needs every sampled frame; the fast-scan phash-skip would drop the static ones.
     supports_fast_scan = False
     # Scan-only (full-frame, temporal state): no check_frame or score_key, so calibration skips it.
@@ -2198,14 +2172,18 @@ def tool_param_schema(tool: AnalysisTool) -> dict[str, Any] | None:
     }
 
 
-def _check_pairs(params: dict[str, Any], context: str) -> None:
+def _check_pairs(
+    params: dict[str, Any], context: str, named: Callable[[str], str]
+) -> None:
     """Refuse settings that are valid alone but not together."""
     cap = params.get("max_matches")
     if cap and params.get("min_matches", 1) > cap:
-        raise ValueError(f"{context}min_matches must not exceed max_matches")
+        raise ValueError(
+            f"{context}{named('min_matches')} must not exceed {named('max_matches')}"
+        )
     for low, high in (("scale_min", "scale_max"), ("scale_y_min", "scale_y_max")):
         if low in params and high in params and params[low] > params[high]:
-            raise ValueError(f"{context}{low} must not exceed {high}")
+            raise ValueError(f"{context}{named(low)} must not exceed {named(high)}")
     if "languages" in params:
         try:
             _resolve_ocr_model(params["languages"])
@@ -2214,16 +2192,26 @@ def _check_pairs(params: dict[str, Any], context: str) -> None:
 
 
 def check_params(
-    tool_type: str, params: dict[str, Any], context: str = "", partial: bool = False
+    tool_type: str,
+    params: dict[str, Any],
+    context: str = "",
+    partial: bool = False,
+    stored_names: bool = False,
 ) -> None:
     """Check *params* against the tool's schema and drop unset ones, in place.
 
     Raises ``ValueError``, its message starting with *context*. Undeclared keys
-    pass. *partial* lets required settings be missing or blank.
+    pass. *partial* lets required settings be missing or blank. Messages use the
+    panel's labels and units; *stored_names* keeps the task's own.
     """
     tool = TOOLS[tool_type]
     schema = tool_param_schema(tool)
     assert schema is not None  # multitool has none; its steps are checked instead
+    ui = {} if stored_names else tool_param_ui(tool)
+
+    def named(name: str) -> str:
+        return f'"{ui[name]["label"]}"' if name in ui else name
+
     # An uploaded image replaces the reference frame.
     uploaded = tool.reference is not None and params.get(tool.reference[0])
     for name, spec in schema["properties"].items():
@@ -2232,10 +2220,12 @@ def check_params(
             params.pop(name, None)
             optional = partial or (uploaded and name == "reference_timestamp")
             if name in schema["required"] and not optional:
-                raise ValueError(f"{context}{name} is required")
+                raise ValueError(f"{context}{named(name)} is required")
         else:
-            utils.check_schema(spec, value, f"{context}{name}")
-    _check_pairs(params, context)
+            scale = ui.get(name, {}).get("scale", 1)
+            show = str if stored_names else lambda n, by=scale: f"{n * by:g}"
+            utils.check_schema(spec, value, f"{context}{named(name)}", show)
+    _check_pairs(params, context, named)
     # Values that change nothing stay out of the saved task.
     if params.get("color_mode") != "presence":
         params.pop("color_mode", None)

@@ -49,11 +49,16 @@
     return ui.scale ? Math.round(v * ui.scale * 1000) / 1000 : v;
   }
 
-  // Default in control units; the schema's, else the panel's own for optional params.
-  function paramDefault(tool, name) {
+  // The panel's own default wins; null means blank.
+  function _storedDefault(tool, name) {
     var spec = paramSpec(tool, name);
-    var d = spec.schema["default"] !== undefined ? spec.schema["default"] : spec.ui["default"];
-    return typeof d === "number" ? _toControl(spec.ui, d) : d;
+    return spec.ui["default"] !== undefined ? spec.ui["default"] : spec.schema["default"];
+  }
+
+  // Default in control units.
+  function paramDefault(tool, name) {
+    var d = _storedDefault(tool, name);
+    return typeof d === "number" ? _toControl(paramSpec(tool, name).ui, d) : d;
   }
 
   function paramLabel(tool, name) {
@@ -108,6 +113,62 @@
   function intervalSlot(tool, id) {
     var ui = paramSpec(tool, "interval").ui;
     renderIntervalSlot(id, ui.min, ui.max, paramDefault(tool, "interval"), ui.step);
+  }
+
+  // ---- Reading rows back ----
+
+  // Not sent at their default, where they change nothing.
+  var LEAVE_OUT = [
+    "color_mode", "detect_first", "max_matches", "min_hold", "min_matches", "sample_interval", "template_scale",
+  ];
+
+  // Setting rows of the main panel, or of one multitool step.
+  function panelRows(stepIdx) {
+    if (stepIdx != null) return qsa('.multitool-step[data-step-idx="' + stepIdx + '"] [data-param]');
+    return Array.prototype.filter.call(
+      qsa("#workflowParams [data-param], #workflowIntervalSlot"),
+      function (row) { return !row.closest(".multitool-step"); }
+    );
+  }
+
+  // A control's value in stored units; null when blank or not a plain setting.
+  function _storedValue(tool, name, control) {
+    var spec = paramSpec(tool, name);
+    var type = spec.schema.type;
+    if (type === "object") return null;
+    if (control.type === "checkbox") return control.checked;
+    if (control.type === "number" || control.type === "range") {
+      var n = (type === "integer" ? intOrDefault : numberOrDefault)(control.value, null);
+      return n === null ? _storedDefault(tool, name) : n / (spec.ui.scale || 1);
+    }
+    // A mix of languages is one option, "de,ja".
+    if (type === "array") return control.tagName === "SELECT" ? control.value.split(",") : null;
+    return control.value.trim() ? control.value : null;
+  }
+
+  // A panel's or step's settings as a task stores them; hidden rows don't count.
+  function readPanel(tool, stepIdx) {
+    var out = {};
+    panelRows(stepIdx).forEach(function (row) {
+      var name = row.getAttribute("data-param");
+      var control = row.querySelector("input[id], select[id]");
+      if (!control || row.closest(".param-row.hidden")) return;
+      var value = _storedValue(tool, name, control);
+      if (value == null) return;
+      if (LEAVE_OUT.indexOf(name) >= 0 && value === _storedDefault(tool, name)) return;
+      out[name] = value;
+    });
+    // The preview can ask before the tool list lands and the panel exists.
+    if (tool === "color" && state.toolsLoaded) {
+      var sfx = stepIdx != null ? "_mt" + stepIdx : "";
+      out.target_color = {
+        h: numberOrDefault(qs("#paramColorH" + sfx).value, 0),
+        s: numberOrDefault(qs("#paramColorS" + sfx).value, 0),
+        v: numberOrDefault(qs("#paramColorV" + sfx).value, 0),
+      };
+      out.tolerance = colorTolerance(numberOrDefault(qs("#paramColorTol" + sfx).value, 30));
+    }
+    return out;
   }
 
   // ---- Advanced section ----
@@ -292,7 +353,7 @@
     modeRow.appendChild(modeControl);
     container.appendChild(modeRow);
     minAreaRow = tagRow(addParamRow(
-      container, paramLabel("color", "min_coverage"), rangeInput("paramColorMinArea", 0, 100, 1, 1), "paramColorMinAreaVal"
+      container, paramLabel("color", "min_coverage"), rangeInput("paramColorMinArea", 0, 100, paramDefault("color", "min_coverage"), 1), "paramColorMinAreaVal"
     ), "color", "min_coverage");
     minAreaRow.id = "paramColorMinAreaRow";
     minAreaRow.classList.add("hidden");
@@ -375,33 +436,22 @@
       opSel.appendChild(opt);
     });
     opSel.addEventListener("change", function () {
-      var rangeRow = qs("#paramNumRangeRow");
-      var targetRow = qs("#paramNumTargetRow");
-      if (opSel.value === "range") {
-        if (rangeRow) rangeRow.style.display = "";
-        if (targetRow) targetRow.style.display = "none";
-      } else {
-        if (rangeRow) rangeRow.style.display = "none";
-        if (targetRow) targetRow.style.display = "";
-      }
+      numRangeRow.classList.toggle("hidden", opSel.value !== "range");
+      targetRow.classList.toggle("hidden", opSel.value === "range");
     });
     opControl.appendChild(opSel);
     opRow.appendChild(opControl);
     container.appendChild(opRow);
     var targetRow = tagRow(el("div", "param-row"), "numbers", "target_value");
-    targetRow.id = "paramNumTargetRow";
     targetRow.appendChild(el("span", "param-label", paramLabel("numbers", "target_value")));
     var targetCtrl = el("div", "param-control");
-    // Empty on purpose: any default would match on an untouched panel.
     var targetInp = numberInput("paramNumTarget", -999999, 999999, "", 1);
     targetInp.placeholder = "e.g. 100";
     targetInp.className = "param-input-wide";
     targetCtrl.appendChild(targetInp);
     targetRow.appendChild(targetCtrl);
     container.appendChild(targetRow);
-    var numRangeRow = tagRow(el("div", "param-row"), "numbers", "range_min");
-    numRangeRow.id = "paramNumRangeRow";
-    numRangeRow.style.display = "none";
+    var numRangeRow = tagRow(el("div", "param-row hidden"), "numbers", "range_min");
     numRangeRow.appendChild(el("span", "param-label", paramLabel("numbers", "range_min")));
     var rangeCtrl = el("div", "param-control");
     var minInp = numberInput("paramNumMin", -999999, 999999, 0, 1);
@@ -409,7 +459,9 @@
     minInp.className = maxInp.className = "param-input-wide";
     rangeCtrl.appendChild(minInp);
     rangeCtrl.appendChild(el("span", "param-value", "\u2013"));
-    rangeCtrl.appendChild(maxInp);
+    var maxWrap = tagRow(el("span"), "numbers", "range_max");
+    maxWrap.appendChild(maxInp);
+    rangeCtrl.appendChild(maxWrap);
     numRangeRow.appendChild(rangeCtrl);
     container.appendChild(numRangeRow);
     schemaRow(container, "numbers", "integers_only", "paramNumIntegersOnly");
@@ -657,9 +709,7 @@
     var rowYSteps = schemaRow(container, "shape", "scale_y_steps", "paramShapeStepsY");
     function syncAxisRows() {
       var show = !linkCb.checked;
-      rowYMin.style.display = show ? "" : "none";
-      rowYMax.style.display = show ? "" : "none";
-      rowYSteps.style.display = show ? "" : "none";
+      [rowYMin, rowYMax, rowYSteps].forEach(function (row) { row.classList.toggle("hidden", !show); });
       // Unlinked, the base ladder is width-only; say so in its labels.
       rowXMin.firstChild.textContent = show ? "Smallest width" : "Smallest size";
       rowXMax.firstChild.textContent = show ? "Largest width" : "Largest size";
@@ -1074,6 +1124,8 @@
 
   SS.initParamResets = initParamResets;
   SS.paramSpec = paramSpec;
+  SS.panelRows = panelRows;
+  SS.readPanel = readPanel;
   SS.paramDefault = paramDefault;
   SS.paramLabel = paramLabel;
   SS.paramHelp = paramHelp;

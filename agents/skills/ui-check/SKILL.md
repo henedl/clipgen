@@ -50,6 +50,9 @@ sharing forced on (presence, and a mark made in one page appearing in the other)
 solo page that must request nothing collaborative. Its screenshots are `collab-anna.png`
 and `collab-ben.png`.
 
+`tests/ui/test_ui_panel_round_trip.py` restores a saved task of every Screenspace tool and
+compares what the page would send. A new setting needs a value in its `CASES`.
+
 ## 3. Inspect — actually look at the screenshots
 
 ```

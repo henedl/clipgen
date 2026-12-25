@@ -1144,7 +1144,7 @@ def test_create_ocr_task_rejects_invalid_confidence_threshold(
         },
     )
     assert resp.status_code == 400
-    assert "ocr_confidence_threshold" in resp.get_json()["error"]
+    assert '"Min confidence" must be' in resp.get_json()["error"]
 
 
 def test_create_ocr_task_accepts_zero_confidence_threshold(client, monkeypatch):
@@ -1184,7 +1184,7 @@ def test_create_ocr_task_rejects_invalid_languages(client, monkeypatch, value):
         },
     )
     assert resp.status_code == 400
-    assert "languages" in resp.get_json()["error"]
+    assert '"Language"' in resp.get_json()["error"]
 
 
 @pytest.mark.parametrize("langs", [["de"], ["ja"], ["en", "ja"], ["ko", "en"]])
@@ -1487,7 +1487,8 @@ def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> N
     region = "0.0,0.0,0.5,0.5"
     raw = client.get(f"/screenspace/api/preview/P01/0.0?tool=text&region={region}")
     enhanced = client.get(
-        f"/screenspace/api/preview/P01/0.0?tool=text&region={region}&ocr_preprocess=1"
+        f"/screenspace/api/preview/P01/0.0?tool=text&region={region}&params="
+        + json.dumps({"ocr_preprocess": True})
     )
     assert raw.status_code == 200
     assert enhanced.status_code == 200
@@ -1499,6 +1500,46 @@ def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> N
     enhanced_img = _panel_image(enhanced_panel)
     assert raw_img is not None and enhanced_img is not None
     assert float(enhanced_img.mean()) > float(raw_img.mean())
+
+
+def test_api_preview_names_a_refused_setting(client, monkeypatch) -> None:
+    import video
+
+    _enable_video_task_setup(monkeypatch, "P01")
+    monkeypatch.setattr(
+        video,
+        "extract_frame_at_timestamp",
+        lambda _path, _ts: np.zeros((80, 120, 3), dtype=np.uint8),
+    )
+    url = "/screenspace/api/preview/P01/0.0?region=0,0,1,1"
+
+    def preview(tool, params):
+        return client.get(f"{url}&tool={tool}&params={json.dumps(params)}")
+
+    refused = preview("change", {"min_hold": 40})
+    assert refused.status_code == 400
+    assert refused.get_json()["error"] == '"Must last (s)" must be at most 30'
+    # Nothing typed yet: no search text, no reference.
+    assert preview("text", {"ocr_preprocess": False}).status_code == 200
+    assert client.get(f"{url}&tool=change&params=nope").status_code == 400
+
+
+def test_api_preview_color_shows_the_target(client, monkeypatch) -> None:
+    import video
+
+    _enable_video_task_setup(monkeypatch, "P01")
+    monkeypatch.setattr(
+        video,
+        "extract_frame_at_timestamp",
+        lambda _path, _ts: np.zeros((80, 120, 3), dtype=np.uint8),
+    )
+    params = json.dumps({"target_color": {"h": 60, "s": 255, "v": 255}})
+    resp = client.get(
+        "/screenspace/api/preview/P01/0.0?tool=color&region=0,0,1,1&params=" + params
+    )
+    panels = {p["label"]: p for p in resp.get_json()["panels"]}
+    # OpenCV hue 60 is pure green, in BGR.
+    assert _panel_image(panels["target"])[0, 0].tolist() == [0, 255, 0]
 
 
 def test_api_preview_layers_catalog(client) -> None:
@@ -1649,7 +1690,7 @@ def test_create_similarity_task_invalid_reference_timestamp(client, monkeypatch)
         },
     )
     assert resp.status_code == 400
-    assert "reference_timestamp" in resp.get_json()["error"]
+    assert '"Reference"' in resp.get_json()["error"]
 
 
 def test_create_template_task_invalid_reference_timestamp(client, monkeypatch):
@@ -1665,7 +1706,7 @@ def test_create_template_task_invalid_reference_timestamp(client, monkeypatch):
         },
     )
     assert resp.status_code == 400
-    assert "reference_timestamp" in resp.get_json()["error"]
+    assert '"Template"' in resp.get_json()["error"]
 
 
 @pytest.mark.parametrize(
@@ -1811,12 +1852,18 @@ def test_create_shape_task_no_region_with_upload(client):
 @pytest.mark.parametrize(
     "params,fragment",
     [
-        ({"reference_timestamp": 0.0, "scale_min": -1}, "scale_min"),
-        ({"reference_timestamp": 0.0, "scale_min": 2.0, "scale_max": 1.0}, "scale_min"),
-        ({"reference_timestamp": 0.0, "scale_steps": "many"}, "scale_steps"),
+        (
+            {"reference_timestamp": 0.0, "scale_min": -1},
+            '"Smallest size" must be at least 10',
+        ),
+        (
+            {"reference_timestamp": 0.0, "scale_min": 2.0, "scale_max": 1.0},
+            '"Smallest size" must not exceed "Largest size"',
+        ),
+        ({"reference_timestamp": 0.0, "scale_steps": "many"}, '"Size steps"'),
         (
             {"reference_timestamp": 0.0, "scale_y_min": 2.0, "scale_y_max": 1.0},
-            "scale_y_min",
+            '"Smallest height" must not exceed "Largest height"',
         ),
     ],
 )
@@ -1840,10 +1887,13 @@ def test_create_shape_task_invalid_scale_params(client, monkeypatch, params, fra
 @pytest.mark.parametrize(
     "params,fragment",
     [
-        ({"min_matches": 0}, "min_matches must be at least 1"),
-        ({"max_matches": -1}, "max_matches must be at least 0"),
-        ({"min_matches": "two"}, "min_matches must be of type integer"),
-        ({"min_matches": 3, "max_matches": 2}, "must not exceed max_matches"),
+        ({"min_matches": 0}, '"Min matches" must be at least 1'),
+        ({"max_matches": -1}, '"Max matches" must be at least 0'),
+        ({"min_matches": "two"}, '"Min matches" must be of type integer'),
+        (
+            {"min_matches": 3, "max_matches": 2},
+            '"Min matches" must not exceed "Max matches"',
+        ),
     ],
 )
 def test_create_task_invalid_match_range(client, monkeypatch, tool, params, fragment):
@@ -1887,7 +1937,7 @@ def test_create_scene_task_invalid_scene_references(client, monkeypatch):
         },
     )
     assert resp.status_code == 400
-    assert "scene_references[0].timestamp" in resp.get_json()["error"]
+    assert '"Add Scene"[0].timestamp' in resp.get_json()["error"]
 
 
 def test_create_multitool_task_invalid_step_reference_timestamp(client, monkeypatch):
@@ -1913,7 +1963,33 @@ def test_create_multitool_task_invalid_step_reference_timestamp(client, monkeypa
         },
     )
     assert resp.status_code == 400
-    assert "Step 0: reference_timestamp" in resp.get_json()["error"]
+    assert 'Step 1: "Reference"' in resp.get_json()["error"]
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ({"type": "nope"}, "invalid type"),
+        ({"region": ""}, "region is required"),
+        ({"min_hold": 40}, '"Must last (s)" must be at most 30'),
+    ],
+)
+def test_multitool_errors_count_from_one(client, monkeypatch, bad, message):
+    """An error names the step by the number its card shows."""
+    _create_region(client, "healthbar")
+    _enable_video_task_setup(monkeypatch, "P01")
+    step = {"type": "change", "region": "healthbar"}
+    resp = client.post(
+        "/screenspace/api/tasks",
+        json={
+            "type": "multitool",
+            "participant": "P01",
+            "parameters": {"steps": [step, {**step, **bad}]},
+        },
+    )
+    assert resp.status_code == 400
+    error = resp.get_json()["error"]
+    assert error.startswith("Step 2: ") and message in error
 
 
 def test_create_task_persists_manifest(client, monkeypatch):
@@ -2531,9 +2607,9 @@ def test_preview_change_cache_reuses_decoded_frames_until_mtime_changes(
     )
 
     base_url = "/screenspace/api/preview/P06/1.0?tool=change&prev=0.0&region=0,0,1,1"
-    first = client.get(f"{base_url}&noise=5")
+    first = client.get(base_url + '&params={"noise_threshold":5}')
     assert first.status_code == 200
-    again = client.get(f"{base_url}&noise=10")
+    again = client.get(base_url + '&params={"noise_threshold":10}')
     assert again.status_code == 200
     assert [(path, ts) for path, ts, _mtime in calls] == [
         (str(video_file), 1.0),
@@ -2542,7 +2618,7 @@ def test_preview_change_cache_reuses_decoded_frames_until_mtime_changes(
 
     new_mtime = video_file.stat().st_mtime_ns + 10**9
     os.utime(video_file, ns=(new_mtime, new_mtime))
-    fresh = client.get(f"{base_url}&noise=15")
+    fresh = client.get(base_url + '&params={"noise_threshold":15}')
     assert fresh.status_code == 200
     assert [(path, ts) for path, ts, _mtime in calls] == [
         (str(video_file), 1.0),
@@ -2588,7 +2664,7 @@ def test_preview_attention_extracts_prev_frame_and_weights(
 
     resp = client.get(
         "/screenspace/api/preview/P06/1.0?tool=attention"
-        "&weight_motion=2.0&weight_face=0&center_bias=0.1"
+        '&params={"weight_motion":2.0,"weight_face":0,"center_bias":0.1}'
     )
     assert resp.status_code == 200
     assert seen["prev_is_none"] is False
@@ -3463,7 +3539,7 @@ def test_check_params_drops_color_defaults():
     screenspace.check_params("color", average)
     assert average == target
 
-    with pytest.raises(ValueError, match="color_mode must be one of"):
+    with pytest.raises(ValueError, match='"Mode" must be one of'):
         screenspace.check_params("color", {**target, "color_mode": "weird"})
 
 

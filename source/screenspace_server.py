@@ -1272,10 +1272,8 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
       prev=<seconds>       prior timestamp for change/flow (defaults to ts-1s)
       ref=<seconds>        reference timestamp for similarity (region crop) or template
                            capture preview (same as ``reference_timestamp`` in tasks)
-      noise=<int>          change tool's noise_threshold override
-      h,s,v=<int>          color tool's target HSV override
-      magnitude=<float>    flow tool's magnitude threshold override
-      ocr_preprocess=<bool> text/numbers ROI enhancement override
+      params=<json>        the tool's settings, named as in a task; required ones
+                           may be missing, and a bad one is refused by name
       layer=<id>           if set, return that single overlay layer as a PNG
                            at native region/frame resolution instead of the
                            panels. See ``screenspace_preview.OVERLAY_LAYERS``
@@ -1297,6 +1295,14 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
     tool = (request.args.get("tool") or "").strip() or "color"
     if tool not in _VALID_TASK_TYPES:
         return err(f"Unknown tool: {tool}")
+
+    params: dict[str, Any] = {}
+    if request.args.get("params"):
+        try:
+            params = json.loads(request.args["params"])
+        except ValueError as exc:
+            raise ApiError("params must be JSON") from exc
+        _check_task_params(tool, params, partial=True)
 
     frame_at = _participant_frame_extractor(participant)
     frame = frame_at(ts)
@@ -1330,22 +1336,6 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
         if prev_ts < ts:
             prev_frame = frame_at(prev_ts)
 
-    # Build params dict for the preview (subset of task parameters)
-    params: dict[str, Any] = {}
-    for key in tool_spec.preview_float_args if tool_spec else ():
-        value = opt_number(request.args, key)
-        if value is not None:
-            params[key] = value
-    for arg, param, kind in tool_spec.preview_args if tool_spec else ():
-        if kind == "bool":
-            raw = (request.args.get(arg) or "").strip().lower()
-            if raw in ("1", "true", "yes", "on"):
-                params[param] = True
-            continue
-        value = opt_number(request.args, arg)
-        if value is None or (kind == "int" and not math.isfinite(value)):
-            continue
-        params[param] = int(value) if kind == "int" else value
     if tool_spec is not None and tool_spec.reference_region_param:
         ref_ts = opt_number(request.args, "ref")
         if ref_ts is not None and region_coords is not None:
@@ -1983,7 +1973,7 @@ def _validate_task_request(
         mt_steps = parameters.get("steps")
         if not mt_steps or not isinstance(mt_steps, list) or len(mt_steps) < 2:
             raise ApiError("Multitool requires at least 2 steps")
-        for i, step_raw in enumerate(mt_steps):
+        for i, step_raw in enumerate(mt_steps, 1):
             if not isinstance(step_raw, dict):
                 raise ApiError(f"Step {i}: must be an object")
             step_v = cast(dict[str, Any], step_raw)
@@ -1993,8 +1983,8 @@ def _validate_task_request(
             logic = step_v.get("logic")
             if logic is not None and logic not in ("AND", "NOT"):
                 raise ApiError(f"Step {i}: logic must be 'AND' or 'NOT'")
-            if i == 0 and step_v.get("offset") is not None:
-                raise ApiError("Step 0: offset is not allowed on the first step")
+            if i == 1 and step_v.get("offset") is not None:
+                raise ApiError("Step 1: offset is not allowed on the first step")
 
     all_known_regions = _combined_region_lookup()
     requested_region: dict[str, Any] | None = None
@@ -2002,7 +1992,7 @@ def _validate_task_request(
     # Validate regions
     if task_type == "multitool":
         mt_steps_early: list[dict[str, Any]] = parameters.get("steps", [])
-        for i, step in enumerate(mt_steps_early):
+        for i, step in enumerate(mt_steps_early, 1):
             step_region = (step.get("region") or "").strip()
             step_region_ref = step.get("region_ref")
             # An uploaded-image template step scans the full frame; no region needed
@@ -2053,7 +2043,7 @@ def _check_task_params(
     """Check a task's settings, or each multitool step's; ``ApiError`` (400) if bad."""
     try:
         if task_type == "multitool":
-            for i, step in enumerate(parameters["steps"]):
+            for i, step in enumerate(parameters["steps"], 1):
                 context = f"Step {i}: "
                 screenspace.check_params(step["type"], step, context, partial)
                 _check_offset(step, context)
@@ -2075,7 +2065,7 @@ def _prepare_multitool_steps(
     Returns the updated parameters; raises ``ApiError`` (400) on failure.
     """
     steps = parameters.get("steps", [])
-    for i, step in enumerate(steps):
+    for i, step in enumerate(steps, 1):
         stype = step.get("type", "")
 
         # Resolve this step's region to pixel coords

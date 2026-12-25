@@ -255,7 +255,7 @@ def _ss_build_params(
         params["min_matches"] = args.ss_min_matches
         params["max_matches"] = args.ss_max_matches
 
-    screenspace.check_params(task_type, params)
+    screenspace.check_params(task_type, params, stored_names=True)
     params.setdefault("cv_resolution_scale", config.SCREENSPACE_CV_RESOLUTION_SCALE)
     screenspace.extract_tool_media(params, task_type, frame_at, region_coords)
     return params
@@ -641,7 +641,7 @@ def _ss_rehydrate_task_media(
 
     if task_type == "multitool":
         steps: list[dict[str, Any]] = parameters.get("steps", [])
-        for i, step in enumerate(steps):
+        for i, step in enumerate(steps, 1):
             step_region_name = (step.get("region") or "").strip()
             step_region_ref = step.get("region_ref")
             step_coords = region_coords
