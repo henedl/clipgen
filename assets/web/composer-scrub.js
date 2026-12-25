@@ -201,7 +201,8 @@
 
     // Clip to the viewport: offscreen stretches are neither drawn nor fetched.
     var visX1 = Math.max(x, 0);
-    var visX2 = Math.min(x + w, ctx.canvas.width);
+    // x is in CSS pixels; the canvas width is in device pixels.
+    var visX2 = Math.min(x + w, ctx.canvas.width / (window.devicePixelRatio || 1));
     if (visX2 <= visX1) return false;
     var tFrom = start + (visX1 - x) / pxPerSec;
     var tTo = start + (visX2 - x) / pxPerSec;
