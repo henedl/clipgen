@@ -20,7 +20,7 @@ import subprocess
 import pytest
 
 import thinking_agents
-from _frontend_source import WEB, concat_js, read
+from _frontend_source import WEB, concat_js, node_eval, read, slice_between
 
 NODE = shutil.which("node")
 
@@ -1558,3 +1558,31 @@ def test_analysis_tabs_always_show():
     block = block[: block.index("}")]
     assert "border" not in block and "border-radius" not in block
     assert "#summarySection.no-transcript .panel-pane" in _CSS
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_an_idle_model_is_not_a_failed_one():
+    """Only an error from the server turns the status dot red."""
+    snippet = slice_between(
+        _JS, "function _modelLine()", "function computeIndicatorState()"
+    )
+    prelude = """
+    var state = { modelStatus: null };
+    function probe(ms) {
+      state.modelStatus = ms;
+      return [_modelLine(), _modelHasFailed()];
+    }"""
+    out = node_eval(
+        snippet,
+        """console.log(JSON.stringify([
+          probe({ loaded: false, warming: false, prewarm: "queue_open", error: null }),
+          probe({ loaded: false, warming: false, prewarm: "queue_open", error: "Damaged." }),
+          probe({ loaded: false, warming: true, prewarm: "queue_open", error: "Damaged." }),
+        ]));""",
+        prelude,
+    )
+    assert json.loads(out[0]) == [
+        ["Model: not loaded", False],
+        ["Damaged.", True],
+        ["Model: loading\u2026", False],
+    ]
