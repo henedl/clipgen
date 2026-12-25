@@ -3184,3 +3184,26 @@ def test_segment_straddling_a_cut_keeps_its_tail(monkeypatch):
         (899.0, "mostly after"),
     ]
     assert streamed == result["segments"]
+
+
+@pytest.mark.parametrize(
+    ("text", "words", "expected"),
+    [
+        (
+            "so real-time feedback",
+            ["so", "real", "-time", "feedback"],
+            "real-time feedback",
+        ),
+        ("今日は天気が", ["今", "日", "は", "天", "気", "が"], "日は天気が"),
+        ("not the same", ["so", "real", "-time"], "real -time"),
+    ],
+)
+def test_a_cut_line_keeps_the_decoded_spacing(text, words, expected):
+    """Pieces of a word stay joined; a text without its words falls back to them."""
+    segment = TranscriptSegment(start=0.0, end=9.0, text=text)
+    segment["words"] = [
+        TranscriptWord(start=float(i), end=i + 0.9, text=w) for i, w in enumerate(words)
+    ]
+    kept = transcripts._clip_to_cut(segment, 1.0)
+    assert kept is not None
+    assert (kept["start"], kept["text"]) == (1.0, expected)
