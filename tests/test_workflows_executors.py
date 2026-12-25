@@ -23,6 +23,14 @@ import pytest
 import workflows
 
 
+@pytest.fixture(autouse=True)
+def _no_server_worker(monkeypatch):
+    """Server tests leave their transcript worker counted as running."""
+    import transcripts
+
+    monkeypatch.setattr(transcripts, "_workers_running", 0)
+
+
 def _ctx(tmp_path, **kw):
     return workflows.NodeContext(input_dir=tmp_path, output_dir=tmp_path, **kw)
 
@@ -402,6 +410,20 @@ def test_transcribe_raises_when_decode_fails(tmp_path, monkeypatch):
         assert "transcribe" in str(exc).lower()
     else:
         raise AssertionError("decode failure must fail the node, not return empty")
+
+
+def test_transcribe_asks_for_a_missing_model(tmp_path, monkeypatch):
+    """The node names its own model and never downloads it."""
+    import transcripts
+
+    monkeypatch.setattr(transcripts, "_workers_running", 1)
+    monkeypatch.setattr(transcripts, "is_whisper_model_cached", lambda _n=None: False)
+    monkeypatch.setattr(
+        transcripts, "transcribe_video", lambda *a, **k: pytest.fail("must not start")
+    )
+    src = {"participant": "P01", "video_paths": [str(tmp_path / "study_P01.mp4")]}
+    with pytest.raises(transcripts.WhisperModelError, match="'small'.*Transcripts"):
+        _run("transcribe", _ctx(tmp_path), {"video": src}, {"model": "small"})
 
 
 # ---- Thinking (local LLM) ----

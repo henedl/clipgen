@@ -440,6 +440,19 @@ def is_whisper_model_cached(model_name: str | None = None) -> bool:
     return whisper_model_path(model_name) is not None
 
 
+def missing_model_error(name: str | None = None) -> str | None:
+    """Why clips and Workflows on the server must stop: only a page may ask to download."""
+    name = name or config.TRANSCRIBE_MODEL
+    if not _workers_running or utils.ai_blocked("transcription"):
+        return None
+    if is_whisper_model_cached(name):
+        return None
+    return (
+        missing_folder_error(name)
+        or f"Download Whisper model '{name}' on the Transcripts page first."
+    )
+
+
 def missing_folder_error(name: str) -> str | None:
     """Why the model folder *name* cannot load; None for downloadable models."""
     folder = model_folder(name)
