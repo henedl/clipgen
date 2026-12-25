@@ -2,12 +2,12 @@
 
 import copy
 
-import agent_tools
 import config
 import pytest
 import screenspace
 import screenspace_server
 import screenspace_tools
+import utils
 from server_utils import ApiError
 
 DESCRIBED = sorted(n for n, t in screenspace.TOOLS.items() if t.param_schema)
@@ -150,7 +150,7 @@ def test_panel_limits_pass_the_schema(name):
         for end in ("min", "max"):
             if end in ui:
                 value = ui[end] / ui["scale"] if "scale" in ui else ui[end]
-                agent_tools.check_args(properties[param], value, f"{param} {end}")
+                utils.check_schema(properties[param], value, f"{param} {end}")
 
 
 @pytest.mark.parametrize("name", DESCRIBED)

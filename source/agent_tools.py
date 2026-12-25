@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import collections
 import functools
-import math
 import re
 import threading
 import time
@@ -64,61 +63,13 @@ _activity: collections.deque[dict[str, Any]] = collections.deque(maxlen=200)
 _activity_lock = threading.Lock()
 _activity_seq = 0
 
-_JSON_TYPES: dict[str, Any] = {
-    "object": dict,
-    "array": list,
-    "string": str,
-    "boolean": bool,
-    "number": (int, float),
-    "integer": int,
-}
-
 
 def check_args(schema: dict[str, Any], value: Any, where: str = "arguments") -> None:
-    """Validate *value* against the JSON Schema subset the registry uses."""
-
-    def fail(text: str) -> ApiError:
-        return ApiError(f"{where} {text}", reason="bad_args")
-
-    kind = schema.get("type", "")
-    if kind:
-        # bool is an int in Python; never read it as a number.
-        numeric = kind in ("number", "integer")
-        if not isinstance(value, _JSON_TYPES[kind]) or (
-            numeric and isinstance(value, bool)
-        ):
-            raise fail(f"must be of type {kind}")
-        # JSON lets NaN and 1e999 through; neither is a usable time or count.
-        if numeric and not math.isfinite(value):
-            raise fail("must be a finite number")
-    if "enum" in schema and value not in schema["enum"]:
-        raise fail(f"must be one of {schema['enum']}")
-    if "minimum" in schema and value < schema["minimum"]:
-        raise fail(f"must be at least {schema['minimum']}")
-    if "maximum" in schema and value > schema["maximum"]:
-        raise fail(f"must be at most {schema['maximum']}")
-    if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
-        raise fail(f"must be greater than {schema['exclusiveMinimum']}")
-    if "minLength" in schema and len(value) < schema["minLength"]:
-        raise fail("must not be empty")
-    if "minItems" in schema and len(value) < schema["minItems"]:
-        raise fail(f"needs at least {schema['minItems']} item(s)")
-    if "maxItems" in schema and len(value) > schema["maxItems"]:
-        raise fail(f"takes at most {schema['maxItems']} items")
-    if kind == "array" and "items" in schema:
-        for i, item in enumerate(value):
-            check_args(schema["items"], item, f"{where}[{i}]")
-    if kind == "object":
-        properties = schema.get("properties", {})
-        for name in schema.get("required", []):
-            if name not in value:
-                raise fail(f"needs '{name}'")
-        for name, item in value.items():
-            if name in properties:
-                check_args(properties[name], item, f"{where}.{name}")
-            elif schema.get("additionalProperties") is False:
-                known = ", ".join(sorted(properties))
-                raise fail(f"has no field '{name}'; known fields: {known}")
+    """:func:`utils.check_schema`, refusing with an ``ApiError``."""
+    try:
+        utils.check_schema(schema, value, where)
+    except ValueError as exc:
+        raise ApiError(str(exc), reason="bad_args") from exc
 
 
 def _detector_schema(name: str) -> dict[str, Any]:

@@ -752,6 +752,63 @@ def terminate_subprocess(proc: subprocess.Popen, timeout: int = 5) -> None:
         proc.wait()
 
 
+_JSON_TYPES: dict[str, Any] = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "boolean": bool,
+    "number": (int, float),
+    "integer": int,
+}
+
+
+def check_schema(schema: dict[str, Any], value: Any, where: str) -> None:
+    """Check *value* against the JSON Schema subset clipgen uses; ValueError if bad."""
+
+    def fail(text: str) -> ValueError:
+        return ValueError(f"{where} {text}")
+
+    kind = schema.get("type", "")
+    if kind:
+        # bool is an int in Python; never read it as a number.
+        numeric = kind in ("number", "integer")
+        if not isinstance(value, _JSON_TYPES[kind]) or (
+            numeric and isinstance(value, bool)
+        ):
+            raise fail(f"must be of type {kind}")
+        # JSON lets NaN and 1e999 through; neither is a usable time or count.
+        if numeric and not math.isfinite(value):
+            raise fail("must be a finite number")
+    if "enum" in schema and value not in schema["enum"]:
+        raise fail(f"must be one of {schema['enum']}")
+    if "minimum" in schema and value < schema["minimum"]:
+        raise fail(f"must be at least {schema['minimum']}")
+    if "maximum" in schema and value > schema["maximum"]:
+        raise fail(f"must be at most {schema['maximum']}")
+    if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+        raise fail(f"must be greater than {schema['exclusiveMinimum']}")
+    if "minLength" in schema and len(value) < schema["minLength"]:
+        raise fail("must not be empty")
+    if "minItems" in schema and len(value) < schema["minItems"]:
+        raise fail(f"needs at least {schema['minItems']} item(s)")
+    if "maxItems" in schema and len(value) > schema["maxItems"]:
+        raise fail(f"takes at most {schema['maxItems']} items")
+    if kind == "array" and "items" in schema:
+        for i, item in enumerate(value):
+            check_schema(schema["items"], item, f"{where}[{i}]")
+    if kind == "object":
+        properties = schema.get("properties", {})
+        for name in schema.get("required", []):
+            if name not in value:
+                raise fail(f"needs '{name}'")
+        for name, item in value.items():
+            if name in properties:
+                check_schema(properties[name], item, f"{where}.{name}")
+            elif schema.get("additionalProperties") is False:
+                known = ", ".join(sorted(properties))
+                raise fail(f"has no field '{name}'; known fields: {known}")
+
+
 def sanitize_floats(obj: Any) -> Any:
     """Recursively replace non-finite floats (NaN, ±Inf) with ``None`` and
     normalise numpy/Integral scalars to plain Python numbers, for JSON safety.
