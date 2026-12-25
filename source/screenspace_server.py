@@ -697,7 +697,7 @@ def _make_pin_ocr_reader(
         tool_type: str, region_coords: dict[str, Any], params: dict[str, Any]
     ) -> list[Any]:
         del tool_type  # readings are tool-independent; scoring applies the tool
-        langs = tuple(params.get("languages") or ["en"])
+        langs = tuple(screenspace.ocr_languages(params))
         key = (
             video_path,
             mtime_ns,

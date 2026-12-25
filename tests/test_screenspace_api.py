@@ -3757,6 +3757,30 @@ def _readout(client, ts, body):
     return resp, (resp.get_json() or {}).get("readout")
 
 
+def test_readout_keeps_searched_chinese(calib_client, monkeypatch):
+    """A Latin search drops the reading; a Chinese one must not reuse that read."""
+    import numpy as np
+    import screenspace_ocr
+    import video
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", lambda p, ts: frame)
+    box = [[0, 0], [50, 0], [50, 20], [0, 20]]
+    monkeypatch.setattr(
+        screenspace_ocr, "_ocr_readtext", lambda langs, img: [(box, "开始", 0.9)]
+    )
+    shown = []
+    for search in ("start", "开始"):
+        body = {
+            "tool": "text",
+            "region_ref": {"source": "full_frame"},
+            "parameters": {"search_string": search},
+        }
+        _resp, readout = _readout(calib_client, 1.0, body)
+        shown.append([row["text"] for row in readout["facts"]["readings"]])
+    assert shown == [[], ["开始"]]
+
+
 def test_readout_color_average_reports_channel_distance(calib_client, monkeypatch):
     import numpy as np
     import video

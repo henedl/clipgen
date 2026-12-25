@@ -63,6 +63,7 @@ from screenspace_ocr import (
     _score_text_readings,
     explain_numbers_readings,
     explain_text_readings,
+    ocr_languages,
 )
 from screenspace_scans import (
     generate_timelapse,
@@ -447,7 +448,7 @@ def _explain_ocr_frame(
             None,
             frame,
             region,
-            languages=params.get("languages") or ["en"],
+            languages=ocr_languages(params),
             preprocess=preprocess,
         )
     h, w = extract_region(frame, region).shape[:2]
@@ -577,7 +578,7 @@ _OCR_PARAMS: dict[str, dict[str, Any]] = {
         "minItems": 1,
         "items": {"type": "string", "enum": list(_OCR_LANG_TO_MODEL)},
         "default": ["en"],
-        "description": "Languages to read.",
+        "description": "Languages to read; include any Chinese or Japanese on screen.",
     },
     "min_hold": _MIN_HOLD_PARAM,
 }
@@ -1119,7 +1120,7 @@ class TextTool(AnalysisTool):
             cache,
             frame,
             region,
-            languages=params.get("languages") or ["en"],
+            languages=ocr_languages(params),
             preprocess=params.get("ocr_preprocess", False),
         )
         return _score_text_readings(readings, params)
