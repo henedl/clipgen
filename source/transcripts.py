@@ -59,7 +59,6 @@ import copy
 import csv
 import errno
 import functools
-import hashlib
 import io
 import json
 import os
@@ -900,9 +899,10 @@ def _load_model_files(
                     "Loading transcription model...", _do_load
                 )
             except Exception as exc:
-                if message := _damaged_message(model_name, folder, exc):
-                    raise WhisperModelError(message) from exc
-                raise
+                raise WhisperModelError(
+                    f"Could not load Whisper model '{model_name}' ({exc}). "
+                    "Reinstall it if this repeats."
+                ) from exc
             took = time.monotonic() - started
             if took > _SLOW_MODEL_LOAD_SECONDS:
                 # A model loads in a second; name the outlier for diagnosis.
@@ -914,27 +914,6 @@ def _load_model_files(
             return _cached_model
         finally:
             _model_loading = False
-
-
-def _damaged_message(name: str, folder: Path, exc: Exception) -> str | None:
-    """What to do when *exc* came from a broken ``model.bin``; None for other failures.
-
-    The cache names the file by its SHA-256. A mismatch proves the damage, so
-    the file is deleted and the next try offers the download again.
-    """
-    weights = (folder / "model.bin").resolve()
-    if re.fullmatch(r"[0-9a-f]{64}", weights.name) and weights.is_file():
-        with weights.open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        if digest == weights.name:
-            return None
-        weights.unlink()
-        return f"Whisper model '{name}' was damaged. Try again to download it."
-    if not re.search(r"model\.bin|payload", str(exc)):
-        return None
-    if model_folder(name):
-        return f"Whisper model folder is damaged: {name}"
-    return f"Whisper model '{name}' is damaged. Remove it in Settings, then try again."
 
 
 def _build_model(folder: Path, load_kwargs: dict[str, Any]) -> Any:

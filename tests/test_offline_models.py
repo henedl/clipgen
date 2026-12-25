@@ -5,7 +5,6 @@ computer. The transcription runs the real faster-whisper, CTranslate2 and voice
 detection on a very small random model (``_tiny_whisper.py``).
 """
 
-import hashlib
 import os
 import shutil
 import socket
@@ -238,38 +237,14 @@ def test_a_broken_model_folder_is_an_error_not_a_download(hub, outside, tmp_path
         transcripts._load_model(str(folder))
 
 
-def test_a_damaged_download_is_dropped_and_offered_again(
-    tiny, hub, outside, monkeypatch
-):
-    """The cache names model.bin by its hash, so damage is provable."""
+def test_a_damaged_model_says_what_to_do(tiny, hub, outside, monkeypatch):
     folder = _install(tiny, _revision(hub, transcripts.whisper_repo("base")))
     weights = folder / "model.bin"
-    data = weights.read_bytes()
-    blob = folder.parents[1] / "blobs" / hashlib.sha256(data).hexdigest()
-    blob.parent.mkdir()
-    blob.write_bytes(data[: len(data) // 2])
-    weights.unlink()
-    try:
-        weights.symlink_to(blob)
-    except OSError:
-        pytest.skip("symlinks need extra rights here")
-    with pytest.raises(transcripts.WhisperModelError, match="was damaged"):
+    weights.write_bytes(weights.read_bytes()[:-100])
+    with pytest.raises(transcripts.WhisperModelError, match="Could not load"):
         transcripts._load_model("base")
     monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
-    assert "was damaged" in (transcripts.transcription_model_error() or "")
-    assert not transcripts.is_whisper_model_cached("base")
-
-
-def test_a_load_error_keeps_an_intact_model(tiny, hub, outside, monkeypatch):
-    folder = _install(tiny, _revision(hub, transcripts.whisper_repo("base")))
-
-    def _fail(*_a):
-        raise RuntimeError("out of memory")
-
-    monkeypatch.setattr(transcripts, "_build_model", _fail)
-    with pytest.raises(RuntimeError, match="out of memory"):
-        transcripts._load_model("base")
-    assert (folder / "model.bin").is_file()
+    assert "Could not load" in (transcripts.transcription_model_error() or "")
 
 
 # ---- Downloading ----
