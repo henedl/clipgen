@@ -6,6 +6,7 @@ These tests exercise it as a plain WSGI callable — no sockets, no Flask.
 """
 
 import json
+import socket
 import threading
 from typing import Any
 
@@ -294,6 +295,16 @@ def _serve_fake_app(monkeypatch):
     monkeypatch.setattr(server, "build_combined_app", lambda **kwargs: _fake_app)
     monkeypatch.setattr(server, "_SERVER_POLL_INTERVAL", 0.01)
     return server.serve_combined_app(port=0)
+
+
+def test_bind_does_no_name_lookup(monkeypatch):
+    """A lookup at launch makes macOS ask for local-network access."""
+    lookups: list[str] = []
+    monkeypatch.setattr(socket, "getfqdn", lambda host="": lookups.append(host) or host)
+    live = _serve_fake_app(monkeypatch)
+    live.srv.shutdown()
+    live.srv.server_close()
+    assert lookups == []
 
 
 def test_server_record_lives_as_long_as_the_server(monkeypatch):

@@ -61,6 +61,7 @@ import re
 import shlex
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -89,10 +90,8 @@ from flask import (
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import (
-    BaseWSGIServer,
     ThreadedWSGIServer,
     WSGIRequestHandler,
-    make_server,
 )
 
 import collab
@@ -5473,6 +5472,13 @@ class QuietWSGIRequestHandler(WSGIRequestHandler):
         super().log_request(code, size)
 
 
+class NoLookupServer(ThreadedWSGIServer):
+    def server_bind(self) -> None:
+        # HTTPServer's version looks up the host name, so macOS asks for local-network access.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.host, self.server_address[1]
+
+
 @dataclass
 class LiveServer:
     """Handle for a combined server running on a background thread.
@@ -5744,13 +5750,9 @@ def serve_combined_app(
         )
         requested = 0
 
-    def _bind(port: int) -> BaseWSGIServer:
-        return make_server(
-            config.BIND_HOST,
-            port,
-            dispatcher,
-            threaded=True,
-            request_handler=QuietWSGIRequestHandler,
+    def _bind(port: int) -> NoLookupServer:
+        return NoLookupServer(
+            config.BIND_HOST, port, dispatcher, QuietWSGIRequestHandler
         )
 
     try:
@@ -5762,8 +5764,6 @@ def serve_combined_app(
             raise
         srv = _bind(0)
 
-    # `threaded=True` guarantees this; make_server's return type is the base class.
-    assert isinstance(srv, ThreadedWSGIServer)
     # Otherwise server_close() joins every connection thread, and one open SSE
     # stream hangs shutdown forever.
     srv.block_on_close = False
