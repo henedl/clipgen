@@ -8,7 +8,6 @@ Sections
   Files & Durations    Clip limits, gallery, manifests, server port, workers
   Screenspace          Analysis thresholds, sampling, matching, performance
   Highlights Reel      Duration budget and scoring weights
-  Browse Mode          Interactive table display settings
   Spreadsheet Commands Special command keywords for document selection
   Display / Preview    Text truncation limits
   Timestamps           Format constants for timestamp parsing
@@ -479,12 +478,6 @@ HIGHLIGHTS_WEIGHT_SEVERITY: float = (
 )
 HIGHLIGHTS_WEIGHT_UNIQUENESS: float = 0.5  # scoring weight for participant uniqueness
 HIGHLIGHTS_WEIGHT_KEYWORD: float = 0.3  # scoring weight for !key annotation
-
-# ── Browse Mode ──────────────────────────────────────────────────────
-BROWSE_LINES_TO_DISPLAY: int = 5  # Number of rows to show at once when browsing
-BROWSE_LINES_TO_SCROLL: int = 5  # Number of rows to move when scrolling up/down
-BROWSE_DESCRIPTION_MAX_WIDTH: int = 40  # Max width for description column in table
-BROWSE_TIMESTAMP_MAX_WIDTH: int = 15  # Max width for each timestamp column
 
 # ── Spreadsheet Commands ─────────────────────────────────────────────
 COMMAND_LIST_ALL: str = "all"

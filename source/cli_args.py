@@ -742,7 +742,7 @@ def parse_arguments() -> argparse.Namespace:
         description=(
             f"clipgen v{utils.get_version()} - Video clip generator from Google Sheets "
             "or local Excel timestamps. "
-            "Interactive-only flows (e.g. browse, reellate) have no separate CLI flags; "
+            "Interactive-only flows (e.g. reellate) have no separate CLI flags; "
             "run without a selection-mode flag to use them."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,

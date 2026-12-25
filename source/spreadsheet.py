@@ -453,8 +453,8 @@ def clip_selector_names(parsed: ReelInput) -> list[str]:
 def detect_mode_from_input(input_string: str) -> tuple[str | None, dict[str, Any]]:
     """Detect mode from input syntax (for implicit mode selection).
 
-    Only line, range, cell, and participant modes are auto-detected. Batch, browse,
-    reel, and category require explicit mode selection. If input matches mixed types
+    Only line, range, cell, and participant modes are auto-detected. Batch, reel,
+    and category require explicit mode selection. If input matches mixed types
     (e.g. "5, P01.11"), returns (None, {}) so the user can use reel mode explicitly.
 
     Args:

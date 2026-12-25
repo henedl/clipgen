@@ -7,7 +7,7 @@ called by the Studio server's spreadsheet-picker routes), and
 `run_interactive_mode`, which loops until the user quits.
 
 Sibling split: `interactive.py` holds the *prompt* primitives (line/range/cell
-selection, browse mode); this module holds the loop that calls them and the
+selection); this module holds the loop that calls them and the
 per-mode handlers they feed. The repo-root `clipgen.py` is only a launcher.
 
 Data flow: Spreadsheet -> Worksheet -> clip records (cell, desc, study,
@@ -69,8 +69,6 @@ MODE_ALIASES = {
     "reel": "reel",
     "rl": "reellate",
     "reellate": "reellate",
-    "br": "browse",
-    "browse": "browse",
     "v": "viewer",
     "viewer": "viewer",
     "tv": "timeline-viewer",
@@ -421,7 +419,6 @@ _ALL_MODE_HELP = _SELECTION_MODE_HELP + [
     "    re or reel   - Combine selectors into one highlight reel video",
     "    rl or reellate - Combine existing clips into a highlight reel",
     "    gv or gallery - Generate gallery from interval screenshots/GIFs of a video",
-    "    br or browse - Browse spreadsheet rows interactively",
 ]
 
 
@@ -1045,19 +1042,6 @@ def _dispatch_interactive_mode(
 ) -> tuple[list[ClipRecord], bool, str | None] | None:
     """Dispatch a resolved mode or raw input. Returns result tuple, or None to re-prompt."""
     # Special modes with their own interactive flows
-    if mode == "browse":
-
-        def _browse_process_fn(clips_list, output_format):
-            outputs_generated, artifacts = process_clips(
-                clips_list, output_format=output_format
-            )
-            _record_interactive_artifacts(artifacts, worksheet)
-            if not config.REENCODING:
-                _print_reencoding_warning(utils.info_print)
-            return (outputs_generated, artifacts)
-
-        interactive.browse_spreadsheet(worksheet, process_fn=_browse_process_fn)
-        return ([], False, None)
     if mode == "viewer":
         _run_viewer_mode(worksheet)
         return None
@@ -1148,7 +1132,7 @@ def run_interactive_mode(worksheet: Any, gspread_client: Any = None) -> None:
             input_mode = utils.read_user_input(
                 "\nEnter mode or input directly:\n"
                 "  Tools: (s)creen, (g)if, (re)el, (rl) reel-late, (rg) regenerate, (se)ttings \n"
-                "  Front: (st) studio, (ss) screenspace, (tr)anscripts, (br)owse \n"
+                "  Front: (st) studio, (ss) screenspace, (tr)anscripts \n"
                 "  Packs: (v)iewer, (tv) timeline-viewer, (gv) gallery, (ex)port \n"
                 "  Modes: (b)atch, (r)ange, (c)ategory, (l)ine, (ce)ll, (p)articipant, (k)eyword, (sv) severity \n"
                 '  Or enter mixed selectors directly: e.g. 5, P01.11, 13-16, "Observations"\n>> '

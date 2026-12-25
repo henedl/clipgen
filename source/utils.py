@@ -132,15 +132,6 @@ class ReelInput(TypedDict):
     participants: list[str]
 
 
-class BrowseRow(TypedDict, total=False):
-    """Row data for browse mode display."""
-
-    row_num: int
-    category: str
-    description: str
-    timestamps: dict[str, str]
-
-
 # ---- Terminal styling ----
 
 
@@ -271,65 +262,7 @@ def info_print(message: str) -> None:
     _styled_print(message, message_style="info")
 
 
-# ---- Browse table and progress helpers ----
-
-
-def print_browse_table(
-    rows_data: list[BrowseRow], participant_headers: list[str]
-) -> None:
-    """Print browse rows as a styled table."""
-    columns: list[dict[str, Any]] = [
-        {"name": "Row", "justify": "right", "style": "bold", "width": 4},
-        {"name": "Category", "style": "yellow", "max_width": 15},
-        {"name": "Description", "max_width": config.BROWSE_DESCRIPTION_MAX_WIDTH},
-    ]
-    columns += [
-        {"name": p, "max_width": config.BROWSE_TIMESTAMP_MAX_WIDTH, "overflow": "fold"}
-        for p in participant_headers
-    ]
-    rows = [
-        [str(row["row_num"]), row["category"], row["description"]]
-        + [row["timestamps"].get(p) or "-" for p in participant_headers]
-        for row in rows_data
-    ]
-    print_table(columns, rows)
-
-
-def format_browse_rows_plain(
-    rows_data: list[BrowseRow], participant_headers: list[str]
-) -> str:
-    """Format browse rows as plain text for a pipe or NO_COLOR terminal.
-
-    Args:
-        rows_data: List of dicts with keys: row_num, category, description, timestamps (dict)
-        participant_headers: List of participant IDs
-
-    Returns:
-        Formatted plain text string
-    """
-    lines = ["-" * 60]
-
-    for row in rows_data:
-        lines.append(f"Row {row['row_num']}")
-        lines.append(f"  Category: {row['category']}")
-        lines.append(f"  Description: {row['description']}")
-
-        # Get participant timestamps
-        participant_data = []
-        for participant_id in participant_headers:
-            timestamp = row["timestamps"].get(participant_id)
-            if timestamp:
-                participant_data.append(f"    {participant_id}: {timestamp}")
-
-        if participant_data:
-            lines.append("  Participants:")
-            lines.extend(participant_data)
-        else:
-            lines.append("  Participants: (no timestamps)")
-
-        lines.append("  ---")
-
-    return "\n".join(lines)
+# ---- Progress helpers ----
 
 
 class ProgressScope:

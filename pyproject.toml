@@ -126,12 +126,10 @@ ignore = [
 # Sanctioned bare-print sites (everything else routes through utils *_print):
 # utils.py     — the *_print helpers' own plain-terminal fallbacks.
 # profiling.py — profile report output, verbatim table rendering.
-# interactive.py — raw-terminal browse UI (plain-text branches, key echo).
 # cli_args.py  — verbatim license text; see the comment at the call site.
 # build/**     — standalone build scripts, no utils import.
 "source/utils.py" = ["T201"]
 "source/profiling.py" = ["T201"]
-"source/interactive.py" = ["T201"]
 "source/cli_args.py" = ["T201"]
 "build/**" = ["T201"]
 
