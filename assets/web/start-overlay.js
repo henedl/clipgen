@@ -1014,6 +1014,7 @@
         applyWorksheets(sel, data, reqVer);
       })
       .catch(function () {
+        reloadGoogleList(sel);
         // On failure just hide the section; the server auto-picks on open.
         if (reqVer === state.worksheetReqVer) hideWorksheetSection();
       });
@@ -1151,10 +1152,13 @@
           "&id_or_path=" + encodeURIComponent(sel.id_or_path) +
           "&worksheet=" + encodeURIComponent(worksheet) +
           "&input_dir=" + encodeURIComponent(inputDir))
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        state.previewCache[key] = data;
-        applySourcePreview(sel, data, reqVer);
+      .then(function (r) {
+        return r.json().then(function (data) {
+          // A 5xx (expired sign-in, no internet) can pass; ask again next time.
+          if (r.status < 500) state.previewCache[key] = data;
+          if (!r.ok) reloadGoogleList(sel);
+          applySourcePreview(sel, data, reqVer);
+        });
       })
       .catch(function () {
         // Network/parse failure: stay quiet rather than blaming the sheet, but
@@ -1781,6 +1785,11 @@
       console.error("Google sheet list failed", err);
       keepPreviousGoogleList("Couldn't reach clipgen.");
     });
+  }
+
+  // A failed sheet request may have ended the sign-in; redraw the panel to match.
+  function reloadGoogleList(sel) {
+    if (sel && sel.type === "google") loadGoogleSheets();
   }
 
   // Keep the last list selectable and Refresh reachable so the user can retry.
@@ -2495,6 +2504,7 @@
           if (!res2.ok || !res2.body.ok) {
             releaseConfirm();
             markSheetError((res2.body && res2.body.error) || "Could not open spreadsheet");
+            reloadGoogleList(openPayload);
             return;
           }
           // Hard reload so every frontend re-fetches; the flag stays set since the page unmounts.
