@@ -1715,6 +1715,7 @@ class SceneTool(AnalysisTool):
         mask_key = mask_points_key(region.get("mask_points"))
         best_name = ""
         best_score = 0.0
+        best_thresh = threshold
         for ref in ref_scenes:
             # Cache fingerprint on the reference dict to avoid recomputing per frame
             ref_fp = ref.get("_cached_fingerprint")
@@ -1729,7 +1730,8 @@ class SceneTool(AnalysisTool):
             if score > best_score:
                 best_score = score
                 best_name = ref["name"]
-        return best_score >= threshold, {
+                best_thresh = ref.get("threshold", threshold)
+        return best_score >= best_thresh, {
             "scene_name": best_name,
             "score": round(best_score, 4),
         }

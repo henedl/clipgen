@@ -151,7 +151,7 @@ def test_attach_ss_reference_keeps_shaped_capture_mask(monkeypatch):
     }
     params: dict[str, Any] = {}
     assert workflows._attach_ss_reference(
-        "shape", params, {"reference_seconds": 0}, "v.mp4", coords
+        "shape", params, {"reference_seconds": 0}, ["v.mp4"], coords
     )
     assert params["shape_mask"].shape == (40, 40)
 
@@ -1577,3 +1577,44 @@ def test_ss_scan_params_carry_match_range(tool):
     # A zero max is no cap, so any minimum sits beside it.
     open_ended = workflows._build_ss_scan_params(tool, {"min_matches": 3})
     assert (open_ended["min_matches"], open_ended["max_matches"]) == (3, 0)
+
+
+def test_detect_text_percent_accepts_perfect_match():
+    import screenspace_ocr
+
+    readings = [(None, "Save changes", 0.99)]
+    params = workflows._build_ss_scan_params("text", {"search_string": "Save changes"})
+    assert screenspace_ocr._score_text_readings(readings, params)[0] is True
+    # A percentage and a hand-typed ratio mean the same thing.
+    for stored in (80, 0.8):
+        built = workflows._build_ss_scan_params("text", {"fuzzy_threshold": stored})
+        assert built["fuzzy_threshold"] == pytest.approx(0.8)
+
+
+def test_reference_frame_reads_owning_part(tmp_path, monkeypatch):
+    import numpy as np
+    import screenspace_worker
+
+    monkeypatch.setattr(
+        video, "probe_video_properties", lambda _p: {"width": 80, "height": 60}
+    )
+    monkeypatch.setattr(
+        video, "get_file_duration", lambda p: {"a.mp4": 80, "b.mp4": 120}[p]
+    )
+    reads: list[tuple[str, float]] = []
+
+    def fake_frame(path, seconds):
+        reads.append((path, seconds))
+        return np.zeros((60, 80, 3), dtype=np.uint8)
+
+    monkeypatch.setattr(video, "extract_frame_at_timestamp", fake_frame)
+    monkeypatch.setattr(screenspace_worker, "dispatch_tool_scan", lambda *a, **k: [])
+    src = {"participant": "P01", "video_paths": ["a.mp4", "b.mp4"]}
+
+    _run("ss_similarity", _ctx(tmp_path), {"video": src}, {"reference_seconds": 84})
+    assert reads == [("b.mp4", 4.0)]
+
+    out = _run(
+        "ss_similarity", _ctx(tmp_path), {"video": src}, {"reference_seconds": 500}
+    )
+    assert "reference frame" in out["__degraded__"]

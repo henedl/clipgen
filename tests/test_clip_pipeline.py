@@ -1,4 +1,5 @@
 import threading
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -84,6 +85,24 @@ def test_process_clips_pads_and_clamps_cut_timestamps(monkeypatch, make_clip):
     _, kwargs = run_ffmpeg.call_args
     assert kwargs["start_pos"] == "0:00:07"
     assert kwargs["end_pos"] == "0:00:17"
+
+
+def test_padding_records_the_cut_times(monkeypatch, make_clip):
+    raw_clip, run_ffmpeg = _padding_test_setup(monkeypatch, make_clip, [])
+    monkeypatch.setattr(pipeline.files, "prepare_clip", lambda clip: clip)
+    monkeypatch.setattr(pipeline.video, "concatenate_clips", lambda *_a, **_k: True)
+    raw_clip["times"] = [("00:10", "00:20")]
+    pads: dict[str, Any] = {"pad_pre": 3.0, "pad_post": 2.0}
+
+    _, artifacts = pipeline.process_clips([raw_clip], **pads)
+    _, reels = pipeline.process_reel([raw_clip], output_file="reel.mp4", **pads)
+
+    for record in (artifacts[0], reels[0]["components"][0]):
+        assert (record["start"], record["end"]) == (7, 22)
+        assert (record["localStart"], record["localEnd"]) == (7, 22)
+    # Nodes share records, so padding must not build up on the input.
+    assert raw_clip["times"] == [("00:10", "00:20")]
+    assert run_ffmpeg.call_args.kwargs["start_pos"] == "0:00:07"
 
 
 def test_process_clips_no_padding_leaves_timestamps_untouched(monkeypatch, make_clip):
@@ -633,6 +652,37 @@ def test_regenerate_reel_parallel_cuts_run_on_pool_threads(monkeypatch, tmp_path
     assert pipeline._regenerate_reel(reel, set(), parallel=True) is True
     assert len(threads) == 2
     assert threading.get_ident() not in threads
+
+
+def test_regenerate_reel_reapplies_title_cards(monkeypatch, tmp_path):
+    reel, _threads = _two_part_reel(monkeypatch, tmp_path)
+    source = "study_P01.mp4"
+    reel["components"] = [
+        {"sourceVideo": source, "start": 0, "end": 10, "description": "one"},
+        {
+            "description": "split",
+            "parts": [
+                {"sourceVideo": source, "localStart": 50, "localEnd": 60},
+                {"sourceVideo": source, "localStart": 0, "localEnd": 5},
+            ],
+        },
+        {"sourceVideo": source, "start": 20, "end": 30, "carded": False},
+    ]
+    wraps: list[tuple[str, int]] = []
+
+    def fake_wrap(clip, _path, **kwargs):
+        wraps.append((clip["desc"], kwargs["titlecard_duration_seconds"]))
+        return (True, True)
+
+    monkeypatch.setattr(pipeline.titlecards, "wrap_clip_with_cards", fake_wrap)
+
+    assert pipeline._regenerate_reel(reel, set()) is True
+    assert wraps == []
+
+    reel.update({"titlecards": True, "titlecardDuration": 4})
+    assert pipeline._regenerate_reel(reel, set()) is True
+    # One wrap around the joined clip, none between its parts.
+    assert wraps == [("one", 4), ("split", 4)]
 
 
 def test_process_clips_forwards_titlecard_options_to_wrap(monkeypatch, make_clip):

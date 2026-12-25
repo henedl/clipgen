@@ -1275,6 +1275,22 @@ class TestScoreFrameForTool:
         assert res["status"] == "ok"
         assert "score" in res["detail"]
 
+    def test_scene_threshold_overrides_shared_one(self):
+        ref = np.full((100, 100, 3), [255, 0, 0], dtype=np.uint8)
+        frame = np.full((100, 100, 3), [0, 255, 0], dtype=np.uint8)
+
+        def passed(shared, own):
+            params = {
+                "reference_scenes": [{"name": "menu", "frame": ref, "threshold": own}],
+                "threshold": shared,
+            }
+            return screenspace.check_frame_for_tool(
+                frame, None, self.region, "scene", params
+            )[0]
+
+        assert passed(shared=0.99, own=0.01)
+        assert not passed(shared=0.01, own=0.99)
+
     def test_degenerate_region_not_evaluable(self):
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
         res = screenspace.score_frame_for_tool(
