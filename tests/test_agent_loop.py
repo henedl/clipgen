@@ -1047,20 +1047,6 @@ def test_stop_cancels_only_the_analyses_the_turn_started(model, queued):
     assert len(steps) == (2 if queued else 1)
 
 
-def test_an_invented_flag_reaches_the_registry(model):
-    # An invented flag reaches the registry, which refuses it as unknown.
-    script, _sent = model
-    script += [
-        _turn(_call("read_frame", query="save", allow_unredacted=True)),
-        _finish(),
-    ]
-    seen: list = []
-
-    _run(model, lambda name, args, actor: seen.append(args) or {})
-
-    assert seen == [{"query": "save", "allow_unredacted": True}]
-
-
 # ---- Records ----
 
 

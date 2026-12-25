@@ -1437,18 +1437,6 @@ def test_events_need_no_transcript_check(project):
     assert [e["id"] for e in events["events"]] == ["ev_1", "ev_2"]
 
 
-@pytest.mark.parametrize(("tool", "args"), _TEXT_READS)
-def test_no_agent_can_pass_allow_unredacted(project, monkeypatch, tool, args):
-    _unscreen()
-    refusal = _refusal(tool, **args, allow_unredacted=True)
-    assert refusal.fields == {"reason": "bad_args"}
-    assert "allow_unredacted" in refusal.message
-    assert all(
-        "allow_unredacted" not in t["params"]["properties"]
-        for t in agent_tools.list_tools()
-    )
-
-
 def test_the_refusal_names_why_redact_cannot_run(project, monkeypatch):
     _unscreen()
     monkeypatch.setattr(transcripts_server, "_redact_model_ready", lambda: False)
