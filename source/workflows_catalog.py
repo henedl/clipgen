@@ -863,7 +863,7 @@ def _hsv_field(label: str, default: int, top: int) -> dict[str, Any]:
     return {"type": "number", "default": default, "min": 0, "max": top, "label": label}
 
 
-# Each field's changes to the tool's schema; None drops a limit.
+# Each field's changes to the tool's schema and labels; None drops a limit.
 _DETECTOR_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
     "text": {
         "search_string": {"default": "", "required": True},
@@ -878,7 +878,8 @@ _DETECTOR_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
         "tol_s": _hsv_field("Sat tol", 50, 255),
         "tol_v": _hsv_field("Val tol", 50, 255),
         "color_mode": {},
-        "min_coverage": {},
+        # A 0-1 value here; Screenspace's label says percent.
+        "min_coverage": {"label": "Min coverage"},
         "interval": _AUTO_INTERVAL,
     },
     "change": {
@@ -916,8 +917,8 @@ _DETECTOR_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
         "scale_min": {},
         "scale_max": {},
         "scale_steps": {},
-        "scale_y_min": _AUTO,
-        "scale_y_max": _AUTO,
+        "scale_y_min": {**_AUTO, "label": "Smallest height (0=linked)"},
+        "scale_y_max": {**_AUTO, "label": "Largest height (0=linked)"},
         "scale_y_steps": _AUTO,
         **_MATCH_RANGE,
         "interval": _AUTO_INTERVAL,
@@ -938,40 +939,16 @@ _DETECTOR_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
         "interval": _AUTO_INTERVAL,
     },
     "boundary": {
-        "threshold": _AUTO,
+        "threshold": {**_AUTO, "label": "Min jump (0=auto)"},
         "min_gap": _AUTO,
         "metric": {"choices": ["hybrid", "phash", "scene"]},
         "interval": _AUTO_INTERVAL,
     },
     "attention": {
-        "shift_threshold": {**_AUTO, "max": None},
-        "ema_alpha": _AUTO,
+        "shift_threshold": {**_AUTO, "max": None, "label": "Min shift (0=auto)"},
+        "ema_alpha": {**_AUTO, "label": "Smoothing (0=auto)"},
         "interval": _AUTO_INTERVAL,
     },
-}
-
-# Labels that differ from Screenspace's; delete an entry to use Screenspace's.
-_FIELD_LABELS: dict[str, str] = {
-    "text.fuzzy_threshold": "Fuzzy match %",
-    "color.min_coverage": "Min coverage",
-    "change.threshold": "Change ratio",
-    "change.noise_threshold": "Noise threshold",
-    "similarity.threshold": "SSIM threshold",
-    "numbers.integers_only": "Integers only",
-    "template.threshold": "Match threshold",
-    "template.template_scale": "Template scale",
-    "shape.threshold": "Match threshold",
-    "shape.scale_min": "Scale min",
-    "shape.scale_max": "Scale max",
-    "shape.scale_steps": "Scale steps",
-    "shape.scale_y_min": "V scale min (0=linked)",
-    "shape.scale_y_max": "V scale max (0=linked)",
-    "shape.scale_y_steps": "V scale steps",
-    "flow.magnitude_threshold": "Magnitude threshold",
-    "inactivity.threshold": "Phash threshold",
-    "boundary.threshold": "Threshold (0=auto)",
-    "attention.shift_threshold": "Shift threshold (0=auto)",
-    "attention.ema_alpha": "Smoothing α (0=auto)",
 }
 
 

@@ -56,7 +56,6 @@ from workflows_catalog import (
     ParamSpec,
     _DETECTOR_DESCRIPTIONS,
     _DETECTOR_FIELDS,
-    _FIELD_LABELS,
     _clip_source_filename,
     _source_descriptor,
 )
@@ -2240,8 +2239,7 @@ def _detector_params(tool: screenspace_tools.AnalysisTool) -> list[ParamSpec]:
             "choices": spec.get("enum"),
             "min": spec.get("minimum", spec.get("exclusiveMinimum")),
             "max": spec.get("maximum"),
-            "label": _FIELD_LABELS.get(f"{tool.name}.{name}")
-            or ui.get(name, {}).get("label"),
+            "label": ui.get(name, {}).get("label"),
             **changes,
         }
         params.append(
