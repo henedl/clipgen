@@ -599,123 +599,31 @@ def _exec_report(
 # ---- Screenspace ----
 
 
-def _build_ss_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
-    """Assemble a detector's flat node params into the scan's ``parameters`` dict.
-
-    Flat number/enum/bool params from the canvas are reshaped into the nested
-    structure each ``screenspace_tools`` scan reads (e.g. color's ``target_color``
-    /``tolerance`` HSV dicts). Reference-frame extraction is handled separately by
-    the caller (it needs the video path + region).
-    """
-
-    defaults = {
-        spec["name"]: spec["default"]
-        for spec in NODE_TYPES[f"ss_{tool_name}"]["params"]
-    }
-
-    def _num(key: str) -> float:
-        val = params.get(key)
-        return float(val) if val not in (None, "") else float(defaults.get(key, 0.0))
-
-    def _match_range() -> dict[str, int]:
-        # An inverted range rejects every frame, so fail the node instead.
-        low, cap = int(_num("min_matches")), int(_num("max_matches"))
-        if cap > 0 and low > cap:
-            raise ValueError("Min matches must not exceed max matches")
-        return {"min_matches": low, "max_matches": cap}
-
+def _detector_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Convert a node's flat values into the scan's ``parameters`` dict."""
+    casts: dict[str, Callable[[Any], Any]] = {"number": float, "bool": bool}
+    out: dict[str, Any] = {}
+    for spec in NODE_TYPES[f"ss_{tool_name}"]["params"]:
+        name = spec["name"]
+        value = params.get(name)
+        if value in (None, ""):
+            # The scan tells an unset range bound from 0.
+            if name in ("range_min", "range_max"):
+                continue
+            value = spec["default"]
+        value = casts.get(spec["type"], str)(value)
+        out[name] = int(value) if name.endswith(("_matches", "_steps")) else value
+    out.pop("reference_seconds", None)
     if tool_name == "color":
-        return {
-            "target_color": {
-                "h": _num("color_h"),
-                "s": _num("color_s"),
-                "v": _num("color_v"),
-            },
-            "tolerance": {
-                "h": _num("tol_h"),
-                "s": _num("tol_s"),
-                "v": _num("tol_v"),
-            },
-            "color_mode": str(params.get("color_mode", "average") or "average"),
-            "min_coverage": _num("min_coverage"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "change":
-        return {
-            "threshold": _num("threshold"),
-            "noise_threshold": _num("noise_threshold"),
-            "min_hold": _num("min_hold"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "flow":
-        return {
-            "magnitude_threshold": _num("magnitude_threshold"),
-            "min_hold": _num("min_hold"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "text":
-        # The node stores a percentage; the scan compares a 0-1 ratio.
-        match = _num("fuzzy_threshold")
-        return {
-            "search_string": str(params.get("search_string", "") or ""),
-            "fuzzy_threshold": match / 100 if match > 1 else match,
-            "interval": _num("interval"),
-        }
-    if tool_name == "numbers":
-        out: dict[str, Any] = {
-            "operator": str(params.get("operator", "gt") or "gt"),
-            "target_value": _num("target_value"),
-            "integers_only": bool(params.get("integers_only", False)),
-            "interval": _num("interval"),
-        }
-        if params.get("range_min") not in (None, ""):
-            out["range_min"] = _num("range_min")
-        if params.get("range_max") not in (None, ""):
-            out["range_max"] = _num("range_max")
-        return out
-    if tool_name in ("similarity", "scene"):
-        return {"threshold": _num("threshold"), "interval": _num("interval")}
-    if tool_name == "template":
-        return {
-            "threshold": _num("threshold"),
-            "template_scale": _num("template_scale"),
-            **_match_range(),
-            "interval": _num("interval"),
-        }
-    if tool_name == "shape":
-        return {
-            "threshold": _num("threshold"),
-            "scale_min": _num("scale_min"),
-            "scale_max": _num("scale_max"),
-            "scale_steps": int(_num("scale_steps")),
-            "scale_y_min": _num("scale_y_min"),
-            "scale_y_max": _num("scale_y_max"),
-            "scale_y_steps": int(_num("scale_y_steps")),
-            **_match_range(),
-            "interval": _num("interval"),
-        }
-    if tool_name == "inactivity":
-        return {
-            "threshold": _num("threshold"),
-            "min_duration": _num("min_duration"),
-            "interval": _num("interval"),
-        }
-    if tool_name == "boundary":
-        return {
-            "threshold": _num("threshold"),
-            "min_gap": _num("min_gap"),
-            "metric": str(
-                params.get("metric", "") or config.SCREENSPACE_BOUNDARY_METRIC
-            ),
-            "interval": _num("interval"),
-        }
-    if tool_name == "attention":
-        return {
-            "shift_threshold": _num("shift_threshold"),
-            "ema_alpha": _num("ema_alpha"),
-            "interval": _num("interval"),
-        }
-    return {"interval": _num("interval")}
+        out["target_color"] = {c: out.pop(f"color_{c}") for c in "hsv"}
+        out["tolerance"] = {c: out.pop(f"tol_{c}") for c in "hsv"}
+    # The node stores a percentage; the scan compares a 0-1 ratio.
+    if tool_name == "text" and out["fuzzy_threshold"] > 1:
+        out["fuzzy_threshold"] /= 100
+    # An inverted range rejects every frame, so fail the node instead.
+    if 0 < out.get("max_matches", 0) < out["min_matches"]:
+        raise ValueError("Min matches must not exceed max matches")
+    return out
 
 
 def _attach_ss_reference(
@@ -773,10 +681,9 @@ def _run_ss_detector(
 
     src = inputs.get("video") or {}
     paths = list(src.get("video_paths") or [])
-    tool = screenspace.TOOLS.get(tool_name)
-    if not paths or tool is None:
-        if not paths:
-            return _events_out(src, __note__="No video wired")
+    if not paths:
+        return _events_out(src, __note__="No video wired")
+    if tool_name not in _DETECTOR_FIELDS:
         return _events_out(src, __degraded__=f"Unknown detector: {tool_name}")
 
     # _resolve_region_coords supplies the full frame when unwired; zero-size coords
@@ -785,7 +692,7 @@ def _run_ss_detector(
         inputs.get("region") or {}, paths[0]
     )
 
-    base_params = _build_ss_scan_params(tool_name, params)
+    base_params = _detector_scan_params(tool_name, params)
     if "reference_seconds" in _DETECTOR_FIELDS[tool_name] and not _attach_ss_reference(
         tool_name, base_params, params, paths, region_coords
     ):
@@ -834,7 +741,7 @@ def _run_ss_detector(
             ctx.on_progress(_a + p * (_b - _a))
 
         returned = screenspace_worker.dispatch_tool_scan(
-            tool,
+            screenspace.TOOLS[tool_name],
             paths,
             region_coords,
             scan_params,
@@ -924,9 +831,9 @@ def _exec_multitool(
     steps: list[dict[str, Any]] = []
     for idx, raw in enumerate(raw_steps):
         step_type = str(raw.get("type", "") or "")
-        if step_type not in screenspace.TOOLS:
+        if step_type not in _DETECTOR_FIELDS:
             continue
-        step = _build_ss_scan_params(step_type, raw)
+        step = _detector_scan_params(step_type, raw)
         step["type"] = step_type
         step["region_coords"] = region_coords
         if idx > 0:

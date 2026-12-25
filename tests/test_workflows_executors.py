@@ -1564,16 +1564,16 @@ def test_transcribe_runs_speaker_pass_per_param(
 
 @pytest.mark.parametrize("tool", ["template", "shape"])
 def test_ss_scan_params_carry_match_range(tool):
-    built = workflows._build_ss_scan_params(tool, {"min_matches": 2, "max_matches": 3})
+    built = workflows._detector_scan_params(tool, {"min_matches": 2, "max_matches": 3})
     assert (built["min_matches"], built["max_matches"]) == (2, 3)
     # A blueprint saved before the params existed falls back to the catalog defaults.
-    legacy = workflows._build_ss_scan_params(tool, {})
+    legacy = workflows._detector_scan_params(tool, {})
     assert (legacy["min_matches"], legacy["max_matches"]) == (1, 0)
     # An inverted range would silently reject every frame.
     with pytest.raises(ValueError, match="must not exceed"):
-        workflows._build_ss_scan_params(tool, {"min_matches": 3, "max_matches": 2})
+        workflows._detector_scan_params(tool, {"min_matches": 3, "max_matches": 2})
     # A zero max is no cap, so any minimum sits beside it.
-    open_ended = workflows._build_ss_scan_params(tool, {"min_matches": 3})
+    open_ended = workflows._detector_scan_params(tool, {"min_matches": 3})
     assert (open_ended["min_matches"], open_ended["max_matches"]) == (3, 0)
 
 
@@ -1581,11 +1581,11 @@ def test_detect_text_percent_accepts_perfect_match():
     import screenspace_ocr
 
     readings = [(None, "Save changes", 0.99)]
-    params = workflows._build_ss_scan_params("text", {"search_string": "Save changes"})
+    params = workflows._detector_scan_params("text", {"search_string": "Save changes"})
     assert screenspace_ocr._score_text_readings(readings, params)[0] is True
     # A percentage and a hand-typed ratio mean the same thing.
     for stored in (80, 0.8):
-        built = workflows._build_ss_scan_params("text", {"fuzzy_threshold": stored})
+        built = workflows._detector_scan_params("text", {"fuzzy_threshold": stored})
         assert built["fuzzy_threshold"] == pytest.approx(0.8)
 
 
