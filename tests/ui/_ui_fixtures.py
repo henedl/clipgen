@@ -76,8 +76,8 @@ def open_workbook() -> tuple[Any, str]:
     """Open the generated workbook. Returns ``(workbook, "")`` or ``(None, reason)``.
 
     Both entry points must check this *before* handing the workbook to
-    ``build_combined_app``: ``server._init_studio_state`` calls ``sys.exit(1)``
-    when ``build_sheet_context`` returns ``None`` (server.py:3077), which would
+    ``build_combined_app``: ``server._init_combined_state`` calls ``sys.exit(1)``
+    when ``build_sheet_context`` returns ``None``, which would
     abort the caller with a bare ``SystemExit`` and an error naming Studio rather
     than the generator that actually drifted.
 

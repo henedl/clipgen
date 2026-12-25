@@ -4078,11 +4078,11 @@ class AgentOrchestrator:
         return models
 
     def stop_all(self) -> None:
-        """Abort every in-flight run across all agents (used on sheet swap).
+        """Abort every in-flight run across all agents (output-folder move).
 
         The cancel events gate the commit step in ``run_agent``, so a run that
         finishes after this returns discards its result instead of writing it
-        into the freshly-swapped manifest.
+        into the new folder's manifest.
         """
         events: list[threading.Event] = []
         with self._lock:

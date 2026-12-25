@@ -3334,24 +3334,15 @@ def _load_generated_output() -> None:
         _manifest_removals.clear()
 
 
-def _init_studio_state(worksheet: Any) -> None:
-    """Initialize module-level state for Studio routes.
-
-    *worksheet* may be ``None`` — Studio's blueprint still registers and serves
-    the HTML, but spreadsheet-dependent routes report ``sheet_loaded: false``
-    until a sheet is opened via ``POST /api/spreadsheets/open``.
-    """
+def _init_studio_state() -> None:
+    """Load the saved settings and generated clips; runs once, at launch."""
     _load_studio_settings()
     _revert_unsupported_formats()
     # The saved agent switch loads after the socket binds; catch the token up.
     import agent_server
 
     agent_server.sync_access()
-    open_sheet.open_worksheet(worksheet)
     _load_generated_output()
-    _thumbnail_cache.clear()
-    _sprite_cache.clear()
-    _audio_cache.clear()
 
 
 # ---- Entry point ----
@@ -3378,12 +3369,10 @@ def _swap_worksheet(worksheet: Any) -> None:
     import screenspace_server
     import transcripts_server
 
-    # The re-inits reload from disk and drop any delayed save.
     screenspace_server._flush_pending_persist()
     transcripts_server._flush_pending_persist()
-    _init_studio_state(worksheet)
-    screenspace_server._init_screenspace_state()
-    transcripts_server._init_transcripts_state()
+    open_sheet.open_worksheet(worksheet)
+    _load_generated_output()
 
 
 def _cached_spreadsheet_meta(*, force: bool = False) -> list[dict[str, str]]:
@@ -3925,23 +3914,23 @@ def _init_combined_state(
     compilation is ~90 % of an app build, and the tests reuse one app across a
     module while re-initialising state per test.
 
-    Order matters: ``_init_studio_state`` opens the sheet that every sibling
-    initialiser below reads.
+    Order matters: the sheet and filename overrides come before the sibling
+    initialisers, which resolve participants from them.
     """
     import composer_server
     import screenspace_server
     import transcripts_server
     import workflows_server
 
+    _init_studio_state()
     try:
-        _init_studio_state(worksheet)
+        open_sheet.open_worksheet(worksheet)
     except ValueError:
         utils.error_print("Could not load spreadsheet data for Studio.")
         sys.exit(1)
     # CLI launches seed the meta and recents here; /api/spreadsheets/open does it itself.
     global _active_sheet_meta
     _active_sheet_meta = files.derive_sheet_meta(worksheet)
-    # Before the sibling initialisers below, which resolve participants.
     _seed_filename_overrides(_active_sheet_meta)
     if gspread_client is not None:
         _google_auth.client = gspread_client
@@ -4419,9 +4408,7 @@ def api_spreadsheets_preview() -> Response:
     Cost: one spreadsheet read (``get_all_values``) per (sheet, worksheet)
     pair, duplicating the read ``/api/spreadsheets/open`` does moments later.
     That duplication is deliberate — handing the parsed context off to the
-    open path would mean threading it through ``_swap_worksheet`` /
-    ``_init_studio_state`` (atomic swap, rollback contract) and opening a
-    staleness window between preview and open. The client caches per
+    open path would open a staleness window between the two. The client caches per
     ``type|id_or_path|worksheet|input_dir`` and must never poll this route.
     """
     type_ = (request.args.get("type") or "").strip()
@@ -4592,7 +4579,7 @@ def api_spreadsheets_open() -> FlaskResponse:
         return refusal
     if type_ == "mindnode":
         return _open_mindnode(id_or_path, project_name)
-    # A swap retires the scan and transcript workers.
+    # A batch or triggered run reads the sheet as each run starts.
     if _tool_work_busy():
         return err(_TOOL_BUSY_MESSAGE, 409)
     if type_ == "google" and _google_auth.client is None:
@@ -4617,18 +4604,11 @@ def api_spreadsheets_open() -> FlaskResponse:
         "label": label,
         "worksheet": loaded_worksheet,
     }
-    # Seed before the swap: blueprint re-inits resolve participants. Restored if
-    # the swap fails.
-    prev_overrides = config.FILENAME_OVERRIDES
-    _seed_filename_overrides(source)
     try:
         _swap_worksheet(new_ws)
-    except Exception as exc:
-        with config.SETTINGS_LOCK:
-            config.FILENAME_OVERRIDES = prev_overrides
-        if isinstance(exc, ValueError):
-            return err(str(exc), 500)
-        raise
+    except ValueError as exc:
+        return err(str(exc), 500)
+    _seed_filename_overrides(source)
     start_settings.record_recent_spreadsheet(type_, id_or_path, label, loaded_worksheet)
     start_settings.record_project_session(
         str(utils.get_effective_input_dir()),
@@ -5688,7 +5668,7 @@ def serve_combined_app(
                 # A live desktop session shouldn't need to exit to see startup attribution.
                 profiling.report_startup()
         except BaseException as exc:
-            # BaseException on purpose: _init_studio_state calls sys.exit(1), and a
+            # BaseException on purpose: _init_combined_state may sys.exit(1), and a
             # swallowed SystemExit spins the boot page forever.
             boot_state["error"] = f"{type(exc).__name__}: {exc}"
             utils.error_print(

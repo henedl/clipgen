@@ -58,7 +58,7 @@ def ui_env() -> Iterator[None]:
 
 @pytest.fixture(scope="session")
 def live_server(ui_env: None) -> Iterator[_ui_server.LiveServer]:
-    # Validated before the app is built: _init_studio_state would otherwise
+    # Validated before the app is built: _init_combined_state would otherwise
     # sys.exit(1) and abort the run with a bare SystemExit. A drifted fixture is
     # a bug in our own generator, so this fails rather than skips.
     workbook, reason = _ui_fixtures.open_workbook()

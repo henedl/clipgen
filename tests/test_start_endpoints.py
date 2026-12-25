@@ -324,6 +324,7 @@ def test_sheet_swap_flushes_pending_writes(app, tmp_path):
     transcripts_server._schedule_persist()
     screenspace_server._manifest["regions"] = {"hud": {"x": 0, "y": 0, "w": 1, "h": 1}}
     screenspace_server._schedule_persist()
+    workers = screenspace_server._worker, transcripts_server._worker
 
     server._swap_worksheet(None)
 
@@ -331,6 +332,7 @@ def test_sheet_swap_flushes_pending_writes(app, tmp_path):
     assert saved["transcripts"]["known_terms"] == ["Aterm"]
     assert list(saved["screenspace"]["regions"]) == ["hud"]
     assert transcripts_server._manifest["known_terms"] == ["Aterm"]
+    assert (screenspace_server._worker, transcripts_server._worker) == workers
 
 
 def _live_batch(monkeypatch):
@@ -1565,7 +1567,7 @@ def test_spreadsheets_close_rejected_during_reel(client, monkeypatch):
 def test_spreadsheets_open_rejected_during_tool_work(
     client, monkeypatch, tmp_path, make_live
 ):
-    """A sheet swap retires the workers, so live work blocks it."""
+    """Live work keeps the sheet it started with, so it blocks a switch."""
     path = tmp_path / "study.xlsx"
     _write_valid_workbook(path, [("Sheet", "P01")])
     make_live(monkeypatch)
@@ -2278,7 +2280,7 @@ def test_a_saved_switch_gets_its_token_once_settings_load(agent_access, monkeypa
     for name in ("_revert_unsupported_formats", "_load_generated_output"):
         monkeypatch.setattr(server, name, lambda: None)
 
-    server._init_studio_state(None)
+    server._init_studio_state()
 
     assert config.AGENT_ACCESS_ENABLED is True
     (record,) = start_settings.load_server_records()

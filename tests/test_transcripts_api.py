@@ -3984,11 +3984,11 @@ class TestMediaRouteFollowsTheInputDir:
 
 
 def test_reinit_stops_previous_worker(tmp_path, monkeypatch):
-    """A sheet swap re-inits the blueprint; the old worker must be retired.
+    """An output-folder move re-inits the blueprint and must retire the worker.
 
     Left alive, its on_task_complete resolves the module globals at call time
     and would merge the old study's segments into the new study's manifest —
-    and every swap would leak a live worker thread.
+    and every move would leak a live worker thread.
     """
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path))
@@ -4013,7 +4013,7 @@ def test_reinit_stops_previous_worker(tmp_path, monkeypatch):
 def test_reinit_invalidates_the_corrected_segments_cache(tmp_path, monkeypatch):
     """Participant ids repeat across studies; the memo is keyed on the id.
 
-    Without the version bump a swap served the previous study's corrected text
+    Without the version bump a folder move served the previous study's corrected text
     for the new study's P01, zipped against the new raw segments.
     """
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
