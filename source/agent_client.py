@@ -3,7 +3,8 @@
 Three callers: ``--transcript-mark`` (``find_server``), ``--agent`` (``run_call``,
 one tool call as JSON on stdout) and ``--mcp`` (``serve_stdio``, the same tools
 as an MCP server over stdin/stdout). All of them reach the tool registry over
-HTTP, so the server process stays the only writer.
+HTTP, so the server process stays the only writer. ``cli._warn_open_app`` only
+asks ``find_server`` whether an app has the project open.
 
 Stdlib plus start_settings only, so a CLI call pays no heavy import.
 """

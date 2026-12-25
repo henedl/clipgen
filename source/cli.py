@@ -1229,6 +1229,18 @@ def _apply_ai_switches(args: Any) -> None:
             sys.exit(1)
 
 
+def _warn_open_app(args: Any) -> None:
+    """Warn when a running app has the project this run saves to open."""
+    # The modes whose results the app's own next save would write over.
+    saving = ("ss_task", "ss_run_task", "analyze", "transcribe_sources")
+    if not any(getattr(args, mode, None) for mode in saving):
+        return
+    import agent_client
+
+    if agent_client.find_server(str(utils.get_effective_output_dir())):
+        utils.warning_print("Close clipgen first, or it may overwrite these results.")
+
+
 def _apply_share_settings(args: Any) -> None:
     """Pick the address the server binds, before any socket exists.
 
@@ -1702,6 +1714,7 @@ def main() -> None:
         config.TITLECARD_IMAGE = config.CARD_IMAGE_NONE
 
     profiling.mark("startup.ffmpeg_checks")
+    _warn_open_app(args)
     if _dispatch_standalone_mode(args, cli_mode, gallery_arg):
         sys.exit(0)
 

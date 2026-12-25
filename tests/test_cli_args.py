@@ -451,6 +451,41 @@ def _mock_main_side_effects(monkeypatch, tmp_path):
     return captured
 
 
+@pytest.mark.parametrize(
+    ("argv", "project", "warned"),
+    [
+        (["--ss-task", "change", "P01"], "", True),
+        (["--ss-run-task", "ss_1"], "", True),
+        (["--analyze", "summary"], "", True),
+        (["--ss-task", "change", "P01"], "other", False),
+        (["--ss-list", "tasks"], "", False),
+    ],
+)
+def test_a_saving_run_warns_about_an_open_app(
+    monkeypatch, tmp_path, capsys, argv, project, warned
+):
+    """Printed before the run starts, and only for the same project."""
+    import agent_client
+    import config
+
+    _mock_main_side_effects(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "OUTPUT_DIR", "")
+    opened = str(tmp_path / project)
+    monkeypatch.setattr(agent_client, "live_servers", lambda: [{"output_dir": opened}])
+    monkeypatch.setattr("sys.argv", ["clipgen.py", *argv, "-o", str(tmp_path)])
+    before_run = []
+    monkeypatch.setattr(
+        cli,
+        "_dispatch_standalone_mode",
+        lambda *_a: before_run.append(capsys.readouterr()) or True,
+    )
+
+    with pytest.raises(SystemExit):
+        cli.main()
+
+    assert ("Close clipgen first" in "".join(before_run[0])) is warned
+
+
 def test_frozen_no_args_launches_studio(monkeypatch, tmp_path):
     """Double-clicking the .app/.exe (frozen, no argv) should land in Studio."""
     captured = _mock_main_side_effects(monkeypatch, tmp_path)
