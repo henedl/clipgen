@@ -3,9 +3,12 @@
 Every tool keeps its project state as one section (``clips``, ``screenspace``,
 ``transcripts``, ``composer``, ``workflows``, ``stashes``, ``convergence``).
 Sections are cached as raw JSON text keyed by the file's ``(mtime_ns, size)``,
-written through a ``.tmp`` sibling and ``os.replace``, and serialized by a
-process lock plus the cross-process :func:`utils.file_lock`. A section is
-dropped when empty; the file disappears with its last section.
+written through a ``.tmp`` sibling and ``os.replace``, and serialized by
+:func:`exclusive`, a process lock plus the cross-process :func:`utils.file_lock`.
+A section is dropped when empty; the file disappears with its last section.
+
+A server keeps its sections in memory while a command-line run may add to the
+file, so it asks :func:`outside_changes` what is new before each save.
 """
 
 from __future__ import annotations
@@ -14,8 +17,9 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
-from collections.abc import Callable
 from typing import Any
 
 import config
@@ -26,7 +30,11 @@ from utils import (
     warning_print,
 )
 
-_MANIFEST_LOCK = threading.Lock()
+_MANIFEST_LOCK = threading.RLock()
+_exclusive_depth = 0
+
+# Each section's text as this process last saved or took it in.
+_known_texts: dict[str, str] = {}
 
 _manifest_cache: dict[str, Any] = {
     "path": None,
@@ -39,6 +47,22 @@ _manifest_cache: dict[str, Any] = {
 
 def _manifest_path() -> Path:
     return Path(get_effective_output_dir()) / config.MANIFEST_FILENAME
+
+
+@contextmanager
+def exclusive() -> Generator[None]:
+    """Keep other threads and processes out from a load to its save."""
+    global _exclusive_depth
+    with _MANIFEST_LOCK:
+        _exclusive_depth += 1
+        try:
+            if _exclusive_depth > 1:
+                yield  # taking the file lock twice would block on ourselves
+            else:
+                with file_lock(_manifest_path()):
+                    yield
+        finally:
+            _exclusive_depth -= 1
 
 
 def _manifest_stamp(path: Path) -> tuple[int, int] | None:
@@ -73,6 +97,8 @@ def _sections_locked() -> dict[str, str]:
     """Cached section texts, refreshed when the file's path or stamp changed."""
     path = _manifest_path()
     stamp = _manifest_stamp(path)
+    if _manifest_cache["path"] != str(path):
+        _known_texts.clear()  # they describe the other folder's file
     if _manifest_cache["path"] != str(path) or _manifest_cache["stamp"] != stamp:
         sections = _read_sections(path) if stamp else {}
         _manifest_cache.update(
@@ -157,6 +183,21 @@ def load_manifest_section(section: str, *, default: Any = None) -> Any:
     return data
 
 
+def outside_changes(section: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The section before and after another process saved it, reported once.
+
+    None when nothing changed, or when the section or file is gone: what this
+    process holds then goes back with its next save.
+    """
+    with _MANIFEST_LOCK:
+        text = _sections_locked().get(section)
+        known = _known_texts.get(section)
+        if text is None or text == known:
+            return None
+        _known_texts[section] = text
+    return json.loads(known or "{}"), json.loads(text)
+
+
 def save_manifest_section(section: str, data: Any) -> Path | None:
     """Persist one section; ``None`` removes it. Deletes the file when empty.
 
@@ -176,22 +217,26 @@ def save_manifest_section(section: str, data: Any) -> Path | None:
         except (TypeError, ValueError) as exc:
             warning_print(f"Could not serialize {section}: {exc}")
             return None
-    with _MANIFEST_LOCK, file_lock(_manifest_path()):
+    with exclusive():
         # The stamp check inside re-reads what another process wrote meanwhile.
         sections = dict(_sections_locked())
         if _manifest_cache["broken"]:
             return None
         if text is None:
+            _known_texts.pop(section, None)
             if section not in sections and sections:
                 return _manifest_path()
             sections.pop(section, None)
         else:
             if sections.get(section) == text:
+                _known_texts[section] = text
                 if t0:
                     profiling.count(f"manifest.save.unchanged {section}")
                 return _manifest_path()
             sections[section] = text
         written = _write_sections_locked(sections)
+        if written and text is not None:
+            _known_texts[section] = text
     if t0:
         # Dump + re-indent + write; bytes is this section alone, not the file.
         profiling.add(
@@ -244,6 +289,7 @@ def _reset_manifest_cache() -> None:
     with _MANIFEST_LOCK:
         _manifest_cache.update(path=None, stamp=None, sections={}, broken=False)
         _manifest_indent_cache.clear()
+        _known_texts.clear()
 
 
 def sweep_stale_temp_artifacts() -> None:

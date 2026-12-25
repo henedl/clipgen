@@ -630,10 +630,6 @@ def generate_gallery_viewer(
     )
 
 
-# Serializes save_manifest()'s load-merge-write cycle across concurrent Studio completions.
-_MANIFEST_WRITE_LOCK = threading.Lock()
-
-
 def load_manifest_both() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Load artifact and reel records from the manifest's ``clips`` section.
 
@@ -680,7 +676,7 @@ def dismiss_artifacts(cells: set[tuple[str, int]], dismissed: bool = True) -> in
     cell removed from the queue stays out. A regenerated artifact replaces its
     record, which drops the flag. Returns how many records changed.
     """
-    with _MANIFEST_WRITE_LOCK:
+    with manifest_io.exclusive():
         data = manifest_io.load_manifest_section("clips", default={})
         if not isinstance(data, dict):
             return 0
@@ -709,7 +705,7 @@ def save_manifest(
     """
     removed = removed_ids or set()
     # Hold the lock across load-merge-write, or a concurrent writer drops this one's records.
-    with _MANIFEST_WRITE_LOCK:
+    with manifest_io.exclusive():
         existing, existing_reels = load_manifest_both()
         merged = {a["id"]: a for a in existing if a["id"] not in removed}
         for a in new_artifacts:

@@ -20,6 +20,7 @@ import cli_screenspace
 import config
 import files
 import interactive
+import manifest as manifest_io
 import profiling
 import redact
 import spreadsheet
@@ -671,13 +672,14 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
         transcribed += 1
 
         # The passes take time too; write only the fields this run changed.
-        manifest = transcripts.load_transcripts_manifest()
-        source_transcripts = manifest["source_transcripts"]
-        corrections = manifest["corrections"]
-        source_transcripts.setdefault(pid, {}).update(
-            {k: v for k, v in entry.items() if v != before.get(k)}
-        )
-        transcripts.save_transcripts_manifest(source_transcripts, corrections)
+        with manifest_io.exclusive():
+            manifest = transcripts.load_transcripts_manifest()
+            source_transcripts = manifest["source_transcripts"]
+            corrections = manifest["corrections"]
+            source_transcripts.setdefault(pid, {}).update(
+                {k: v for k, v in entry.items() if v != before.get(k)}
+            )
+            transcripts.save_transcripts_manifest(source_transcripts, corrections)
         utils.info_print(f"  {pid}: {len(result['segments'])} segments stored.")
 
     utils.info_print(
@@ -871,21 +873,22 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
             skipped += 1
             continue
         # Reread: a running app may have saved edits meanwhile.
-        manifest = transcripts.load_transcripts_manifest()
-        if _analysis_inputs(manifest, pid, agent) != before:
-            utils.warning_print(f"{pid}: changed meanwhile; {field} not saved.")
-            skipped += 1
-            continue
-        entry = manifest["source_transcripts"][pid]
-        entry[field] = result
-        # The local model's now, not an outside agent's.
-        (entry.get("agent_analyses") or {}).pop(field, None)
-        transcripts_server._invalidate_dependents(entry, agent)
-        transcripts.save_transcripts_manifest(
-            manifest["source_transcripts"],
-            manifest["corrections"],
-            manifest.get("marks"),
-        )
+        with manifest_io.exclusive():
+            manifest = transcripts.load_transcripts_manifest()
+            if _analysis_inputs(manifest, pid, agent) != before:
+                utils.warning_print(f"{pid}: changed meanwhile; {field} not saved.")
+                skipped += 1
+                continue
+            entry = manifest["source_transcripts"][pid]
+            entry[field] = result
+            # The local model's now, not an outside agent's.
+            (entry.get("agent_analyses") or {}).pop(field, None)
+            transcripts_server._invalidate_dependents(entry, agent)
+            transcripts.save_transcripts_manifest(
+                manifest["source_transcripts"],
+                manifest["corrections"],
+                manifest.get("marks"),
+            )
         report = _AGENT_REPORTS.get(kind)
         if report is not None:
             report(pid, result)

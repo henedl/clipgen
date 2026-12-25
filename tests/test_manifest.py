@@ -392,10 +392,13 @@ def _manifest_writer(out_dir: str, cfg_dir: str, section: str, count: int) -> No
     _config.OUTPUT_DIR = out_dir
     for i in range(count):
         _manifest.save_manifest_section(section, {"i": i})
+        with _manifest.exclusive():
+            items = _manifest.load_manifest_section("shared", default=[])
+            _manifest.save_manifest_section("shared", [*items, f"{section}{i}"])
 
 
 def test_concurrent_processes_keep_each_others_sections(tmp_path):
-    """Two processes writing different sections never clobber each other."""
+    """Two processes never lose each other's sections, nor items they both add."""
     out = tmp_path / "out"
     out.mkdir()
     count = 80
@@ -412,4 +415,5 @@ def test_concurrent_processes_keep_each_others_sections(tmp_path):
         p.join(120)
     assert [p.exitcode for p in procs] == [0, 0]
     doc = json.loads((out / config.MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    assert len(doc.pop("shared")) == 2 * count
     assert doc == {"alpha": {"i": count - 1}, "beta": {"i": count - 1}}
