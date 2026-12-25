@@ -822,116 +822,6 @@ def _clip_progress_label(clip: ClipRecord) -> str:
     return f"[{clip.get('participant', '')}] {desc}..."
 
 
-def _run_clip_pipeline(
-    clips_list: list[Any],
-    *,
-    intro_message: str,
-    task_label: str,
-    per_clip_fn: Callable[[Any, set[str]], Any],
-    parallel: bool = False,
-    cancel_flag: Callable[[], bool] | None = None,
-    on_clip_complete: Callable[[int, int], None] | None = None,
-) -> tuple[list[Any], set[str]]:
-    """Run shared clip-processing pipeline and return per-clip results.
-
-    When *parallel* is True and there are at least 2 clips, a ThreadPoolExecutor
-    is used to run ``per_clip_fn`` concurrently (same worker count as
-    ``_resolve_clip_workers()``).  Results are collected in original order.
-
-    On cancellation, any per-clip slots that did not complete are dropped from
-    the returned list — callers receive only successful results and can iterate
-    them without defensive ``None`` checks.
-    """
-    utils.standard_print(intro_message)
-    missing_videos: set[str] = set()
-
-    def wrapped_process(clip: Any) -> Any:
-        return per_clip_fn(clip, missing_videos)
-
-    total_clips = len(clips_list)
-    workers = _resolve_clip_workers() if parallel else 0
-    use_parallel = parallel and workers >= 2 and total_clips >= 2
-
-    completed_count = 0
-
-    def _notify_clip_done() -> None:
-        nonlocal completed_count
-        completed_count += 1
-        if on_clip_complete is not None:
-            on_clip_complete(completed_count, total_clips)
-
-    def _drain_ran_futures(
-        future_to_idx: dict[concurrent.futures.Future[Any], int],
-        results: list[Any],
-    ) -> None:
-        """Capture results from futures that ran to completion but were not
-        collected because the as_completed loop broke on cancel.
-
-        The pool's ``__exit__`` waits for already-running futures, so by the
-        time this runs every started future is done. Collecting their results
-        keeps any files they produced tracked (e.g. reel ``_reel_part_*``
-        segments) so the caller's cancel cleanup can remove them instead of
-        orphaning them. Futures cancelled before starting stay ``None`` and are
-        filtered out by the caller.
-        """
-        for fut, idx in future_to_idx.items():
-            if results[idx] is None and fut.done() and not fut.cancelled():
-                try:
-                    results[idx] = fut.result()
-                except Exception:
-                    results[idx] = None
-
-    def _clip_error(idx: int, exc: Exception) -> Any:
-        clip = clips_list[idx]
-        desc = (clip.get("desc") or "")[: config.PROGRESS_DESCRIPTION_LENGTH]
-        utils.error_print(
-            f"Clip failed: [{clip.get('participant', '')}] {desc}",
-            [str(exc)],
-        )
-        return []
-
-    global _active_progress
-    if use_parallel:
-        results: list[Any] = [None] * total_clips
-        with utils.progress_scope(task_label, total_clips) as ps:
-            _active_progress = ps.progress
-
-            def _on_done() -> None:
-                ps.update(advance=1)
-                _notify_clip_done()
-
-            future_to_idx = _parallel_map_ordered(
-                clips_list,
-                wrapped_process,
-                workers=workers,
-                results=results,
-                on_error=_clip_error,
-                cancel_flag=cancel_flag,
-                on_done=_on_done,
-            )
-            _drain_ran_futures(future_to_idx, results)
-        _active_progress = None
-    else:
-        results = []
-        with utils.progress_scope(task_label, total_clips) as ps:
-            _active_progress = ps.progress
-            for clip in clips_list:
-                if cancel_flag and cancel_flag():
-                    break
-                if ps.live:
-                    ps.update(description=_clip_progress_label(clip))
-                results.append(wrapped_process(clip))
-                ps.update(advance=1)
-                _notify_clip_done()
-        _active_progress = None
-
-    if missing_videos:
-        utils.standard_print(f"* Missing source video files: {len(missing_videos)}")
-    # Drop cancelled futures' slots; the sequential path yields the same shape.
-    results = [r for r in results if r is not None]
-    return (results, missing_videos)
-
-
 def _has_manifest_transcript(
     source_transcripts: dict[str, Any], participant: str
 ) -> bool:
@@ -1485,32 +1375,18 @@ def _process_reel(
             break
 
     fuzzy_matches: dict[str, str | None] = {}
-
-    def process_reel_clip(
-        clip: Any, missing_videos: set[str]
-    ) -> tuple[list[tuple[str, int]], list[dict[str, Any]], list[str], bool]:
-        """Process one clip for reel mode.
-
-        Returns ``(segment_paths, component_dicts, failures, cards_applied)``.
-        *failures* carries a human-readable line per segment that could not be
-        produced, so the caller can abort rather than silently concatenating the
-        survivors into a short reel. *cards_applied* reports whether every part this
-        clip contributed actually got its cards — the reel record must persist that,
-        not the requested flag, or the generate cache skips retrying a reel whose
-        parts are missing their cards.
-        """
-        try:
-            return cut_reel_clip(clip, missing_videos)
-        except Exception as exc:
-            # The reel unpacks four values per clip, so a raise must still fit that shape.
-            label = (
-                f"[{clip.get('participant', '')}] {(clip.get('desc') or '').strip()}"
-            )
-            return ([], [], [f"{label} — {exc}"], False)
+    missing_videos: set[str] = set()
 
     def cut_reel_clip(
-        clip: Any, missing_videos: set[str]
+        clip: Any,
     ) -> tuple[list[tuple[str, int]], list[dict[str, Any]], list[str], bool]:
+        """Cut one clip's parts; returns ``(paths, components, failures, carded)``.
+
+        *failures* has a line per segment that could not be cut, so the caller
+        aborts instead of joining the rest into a short reel. *carded* is False
+        when any part lacks its cards; the record stores that, not the request,
+        or the generate cache never retries the cards.
+        """
         clip, base_video = _prepare_and_check_clip(clip, missing_videos, fuzzy_matches)
         # prepare_clip fills `times`, so the segment count is known only now.
         expected = len(clip.get("times") or [])
@@ -1563,18 +1439,38 @@ def _process_reel(
             )
         return (segment_paths, clip_components, failures, cards_applied)
 
-    def _on_clip_complete(done: int, total: int) -> None:
-        _emit({"phase": "clip_done", "clip_index": done - 1, "total_clips": total})
-
-    all_results, _ = _run_clip_pipeline(
-        clips_list,
-        intro_message="* Reel mode: generating individual clips, then concatenating into one file.",
-        task_label="Generating reel clips",
-        per_clip_fn=process_reel_clip,
-        parallel=True,
-        cancel_flag=cancel_flag,
-        on_clip_complete=_on_clip_complete,
+    utils.standard_print(
+        "* Reel mode: generating individual clips, then concatenating into one file."
     )
+    total = len(clips_list)
+    results: list[Any] = [None] * total
+    global _active_progress
+    with utils.progress_scope("Generating reel clips", total) as ps:
+        _active_progress = ps.progress
+        pairs = cut_each(
+            clips_list,
+            cut_reel_clip,
+            cancel_flag=cancel_flag,
+            on_start=lambda i: ps.update(
+                description=_clip_progress_label(clips_list[i])
+            ),
+        )
+        for done, (index, result, error) in enumerate(pairs):
+            if error:
+                clip = clips_list[index]
+                desc = (clip.get("desc") or "").strip()
+                failure = f"[{clip.get('participant', '')}] {desc} — {error}"
+                result = ([], [], [failure], False)
+            results[index] = result
+            if cancel_flag and cancel_flag():
+                continue
+            ps.update(advance=1)
+            _emit({"phase": "clip_done", "clip_index": done, "total_clips": total})
+    _active_progress = None
+    if missing_videos:
+        utils.standard_print(f"* Missing source video files: {len(missing_videos)}")
+    # Clips a Stop kept from starting have no result.
+    all_results = [result for result in results if result is not None]
 
     # If cancelled, clean up any partial clip files and bail out
     if cancel_flag and cancel_flag():
@@ -1941,10 +1837,8 @@ def _regenerate_reel(
     or failed cut aborts the whole reel (matching the multipart-clip path) rather
     than silently producing a shorter reel.
 
-    When *parallel* is True (a single large reel being regenerated on its own),
-    the independent segment cuts run through a ThreadPoolExecutor, mirroring the
-    fresh-build reel path. Callers that already parallelize *across* reels pass
-    ``parallel=False`` so the two levels don't oversubscribe the CPU.
+    *parallel* cuts the components side by side. Callers that already run several
+    reels at once pass False, so the two levels don't oversubscribe the CPU.
     """
     components = reel.get("components", [])
     if not components:
@@ -1952,7 +1846,7 @@ def _regenerate_reel(
 
     # Pre-flight: stat every source before any ffmpeg time; a missing one aborts
     # the reel.
-    tasks: list[dict[str, Any]] = []
+    tasks: list[tuple[dict[str, Any], list[tuple[str, float, float]]]] = []
     for comp in components:
         pieces: list[tuple[str, float, float]] = []
         for segment in comp.get("parts") or [comp]:
@@ -1966,14 +1860,16 @@ def _regenerate_reel(
             local_start = segment.get("localStart", segment.get("start", 0))
             local_end = segment.get("localEnd", segment.get("end", 0))
             pieces.append((source_path, local_start, local_end))
-        tasks.append({"idx": len(tasks), "comp": comp, "pieces": pieces})
+        tasks.append((comp, pieces))
 
-    def _cut_segment(task: dict[str, Any]) -> tuple[int, str, bool]:
-        """Reserve a part name and cut one component; returns (idx, path, ok)."""
-        comp, pieces = task["comp"], task["pieces"]
-        out_name = files.get_unique_filename(
-            f"_reel_part_{task['idx'] + 1}{config.FILEFORMAT}"
-        )
+    names = [
+        files.get_unique_filename(f"_reel_part_{i + 1}{config.FILEFORMAT}")
+        for i in range(len(tasks))
+    ]
+
+    def _cut_segment(index: int) -> bool:
+        comp, pieces = tasks[index]
+        out_name = names[index]
         if len(pieces) > 1:
             ok = _stitch_clip_pieces(pieces, out_name, config.FILEFORMAT, None)
         else:
@@ -1990,42 +1886,19 @@ def _regenerate_reel(
             ok = _reapply_titlecards(
                 {**comp, "titlecardDuration": card_duration}, out_name
             )
-        return (task["idx"], out_name, ok)
+        return ok
 
-    workers = _resolve_clip_workers()
-    cut_results: dict[int, tuple[str, bool]] = {}
-    # Second, separate pool from _parallel_map_ordered; same two labels (see there).
-    _cut_timed = profiling.timed("pipeline.clip")(_cut_segment)
-    if parallel and len(tasks) >= 2 and workers >= 2:
-        with (
-            profiling.span("pipeline.pool_wall"),
-            video.encode_pool(min(workers, len(tasks))),
-            concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
+    try:
+        all_cut = True
+        for _index, ok, error in cut_each(
+            range(len(tasks)), _cut_segment, workers=None if parallel else 1
         ):
-            for future in concurrent.futures.as_completed(
-                [pool.submit(_cut_timed, t) for t in tasks]
-            ):
-                idx, out_name, ok = future.result()
-                cut_results[idx] = (out_name, ok)
-    else:
-        for t in tasks:
-            idx, out_name, ok = _cut_segment(t)
-            cut_results[idx] = (out_name, ok)
-
-    # Reassemble in concat order regardless of completion order.
-    ordered = [cut_results[t["idx"]] for t in tasks]
-    all_names = [name for name, _ok in ordered]
-
-    def _cleanup() -> None:
-        for p in all_names:
-            files.release_reservation(p)
-
-    if not all(ok for _name, ok in ordered):
-        _cleanup()  # any failed cut aborts the whole reel
-        return False
-
-    output_file = str(utils.resolve_output_path(reel.get("file", "reel.mp4")))
-    ok = video.concatenate_clips(all_names, output_file)
-
-    _cleanup()
-    return ok
+            if error:
+                raise error
+            all_cut = all_cut and ok
+        # Any failed cut aborts the whole reel.
+        output_file = str(utils.resolve_output_path(reel.get("file", "reel.mp4")))
+        return all_cut and video.concatenate_clips(names, output_file)
+    finally:
+        for name in names:
+            files.release_reservation(name)

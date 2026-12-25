@@ -410,37 +410,6 @@ def test_resolve_clip_workers(monkeypatch):
     assert pipeline._resolve_clip_workers() == 1
 
 
-def test_run_clip_pipeline_cancel_flag(monkeypatch):
-    """cancel_flag should stop processing remaining clips."""
-    monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
-
-    processed = []
-
-    def per_clip_fn(clip, missing_videos):
-        processed.append(clip["id"])
-        return clip["id"]
-
-    clips = [{"id": i, "desc": "", "participant": ""} for i in range(5)]
-
-    # Cancel after the first clip is processed
-    call_count = {"n": 0}
-
-    def cancel_after_first():
-        call_count["n"] += 1
-        return call_count["n"] > 1
-
-    results, _ = pipeline._run_clip_pipeline(
-        clips,
-        intro_message="",
-        task_label="test",
-        per_clip_fn=per_clip_fn,
-        cancel_flag=cancel_after_first,
-    )
-    # Should have processed only the first clip before cancel was detected
-    assert len(results) == 1
-    assert processed == [0]
-
-
 def _stop_mid_run(monkeypatch, tmp_path):
     """Two workers, real files: clip "one" ends first, the others after a Stop."""
     from _concurrency import WAIT
@@ -1078,8 +1047,8 @@ def test_process_reel_releases_reservation_on_concat_failure(
     monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
     monkeypatch.setattr(
         pipeline,
-        "_run_clip_pipeline",
-        lambda clips_list, **kwargs: ([([(str(part_path), 0)], [], [], True)], set()),
+        "cut_each",
+        lambda *_a, **_k: [(0, ([(str(part_path), 0)], [], [], True), None)],
     )
     monkeypatch.setattr(pipeline.video, "concatenate_clips", lambda *a, **k: False)
     monkeypatch.setattr(pipeline.utils, "use_styling", lambda: False)
@@ -1102,8 +1071,8 @@ def test_process_reel_releases_output_when_concat_raises(
     monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
     monkeypatch.setattr(
         pipeline,
-        "_run_clip_pipeline",
-        lambda clips_list, **kwargs: ([([(str(part_path), 0)], [], [], True)], set()),
+        "cut_each",
+        lambda *_a, **_k: [(0, ([(str(part_path), 0)], [], [], True), None)],
     )
 
     def interrupted(*a, **k):
@@ -1124,9 +1093,7 @@ def test_process_reel_releases_caller_reserved_output_when_no_clips(
     output_dir = tmp_path / "out"
     output_dir.mkdir()
     monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
-    monkeypatch.setattr(
-        pipeline, "_run_clip_pipeline", lambda clips_list, **kwargs: ([], set())
-    )
+    monkeypatch.setattr(pipeline, "cut_each", lambda *_a, **_k: [])
     monkeypatch.setattr(pipeline.utils, "use_styling", lambda: False)
 
     reserved = pipeline.files.get_unique_filename("study_P01_chronologic.mp4")
@@ -1160,6 +1127,22 @@ def test_regenerate_reel_releases_reservation_on_ffmpeg_failure(monkeypatch, tmp
     assert ok is False
     # The reserved placeholder for the failed part was cleaned up.
     assert list(output_dir.iterdir()) == []
+
+
+def test_regenerate_reel_leaves_no_parts_when_a_cut_raises(monkeypatch, tmp_path):
+    """The error reaches the batch, which reports it; no part file stays behind."""
+    reel, _threads = _two_part_reel(monkeypatch, tmp_path)
+
+    def run_ffmpeg(*, output_file, start_pos, **_kwargs):
+        pipeline.Path(output_file).write_bytes(b"cut")
+        if start_pos == "0:00:20":
+            raise OSError("disk full")
+        return True
+
+    monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
+    with pytest.raises(OSError, match="disk full"):
+        pipeline._regenerate_reel(reel, set(), parallel=True)
+    assert list((tmp_path / "out").iterdir()) == []
 
 
 def test_regenerate_reel_aborts_when_component_source_missing(monkeypatch, tmp_path):
@@ -1549,69 +1532,6 @@ def test_compute_reel_id_is_deterministic_and_order_independent():
     # A different component set yields a different id.
     c = {"cellRow": 9, "cellCol": 9, "start": "0", "end": "1"}
     assert pipeline.compute_reel_id([a, c]) != id_ab
-
-
-def test_run_clip_pipeline_cancel_captures_started_clip_results(monkeypatch):
-    """On cancel, results from futures that already started running must not be
-    dropped — otherwise the files they produced (e.g. reel _reel_part_* segments)
-    are orphaned because the caller's cancel cleanup never sees their paths.
-
-    Clip 0 finishes while clip 1 is still running; the cancel check fires on clip
-    0's completion, so both results reach the caller only through the drain.
-    """
-    import threading
-
-    from _concurrency import WAIT, join_all, start_threads
-
-    monkeypatch.setattr(pipeline, "_resolve_clip_workers", lambda: 2)
-    started = {0: threading.Event(), 1: threading.Event()}
-    release_second = threading.Event()
-    second_done = threading.Event()
-    observed: list[bool] = []
-
-    def per_clip(clip, _missing):
-        started[clip["id"]].set()
-        if clip["id"] == 0:
-            assert started[1].wait(WAIT), "second clip never started"
-        else:
-            assert release_second.wait(WAIT), "second clip never released"
-            second_done.set()
-        return ([(f"/tmp/_reel_part_{clip['id']}.mp4", 0)], [])
-
-    def cancel_flag():
-        if observed:
-            return True
-        running = started[1].is_set() and not second_done.is_set()
-        observed.append(running)
-        release_second.set()
-        assert running, "cancel must arrive while the second clip runs"
-        return True
-
-    clips = [{"id": i, "desc": f"c{i}", "participant": "P01"} for i in range(2)]
-    threads, outcomes, errors = start_threads(
-        lambda: pipeline._run_clip_pipeline(
-            clips,
-            intro_message="",
-            task_label="t",
-            per_clip_fn=per_clip,
-            parallel=True,
-            cancel_flag=cancel_flag,
-        ),
-        1,
-    )
-    try:
-        join_all(threads, timeout=2 * WAIT)
-    finally:
-        release_second.set()
-        join_all(threads)
-
-    assert errors == []
-    assert observed == [True]
-    results, _missing = outcomes[0]
-    assert sorted(paths[0][0] for paths, _components in results) == [
-        "/tmp/_reel_part_0.mp4",
-        "/tmp/_reel_part_1.mp4",
-    ]
 
 
 @pytest.mark.parametrize("workers", [1, 3])
