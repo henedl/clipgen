@@ -16,7 +16,6 @@ from typing import Any
 
 import config
 import files
-import manifest as manifest_io
 import utils
 import video
 
@@ -564,16 +563,15 @@ def _ss_run_and_persist_task(task: dict[str, Any]) -> None:
         new_events = worker.drain_new_events()
         ran = worker.get_task(task_id)
         # Reread: a running app may have saved edits during the scan.
-        with manifest_io.exclusive():
-            manifest = screenspace.load_screenspace_manifest()
-            screenspace.save_screenspace_manifest(
-                manifest.get("regions", {}),
-                [*manifest.get("tasks", []), *([ran] if ran else [])],
-                [*manifest.get("events", []), *new_events],
-                stashes=manifest.get("stashes", []),
-                per_participant=manifest.get("per_participant", {}),
-                pins=manifest.get("pins") or {},
-            )
+        manifest = screenspace.load_screenspace_manifest()
+        screenspace.save_screenspace_manifest(
+            manifest.get("regions", {}),
+            [*manifest.get("tasks", []), *([ran] if ran else [])],
+            [*manifest.get("events", []), *new_events],
+            stashes=manifest.get("stashes", []),
+            per_participant=manifest.get("per_participant", {}),
+            pins=manifest.get("pins") or {},
+        )
         worker.stop()
 
     if final_task is None:

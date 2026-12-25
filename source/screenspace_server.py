@@ -72,7 +72,6 @@ from flask import Blueprint, Response, request, send_file
 import collab
 import config
 import files
-import manifest as manifest_io
 import open_sheet
 import redact
 import remux_server
@@ -2654,8 +2653,6 @@ def _init_screenspace_state() -> None:
         _worker.cancel_all()
         _worker.stop(join_timeout=2.0)
 
-    # Read once first: only what is saved after this load counts as outside.
-    manifest_io.outside_changes("screenspace")
     _manifest = screenspace.load_screenspace_manifest()
 
     _participants_key = ()
@@ -2675,34 +2672,6 @@ def _init_screenspace_state() -> None:
     _persist_manifest()
 
 
-def _take_outside_changes() -> None:
-    """Add scans another process saved — caller must hold _manifest_lock.
-
-    Only adds: a scan or event that was already known keeps the app's state,
-    and one dismissed here stays gone.
-    """
-    if _worker is None:
-        return
-    change = manifest_io.outside_changes("screenspace")
-    if change is None:
-        return
-    before, after = change
-    held = [*before.get("tasks", []), *_worker.get_all_tasks(include_results=False)]
-    known = {t.get("id") for t in held}
-    tasks = [t for t in after.get("tasks", []) if t.get("id") not in known]
-    known = {
-        e.get("id") for e in before.get("events", []) + _manifest.get("events", [])
-    }
-    events = [e for e in after.get("events", []) if e.get("id") not in known]
-    if not tasks and not events:
-        return
-    _worker.restore_tasks(tasks)
-    _announced_done.update(t["id"] for t in tasks)
-    _manifest.setdefault("events", []).extend(events)
-    _bump_events_version()
-    _notify_sse_clients("update")
-
-
 def _do_persist(*, drain_events: bool = True) -> None:
     """Persist manifest to disk — caller must hold _manifest_lock."""
     if _worker and drain_events:
@@ -2710,18 +2679,16 @@ def _do_persist(*, drain_events: bool = True) -> None:
         if new_events:
             _manifest.setdefault("events", []).extend(new_events)
             _bump_events_version()
-    with manifest_io.exclusive():
-        _take_outside_changes()
-        tasks = _worker.get_all_tasks() if _worker else _manifest.get("tasks", [])
-        _manifest["tasks"] = tasks
-        screenspace.save_screenspace_manifest(
-            _manifest.get("regions", {}),
-            tasks,
-            _manifest.get("events", []),
-            stashes=_manifest.get("stashes", []),
-            per_participant=_manifest.get("per_participant", {}),
-            pins=_pin_manifest(),
-        )
+    tasks = _worker.get_all_tasks() if _worker else _manifest.get("tasks", [])
+    _manifest["tasks"] = tasks
+    screenspace.save_screenspace_manifest(
+        _manifest.get("regions", {}),
+        tasks,
+        _manifest.get("events", []),
+        stashes=_manifest.get("stashes", []),
+        per_participant=_manifest.get("per_participant", {}),
+        pins=_pin_manifest(),
+    )
 
 
 # Debounced manifest writes; atexit flushes on exit, not SIGKILL (recreatable state).

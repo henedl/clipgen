@@ -3628,8 +3628,6 @@ def _merge_completed_results_locked() -> list[str]:
     """
     if not _worker:
         return []
-    # First, so a new transcript also drops an analysis saved for the old one.
-    _take_outside_changes()
     merged_pids: list[str] = []
     entries_changed = False
     # include_partials=False: the merge needs only status/result, and this runs
@@ -3769,62 +3767,16 @@ def _apply_redact_result(live: dict[str, Any], result: dict[str, Any]) -> None:
     live["redaction"] = redact.on_block(live)
 
 
-def _take_changed_keys(
-    mine: dict[str, Any], before: dict[str, Any], after: dict[str, Any]
-) -> None:
-    """Copy what changed from *before* to *after*, unless *mine* changed it too."""
-    for key in before.keys() | after.keys():
-        if after.get(key) == before.get(key) or mine.get(key) != before.get(key):
-            continue
-        if key in after:
-            mine[key] = after[key]
-        else:
-            mine.pop(key, None)
-
-
-def _take_outside_changes() -> None:
-    """Take in what another process saved - caller must hold _manifest_lock.
-
-    Merged per field of a participant's entry, so a summary written by a
-    command-line run lands beside a correction made here. The app's version
-    wins where both changed, and a participant removed here stays gone.
-    """
-    change = manifest_io.outside_changes("transcripts")
-    if change is None:
-        return
-    before, after = change
-    old_entries = before.pop("source_transcripts", {})
-    new_entries = after.pop("source_transcripts", {})
-    _take_changed_keys(_manifest, before, after)
-    entries = _manifest.setdefault("source_transcripts", {})
-    for pid, new in new_entries.items():
-        old = old_entries.get(pid, {})
-        entry = entries.get(pid)
-        if entry is None:
-            if not old:
-                entries[pid] = new
-            continue
-        # Both sides transcribed it: fields of the two must not mix.
-        base = old.get("segments")
-        if base not in (new.get("segments"), entry.get("segments")):
-            continue
-        _take_changed_keys(entry, old, new)
-    _bump_corrections_version()
-
-
 def _do_persist() -> None:
     """Persist manifest to disk - caller must hold _manifest_lock."""
-    # Outside the hold: it takes the comments lock, whose holders save too.
     _merge_completed_results_locked()
-    with manifest_io.exclusive():
-        _take_outside_changes()
-        transcripts.save_transcripts_manifest(
-            _manifest.get("source_transcripts", {}),
-            _manifest.get("corrections", []),
-            marks=_manifest.get("marks"),
-            known_terms=_manifest.get("known_terms", []),
-            redact_terms=_manifest.get("redact_terms", []),
-        )
+    transcripts.save_transcripts_manifest(
+        _manifest.get("source_transcripts", {}),
+        _manifest.get("corrections", []),
+        marks=_manifest.get("marks"),
+        known_terms=_manifest.get("known_terms", []),
+        redact_terms=_manifest.get("redact_terms", []),
+    )
 
 
 # Debounced manifest write; SIGKILL loses the pending flush (accepted). The
@@ -4405,8 +4357,6 @@ def _init_transcripts_state() -> None:
         _worker.stop(join_timeout=2.0)
     _orchestrator.stop_all()
 
-    # Read once first: only what is saved after this load counts as outside.
-    manifest_io.outside_changes("transcripts")
     _manifest = transcripts.load_transcripts_manifest()
     _merged_task_ids.clear()
     _pending_chain_pids.clear()

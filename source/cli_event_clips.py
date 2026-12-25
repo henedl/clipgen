@@ -15,7 +15,6 @@ from typing import Any
 
 import config
 import files
-import manifest as manifest_io
 import redact
 import transcripts
 import utils
@@ -499,8 +498,9 @@ def _post_marks_to_running_server(
     """POST marks to the running server that has this output directory open.
 
     Returns ``"posted"``, ``"unreachable"`` (no such server), or ``"rejected"``
-    (the server answered but refused). The app shows posted marks at once, and
-    keeps them beside marks someone makes there at the same time.
+    (the server answered but refused). Routing through the API keeps the server's
+    in-memory manifest in sync; a CLI-only disk write would be overwritten the
+    next time the running server persists its stale state.
     """
     import json
     import urllib.error
@@ -573,8 +573,11 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
     participants_filter = _participant_filter(args)
 
     manifest = transcripts.load_transcripts_manifest()
+    source_transcripts = manifest["source_transcripts"]
+    corrections = manifest.get("corrections", [])
+    marks: list[dict[str, Any]] = list(manifest.get("marks") or [])
 
-    if not manifest["source_transcripts"]:
+    if not source_transcripts:
         utils.warning_print(
             "No transcripts found.",
             [
@@ -613,15 +616,10 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
         utils.error_print("The running Transcripts server rejected the marks.")
         return
 
-    # Reread: another process may have saved since the search.
-    with manifest_io.exclusive():
-        manifest = transcripts.load_transcripts_manifest()
-        marks: list[dict[str, Any]] = list(manifest.get("marks") or [])
-        _, created = transcripts.upsert_marks(marks, seg_id_list, category, label)
-        transcripts.save_transcripts_manifest(
-            manifest["source_transcripts"], manifest.get("corrections", []), marks=marks
-        )
+    _, created = transcripts.upsert_marks(marks, seg_id_list, category, label)
     updated = total - created
+
+    transcripts.save_transcripts_manifest(source_transcripts, corrections, marks=marks)
     utils.info_print(
         f"Marked {total} segment(s) across {len(touched_participants)} participant(s) "
         f"(created {created}, updated {updated})."

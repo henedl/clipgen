@@ -3621,24 +3621,6 @@ def _open_mindnode(id_or_path: str, project_name: str | None) -> FlaskResponse:
     )
 
 
-_manifest_seen = 0
-
-
-def _take_outside_results() -> None:
-    """before_request hook: add what a command-line run saved to clipgen.json."""
-    global _manifest_seen
-    saved = manifest.manifest_mtime()
-    if saved == _manifest_seen:
-        return
-    _manifest_seen = saved
-    import screenspace_server
-    import transcripts_server
-
-    for module in (screenspace_server, transcripts_server):
-        with module._manifest_lock:
-            module._take_outside_changes()
-
-
 def _profile_request_start() -> None:
     """before_request hook: stamp the start time when profiling is on."""
     if config.PROFILING:
@@ -5298,7 +5280,6 @@ def build_combined_app(
     combined.before_request(_reject_cross_origin)
     combined.before_request(_reject_cross_site_read)
     combined.before_request(_profile_request_start)
-    combined.before_request(_take_outside_results)
     combined.after_request(_profile_request_end)
 
     @combined.route("/")
