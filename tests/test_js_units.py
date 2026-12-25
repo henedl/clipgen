@@ -665,15 +665,18 @@ def test_typed_slider_value_keeps_off_step_precision():
 
 def test_screenspace_markers_stay_with_their_study():
     """Two studies can both have a P01; its range must not follow the ID."""
-    snippet = slice_between(
-        read("screenspace-timeline.js"),
-        "var MARKERS_STORAGE_KEY = ",
-        "function _commitMarkers()",
-    ) + slice_between(
-        read("screenspace-timeline.js"),
-        "function restoreMarkers(pid)",
-        "function clampMarkersToDuration",
-    ).rpartition("//")[0]
+    snippet = (
+        slice_between(
+            read("screenspace-timeline.js"),
+            "var MARKERS_STORAGE_KEY = ",
+            "function _commitMarkers()",
+        )
+        + slice_between(
+            read("screenspace-timeline.js"),
+            "function restoreMarkers(pid)",
+            "function clampMarkersToDuration",
+        ).rpartition("//")[0]
+    )
     prelude = """
     var store = {};
     var sessionStorage = {
