@@ -481,3 +481,43 @@ def test_report_reads_the_saved_marks(monkeypatch):
 
     _observations, marks = seen["lines"]
     assert any("the menu is hidden" in line for line in marks), marks
+
+
+def test_analyze_matches_the_app(monkeypatch):
+    """Corrected text in, dependents invalidated, edits saved meanwhile kept."""
+    import thinking_agents
+    import transcripts
+
+    entry = {
+        "segments": [{"id": "P01:0", "start": 0, "end": 1, "text": "teh menu"}],
+        "summary": "old",
+        "citations": [{"sentence": "old", "refs": []}],
+        "friction": {"moments": [], "stale": False},
+    }
+    corrections = [{"id": "c1", "from": "teh", "to": "the"}]
+    transcripts.save_transcripts_manifest({"P01": entry}, corrections)
+    seen = []
+
+    def summarize(segs, **_kw):
+        seen.extend(segs)
+        live = transcripts.load_transcripts_manifest()
+        live["source_transcripts"]["P02"] = {"segments": []}
+        transcripts.save_transcripts_manifest(
+            live["source_transcripts"],
+            corrections,
+            marks=[{"id": "m1", "segment_id": "P01:0"}],
+        )
+        return "NEW"
+
+    monkeypatch.setattr(thinking_agents, "summarize_transcript", summarize)
+    cli._run_analyze(_agent_args(analyze="summary", participants="P01", overwrite=True))
+
+    assert [(s["id"], s["text"]) for s in seen] == [("P01:0", "the menu")]
+    saved = transcripts.load_transcripts_manifest()
+    after = saved["source_transcripts"]["P01"]
+    assert after["summary"] == "NEW"
+    assert "citations" not in after
+    assert after["friction"]["stale"] is True
+    assert after["segments"][0]["text"] == "teh menu"
+    assert "P02" in saved["source_transcripts"]
+    assert [m["id"] for m in saved["marks"]] == ["m1"]

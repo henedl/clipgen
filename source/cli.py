@@ -565,6 +565,8 @@ def _run_gallery_cli(args: argparse.Namespace) -> None:
 
 def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
     """Transcribe source videos for specified participants."""
+    import transcripts_server
+
     ctx = spreadsheet.build_sheet_context(worksheet)
     if ctx is None:
         utils.error_print("Cannot build sheet context.")
@@ -635,31 +637,30 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
             utils.error_print(f"Transcription failed for {pid}.")
             continue
 
-        previous = source_transcripts.get(pid) or {}
-        source_transcripts[pid] = {
-            "segments": [
-                {"start": s["start"], "end": s["end"], "text": s["text"]}
-                for s in result["segments"]
-            ],
+        # An untranscribed entry can hold saved speaker and redaction choices.
+        entry = {
+            **source_transcripts.get(pid, {}),
+            "segments": result["segments"],
             "language": result["language"],
             "model": result["model"],
             "source_file": result["source_file"],
             "transcribed_at": datetime.now(UTC).isoformat(),
         }
-        if "redaction" in previous:
-            source_transcripts[pid]["redaction"] = previous["redaction"]
-        if redact.entry_wanted(source_transcripts[pid]):
-            _redact_fresh_entry(source_transcripts[pid], corrections)
-        if config.TRANSCRIBE_SPEAKERS:
+        if redact.entry_wanted(entry):
+            _redact_fresh_entry(entry, corrections)
+        if transcripts_server._diarize_wanted(entry):
             block = transcripts.label_speakers(
-                [str(p) for p in source_paths],
-                source_transcripts[pid]["segments"],
-                None,
+                [str(p) for p in source_paths], entry["segments"], None
             )
             if block:
-                source_transcripts[pid]["speakers"] = block
+                entry["speakers"] = block
         transcribed += 1
 
+        # Reread: a running app may have saved edits meanwhile.
+        manifest = transcripts.load_transcripts_manifest()
+        source_transcripts = manifest["source_transcripts"]
+        corrections = manifest["corrections"]
+        source_transcripts[pid] = entry
         transcripts.save_transcripts_manifest(source_transcripts, corrections)
         utils.info_print(f"  {pid}: {len(result['segments'])} segments stored.")
 
@@ -783,17 +784,17 @@ def _saved_marks(manifest: dict[str, Any], pid: str) -> list[dict[str, Any]]:
 def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
     """Run one registry agent over the selected transcripts, storing its field."""
     import thinking_agents
+    import transcripts_server
 
     agent = thinking_agents.get_agent(kind)
     assert agent is not None  # _analysis_kinds checked the key
     field = agent["manifest_field"]
 
     manifest = transcripts.load_transcripts_manifest()
-    source_transcripts = manifest["source_transcripts"]
-    corrections = manifest["corrections"]
-    marks = manifest.get("marks")
 
-    targets = _select_transcript_targets(_participant_ids(args), source_transcripts)
+    targets = _select_transcript_targets(
+        _participant_ids(args), manifest["source_transcripts"]
+    )
     if not targets:
         utils.error_print(f"No transcribed participants for {kind}.")
         return
@@ -805,7 +806,7 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
     done = 0
     skipped = 0
     for pid in targets:
-        entry = source_transcripts.get(pid)
+        entry = manifest["source_transcripts"].get(pid)
         if not entry:
             utils.warning_print(f"{pid}: no transcript entry; skipping.")
             skipped += 1
@@ -822,18 +823,40 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
             skipped += 1
             continue
         utils.info_print(f"Running {kind} for {pid}...")
-        # The report agent reads the id; manifest entries do not carry it.
-        result = agent["run"]({**entry, "participant": pid}, None)
+        # Agents read corrected text, as in the app; reports also need the id.
+        snapshot = {
+            **entry,
+            "participant": pid,
+            "segments": transcripts.apply_corrections(
+                entry.get("segments") or [], manifest["corrections"]
+            ),
+        }
+        result = agent["run"](snapshot, None)
         if not result:
             utils.warning_print(
                 f"{pid}: no {kind} produced (AI server down or input too short)."
             )
             skipped += 1
             continue
+        # Reread: a running app may have saved edits meanwhile.
+        before = entry.get(field)
+        manifest = transcripts.load_transcripts_manifest()
+        entry = manifest["source_transcripts"].get(pid)
+        if entry is None or entry.get(field) != before:
+            utils.warning_print(
+                f"{pid}: {field} changed meanwhile; kept the saved one."
+            )
+            skipped += 1
+            continue
         entry[field] = result
         # The local model's now, not an outside agent's.
         (entry.get("agent_analyses") or {}).pop(field, None)
-        transcripts.save_transcripts_manifest(source_transcripts, corrections, marks)
+        transcripts_server._invalidate_dependents(entry, agent)
+        transcripts.save_transcripts_manifest(
+            manifest["source_transcripts"],
+            manifest["corrections"],
+            manifest.get("marks"),
+        )
         report = _AGENT_REPORTS.get(kind)
         if report is not None:
             report(pid, result)
