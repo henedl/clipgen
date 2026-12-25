@@ -64,7 +64,6 @@ from screenspace_ocr import (
     _score_numbers_readings,
     _score_text_readings,
     parallel_ocr_reads,
-    require_models,
 )
 from screenspace_frames import (
     _probe_video_meta,
@@ -503,7 +502,6 @@ def _run_ocr_scan(
     reads = parallel_ocr_reads(region["w"], region["h"], ocr_preprocess)
     # Frames in order; None marks one skipped as static.
     pending: deque[tuple[float, Future[list[Any]] | None]] = deque()
-    failure: list[BaseException] = []
 
     def _stop() -> bool:
         for _, reading in pending:
@@ -526,9 +524,6 @@ def _run_ocr_scan(
             if reading is None:
                 # Unchanged since the last read, so a match on screen still is.
                 emitted = buf.carry(ts)
-            elif (error := reading.exception()) is not None:
-                failure.append(error)
-                return _stop()
             else:
                 emitted = None
                 passed, detail = scorer(reading.result(), params)
@@ -577,8 +572,6 @@ def _run_ocr_scan(
             _settle(0)
         finally:
             _stop()
-    if failure:
-        raise failure[0]
 
     if on_progress:
         on_progress(1.0)
@@ -604,16 +597,12 @@ def scan_text(
     on_result: Callable[[dict[str, Any]], None] | None = None,
     fast_opts: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Scan for text appearances in a region with the PP-OCR engine.
-
-    Raises ``FileNotFoundError`` up front when the vendored models are missing.
-    """
+    """Scan for text appearances in a region with the PP-OCR engine."""
     if fuzzy_threshold <= 0:
         fuzzy_threshold = config.SCREENSPACE_OCR_FUZZY_THRESHOLD
     ocr_confidence_threshold = _effective_ocr_confidence_threshold(
         ocr_confidence_threshold
     )
-    require_models(languages)
     text_params: dict[str, Any] = {
         "search_string": search_string,
         "fuzzy_threshold": fuzzy_threshold,
@@ -673,7 +662,6 @@ def scan_numbers(
     ocr_confidence_threshold = _effective_ocr_confidence_threshold(
         ocr_confidence_threshold
     )
-    require_models(languages)
     numbers_params: dict[str, Any] = {
         "operator": operator,
         "target_value": target_value,

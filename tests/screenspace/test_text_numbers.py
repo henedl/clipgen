@@ -21,10 +21,6 @@ def _reset_ocr_engine(monkeypatch):
     """
     monkeypatch.setattr(config, "SCREENSPACE_OCR_READS", 1)
     screenspace_ocr._ocr_engines.clear()
-    # Scans check the model files first; these tests patch the engine instead.
-    import screenspace_scans
-
-    monkeypatch.setattr(screenspace_scans, "require_models", lambda *_a: None)
     yield
     screenspace_ocr._ocr_engines.clear()
 
