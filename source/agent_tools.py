@@ -1088,7 +1088,7 @@ def _params(properties: dict[str, Any], *required: str) -> dict[str, Any]:
     }
 
 
-# ``loop`` is the local model's cut of a tool: params it lacks stay hidden.
+# ``loop``: the local model's cut. Unlisted params stay hidden; ``window`` is its smallest.
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_project",
@@ -1100,7 +1100,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _get_project,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "Lists participants, video lengths, transcript states, regions and detectors. Call it first."
             ),
@@ -1114,7 +1113,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _describe_detector,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": "One detector's parameters with defaults and limits.",
             "params": {
                 "detector": "Name from get_project.",
@@ -1149,7 +1147,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _read_frame,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "Measures one frame with a detector (text lines, mean color, scores). Use it to tune a scan."
             ),
@@ -1188,7 +1185,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _start_scan,
         "writes": True,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "Starts a detector scan of one participant's video and returns its task_id. Tune with read_frame first."
             ),
@@ -1223,7 +1219,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _get_scan,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": "Waits for a scan to end; returns its status and events.",
             "params": {
                 "task_id": "",
@@ -1256,7 +1251,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _find_evidence,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "Everything known about one participant's time window: events, transcript lines, marks and sheet observations."
             ),
@@ -1293,7 +1287,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _search_transcript,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "Finds the lines with a word or phrase, in every transcript."
             ),
@@ -1326,7 +1319,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _get_analysis,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "A participant's stored summary with numbered claims, citations, friction moments and report."
             ),
@@ -1355,7 +1347,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _start_transcription,
         "writes": True,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": "Transcribes participants that have no transcript yet.",
             "params": {
                 "participants": "",
@@ -1386,7 +1377,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _get_transcript,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": "Reads a participant's transcript in order, in pages.",
             "params": {
                 "participant": "",
@@ -1438,7 +1428,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _run_analysis,
         "writes": True,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "Writes the summary, citations and friction moments a participant "
                 "lacks. Takes minutes."
@@ -1631,7 +1620,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _add_marks,
         "writes": True,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": "Marks transcript lines as evidence.",
             "params": {
                 "segment_ids": "Line ids, such as P01#12.",
@@ -1665,7 +1653,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _get_frame,
         "writes": False,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "vision": True,
             "description": "Shows you one video frame.",
             "params": {
@@ -1702,7 +1689,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _save_region,
         "writes": True,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": "Saves a named screen region for scans.",
             "params": {
                 "name": "",
@@ -1718,7 +1704,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _cancel_scan,
         "writes": True,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": "Stops a scan you started.",
             "params": {
                 "task_id": "",
@@ -1754,7 +1739,6 @@ TOOLS: list[dict[str, Any]] = [
         "handler": _exclude_events,
         "writes": True,
         "loop": {
-            "window": llm_client.MIN_CONTEXT,
             "description": (
                 "Hides false-positive events, or restores them. Pick them by event_ids, task_id or participant; start and end narrow it."
             ),
@@ -1853,22 +1837,11 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def _tier(tool: dict[str, Any]) -> str:
-    """``core`` when every local model gets *tool*, else ``extended``."""
-    loop = tool.get("loop") or {}
-    everywhere = loop.get("window") == llm_client.MIN_CONTEXT
-    return "core" if everywhere and not loop.get("vision") else "extended"
-
-
-def list_tools(tier: str = "") -> list[dict[str, Any]]:
-    """The public catalog; *tier* ``"core"`` drops the extended tools."""
+def list_tools() -> list[dict[str, Any]]:
+    """The public catalog."""
     return [
-        {
-            **{key: tool[key] for key in ("name", "description", "params", "writes")},
-            "tier": _tier(tool),
-        }
+        {key: tool[key] for key in ("name", "description", "params", "writes")}
         for tool in TOOLS
-        if tier in ("", _tier(tool))
     ]
 
 
@@ -1886,7 +1859,11 @@ def loop_offer(model: str) -> dict[str, Any]:
         for tool in TOOLS
         if tool.get("loop") and (sees or not tool["loop"].get("vision"))
     ]
-    offered = [tool for tool in fits if tool["loop"]["window"] <= window]
+    offered = [
+        tool
+        for tool in fits
+        if tool["loop"].get("window", llm_client.MIN_CONTEXT) <= window
+    ]
     return {
         "window": window,
         "tools": agent_loop.openai_tools([agent_loop.local_tool(t) for t in offered]),
@@ -1895,7 +1872,7 @@ def loop_offer(model: str) -> dict[str, Any]:
             t["name"]: sorted(set(t["params"]["properties"]) - set(t["loop"]["params"]))
             for t in offered
         },
-        "withheld": [t["name"] for t in fits if t["loop"]["window"] > window],
+        "withheld": [t["name"] for t in fits if t not in offered],
     }
 
 
