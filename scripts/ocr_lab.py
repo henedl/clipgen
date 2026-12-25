@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import random
+import re
 import shlex
 import shutil
 import subprocess
@@ -61,7 +62,11 @@ TRIES = [
     "ocr_normalize=digits",
     "ocr_normalize=letters",
     PAIR,
+    "experiment=drop_cjk",
+    "experiment=drop_cjk ocr_confidence_threshold=0.8",
 ]
+
+CJK = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 
 Box = list[float]  # x0, y0, x1, y1
 Reading = tuple[Box, str, float]
@@ -73,9 +78,16 @@ def drop_short(read: Read, pixels: np.ndarray) -> list[Reading]:
     return [r for r in read(pixels) if len(tight(r[1])) > 2 or r[2] >= 0.95]
 
 
+def drop_cjk(read: Read, pixels: np.ndarray) -> list[Reading]:
+    """Remove Chinese and Japanese characters, which icons are often read as."""
+    kept = ((b, CJK.sub("", text).strip(), c) for b, text, c in read(pixels))
+    return [r for r in kept if r[1]]
+
+
 # Add a function here, then: score --try "experiment=NAME". Boxes are fractions.
 EXPERIMENTS: dict[str, Callable[[Read, np.ndarray], list[Reading]]] = {
     "drop_short": drop_short,
+    "drop_cjk": drop_cjk,
 }
 
 

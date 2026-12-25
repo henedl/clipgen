@@ -5,6 +5,7 @@ import sys
 import threading
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -150,6 +151,12 @@ def test_page_takes_only_its_own_requests(lab, tmp_path):
     assert client.post("/api/gather", json=wanted).status_code == 400
     assert client.get("/", headers={"Host": "evil.example"}).status_code == 403
     assert client.post("/api/score", data="x").status_code == 415
+
+
+def test_drop_cjk_keeps_other_text():
+    rows = [(LINE, "自", 0.98), (LINE, "十 Catholicism", 0.9), (LOW, "† +0.1", 0.9)]
+    kept = ocr_lab.drop_cjk(lambda pixels: rows, np.zeros(1))
+    assert [r[1] for r in kept] == ["Catholicism", "† +0.1"]
 
 
 def test_a_second_job_waits(lab, monkeypatch):
