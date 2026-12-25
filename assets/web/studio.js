@@ -3652,8 +3652,11 @@
     state.trIntakePoller = createPoller(pollTranscriptIntake, 5000, { maxIntervalMs: 30000, label: "studio.trIntake" });
     state.coIntakePoller = createPoller(pollComposerIntake, 5000, { maxIntervalMs: 30000, label: "studio.coIntake" });
     state.mnIntakePoller = createPoller(pollMindnodeIntake, 5000, { maxIntervalMs: 30000, label: "studio.mnIntake" });
-    state.ssIntakePoller.start();
-    state.trIntakePoller.start();
+    // Large replies; sent alongside the Start panel's requests, they delay it.
+    window.ClipgenStartOverlay.launchLoad.then(function () {
+      state.ssIntakePoller.start();
+      state.trIntakePoller.start();
+    });
     state.coIntakePoller.start();
     state.mnIntakePoller.start();
     // One-shot job-status fetch re-attaches to a background build; it self-schedules if busy.

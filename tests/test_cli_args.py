@@ -1,4 +1,5 @@
 import os
+import sys
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import Mock
@@ -997,7 +998,7 @@ def test_credentials_search_path_order(monkeypatch, tmp_path):
         d.mkdir()
 
     monkeypatch.chdir(cwd)
-    monkeypatch.setattr("gspread.auth.DEFAULT_CONFIG_DIR", str(gspread_dir))
+    monkeypatch.setattr(cli, "_gspread_config_dir", lambda: gspread_dir)
     monkeypatch.setattr(start_settings, "config_dir", lambda: clipgen_dir)
 
     assert cli.resolve_credentials_path() is None
@@ -1021,7 +1022,7 @@ def test_silent_auth_needs_only_a_cached_token(monkeypatch, tmp_path):
     """
     token = tmp_path / "authorized_user.json"
     token.write_text("{}")
-    monkeypatch.setattr("gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", str(token))
+    monkeypatch.setattr(cli, "_gspread_config_dir", lambda: tmp_path)
     monkeypatch.setattr(cli, "resolve_credentials_path", lambda: None)
 
     called = {}
@@ -1033,11 +1034,18 @@ def test_silent_auth_needs_only_a_cached_token(monkeypatch, tmp_path):
     monkeypatch.setattr("gspread.oauth", fake_oauth)
     assert cli._try_silent_google_auth() == "client"
 
-    # No token -> no attempt at all.
-    monkeypatch.setattr(
-        "gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", str(tmp_path / "missing.json")
-    )
+    # No token -> no attempt at all, and no slow gspread import.
+    token.unlink()
+    for name in [n for n in sys.modules if n.split(".")[0] == "gspread"]:
+        monkeypatch.delitem(sys.modules, name)
     assert cli._try_silent_google_auth() is None
+    assert "gspread" not in sys.modules
+
+
+def test_gspread_config_dir_matches_gspread():
+    import gspread.auth
+
+    assert cli._gspread_config_dir() == gspread.auth.get_config_dir()
 
 
 # ---- frozen working directory ----

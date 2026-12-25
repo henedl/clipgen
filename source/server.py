@@ -5696,6 +5696,7 @@ def serve_combined_app(
     gspread_client_factory: Any = None,
     worksheet_factory: Any = None,
     block_until_ready: bool = False,
+    start_build: threading.Event | None = None,
 ) -> LiveServer:
     """Serve the combined app on a background thread and return once listening.
 
@@ -5707,7 +5708,8 @@ def serve_combined_app(
     build (av/cv2 preload + blueprint imports, tens of seconds on a cold
     machine) runs on a background thread and is swapped in when done. Pass
     ``block_until_ready=True`` to instead wait for the real app — tests and
-    scripted callers want the built app, not the boot shell.
+    scripted callers want the built app, not the boot shell. The build waits
+    for *start_build* when given, so it cannot delay the desktop window.
 
     *gspread_client* is a client the caller already authenticated;
     *gspread_client_factory* is the deferred form — called on the build thread
@@ -5789,6 +5791,8 @@ def serve_combined_app(
         utils.info_print(_BOOT_MESSAGES[phase])
 
     def build() -> None:
+        if start_build is not None:
+            start_build.wait()
         try:
             # Preload before the blueprint imports pull cv2; see
             # preload_vision_libs_quietly for the ordering.

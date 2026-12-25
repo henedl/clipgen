@@ -2612,7 +2612,7 @@
     // Default to the form; the desktop Help menu's "What's New…" passes "updates".
     setStartTab(tab || "open");
     runIntro();
-    refresh();
+    return refresh();
   }
 
   function close() {
@@ -2692,7 +2692,7 @@
 
   function refresh() {
     // Local panels only; the Google list waits for its tab (see setTab).
-    Promise.all([
+    return Promise.all([
       loadStatus(true),
       loadDirs(),
       loadStartSettings(),
@@ -2770,12 +2770,13 @@
   // ---- Boot ----
 
   function boot() {
-    mount().then(function () {
-      clipgenStatus().then(function (s) {
+    window.ClipgenStartOverlay.launchLoad = mount().then(function () {
+      return clipgenStatus().then(function (s) {
         state.statusData = s;
-        if (shouldAutoOpen(s)) open();
+        var load = shouldAutoOpen(s) ? open() : null;
         // The server decides whether this launch is updatable and honours the cooldown.
         checkForUpdates(false);
+        return load;
       }).catch(function () { /* offline / dev */ });
     });
 
@@ -2791,6 +2792,8 @@
 
   window.ClipgenStartOverlay = {
     open: open,
+    // Settles once a panel opened at launch has its data, or at once without one.
+    launchLoad: null,
     // macOS "Check for Updates…" menu item: show the About tab and force a check.
     checkForUpdates: function () {
       if (state.open) setStartTab("about"); else open("about");

@@ -157,6 +157,13 @@ def get_runtime_working_dir() -> str:
 CREDENTIALS_FILENAME = "credentials.json"
 
 
+def _gspread_config_dir() -> Path:
+    """The folder gspread keeps its files in, found without its slow import."""
+    if os.name == "nt":
+        return Path(os.environ["APPDATA"], "gspread")
+    return Path.home() / ".config" / "gspread"
+
+
 def credentials_search_paths() -> list[Path]:
     """Return the locations searched for ``credentials.json``, in priority order.
 
@@ -166,17 +173,13 @@ def credentials_search_paths() -> list[Path]:
        installs already keep it.
     3. clipgen's per-user config dir, alongside ``start.json``.
     """
-    paths = [Path.cwd() / CREDENTIALS_FILENAME]
-    try:
-        from gspread.auth import DEFAULT_CONFIG_DIR
-
-        paths.append(Path(DEFAULT_CONFIG_DIR) / CREDENTIALS_FILENAME)
-    except ImportError:
-        pass
     import start_settings
 
-    paths.append(start_settings.config_dir() / CREDENTIALS_FILENAME)
-    return paths
+    return [
+        Path.cwd() / CREDENTIALS_FILENAME,
+        _gspread_config_dir() / CREDENTIALS_FILENAME,
+        start_settings.config_dir() / CREDENTIALS_FILENAME,
+    ]
 
 
 def resolve_credentials_path() -> Path | None:
@@ -194,11 +197,7 @@ def _cached_token_path() -> Path | None:
     dir (clipgen never overrides ``authorized_user_filename``), so this is the
     single place it can be.
     """
-    try:
-        from gspread.auth import DEFAULT_AUTHORIZED_USER_FILENAME
-    except ImportError:
-        return None
-    token = Path(DEFAULT_AUTHORIZED_USER_FILENAME)
+    token = _gspread_config_dir() / "authorized_user.json"
     return token if token.is_file() else None
 
 
@@ -224,11 +223,11 @@ def _try_silent_google_auth() -> Any | None:
     users with a perfectly good token back through the connect flow purely
     because their credentials file lives somewhere else.
     """
+    if _cached_token_path() is None:
+        return None
     try:
         import gspread
     except ImportError:
-        return None
-    if _cached_token_path() is None:
         return None
     credentials = resolve_credentials_path()
     try:
