@@ -34,10 +34,10 @@ recorded across several files) is addressed on the stitched timeline, and the
 frontend maps global time onto parts using the ``parts[].offset`` values from
 ``GET /api/participants``.
 
-Module-level state (``_sheet_context``, ``_manifest``) is initialized by
+Module-level state (``_manifest``) is initialized by
 :func:`_init_composer_state`, mirroring the other blueprints. The input
-directory is not among them: it is read live per request, since it can move
-mid-session via ``POST /api/dirs``.
+directory and the open sheet are read live per request, since both can change
+mid-session.
 Mutations hold ``_manifest_lock`` and persist via :func:`_persist_locked`.
 """
 
@@ -63,6 +63,7 @@ import files
 import pipeline
 import remux_server
 import manifest as manifest_io
+import open_sheet
 import redact
 import server_utils
 import utils
@@ -82,21 +83,16 @@ from server_utils import (
 
 # ---- Module state (initialized by _init_composer_state) ----
 
-_sheet_context: Any = None
-# Cache globals for make_participant_cache; the setters below reset the source.
 _participants: list[dict[str, Any]] = []
-_participant_source: dict[str, Any] | None = None
+# What _participants was built from: None before init, () to force a build.
+_participants_key: tuple[Any, ...] | None = None
 _participants_lock = threading.Lock()
-
-
-def _fresh_participant_source() -> dict[str, Any]:
-    return {"sheet_context": None, "dir": "", "mtime": None}
-
 
 _refresh_participants, _find_participant_record = make_participant_cache(
     sys.modules[__name__],
     input_dir_getter=utils.get_effective_input_dir,
-    resolve=lambda _unused: files.resolve_participant_videos(_sheet_context),
+    sheet_getter=open_sheet.current,
+    resolve=lambda ctx: files.resolve_participant_videos(ctx),
 )
 _manifest: dict[str, Any] = {}
 _manifest_lock = threading.Lock()
@@ -121,7 +117,7 @@ server_utils.register_static_routes(
     media_error="Input directory not configured",
 )
 
-remux_server.register_remux_routes(composer_bp, lambda: _sheet_context)
+remux_server.register_remux_routes(composer_bp)
 
 
 # ---- Manifest I/O ----
@@ -245,7 +241,7 @@ def api_participants() -> Any:
     # has_sheet gates the off-sheet badge; with no sheet every entry is off-sheet.
     return ok(
         participants=participants,
-        has_sheet=_sheet_context is not None,
+        has_sheet=open_sheet.current().context is not None,
         config=utils.get_frontend_config(),
     )
 
@@ -608,7 +604,7 @@ MAX_OVERLAY_WINDOWS = 20
 
 def _find_participant_parts(participant: str) -> list[dict[str, Any]] | None:
     """Ordered ``{name, path, duration, offset}`` parts, or None."""
-    p = files.find_participant_record(_sheet_context, participant)
+    p = files.find_participant_record(open_sheet.current().context, participant)
     if p is None or not p.get("has_video"):
         return None
     parts = _participant_parts(p["video_paths"])
@@ -1105,25 +1101,9 @@ def api_export_gif() -> Any:
 # ---- State init ----
 
 
-def _init_composer_state(sheet_context: Any = None) -> None:
-    """Load the manifest and reset participant state; worksheet swaps use repin_sheet_state."""
-    global _sheet_context, _manifest, _participant_source
+def _init_composer_state() -> None:
+    """Load the manifest and reset the participant list."""
+    global _manifest, _participants_key
 
-    _sheet_context = sheet_context
-    _participant_source = _fresh_participant_source()
+    _participants_key = ()
     _manifest = _load_manifest()
-
-
-def repin_sheet_state(sheet_context: Any = None) -> None:
-    """Point the blueprint at a newly opened (or closed) worksheet.
-
-    The sheet-only half of :func:`_init_composer_state`, called by
-    ``server._swap_worksheet``. Without it Composer kept the sheet the
-    *process* started with — normally none — so opening a spreadsheet from the
-    Start overlay left its participant list on bare disk discovery, missing
-    every sheet-only column and every filename override.
-    """
-    global _sheet_context, _participant_source
-
-    _sheet_context = sheet_context
-    _participant_source = _fresh_participant_source()

@@ -2495,7 +2495,7 @@ class TranscriptWorker:
         """Signal the worker thread to stop.
 
         *join_timeout* bounds the wait for the thread: shutdown can afford the
-        full default, while a sheet swap passes a short one — the thread is a
+        full default, while an output-folder move passes a short one — the thread is a
         daemon and, once ``_running`` is False and the callbacks are detached,
         it can only finish its current (cancelled) task and exit.
         """

@@ -94,8 +94,6 @@ def test_launch_contacts_google_only_for_sheets(
     monkeypatch.setattr(server, "_google_auth", server._GoogleAuthState())
     for name in (
         "_google_sheet_list_cache",
-        "_worksheet",
-        "_sheet_context",
         "_sheet_payload_cache",
         "_active_sheet_meta",
         "_active_project_source",

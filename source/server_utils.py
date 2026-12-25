@@ -585,63 +585,44 @@ def make_participant_cache(
     module: Any,
     *,
     input_dir_getter: Callable[[], Any],
+    sheet_getter: Callable[[], Any],
     resolve: Callable[[Any], list[dict[str, Any]]],
 ) -> tuple[Callable[[], None], Callable[[str], dict[str, Any] | None]]:
-    """Build the mtime-guarded participant cache shared by the Transcripts and
-    Screenspace blueprints; returns ``(refresh, find)``.
+    """Build a blueprint's participant list cache; returns ``(refresh, find)``.
 
-    Operates on ``module._participants`` / ``module._participant_source`` under
-    ``module._participants_lock`` — module attributes, not closure state — so
-    the blueprints' init/set-source functions, the remux ``sheet_context``
-    getters, and tests that monkeypatch those globals all keep working (the
-    same late-binding contract as :func:`make_debounced_persist`).
+    Operates on ``module._participants`` / ``module._participants_key`` as
+    module attributes, not closure state, so tests that monkeypatch those
+    globals keep working (the same late-binding contract as
+    :func:`make_debounced_persist`).
 
-    ``refresh()`` rebuilds ``module._participants`` when the input directory
-    or the sharing settings changed since the last build. Keyed on the dir's ``st_mtime_ns`` (which
-    advances on add/remove/rename), mirroring
-    ``utils.discover_participant_videos``' own memo — the steady-state cost is
-    one ``stat()``. This is what lets a video dropped into ``-i`` mid-session
-    show up without a server restart. No-op while ``_participant_source`` is
-    None (blueprint not configured yet). The rebuild rebinds ``_participants``
-    (atomic under the GIL), so a concurrent reader sees either the old list or
-    the new one, never a torn one.
+    ``refresh()`` rebuilds the list when anything it depends on changed: the
+    input directory, its ``st_mtime_ns`` (which advances on add/remove/rename,
+    so a video dropped in mid-session shows up), the sharing settings, the open
+    sheet or the filename overrides. The steady-state cost is one ``stat()``.
+    No-op while ``_participants_key`` is None (blueprint not initialized).
 
-    ``find(pid)`` refreshes, then returns the cached record or None. The
-    ``input_dir_getter`` / ``resolve`` callables keep ``utils``/``files``
-    imports out of this module.
+    ``find(pid)`` refreshes, then returns the cached record or None. The getters
+    and ``resolve`` keep ``utils``/``files``/``open_sheet`` out of this module.
     """
 
     def refresh() -> None:
-        source = module._participant_source
-        if source is None:
+        if module._participants_key is None:
             return
         input_dir = str(Path(input_dir_getter()))
         try:
             mtime: int | None = Path(input_dir).stat().st_mtime_ns
         except OSError:
             mtime = None
+        sheet = sheet_getter()
         # Sharing limits which videos resolve, so a change there rebuilds too.
         shared = collab.active() and tuple(config.COLLAB_SHARED_FOLDERS)
-        if (source["dir"], source["mtime"], source.get("shared", False)) == (
-            input_dir,
-            mtime,
-            shared,
-        ):
+        key = (input_dir, mtime, shared, sheet.version, config.FILENAME_OVERRIDES)
+        if module._participants_key == key:
             return
         with module._participants_lock:
-            # A racing request or sheet swap may have replaced the source meanwhile.
-            if module._participant_source is not source:
-                return
-            if (source["dir"], source["mtime"], source.get("shared", False)) == (
-                input_dir,
-                mtime,
-                shared,
-            ):
-                return
-            module._participants = resolve(source["sheet_context"])
-            source["dir"] = input_dir
-            source["mtime"] = mtime
-            source["shared"] = shared
+            if module._participants_key != key:
+                module._participants = resolve(sheet.context)
+                module._participants_key = key
 
     def find(participant_id: str) -> dict[str, Any] | None:
         refresh()

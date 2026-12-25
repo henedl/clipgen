@@ -15,6 +15,7 @@ import utils
 import viewer
 import video
 from utils import ClipRecord
+from _open_sheet import set_sheet
 
 
 # ---- Pure timeline mapping (utils) ----
@@ -837,7 +838,7 @@ def test_studio_thumbnail_maps_to_sub_video(monkeypatch, tmp_path):
         study_name="study",
         filename_row_idx=1,
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
     monkeypatch.setattr(
         server.video,
         "build_source_timeline",

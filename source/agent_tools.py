@@ -97,6 +97,7 @@ def _video_props(path: str, mtime_ns: int) -> dict[str, Any]:
 
 
 def _get_project(args: dict[str, Any], actor: str) -> dict[str, Any]:
+    import open_sheet
     import screenspace
     import screenspace_server
     import server
@@ -142,7 +143,7 @@ def _get_project(args: dict[str, Any], actor: str) -> dict[str, Any]:
         "input_dir": str(utils.get_effective_input_dir()),
         "output_dir": str(utils.get_effective_output_dir()),
         "sheet": {
-            "loaded": server._sheet_context is not None,
+            "loaded": open_sheet.current().context is not None,
             "label": server._spreadsheet_label(),
         },
         "participants": participants,

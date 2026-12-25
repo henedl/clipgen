@@ -7,11 +7,10 @@ routes, module-state init, the ``/api/catalog`` node registry, blueprint CRUD
 (``/api/runs/<id>/stream``) plus a polling fallback, mirroring
 ``screenspace_server``'s task stream.
 
-Module state (``_sheet_context``, ``_worksheet``, ``_manifest``, ``_runs``) is
-initialized by :func:`_init_workflows_state`, its sheet half re-pointed on a
-worksheet swap by :func:`repin_sheet_state`. Mutations hold ``_manifest_lock``
-and persist via :func:`_persist_locked`. Live runner progress stays in ``_runs``;
-the manifest is written only at run creation and terminal, never per tick.
+Module state (``_manifest``, ``_runs``) is initialized by
+:func:`_init_workflows_state`. Mutations hold ``_manifest_lock`` and persist via
+:func:`_persist_locked`. Live runner progress stays in ``_runs``; the manifest is
+written only at run creation and terminal, never per tick.
 """
 
 from __future__ import annotations
@@ -34,6 +33,7 @@ import config
 import profiling
 import redact
 import manifest as manifest_io
+import open_sheet
 import server_utils
 import utils
 import workflows
@@ -50,8 +50,6 @@ from server_utils import (
 
 # ---- Module state (initialized by _init_workflows_state) ----
 
-_sheet_context: Any = None
-_worksheet: Any = None
 _manifest: dict[str, Any] = {}
 _manifest_lock = threading.Lock()
 
@@ -168,7 +166,7 @@ def api_catalog() -> Any:
         # Adapter pairs the runner coerces, so canConnect accepts the same wires.
         adapters=workflows.serialize_adapters(),
         context={
-            "sheet": _sheet_context is not None,
+            "sheet": open_sheet.current().context is not None,
             "videoDir": bool(videos),
             "participants": [v["id"] for v in videos if v.get("has_video")],
             "regions": region_names,
@@ -385,17 +383,17 @@ def api_stashes_delete(stash_id: str) -> Any:
 
 
 def _build_node_context(cancel_event: threading.Event) -> workflows.NodeContext:
-    """Build the per-run ``NodeContext`` from the active launch context.
+    """Build the per-run ``NodeContext``; the run keeps this sheet to its end.
 
-    Both directories resolve live, for the same reason the media route does:
-    the Start overlay's folder picker moves ``config.INPUT_DIR`` long after
-    this blueprint was initialized.
+    Sheet and directories resolve live: the Start overlay changes them long
+    after this blueprint was initialized.
     """
+    sheet = open_sheet.current()
     return workflows.NodeContext(
         input_dir=utils.get_effective_input_dir(),
         output_dir=utils.get_effective_output_dir(),
-        sheet_context=_sheet_context,
-        worksheet=_worksheet,
+        sheet_context=sheet.context,
+        worksheet=sheet.worksheet,
         cancel_event=cancel_event,
     )
 
@@ -1311,17 +1309,11 @@ def _start_watch_thread() -> None:
         _watch_thread.start()
 
 
-def _init_workflows_state(
-    sheet_context: Any = None,
-    worksheet: Any = None,
-    keep_video_watch: bool = False,
-) -> None:
+def _init_workflows_state(keep_video_watch: bool = False) -> None:
     """Initialize module-level state for Workflows routes.
 
-    Loads the workflows manifest and records the active sheet context +
-    worksheet (the latter feeds the ``sheet_selection`` executor), then seeds
-    the watch-dir baseline. Per-participant video paths and the input dir are
-    resolved on demand.
+    Loads the workflows manifest, then seeds the watch-dir baseline. The open
+    sheet, video paths and input dir are resolved on demand.
 
     Deliberately does *not* start the trigger daemon: an armed trigger firing
     here could launch a workflow run before the sibling blueprints (and
@@ -1330,15 +1322,10 @@ def _init_workflows_state(
 
     Called from ``build_combined_app`` and on an output-dir switch, which passes
     *keep_video_watch*: the new-video watcher follows the input dir, so its
-    pending copies must survive. A worksheet swap goes through
-    :func:`repin_sheet_state` instead — re-running this would reload the
-    manifest, reseed the watch baseline and restart the trigger daemon on
-    every spreadsheet the user opens.
+    pending copies must survive.
     """
-    global _sheet_context, _worksheet, _manifest
+    global _manifest
 
-    _sheet_context = sheet_context
-    _worksheet = worksheet
     _manifest = workflows.load_workflows_manifest()
     # A run still open on disk died with its process; nothing else closes it.
     open_statuses = (workflows.RUN_STATUS_QUEUED, workflows.RUN_STATUS_RUNNING)
@@ -1359,18 +1346,3 @@ def _init_workflows_state(
         _seed_watch_seen("scan_event")
     else:
         _seed_watch_seen()
-
-
-def repin_sheet_state(sheet_context: Any = None, worksheet: Any = None) -> None:
-    """Point the blueprint at a newly opened (or closed) worksheet.
-
-    The sheet-only half of :func:`_init_workflows_state`, called by
-    ``server._swap_worksheet``. Without it this blueprint kept whatever sheet
-    the *process* started with — normally none, since a desktop launch has no
-    ``-s`` — so a spreadsheet opened from the Start overlay never reached the
-    canvas or any run's ``NodeContext``.
-    """
-    global _sheet_context, _worksheet
-
-    _sheet_context = sheet_context
-    _worksheet = worksheet

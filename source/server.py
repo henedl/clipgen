@@ -3,8 +3,9 @@
 Entry point: start_combined_server(worksheet, port, default_page) registers the
 Studio, Screenspace, Transcripts, Workflows, Composer, and Overview blueprints on
 one app at config.SERVER_PORT (8089).
-Module-level state: _worksheet, _sheet_context, _generated_artifacts, _generated_reels
-(initialized by _init_studio_state()).
+The open sheet lives in open_sheet.py; routes read it once per request.
+Module-level state: _generated_artifacts, _generated_reels (loaded by
+_init_studio_state()).
 
 Studio API endpoints (studio_bp, mounted under /studio/):
   Media  GET  /api/thumbnail/<p>/<t>   – JPEG thumbnail frame from participant video
@@ -106,6 +107,7 @@ import start_settings
 import titlecards
 import manifest
 import native_dialogs
+import open_sheet
 import server_utils
 import utils
 import video
@@ -132,12 +134,8 @@ _SERVER_POLL_INTERVAL = 0.5
 
 # ---- Module-level state (set once by _init_studio_state) ----
 
-_worksheet: Any = None
-_sheet_context: spreadsheet.SheetContext | None = None
 _sheet_payload_cache: tuple[Any, dict[str, Any]] | None = None
 _sheet_payload_cache_lock = threading.Lock()
-# Poll cursor for /api/sheet: bumps with every context swap, never repeats across restarts.
-_sheet_version = 0
 # Drive listing cache: one picker flow reads it three times. Cleared on re-auth.
 _google_sheet_list_cache: tuple[float, list[dict[str, str]]] | None = None
 _google_sheet_list_lock = threading.Lock()
@@ -517,9 +515,9 @@ def _resolve_participant_sources(participant: str) -> list[Path]:
     non-interactively). Returns [] for an unknown participant; otherwise returns
     at least one path (which may not exist on disk — callers check ``is_file``).
     """
-    if _sheet_context is None:
+    ctx = open_sheet.current().context
+    if ctx is None:
         return []
-    ctx = _sheet_context
     participants = spreadsheet.get_participant_list(
         ctx.header_row, ctx.id_cell, ctx.num_participants
     )
@@ -537,7 +535,7 @@ def _resolve_participant_sources(participant: str) -> list[Path]:
 @studio_bp.route("/api/thumbnail/<participant>/<start_seconds>")
 @json_endpoint
 def api_thumbnail(participant: str, start_seconds: str) -> FlaskResponse:
-    if _sheet_context is None:
+    if open_sheet.current().context is None:
         return err("No spreadsheet loaded", 404)
 
     # Second-granular: floor fractions and clamp negatives, like the other media routes.
@@ -601,7 +599,7 @@ def api_sprite(participant: str) -> FlaskResponse:
     A clip straddling a multi-video boundary maps its *start* into the owning
     sub-video and the sprite samples that file's tail (hover preview only).
     """
-    if _sheet_context is None:
+    if open_sheet.current().context is None:
         return err("No spreadsheet loaded", 404)
     cols = config.STUDIO_SCRUBBER_SPRITE_COLS
     rows = config.STUDIO_SCRUBBER_SPRITE_ROWS
@@ -630,7 +628,7 @@ def api_clip_audio(participant: str) -> FlaskResponse:
     ``decodeAudioData`` decodes it reliably. Boundary-straddling clips map their
     *start* into the owning sub-video (hover preview only).
     """
-    if _sheet_context is None:
+    if open_sheet.current().context is None:
         return err("No spreadsheet loaded", 404)
     return clip_media_response(
         cache=_audio_cache,
@@ -699,24 +697,13 @@ def _get_sheet_payload(ctx: spreadsheet.SheetContext) -> dict[str, Any]:
         return payload
 
 
-def _set_sheet_context(ctx: spreadsheet.SheetContext | None) -> None:
-    """Replace the active sheet context and clear derived row payloads atomically."""
-    global _sheet_context, _sheet_payload_cache, _sheet_version
-
-    with _sheet_payload_cache_lock:
-        _sheet_context = ctx
-        _sheet_payload_cache = None
-        _sheet_version = max(_sheet_version + 1, time.time_ns() // 1_000_000)
-    collab.bump("sheet")
-
-
 def _sheet_observation_rows() -> list[dict[str, Any]]:
     """One record per sheet cell that applies an observation to a participant.
 
     Shape: ``{participant, row, category, severity, text, spans}``; ``spans`` are
     baseline-corrected ``(start, end)`` video seconds, empty for text-only cells.
     """
-    ctx = _sheet_context
+    ctx = open_sheet.current().context
     if ctx is None:
         return []
     payload = _get_sheet_payload(ctx)
@@ -747,7 +734,9 @@ def _sheet_observation_rows() -> list[dict[str, Any]]:
 
 def _participant_count() -> int:
     """Count participants across the sheet, the mind map and the videos on disk."""
-    ids = {p["id"] for p in files.resolve_participant_videos(_sheet_context)}
+    ids = {
+        p["id"] for p in files.resolve_participant_videos(open_sheet.current().context)
+    }
     ids.update((_current_mindnode_doc() or {}).get("participants", []))
     return len(ids)
 
@@ -777,7 +766,8 @@ def api_sheet() -> FlaskResponse:
     ~180 KB and no client-side re-parse. The common fields still ride along so
     live settings keep flowing.
     """
-    if _sheet_context is None:
+    _, ctx, version = open_sheet.current()
+    if ctx is None:
         # Consumers pair `participants` with `rows` as sheet columns; a mind-map-only
         # session leaves both empty.
         mn = _current_mindnode_doc() or {}
@@ -789,8 +779,6 @@ def api_sheet() -> FlaskResponse:
             rows=[],
         )
 
-    ctx = _sheet_context
-    version = _sheet_version
     if request.args.get("sheet_version") == str(version):
         return ok(
             sheet_loaded=True,
@@ -860,10 +848,10 @@ def api_sheet_baseline() -> FlaskResponse:
 
     Empty baselines dict when no baseline row exists.
     """
-    if _sheet_context is None:
+    ctx = open_sheet.current().context
+    if ctx is None:
         return ok(sheet_loaded=False, baselines={})
 
-    ctx = _sheet_context
     if ctx.baseline_row_idx is None:
         return ok(baselines={})
 
@@ -881,36 +869,23 @@ def api_sheet_baseline() -> FlaskResponse:
 
 @studio_bp.route("/api/sheet/refresh", methods=["POST"])
 def api_sheet_refresh() -> FlaskResponse:
-    if _worksheet is None:
+    worksheet = open_sheet.current().worksheet
+    if worksheet is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
     import excel_io
 
     # The adapter caches cells at open; reread so saved edits show up.
-    if isinstance(_worksheet, excel_io.ExcelSheetAdapter) and not _worksheet.reload():
+    if isinstance(worksheet, excel_io.ExcelSheetAdapter) and not worksheet.reload():
         return err("Could not reread the Excel file", 500)
     try:
-        new_context = spreadsheet.build_sheet_context(_worksheet)
+        open_sheet.open_worksheet(worksheet)
+    except ValueError:
+        return err("Failed to refresh sheet data", 500)
     except Exception as exc:
         import google_api
 
         # Not _google_failure: this sheet may hold an older sign-in than the picker.
         return err(google_api.error_text(exc), 500)
-    if new_context is None:
-        return err("Failed to refresh sheet data", 500)
-    _set_sheet_context(new_context)
-    # Each sibling pins its own context; without this they keep the old sheet.
-    import composer_server
-    import screenspace_server
-    import transcripts_server
-    import workflows_server
-
-    workflows_server.repin_sheet_state(sheet_context=new_context, worksheet=_worksheet)
-    composer_server.repin_sheet_state(sheet_context=new_context)
-    for module in (screenspace_server, transcripts_server):
-        source = module._participant_source
-        if source is not None:
-            source["sheet_context"] = new_context
-    _invalidate_participant_caches()
     return ok()
 
 
@@ -937,15 +912,14 @@ def _save_manifest_quiet() -> None:
             study = artifacts[0].get("study", "")
         elif reels:
             study = reels[0].get("study", "")
+        worksheet = open_sheet.current().worksheet
         saved = viewer.save_manifest(
             artifacts,
             new_reels=reels or None,
             removed_ids=removed_ids,
             study=study,
-            worksheet_title=getattr(_worksheet, "title", ""),
-            is_excel=spreadsheet.is_excel_worksheet(_worksheet)
-            if _worksheet
-            else False,
+            worksheet_title=getattr(worksheet, "title", ""),
+            is_excel=spreadsheet.is_excel_worksheet(worksheet) if worksheet else False,
             mode="studio",
         )
     except (OSError, TypeError, ValueError) as e:
@@ -966,7 +940,7 @@ def _resolve_intake_video_paths(participant: str) -> list[str]:
     session never hit that route, so a generate would look at the boot-time
     scan and report "No video for P01".
     """
-    p = files.find_participant_record(_sheet_context, participant)
+    p = files.find_participant_record(open_sheet.current().context, participant)
     return list(p["video_paths"]) if p is not None and p.get("has_video") else []
 
 
@@ -977,8 +951,9 @@ def _effective_study() -> str:
     session has no ``SheetContext``, and an empty study would land every clip
     under a nameless study and break ``{study}_{participant}`` lookups.
     """
-    if _sheet_context is not None:
-        return _sheet_context.study_name
+    ctx = open_sheet.current().context
+    if ctx is not None:
+        return ctx.study_name
     return str((_current_mindnode_doc() or {}).get("study") or "")
 
 
@@ -1694,7 +1669,8 @@ def _titlecards_match(
 
 @studio_bp.route("/api/generate", methods=["POST"])
 def api_generate() -> FlaskResponse:
-    if _worksheet is None:
+    sheet = open_sheet.current()
+    if sheet.worksheet is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
     data = request.get_json(silent=True) or {}
@@ -1727,9 +1703,9 @@ def api_generate() -> FlaskResponse:
             return err("Could not parse cell specifications")
 
         clips = spreadsheet.generate_list(
-            _worksheet,
+            sheet.worksheet,
             "cell",
-            ctx=_sheet_context,
+            ctx=sheet.context,
             cell_specs=cell_specs,
         )
         _apply_time_overrides(clips, overrides)
@@ -1929,7 +1905,8 @@ def api_generate() -> FlaskResponse:
 
 @studio_bp.route("/api/highlights-preview", methods=["POST"])
 def api_highlights_preview() -> FlaskResponse:
-    if _worksheet is None:
+    sheet = open_sheet.current()
+    if sheet.worksheet is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
     data = request.get_json(silent=True) or {}
@@ -1941,9 +1918,9 @@ def api_highlights_preview() -> FlaskResponse:
 
     with _override_config(**overrides):
         clips = spreadsheet.generate_list(
-            _worksheet,
+            sheet.worksheet,
             "reel",
-            ctx=_sheet_context,
+            ctx=sheet.context,
             reel_input="highlights, batch",
         )
 
@@ -1974,7 +1951,8 @@ def api_reel() -> FlaskResponse:
     every timestamp in those cells is included. Intake or mixed queues go
     through ``/api/reel-direct`` instead.
     """
-    if _worksheet is None:
+    sheet = open_sheet.current()
+    if sheet.worksheet is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
     data = request.get_json(silent=True) or {}
@@ -2006,9 +1984,9 @@ def api_reel() -> FlaskResponse:
                 reel_input = ", ".join(cell_strings)
 
                 clips = spreadsheet.generate_list(
-                    _worksheet,
+                    sheet.worksheet,
                     "reel",
-                    ctx=_sheet_context,
+                    ctx=sheet.context,
                     reel_input=reel_input,
                 )
                 _apply_time_overrides(clips, reel_overrides)
@@ -2121,7 +2099,8 @@ def api_viewer() -> FlaskResponse:
 
 @studio_bp.route("/api/timeline-viewer", methods=["POST"])
 def api_timeline_viewer() -> FlaskResponse:
-    if _worksheet is None:
+    sheet = open_sheet.current()
+    if sheet.worksheet is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
     if not _try_claim_busy("timeline_viewer"):
@@ -2138,7 +2117,9 @@ def api_timeline_viewer() -> FlaskResponse:
         include_intake = req.get("include_intake", False)
         intake_items = req.get("intake_items", [])
 
-        clips_list = spreadsheet.generate_list(_worksheet, "batch", ctx=_sheet_context)
+        clips_list = spreadsheet.generate_list(
+            sheet.worksheet, "batch", ctx=sheet.context
+        )
         if not clips_list:
             return err("No clips found in sheet")
 
@@ -2203,8 +2184,8 @@ def api_timeline_viewer() -> FlaskResponse:
         viewer_data = viewer.finalize_timeline_data(
             artifacts,
             study=study,
-            worksheet_title=getattr(_worksheet, "title", ""),
-            is_excel=spreadsheet.is_excel_worksheet(_worksheet),
+            worksheet_title=getattr(sheet.worksheet, "title", ""),
+            is_excel=spreadsheet.is_excel_worksheet(sheet.worksheet),
             mode="timeline-viewer",
             screenspace_events=ss_events or None,
         )
@@ -2229,7 +2210,7 @@ def api_timeline_viewer() -> FlaskResponse:
 
 @studio_bp.route("/api/gallery", methods=["POST"])
 def api_gallery() -> FlaskResponse:
-    if _sheet_context is None:
+    if open_sheet.current().context is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
     data = request.get_json(silent=True) or {}
@@ -3353,34 +3334,15 @@ def _load_generated_output() -> None:
         _manifest_removals.clear()
 
 
-def _init_studio_state(worksheet: Any) -> None:
-    """Initialize module-level state for Studio routes.
-
-    *worksheet* may be ``None`` — Studio's blueprint still registers and serves
-    the HTML, but spreadsheet-dependent routes report ``sheet_loaded: false``
-    until a sheet is opened via ``POST /api/spreadsheets/open``.
-    """
-    global _worksheet
-
+def _init_studio_state() -> None:
+    """Load the saved settings and generated clips; runs once, at launch."""
     _load_studio_settings()
     _revert_unsupported_formats()
     # The saved agent switch loads after the socket binds; catch the token up.
     import agent_server
 
     agent_server.sync_access()
-    _worksheet = worksheet
-    new_context = None
-    if worksheet is not None:
-        new_context = spreadsheet.build_sheet_context(worksheet)
-        if new_context is None:
-            utils.error_print("Could not load spreadsheet data for Studio.")
-            # Raise, not exit: a runtime swap must reach its rollback.
-            raise ValueError("Could not parse the spreadsheet")
-    _set_sheet_context(new_context)
     _load_generated_output()
-    _thumbnail_cache.clear()
-    _sprite_cache.clear()
-    _audio_cache.clear()
 
 
 # ---- Entry point ----
@@ -3388,78 +3350,29 @@ def _init_studio_state(worksheet: Any) -> None:
 
 def _spreadsheet_label() -> str:
     """Human-readable identifier for the currently loaded spreadsheet."""
-    if _worksheet is None:
+    worksheet = open_sheet.current().worksheet
+    if worksheet is None:
         return ""
-    parent = getattr(_worksheet, "spreadsheet", None)
+    parent = getattr(worksheet, "spreadsheet", None)
     parent_title = getattr(parent, "title", "") if parent is not None else ""
-    sheet_title = getattr(_worksheet, "title", "")
+    sheet_title = getattr(worksheet, "title", "")
     if parent_title and sheet_title:
         return f"{parent_title} ({sheet_title})"
     return parent_title or sheet_title or ""
 
 
-def _swap_worksheet(new_worksheet: Any) -> None:
-    """Replace the active worksheet and refresh every blueprint's sheet state.
+def _swap_worksheet(worksheet: Any) -> None:
+    """Open *worksheet*, or close the sheet when None, in every tool.
 
-    All five that ``build_combined_app`` initializes, not just the three that
-    hold a full init: Workflows and Composer were left holding whatever sheet
-    the *process* started with, which on a desktop launch is none — so a
-    spreadsheet opened from the Start overlay never reached a workflow run's
-    NodeContext or Composer's participant list.
-
-    Those two re-pin through a sheet-only ``repin_sheet_state`` rather than
-    their init: re-running the full init would reload their manifests, and
-    Workflows' would also reseed the watch-dir baseline and restart the trigger
-    daemon on every spreadsheet the user opens.
-
-    Atomic: if any step fails, the prior state is restored so the blueprints
-    don't end up pointing at different sheets. Used by
-    ``/api/spreadsheets/open`` and ``/api/spreadsheets/close``.
+    A sheet that fails to parse raises before anything changes.
     """
-    import composer_server
     import screenspace_server
     import transcripts_server
-    import workflows_server
 
-    global _worksheet, _generated_artifacts, _generated_reels
-    # Lambdas resolve module attributes at call time, so test monkeypatches apply.
-    repins: list[Callable[[Any], None]] = [
-        lambda ws: screenspace_server._init_screenspace_state(
-            sheet_context=_sheet_context
-        ),
-        lambda ws: transcripts_server._init_transcripts_state(
-            sheet_context=_sheet_context
-        ),
-        lambda ws: workflows_server.repin_sheet_state(
-            sheet_context=_sheet_context, worksheet=ws
-        ),
-        lambda ws: composer_server.repin_sheet_state(sheet_context=_sheet_context),
-    ]
-    prev_worksheet = _worksheet
-    prev_sheet_context = _sheet_context
-    prev_artifacts = _generated_artifacts
-    prev_reels = _generated_reels
-    # The re-inits reload from disk and drop any delayed save.
     screenspace_server._flush_pending_persist()
     transcripts_server._flush_pending_persist()
-    try:
-        _init_studio_state(new_worksheet)
-        for repin in repins:
-            repin(new_worksheet)
-    except Exception:
-        _worksheet = prev_worksheet
-        _set_sheet_context(prev_sheet_context)
-        with _generated_output_lock:
-            _generated_artifacts = prev_artifacts
-            _generated_reels = prev_reels
-            _rebuild_artifact_index()
-        # Best-effort rollback re-pin; swallow so the original exception surfaces.
-        for repin in repins:
-            try:
-                repin(prev_worksheet)
-            except Exception:  # noqa: S110 - deliberate, see the comment above
-                pass
-        raise
+    open_sheet.open_worksheet(worksheet)
+    _load_generated_output()
 
 
 def _cached_spreadsheet_meta(*, force: bool = False) -> list[dict[str, str]]:
@@ -3579,27 +3492,6 @@ def _current_mindnode_doc() -> dict[str, Any] | None:
         return _mindnode_doc
 
 
-def _invalidate_participant_caches() -> None:
-    """Force the Transcripts / Screenspace participant caches to rebuild.
-
-    Both only rebuild when the input directory's ``st_mtime_ns`` moves (see
-    ``server_utils.make_participant_cache``). A filename override changes which
-    files the same directory resolves to without touching the directory at all,
-    so the mtime gate has to be poked by hand or those two pages keep serving
-    the previous paths. ``dir = ""`` is the same force-a-build sentinel their
-    initialisers use; it can never equal a real directory string.
-
-    Composer and Remux resolve per request and need nothing here.
-    """
-    import screenspace_server
-    import transcripts_server
-
-    for module in (screenspace_server, transcripts_server):
-        source = module._participant_source
-        if source is not None:
-            source["dir"] = ""
-
-
 def _seed_filename_overrides(source: dict[str, str] | None) -> None:
     """Point ``config.FILENAME_OVERRIDES`` at the source that is now open.
 
@@ -3620,10 +3512,7 @@ def _seed_filename_overrides(source: dict[str, str] | None) -> None:
         else {}
     )
     with config.SETTINGS_LOCK:
-        if overrides == config.FILENAME_OVERRIDES:
-            return  # a needless rebuild costs a seekability probe per participant
         config.FILENAME_OVERRIDES = overrides
-    _invalidate_participant_caches()
 
 
 def _preview_source_rows(
@@ -3723,7 +3612,7 @@ def _open_mindnode(id_or_path: str, project_name: str | None) -> FlaskResponse:
     _active_project_source = source
     collab.announce_study()
     return ok(
-        sheet_loaded=_worksheet is not None,
+        sheet_loaded=open_sheet.current().worksheet is not None,
         mindnode_loaded=True,
         spreadsheet_label=_spreadsheet_label(),
         mindnode_label=label,
@@ -4025,22 +3914,23 @@ def _init_combined_state(
     compilation is ~90 % of an app build, and the tests reuse one app across a
     module while re-initialising state per test.
 
-    Order matters: ``_init_studio_state`` populates the ``_sheet_context`` /
-    ``_worksheet`` globals that every sibling initialiser below reads.
+    Order matters: the sheet and filename overrides come before the sibling
+    initialisers, which resolve participants from them.
     """
     import composer_server
     import screenspace_server
     import transcripts_server
     import workflows_server
 
+    _init_studio_state()
     try:
-        _init_studio_state(worksheet)
+        open_sheet.open_worksheet(worksheet)
     except ValueError:
+        utils.error_print("Could not load spreadsheet data for Studio.")
         sys.exit(1)
     # CLI launches seed the meta and recents here; /api/spreadsheets/open does it itself.
     global _active_sheet_meta
     _active_sheet_meta = files.derive_sheet_meta(worksheet)
-    # Before the sibling initialisers below, which resolve participants.
     _seed_filename_overrides(_active_sheet_meta)
     if gspread_client is not None:
         _google_auth.client = gspread_client
@@ -4053,19 +3943,10 @@ def _init_combined_state(
         global _active_project_source
         _active_project_source = _active_sheet_meta
 
-    screenspace_server._init_screenspace_state(
-        sheet_context=_sheet_context,
-    )
-    transcripts_server._init_transcripts_state(
-        sheet_context=_sheet_context,
-    )
-    workflows_server._init_workflows_state(
-        sheet_context=_sheet_context,
-        worksheet=_worksheet,
-    )
-    composer_server._init_composer_state(
-        sheet_context=_sheet_context,
-    )
+    screenspace_server._init_screenspace_state()
+    transcripts_server._init_transcripts_state()
+    workflows_server._init_workflows_state()
+    composer_server._init_composer_state()
 
     # Inject the report agent's sheet/marks getters; import cycles rule out direct
     # imports.
@@ -4165,10 +4046,11 @@ def api_profile_stacks() -> FlaskResponse:
 
 
 def status() -> Response:
-    meta = _active_sheet_meta if _worksheet is not None else None
+    sheet_loaded = open_sheet.current().worksheet is not None
+    meta = _active_sheet_meta if sheet_loaded else None
     mn = _current_mindnode_doc()
     return ok(
-        sheet_loaded=_worksheet is not None,
+        sheet_loaded=sheet_loaded,
         startup_notice=(_startup_notice or {}).get("message", ""),
         startup_notice_source=(_startup_notice or {}).get("source_type", ""),
         # What record_project_session last stored, so the overlay's
@@ -4309,14 +4191,10 @@ def api_dirs_post() -> FlaskResponse:
             if moving:
                 _revalidate_cards()
                 _load_generated_output()
-                screenspace_server._init_screenspace_state(sheet_context=_sheet_context)
-                transcripts_server._init_transcripts_state(sheet_context=_sheet_context)
-                workflows_server._init_workflows_state(
-                    sheet_context=_sheet_context,
-                    worksheet=_worksheet,
-                    keep_video_watch=True,
-                )
-                composer_server._init_composer_state(sheet_context=_sheet_context)
+                screenspace_server._init_screenspace_state()
+                transcripts_server._init_transcripts_state()
+                workflows_server._init_workflows_state(keep_video_watch=True)
+                composer_server._init_composer_state()
 
     # Announce what actually moved, also when the other folder was refused.
     if moved:
@@ -4530,9 +4408,7 @@ def api_spreadsheets_preview() -> Response:
     Cost: one spreadsheet read (``get_all_values``) per (sheet, worksheet)
     pair, duplicating the read ``/api/spreadsheets/open`` does moments later.
     That duplication is deliberate — handing the parsed context off to the
-    open path would mean threading it through ``_swap_worksheet`` /
-    ``_init_studio_state`` (atomic swap, rollback contract) and opening a
-    staleness window between preview and open. The client caches per
+    open path would open a staleness window between the two. The client caches per
     ``type|id_or_path|worksheet|input_dir`` and must never poll this route.
     """
     type_ = (request.args.get("type") or "").strip()
@@ -4703,7 +4579,7 @@ def api_spreadsheets_open() -> FlaskResponse:
         return refusal
     if type_ == "mindnode":
         return _open_mindnode(id_or_path, project_name)
-    # A swap retires the scan and transcript workers.
+    # A batch or triggered run reads the sheet as each run starts.
     if _tool_work_busy():
         return err(_TOOL_BUSY_MESSAGE, 409)
     if type_ == "google" and _google_auth.client is None:
@@ -4728,18 +4604,11 @@ def api_spreadsheets_open() -> FlaskResponse:
         "label": label,
         "worksheet": loaded_worksheet,
     }
-    # Seed before the swap: blueprint re-inits resolve participants. Restored if
-    # the swap fails.
-    prev_overrides = config.FILENAME_OVERRIDES
-    _seed_filename_overrides(source)
     try:
         _swap_worksheet(new_ws)
-    except Exception as exc:
-        with config.SETTINGS_LOCK:
-            config.FILENAME_OVERRIDES = prev_overrides
-        if isinstance(exc, ValueError):
-            return err(str(exc), 500)
-        raise
+    except ValueError as exc:
+        return err(str(exc), 500)
+    _seed_filename_overrides(source)
     start_settings.record_recent_spreadsheet(type_, id_or_path, label, loaded_worksheet)
     start_settings.record_project_session(
         str(utils.get_effective_input_dir()),
@@ -4775,7 +4644,10 @@ def api_spreadsheets_close() -> FlaskResponse:
         _active_project_source = _active_sheet_meta
         _seed_filename_overrides(_active_project_source)
         collab.announce_study()
-        return ok(sheet_loaded=_worksheet is not None, mindnode_loaded=False)
+        return ok(
+            sheet_loaded=open_sheet.current().worksheet is not None,
+            mindnode_loaded=False,
+        )
     if _tool_work_busy():
         return err(_TOOL_BUSY_MESSAGE, 409)
     _swap_worksheet(None)
@@ -5796,7 +5668,7 @@ def serve_combined_app(
                 # A live desktop session shouldn't need to exit to see startup attribution.
                 profiling.report_startup()
         except BaseException as exc:
-            # BaseException on purpose: _init_studio_state calls sys.exit(1), and a
+            # BaseException on purpose: _init_combined_state may sys.exit(1), and a
             # swallowed SystemExit spins the boot page forever.
             boot_state["error"] = f"{type(exc).__name__}: {exc}"
             utils.error_print(

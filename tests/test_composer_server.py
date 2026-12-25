@@ -33,13 +33,8 @@ def co_app():
 def co_client(co_app, tmp_path, monkeypatch):
     # Seed module globals via monkeypatch so they auto-restore on teardown.
     monkeypatch.setattr(composer_server, "_manifest", composer_server._empty_manifest())
-    monkeypatch.setattr(composer_server, "_sheet_context", None)
     monkeypatch.setattr(composer_server, "_participants", [])
-    monkeypatch.setattr(
-        composer_server,
-        "_participant_source",
-        composer_server._fresh_participant_source(),
-    )
+    monkeypatch.setattr(composer_server, "_participants_key", ())
     monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path), raising=False)
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
 
@@ -1170,21 +1165,6 @@ def test_remux_routes_registered_on_composer(co_app):
     assert "/composer/api/remux/<pid>" in rules
 
 
-def test_repin_sheet_state_repoints_context(monkeypatch):
-    """Worksheet swaps go through repin_sheet_state, not a re-init.
-
-    The remux registration hands the blueprint ``lambda: _sheet_context``, so
-    this repoint is what keeps remux (and participant resolution) on the newly
-    opened sheet.
-    """
-    monkeypatch.setattr(composer_server, "_sheet_context", None)
-    sentinel = object()
-    composer_server.repin_sheet_state(sentinel)
-    assert composer_server._sheet_context is sentinel
-    composer_server.repin_sheet_state(None)
-    assert composer_server._sheet_context is None
-
-
 def test_combined_app_registers_composer(tmp_path, monkeypatch):
     import server
     import start_settings
@@ -1221,12 +1201,9 @@ def test_participants_are_cached_until_the_input_dir_changes(co_client, monkeypa
     assert len(calls) == 1
 
 
-def test_repin_sheet_state_invalidates_participants(co_client, monkeypatch):
+def test_a_filename_override_rebuilds_participants(co_client, monkeypatch):
     co_client.get("/composer/api/participants")
-    calls: list[int] = []
-    monkeypatch.setattr(
-        files, "resolve_participant_videos", lambda ctx: calls.append(1) or []
-    )
-    composer_server.repin_sheet_state(None)
+    monkeypatch.setattr(config, "FILENAME_OVERRIDES", {"P01": "other.mp4"})
+    monkeypatch.setattr(files, "resolve_participant_videos", lambda ctx: [])
     body = co_client.get("/composer/api/participants").get_json()
-    assert calls and body["participants"] == []
+    assert body["participants"] == []

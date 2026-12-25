@@ -268,7 +268,7 @@ _TEST_BASELINE: dict[str, int] = {
     "tests/test_shared_constants.py": 4,
     "tests/test_shot.py": 1,
     "tests/test_spreadsheet_generation.py": 4,
-    "tests/test_start_endpoints.py": 6,
+    "tests/test_start_endpoints.py": 5,
     "tests/test_start_overlay_source.py": 5,
     "tests/test_start_settings.py": 1,
     "tests/test_studio_api.py": 14,

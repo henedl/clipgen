@@ -3,9 +3,11 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from _open_sheet import set_sheet
 
 Flask = pytest.importorskip("flask").Flask
 import config
+import open_sheet
 import server
 import server_utils
 import utils
@@ -36,9 +38,6 @@ def studio_app():
 
 @pytest.fixture
 def client(studio_app, monkeypatch):
-    # Default: no worksheet/context loaded (error state)
-    monkeypatch.setattr(server, "_worksheet", None)
-    monkeypatch.setattr(server, "_sheet_context", None)
     monkeypatch.setattr(server, "_sheet_payload_cache", None)
     _set_artifacts(monkeypatch, [])
     monkeypatch.setattr(server, "_generated_reels", [])
@@ -653,7 +652,7 @@ def test_api_thumbnail_accepts_fractional_timestamp(client, monkeypatch, tmp_pat
 
     import video
 
-    monkeypatch.setattr(server, "_sheet_context", types.SimpleNamespace())
+    set_sheet(monkeypatch, context=types.SimpleNamespace())
     source = tmp_path / "study_P01.mp4"
     source.write_bytes(b"x")
     monkeypatch.setattr(server, "_resolve_participant_sources", lambda _p: [source])
@@ -675,24 +674,24 @@ def test_api_thumbnail_accepts_fractional_timestamp(client, monkeypatch, tmp_pat
 @pytest.mark.parametrize(
     "path,payload,context_attr,expected_err",
     [
-        ("/studio/api/generate", {"cells": []}, "_worksheet", "No cells"),
+        ("/studio/api/generate", {"cells": []}, "worksheet", "No cells"),
         (
             "/studio/api/generate",
             {"cells": ["P01.3"], "format": "pdf"},
-            "_worksheet",
+            "worksheet",
             "Invalid format",
         ),
-        ("/studio/api/reel", {"cells": []}, "_worksheet", "No cells"),
+        ("/studio/api/reel", {"cells": []}, "worksheet", "No cells"),
         (
             "/studio/api/gallery",
             {"participant": "", "format": "screen"},
-            "_sheet_context",
+            "context",
             "No participant",
         ),
         (
             "/studio/api/gallery",
             {"participant": "P01", "format": "clip"},
-            "_sheet_context",
+            "context",
             "Invalid format",
         ),
     ],
@@ -707,53 +706,25 @@ def test_api_thumbnail_accepts_fractional_timestamp(client, monkeypatch, tmp_pat
 def test_api_returns_400_for_invalid_input(
     client, monkeypatch, path, payload, context_attr, expected_err
 ):
-    monkeypatch.setattr(server, context_attr, object())
+    set_sheet(monkeypatch, **{context_attr: object()})
     resp = client.post(path, json=payload)
     assert resp.status_code == 400
     data = resp.get_json()
     assert expected_err in data["error"]
 
 
-def _isolate_sibling_sheet_state(monkeypatch):
-    """Refresh re-pins every blueprint; give each a throwaway slot to write."""
-    import composer_server
-    import screenspace_server
-    import transcripts_server
-    import workflows_server
-
-    monkeypatch.setattr(workflows_server, "_sheet_context", None)
-    monkeypatch.setattr(workflows_server, "_worksheet", None)
-    monkeypatch.setattr(composer_server, "_sheet_context", None)
-    monkeypatch.setattr(composer_server, "_participant_source", None)
-    sources = []
-    for module in (screenspace_server, transcripts_server):
-        source = {"sheet_context": None, "dir": "/videos", "mtime": 1}
-        monkeypatch.setattr(module, "_participant_source", source)
-        sources.append(source)
-    return workflows_server, composer_server, sources
-
-
 def test_api_sheet_refresh_success(client, monkeypatch):
     import spreadsheet
 
     fake_context = object()
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr(spreadsheet, "build_sheet_context", lambda ws: fake_context)
-    workflows_server, composer_server, sources = _isolate_sibling_sheet_state(
-        monkeypatch
-    )
 
     resp = client.post("/studio/api/sheet/refresh")
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["ok"] is True
-    assert server._sheet_context is fake_context
-    # Every sibling follows, or a workflow run cuts the pre-refresh timestamps.
-    assert workflows_server._sheet_context is fake_context
-    assert composer_server._sheet_context is fake_context
-    for source in sources:
-        assert source["sheet_context"] is fake_context
-        assert source["dir"] == ""  # forces the participant list to rebuild
+    assert open_sheet.current().context is fake_context
 
 
 def test_api_sheet_refresh_rereads_excel_workbook(client, monkeypatch, tmp_path):
@@ -770,13 +741,12 @@ def test_api_sheet_refresh_rereads_excel_workbook(client, monkeypatch, tmp_path)
         wb.save(path)
 
     write("1:23-1:45")
-    monkeypatch.setattr(server, "_worksheet", excel_io.open_excel_workbook(str(path)))
-    _isolate_sibling_sheet_state(monkeypatch)
+    set_sheet(monkeypatch, worksheet=excel_io.open_excel_workbook(str(path)))
     write("5:00-5:30")
 
     resp = client.post("/studio/api/sheet/refresh")
     assert resp.get_json()["ok"] is True
-    ctx = server._sheet_context
+    ctx = open_sheet.current().context
     assert ctx is not None
     assert ctx.sheet_data[2][1] == "5:00-5:30"
 
@@ -784,7 +754,7 @@ def test_api_sheet_refresh_rereads_excel_workbook(client, monkeypatch, tmp_path)
 def test_api_sheet_refresh_500_when_build_fails(client, monkeypatch):
     import spreadsheet
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr(spreadsheet, "build_sheet_context", lambda ws: None)
 
     resp = client.post("/studio/api/sheet/refresh")
@@ -804,7 +774,7 @@ def test_api_sheet_baseline_no_baseline_row(client, monkeypatch):
         baseline_row_idx=None,
         sheet_data=[["study"], ["ID", "P01", "P02"]],
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
 
     resp = client.get("/studio/api/sheet/baseline")
     assert resp.status_code == 200
@@ -827,7 +797,7 @@ def test_api_sheet_baseline_with_values(client, monkeypatch):
             ["Baseline time", "09:12:00", "09:15:30"],
         ],
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
 
     resp = client.get("/studio/api/sheet/baseline")
     assert resp.status_code == 200
@@ -850,7 +820,7 @@ def test_api_sheet_baseline_partial(client, monkeypatch):
             ["Baseline time", "09:12:00", "", "09:20:00"],
         ],
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
 
     resp = client.get("/studio/api/sheet/baseline")
     assert resp.status_code == 200
@@ -876,7 +846,7 @@ def test_api_sheet_baseline_tells_midnight_blank_and_unreadable_apart(
             ["Baseline time", "00:00:00", " ", "soon", "25:99"],
         ],
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
 
     raw = client.get("/studio/api/sheet/baseline").get_data(as_text=True)
     baselines = json.loads(raw)["baselines"]
@@ -893,7 +863,7 @@ def test_api_reel_highlights_duration_override(client, monkeypatch):
     """highlights_duration temporarily overrides config and is restored after."""
     import config
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     original = config.HIGHLIGHTS_REEL_DURATION_SECONDS
     captured = {}
 
@@ -920,7 +890,7 @@ def test_api_reel_highlights_duration_restored_on_error(client, monkeypatch):
     """Config is restored even if generate_list raises."""
     import config
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     original = config.HIGHLIGHTS_REEL_DURATION_SECONDS
 
     def raise_generate_list(ws, mode, *, ctx=None, reel_input):
@@ -958,7 +928,7 @@ def test_api_thumbnail_returns_jpeg(client, monkeypatch, tmp_path):
         filename_row_idx=None,
         sheet_data=[],
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
     monkeypatch.setattr(
         server, "_thumbnail_cache", server_utils.MediaCache(server._THUMBNAIL_CACHE_MAX)
     )
@@ -989,7 +959,7 @@ def test_api_thumbnail_caches(client, monkeypatch, tmp_path):
         filename_row_idx=None,
         sheet_data=[],
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
     monkeypatch.setattr(
         server, "_thumbnail_cache", server_utils.MediaCache(server._THUMBNAIL_CACHE_MAX)
     )
@@ -1085,7 +1055,7 @@ def test_api_generate_skips_existing_artifacts(client, monkeypatch, tmp_path):
     """Already-generated artifacts are returned without re-running process_clips."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
 
     # Create the artifact file on disk
@@ -1136,7 +1106,7 @@ def test_api_generate_regenerates_when_file_missing(client, monkeypatch, tmp_pat
     """If artifact file is missing from disk, regeneration proceeds normally."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
 
     # Artifact record exists but file does NOT
@@ -1183,7 +1153,7 @@ def test_api_generate_regenerates_when_titlecards_toggled(
     the stale record + file."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
 
     # Existing clip generated WITHOUT titlecards; file present on disk.
@@ -1241,7 +1211,7 @@ def test_api_generate_skips_when_titlecards_match(client, monkeypatch, tmp_path)
     """A cached clip whose titlecard state matches the request is reused."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr("config.TITLECARD_DURATION_SECONDS", 2)
 
@@ -1294,7 +1264,7 @@ def test_api_reel_regenerates_when_titlecards_toggled(client, monkeypatch, tmp_p
 
     import pipeline
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
 
     (tmp_path / "study_reel.mp4").write_bytes(b"old-reel")
@@ -1357,7 +1327,7 @@ def test_api_reel_keeps_the_old_reel_when_a_remake_fails(client, monkeypatch, tm
 
     import pipeline
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     (tmp_path / "study_reel.mp4").write_bytes(b"old-reel")
@@ -1396,7 +1366,7 @@ def test_api_reel_skips_existing_reel(client, monkeypatch, tmp_path):
 
     import pipeline
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
 
     # Create the reel file on disk
@@ -1510,7 +1480,7 @@ def test_api_generate_applies_time_overrides_and_forces_regen(
     matching cached artifact exists (cache is keyed only by cell/format)."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
 
     # A cached clip that would normally be reused (titlecards match the request).
@@ -1563,7 +1533,7 @@ def test_api_reel_applies_time_overrides(client, monkeypatch, tmp_path):
     """The pure-spreadsheet reel path honours edited in/out points."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server, "_generated_reels", [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
@@ -1602,7 +1572,7 @@ def test_api_reel_applies_time_overrides(client, monkeypatch, tmp_path):
 
 
 def test_api_gallery_404_when_video_not_found(client, monkeypatch):
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(server, "_resolve_participant_sources", lambda p: [])
     resp = client.post(
         "/studio/api/gallery",
@@ -1635,7 +1605,7 @@ def test_api_timeline_viewer_without_intake(client, monkeypatch):
     import viewer
 
     fake_ws = type("FakeWS", (), {"title": "Sheet1"})()
-    monkeypatch.setattr(server, "_worksheet", fake_ws)
+    set_sheet(monkeypatch, worksheet=fake_ws)
 
     fake_clips = [_viewer_clip()]
     fake_artifacts = [
@@ -1672,7 +1642,7 @@ def test_api_timeline_viewer_reuses_existing_clips(client, monkeypatch, tmp_path
     import utils
     import viewer
 
-    monkeypatch.setattr(server, "_worksheet", type("FakeWS", (), {"title": "S"})())
+    set_sheet(monkeypatch, worksheet=type("FakeWS", (), {"title": "S"})())
     monkeypatch.setattr(utils, "resolve_output_path", lambda name: tmp_path / name)
     (tmp_path / "obs.mp4").write_text("v")
     existing = {"id": "a5c2s0", "type": "clip", "file": "obs.mp4", "study": "s"}
@@ -1702,7 +1672,7 @@ def test_api_timeline_viewer_with_intake(client, monkeypatch):
     import viewer
 
     fake_ws = type("FakeWS", (), {"title": "Sheet1"})()
-    monkeypatch.setattr(server, "_worksheet", fake_ws)
+    set_sheet(monkeypatch, worksheet=fake_ws)
 
     fake_clips = [_viewer_clip()]
     sheet_artifacts = [
@@ -1799,7 +1769,7 @@ def test_api_timeline_viewer_cancel_discards_clips(client, monkeypatch, tmp_path
     import spreadsheet
     import utils
 
-    monkeypatch.setattr(server, "_worksheet", type("FakeWS", (), {"title": "S"})())
+    set_sheet(monkeypatch, worksheet=type("FakeWS", (), {"title": "S"})())
 
     clip_file = tmp_path / "clip_a1.mp4"
     clip_file.write_text("video-bytes")
@@ -1857,7 +1827,7 @@ def test_api_gallery_cancel_discards_captures(client, monkeypatch, tmp_path):
     import utils
     import video
 
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     (tmp_path / "v.mp4").write_text("v")
     cap_file = tmp_path / "gallery_0_05.png"
     cap_file.write_text("img")
@@ -1891,7 +1861,7 @@ def test_api_timeline_viewer_passes_cancel_flag(client, monkeypatch):
     import viewer
 
     fake_ws = type("FakeWS", (), {"title": "Sheet1"})()
-    monkeypatch.setattr(server, "_worksheet", fake_ws)
+    set_sheet(monkeypatch, worksheet=fake_ws)
 
     captured = {}
 
@@ -1924,7 +1894,7 @@ def test_api_timeline_viewer_short_circuits_after_cancel(client, monkeypatch):
     import viewer
 
     fake_ws = type("FakeWS", (), {"title": "Sheet1"})()
-    monkeypatch.setattr(server, "_worksheet", fake_ws)
+    set_sheet(monkeypatch, worksheet=fake_ws)
 
     def fake_process_clips(clips, **kw):
         server._timeline_viewer_cancel_event.set()
@@ -1961,7 +1931,7 @@ def test_api_gallery_short_circuits_after_cancel(client, monkeypatch, tmp_path):
 
     vid = tmp_path / "video.mp4"
     vid.write_bytes(b"x")
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(server, "_resolve_participant_sources", lambda p: [vid])
 
     def fake_captures(*a, **kw):
@@ -2002,7 +1972,7 @@ def test_api_timeline_viewer_discards_sheet_clips_on_cancel_during_intake(
     import viewer
 
     fake_ws = type("FakeWS", (), {"title": "Sheet1"})()
-    monkeypatch.setattr(server, "_worksheet", fake_ws)
+    set_sheet(monkeypatch, worksheet=fake_ws)
     monkeypatch.setattr(server, "_generated_artifacts", [])
 
     sheet_artifacts = [{"id": "a1", "type": "clip", "study": "s", "participant": "P01"}]
@@ -2053,7 +2023,7 @@ def test_api_gallery_short_circuits_when_cancelled_before_finalize(
 
     vid = tmp_path / "video.mp4"
     vid.write_bytes(b"x")
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(server, "_resolve_participant_sources", lambda p: [vid])
     monkeypatch.setattr(
         video,
@@ -2100,7 +2070,7 @@ def test_api_gallery_multi_video_captures_all_parts_with_global_times(
     b = tmp_path / "b.mp4"
     a.write_bytes(b"x")
     b.write_bytes(b"x")
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(server, "_resolve_participant_sources", lambda p: [a, b])
     monkeypatch.setattr(
         video,
@@ -2159,7 +2129,7 @@ def test_api_gallery_multi_video_intervals_globally_aligned(
     b = tmp_path / "b.mp4"
     a.write_bytes(b"x")
     b.write_bytes(b"x")
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(server, "_resolve_participant_sources", lambda p: [a, b])
     # Part 1 is 95s (not a multiple of the 10s interval); part 2 starts at 95.
     monkeypatch.setattr(
@@ -2210,7 +2180,7 @@ def test_api_timeline_viewer_returns_409_when_busy(client, monkeypatch):
     """A second timeline-viewer build is rejected while one holds the slot, so
     the two builds can't clobber the shared cancel event."""
     fake_ws = type("FakeWS", (), {"title": "Sheet1"})()
-    monkeypatch.setattr(server, "_worksheet", fake_ws)
+    set_sheet(monkeypatch, worksheet=fake_ws)
     assert server._try_claim_busy("timeline_viewer")
     try:
         resp = client.post("/studio/api/timeline-viewer", json={})
@@ -2222,7 +2192,7 @@ def test_api_timeline_viewer_returns_409_when_busy(client, monkeypatch):
 
 def test_api_gallery_returns_409_when_busy(client, monkeypatch):
     """A second gallery build is rejected while one holds the slot."""
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     assert server._try_claim_busy("gallery")
     try:
         resp = client.post(
@@ -2513,7 +2483,7 @@ def test_api_sheet_returns_titlecard_defaults(client, monkeypatch):
         first_data_row_idx=2,
         sheet_data=[["study"], ["ID", "P01", "Observation", "Category"]],
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
 
     resp = client.get("/studio/api/sheet")
     assert resp.status_code == 200
@@ -2549,7 +2519,7 @@ def test_api_sheet_exposes_keyword_annotations(client, monkeypatch):
         first_data_row_idx=1,
         sheet_data=sheet_data,
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
 
     resp = client.get("/studio/api/sheet")
     assert resp.status_code == 200
@@ -2598,7 +2568,7 @@ def test_api_sheet_marks_valid_timestamps_only(client, monkeypatch):
         first_data_row_idx=1,
         sheet_data=sheet_data,
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
 
     resp = client.get("/studio/api/sheet")
     assert resp.status_code == 200
@@ -2647,7 +2617,7 @@ def test_sheet_observation_rows_apply_baseline(monkeypatch):
         first_data_row_idx=1,
         sheet_data=sheet_data,
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
     monkeypatch.setattr(server, "_sheet_payload_cache", None)
 
     rows = {(r["participant"], r["row"]): r for r in server._sheet_observation_rows()}
@@ -2696,7 +2666,7 @@ def test_api_sheet_reuses_derived_payload_for_same_context(client, monkeypatch):
         parse_calls["timestamps"] += 1
         return [("0:10", "0:20")]
 
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
     monkeypatch.setattr(
         server.utils, "parse_cell_annotations", fake_parse_cell_annotations
     )
@@ -2744,9 +2714,7 @@ def test_api_sheet_refresh_invalidates_derived_payload(client, monkeypatch):
         parse_calls["timestamps"] += 1
         return [tuple(value.split("-", 1))]
 
-    monkeypatch.setattr(server, "_worksheet", object())
-    monkeypatch.setattr(server, "_sheet_context", old_ctx)
-    _isolate_sibling_sheet_state(monkeypatch)
+    set_sheet(monkeypatch, worksheet=object(), context=old_ctx)
     monkeypatch.setattr(server.spreadsheet, "build_sheet_context", lambda ws: new_ctx)
     monkeypatch.setattr(
         server.utils, "parse_cell_annotations", fake_parse_cell_annotations
@@ -2763,7 +2731,7 @@ def test_api_sheet_refresh_invalidates_derived_payload(client, monkeypatch):
     assert parse_calls == {"annotations": 2, "timestamps": 2}
 
 
-def test_api_sheet_version_cursor_skips_rows_until_context_swaps(client):
+def test_api_sheet_version_cursor_skips_rows_until_context_swaps(client, monkeypatch):
     """A matching ?sheet_version= gets a slim unchanged reply; a swap invalidates it."""
     import types
 
@@ -2786,198 +2754,26 @@ def test_api_sheet_version_cursor_skips_rows_until_context_swaps(client):
             sheet_data=sheet_data,
         )
 
-    server._set_sheet_context(make_context("old obs"))
-    try:
-        first = client.get("/studio/api/sheet").get_json()
-        version = first["sheet_version"]
-        assert first["rows"][0]["observation"] == "old obs"
-        assert "sheet_unchanged" not in first
+    set_sheet(monkeypatch, context=make_context("old obs"))
+    first = client.get("/studio/api/sheet").get_json()
+    version = first["sheet_version"]
+    assert first["rows"][0]["observation"] == "old obs"
+    assert "sheet_unchanged" not in first
 
-        same = client.get(f"/studio/api/sheet?sheet_version={version}").get_json()
-        assert same["ok"] and same["sheet_loaded"] is True
-        assert same["sheet_unchanged"] is True
-        assert same["sheet_version"] == version
-        assert "rows" not in same and "participants" not in same
-        assert "config" in same  # live settings still ride along
+    same = client.get(f"/studio/api/sheet?sheet_version={version}").get_json()
+    assert same["ok"] and same["sheet_loaded"] is True
+    assert same["sheet_unchanged"] is True
+    assert same["sheet_version"] == version
+    assert "rows" not in same and "participants" not in same
+    assert "config" in same  # live settings still ride along
 
-        stale = client.get("/studio/api/sheet?sheet_version=not-a-number").get_json()
-        assert stale["rows"][0]["observation"] == "old obs"
+    stale = client.get("/studio/api/sheet?sheet_version=not-a-number").get_json()
+    assert stale["rows"][0]["observation"] == "old obs"
 
-        server._set_sheet_context(make_context("new obs"))
-        swapped = client.get(f"/studio/api/sheet?sheet_version={version}").get_json()
-        assert swapped["sheet_version"] != version
-        assert swapped["rows"][0]["observation"] == "new obs"
-    finally:
-        server._set_sheet_context(None)
-
-
-def test_swap_worksheet_rollback_clears_sheet_payload_cache(monkeypatch):
-    """A failed sheet swap must not leave the attempted sheet payload cached."""
-    import types
-
-    import spreadsheet
-
-    prev_ctx = spreadsheet.SheetContext(
-        sheet_data=[["ID"]],
-        id_cell=types.SimpleNamespace(row=1, col=1),
-        observation_cell=types.SimpleNamespace(row=1, col=1),
-        category_cell=types.SimpleNamespace(row=1, col=1),
-        num_participants=0,
-        study_name="previous",
-    )
-    attempted_ctx = spreadsheet.SheetContext(
-        sheet_data=[["ID"]],
-        id_cell=types.SimpleNamespace(row=1, col=1),
-        observation_cell=types.SimpleNamespace(row=1, col=1),
-        category_cell=types.SimpleNamespace(row=1, col=1),
-        num_participants=0,
-        study_name="attempted",
-    )
-
-    def fake_init_studio_state(new_worksheet):
-        server._worksheet = new_worksheet
-        server._sheet_context = attempted_ctx
-        server._sheet_payload_cache = (attempted_ctx, {"participants": [], "rows": []})
-
-    def fail_screenspace_init(**kwargs):
-        raise RuntimeError("screenspace failed")
-
-    monkeypatch.setattr(server, "_worksheet", object())
-    monkeypatch.setattr(server, "_sheet_context", prev_ctx)
-    monkeypatch.setattr(server, "_sheet_payload_cache", (prev_ctx, {}))
-    monkeypatch.setattr(server, "_generated_artifacts", [])
-    monkeypatch.setattr(server, "_generated_reels", [])
-    monkeypatch.setattr(server, "_init_studio_state", fake_init_studio_state)
-
-    import screenspace_server
-    import transcripts_server
-
-    monkeypatch.setattr(
-        screenspace_server, "_init_screenspace_state", fail_screenspace_init
-    )
-    monkeypatch.setattr(
-        transcripts_server, "_init_transcripts_state", lambda **kw: None
-    )
-
-    with pytest.raises(RuntimeError, match="screenspace failed"):
-        server._swap_worksheet(object())
-
-    assert server._sheet_context is prev_ctx
-    assert server._sheet_payload_cache is None
-
-
-def test_swap_worksheet_repins_workflows_and_composer(monkeypatch):
-    """All five blueprints follow the swap, not just the three with a full init.
-
-    Workflows and Composer used to keep whatever sheet the *process* started
-    with — none, on a desktop launch — so a spreadsheet opened from the Start
-    overlay never reached a run's NodeContext or Composer's participant list.
-    """
-    import types
-
-    import composer_server
-    import screenspace_server
-    import spreadsheet
-    import transcripts_server
-    import workflows_server
-
-    new_ctx = spreadsheet.SheetContext(
-        sheet_data=[["ID"]],
-        id_cell=types.SimpleNamespace(row=1, col=1),
-        observation_cell=types.SimpleNamespace(row=1, col=1),
-        category_cell=types.SimpleNamespace(row=1, col=1),
-        num_participants=0,
-        study_name="opened",
-    )
-    new_ws = object()
-
-    def fake_init_studio_state(worksheet):
-        server._worksheet = worksheet
-        server._sheet_context = new_ctx if worksheet is not None else None
-
-    monkeypatch.setattr(server, "_worksheet", None)
-    monkeypatch.setattr(server, "_sheet_context", None)
-    monkeypatch.setattr(server, "_generated_artifacts", [])
-    monkeypatch.setattr(server, "_generated_reels", [])
-    monkeypatch.setattr(server, "_init_studio_state", fake_init_studio_state)
-    monkeypatch.setattr(
-        screenspace_server, "_init_screenspace_state", lambda **kw: None
-    )
-    monkeypatch.setattr(
-        transcripts_server, "_init_transcripts_state", lambda **kw: None
-    )
-    monkeypatch.setattr(workflows_server, "_sheet_context", None)
-    monkeypatch.setattr(workflows_server, "_worksheet", None)
-    monkeypatch.setattr(composer_server, "_sheet_context", None)
-
-    server._swap_worksheet(new_ws)
-
-    assert workflows_server._sheet_context is new_ctx
-    assert workflows_server._worksheet is new_ws
-    assert composer_server._sheet_context is new_ctx
-
-    # ...and closing has to clear them again, or both keep a dead worksheet.
-    server._swap_worksheet(None)
-
-    assert workflows_server._sheet_context is None
-    assert workflows_server._worksheet is None
-    assert composer_server._sheet_context is None
-
-
-def test_swap_worksheet_rollback_restores_workflows_and_composer(monkeypatch):
-    """A failed swap must leave the sister blueprints on the prior sheet, not
-    the half-applied one."""
-    import types
-
-    import composer_server
-    import screenspace_server
-    import spreadsheet
-    import workflows_server
-
-    prev_ctx = spreadsheet.SheetContext(
-        sheet_data=[["ID"]],
-        id_cell=types.SimpleNamespace(row=1, col=1),
-        observation_cell=types.SimpleNamespace(row=1, col=1),
-        category_cell=types.SimpleNamespace(row=1, col=1),
-        num_participants=0,
-        study_name="previous",
-    )
-    prev_ws = object()
-
-    attempted_ctx = spreadsheet.SheetContext(
-        sheet_data=[["ID"]],
-        id_cell=types.SimpleNamespace(row=1, col=1),
-        observation_cell=types.SimpleNamespace(row=1, col=1),
-        category_cell=types.SimpleNamespace(row=1, col=1),
-        num_participants=0,
-        study_name="attempted",
-    )
-
-    def fake_init_studio_state(worksheet):
-        server._worksheet = worksheet
-        server._sheet_context = attempted_ctx
-
-    monkeypatch.setattr(server, "_worksheet", prev_ws)
-    monkeypatch.setattr(server, "_sheet_context", prev_ctx)
-    monkeypatch.setattr(server, "_sheet_payload_cache", None)
-    monkeypatch.setattr(server, "_generated_artifacts", [])
-    monkeypatch.setattr(server, "_generated_reels", [])
-    monkeypatch.setattr(server, "_init_studio_state", fake_init_studio_state)
-
-    def _boom(**kwargs):
-        raise RuntimeError("screenspace failed")
-
-    monkeypatch.setattr(screenspace_server, "_init_screenspace_state", _boom)
-    monkeypatch.setattr(workflows_server, "_sheet_context", prev_ctx)
-    monkeypatch.setattr(workflows_server, "_worksheet", prev_ws)
-    monkeypatch.setattr(composer_server, "_sheet_context", prev_ctx)
-
-    with pytest.raises(RuntimeError, match="screenspace failed"):
-        server._swap_worksheet(object())
-
-    assert workflows_server._sheet_context is prev_ctx
-    assert workflows_server._worksheet is prev_ws
-    assert composer_server._sheet_context is prev_ctx
+    set_sheet(monkeypatch, context=make_context("new obs"))
+    swapped = client.get(f"/studio/api/sheet?sheet_version={version}").get_json()
+    assert swapped["sheet_version"] != version
+    assert swapped["rows"][0]["observation"] == "new obs"
 
 
 def test_api_generate_passes_titlecard_options_to_pipeline(client, monkeypatch):
@@ -2986,7 +2782,7 @@ def test_api_generate_passes_titlecard_options_to_pipeline(client, monkeypatch):
 
     import config
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
     captured = {}
@@ -3041,7 +2837,7 @@ def test_api_generate_titlecard_options_on_pipeline_error(client, monkeypatch):
 
     import config
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
 
@@ -3079,7 +2875,7 @@ def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
 
     import config
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     original_enabled = config.TITLECARD_IMAGE
     original_duration = config.TITLECARD_DURATION_SECONDS
     captured = {}
@@ -3885,7 +3681,7 @@ def test_api_reel_streams_progress_events(client, monkeypatch, tmp_path):
     """
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     # Prevent the skip-existing-reel branch from short-circuiting the stream.
     monkeypatch.setattr(server, "_generated_reels", [])
@@ -4123,7 +3919,7 @@ def _fake_reel_clip():
 
 def _setup_api_reel(monkeypatch, tmp_path, *, clips=None):
     """Shared mocks for /api/reel tests."""
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server, "_generated_reels", [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
@@ -4510,7 +4306,7 @@ def test_api_generate_persists_artifacts_after_disconnect(
     import threading
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     _set_artifacts(monkeypatch, [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
@@ -4658,7 +4454,7 @@ def test_api_job_status_reflects_generate_progress(client, monkeypatch, tmp_path
     import threading
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     _set_artifacts(monkeypatch, [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
@@ -4730,7 +4526,7 @@ def _setup_single_cell_generate(monkeypatch, tmp_path, cell_value, *, generated=
     """Wire /api/generate down to one P01.5 cell holding *cell_value*."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     _set_artifacts(monkeypatch, [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
@@ -4903,7 +4699,7 @@ def test_api_generate_explicit_cancel_still_works(client, monkeypatch, tmp_path)
     import threading
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     _set_artifacts(monkeypatch, [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
@@ -4972,7 +4768,7 @@ def test_api_generate_discards_artifacts_completed_after_cancel(
     drop its produced artifact (no manifest append, file unlinked)."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr(server, "_generated_artifacts", [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr(server, "_find_existing_artifacts", lambda *a, **kw: [])
@@ -5354,7 +5150,7 @@ def test_scrubber_media_404_when_no_sheet(client, path):
     "query", ["", "?start=5&end=5", "?start=5&end=2", "?start=abc&end=9"]
 )
 def test_scrubber_media_400_on_bad_window(client, monkeypatch, path, query):
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     resp = client.get(path + query)
     assert resp.status_code == 400
     assert resp.get_json()["ok"] is False
@@ -5363,7 +5159,7 @@ def test_scrubber_media_400_on_bad_window(client, monkeypatch, path, query):
 def test_api_sprite_happy_path(client, monkeypatch):
     from pathlib import Path
 
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(
         server, "_resolve_clip_media_source", lambda p, s: (Path("/nope.mp4"), 0.0)
     )
@@ -5381,7 +5177,7 @@ def test_api_sprite_seeks_only_long_clips(client, monkeypatch):
     """Short clips decode in one pass; long ones seek per frame (O(frames))."""
     from pathlib import Path
 
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(
         server, "_resolve_clip_media_source", lambda p, s: (Path("/nope.mp4"), 0.0)
     )
@@ -5401,7 +5197,7 @@ def test_api_sprite_seeks_only_long_clips(client, monkeypatch):
 def test_api_clip_audio_happy_path(client, monkeypatch):
     from pathlib import Path
 
-    monkeypatch.setattr(server, "_sheet_context", object())
+    set_sheet(monkeypatch, context=object())
     monkeypatch.setattr(
         server, "_resolve_clip_media_source", lambda p, s: (Path("/nope.mp4"), 0.0)
     )
@@ -5641,7 +5437,7 @@ def test_api_generate_regenerates_when_cached_span_differs(
     """A cached trim must not answer a request for the untrimmed cell."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     (tmp_path / "clip.mp4").write_bytes(b"video")
@@ -5676,7 +5472,7 @@ def test_api_generate_cancel_during_sheet_fetch_counts(client, monkeypatch, tmp_
     """A Cancel during the sheet fetch stops the build and keeps the old cache."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     (tmp_path / "trimmed.mp4").write_bytes(b"video")
@@ -5718,7 +5514,7 @@ def test_api_generate_keeps_the_old_clip_without_a_model(client, monkeypatch, tm
 
     import transcripts
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr("config.INPUT_DIR", str(tmp_path))
@@ -5759,7 +5555,7 @@ def test_api_generate_replaces_only_the_segments_it_cut(client, monkeypatch, tmp
     """A failed segment keeps its old clip; the one that cut replaces its own."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr("config.INPUT_DIR", str(tmp_path))
@@ -5812,7 +5608,7 @@ def test_api_reel_cancel_during_sheet_fetch_stops_early(client, monkeypatch):
     """A Cancel during the reel's sheet fetch ends the build before any work."""
     import types
 
-    monkeypatch.setattr(server, "_worksheet", object())
+    set_sheet(monkeypatch, worksheet=object())
     cell = types.SimpleNamespace(row=5, col=2)
 
     def fetch_then_cancel(ws, mode, **kw):

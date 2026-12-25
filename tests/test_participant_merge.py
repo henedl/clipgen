@@ -200,7 +200,7 @@ def test_does_not_mutate_the_discovery_cache(input_dir):
 def test_refresh_is_a_noop_before_init(monkeypatch, module_name):
     module = __import__(module_name)
     pinned = [{"id": "P99", "video_paths": ["/tmp/x.mp4"], "has_video": False}]
-    # _participant_source is already None (conftest's _clear_participant_source).
+    # conftest already set _participants_key to None.
     monkeypatch.setattr(module, "_participants", pinned)
 
     module._refresh_participants()
@@ -225,8 +225,8 @@ def test_refresh_picks_up_a_new_file(monkeypatch, input_dir, module_name, bp_nam
     monkeypatch.setattr(module, "_participants", [])
     monkeypatch.setattr(
         module,
-        "_participant_source",
-        {"sheet_context": None, "dir": "", "mtime": None},
+        "_participants_key",
+        (),
     )
     module._refresh_participants()
     assert [p["id"] for p in module._participants] == ["P01"]
@@ -255,8 +255,8 @@ def test_turning_sharing_on_drops_videos_outside_the_study(monkeypatch, input_di
     monkeypatch.setattr(screenspace_server, "_participants", [])
     monkeypatch.setattr(
         screenspace_server,
-        "_participant_source",
-        {"sheet_context": None, "dir": "", "mtime": None},
+        "_participants_key",
+        (),
     )
     for sharing, folders, found in (
         (False, [], True),
@@ -282,8 +282,8 @@ def test_screenspace_path_lookup_refreshes(monkeypatch, input_dir):
     monkeypatch.setattr(screenspace_server, "_participants", [])
     monkeypatch.setattr(
         screenspace_server,
-        "_participant_source",
-        {"sheet_context": None, "dir": "", "mtime": None},
+        "_participants_key",
+        (),
     )
     screenspace_server._refresh_participants()
     assert screenspace_server._participant_video_paths("P99") == []
