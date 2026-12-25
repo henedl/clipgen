@@ -307,6 +307,7 @@ class Engine:
     def _recognize_both_ways(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
         """Read each crop as it is; a low score also tries it upside down."""
         texts = self._recognize(crops)
+        # Accepted: upside-down "86" confidently reads "98"; upright numbers come first.
         for i, (_text, score) in enumerate(texts):
             # Scores stop at 1, so nothing can beat a higher one by enough.
             if score < 1 - TURN_GAIN:
