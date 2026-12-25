@@ -415,6 +415,15 @@ def test_activity_records_each_call(project):
     assert agent_tools.recent_activity(since=2) == []
 
 
+def test_the_loops_repeated_reads_are_one_activity(project):
+    for _poll in range(3):
+        agent_tools.call_tool("get_project", {}, agent_loop.ACTOR)
+    assert len(agent_tools.recent_activity()) == 1
+    _call("get_project")
+    _call("get_project")
+    assert len(agent_tools.recent_activity()) == 3
+
+
 # ---- get_project / describe_detector ----
 
 
@@ -802,6 +811,7 @@ class _FakeWorker:
         self.task = task
         self.reads_until_done = reads_until_done
         self.cancelled = []
+        self.is_paused = False
 
     def get_task(self, task_id):
         if task_id != self.task["id"]:
@@ -954,6 +964,15 @@ def test_cancel_scan_only_stops_its_own(scan):
 
 def _excluded():
     return {e["id"] for e in screenspace_server._manifest["events"] if e["excluded"]}
+
+
+def test_a_scan_held_by_a_paused_queue_reads_as_paused(scan):
+    # Pausing leaves waiting tasks "queued"; the loop would wait on them.
+    scan.task["status"] = "queued"
+    scan.is_paused = True
+    held = _call("get_scan", task_id="ss_a")
+    assert held["status"] == "paused"
+    assert "queue is paused" in held["hint"]
 
 
 def test_exclude_events_hides_and_restores(scan):
@@ -1405,6 +1424,17 @@ def test_a_study_wide_search_follows_the_setting(project, monkeypatch, agent, re
         assert (wide["results"], wide["unchecked"]) == ([], ["P01"])
     else:
         assert ("unchecked" not in wide, wide["total_count"]) == (True, 1)
+
+
+@pytest.mark.parametrize("query", ["button", "zebra"])
+def test_a_study_wide_search_says_what_it_left_out(project, query):
+    _unscreen()
+    wide = _call("search_transcript", query=query)
+    # Named with or without a hit: a hit would tell what the text says.
+    assert (wide["unchecked"], wide["total_count"]) == (["P01"], 0)
+    assert "Redact has not checked P01" in wide["hint"]
+    # P02 has no transcript; that hint stays.
+    assert "start_transcription" in wide["hint"]
 
 
 def test_events_need_no_transcript_check(project):
@@ -1871,6 +1901,23 @@ def test_start_transcription_queues_tagged_tasks(project, monkeypatch):
     assert write == [
         {"kind": "transcription", "id": queued[0]["id"], "participant": "P02"}
     ]
+
+
+def test_start_transcription_names_one_already_running(project, monkeypatch):
+    monkeypatch.setattr(transcripts_server, "untranscribed", lambda: {"P02": "running"})
+    monkeypatch.setattr(transcripts_server, "queue_transcription", lambda *a, **k: [])
+    result = _call("start_transcription", participants=["P01", "P02"])
+    assert (result["queued"], result["running"]) == ([], ["P02"])
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_start_transcription_names_one_being_redacted(project, monkeypatch, required):
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    monkeypatch.setattr(transcripts_server, "queue_transcription", lambda *a, **k: [])
+    _set_state("redacting", monkeypatch)
+    result = _call("start_transcription", participants=["P01"])
+    # Readable at once when the setting is off.
+    assert result["running"] == (["P01"] if required else [])
 
 
 def test_get_project_names_a_running_transcription(project, monkeypatch):
