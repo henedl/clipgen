@@ -18,6 +18,7 @@ etc.) are reset around each test so order doesn't matter.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -1332,6 +1333,60 @@ def test_google_auth_records_thread_error(client, monkeypatch):
     assert server._google_auth.client is None
     assert "creds missing" in server._google_auth.error
     assert server._google_auth.in_flight is False
+
+
+def test_rejected_google_sign_in_asks_to_connect_again(client, monkeypatch, tmp_path):
+    """An expired sign-in shows Connect, and Connect replaces the dead token."""
+    import cli
+    import google_api
+    from google.auth.exceptions import RefreshError
+
+    def _rejected(_client):
+        raise RefreshError("invalid_grant", {"error": "invalid_grant"})
+
+    token = tmp_path / "authorized_user.json"
+    token.write_text("{}")
+    monkeypatch.setattr("gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", str(token))
+    monkeypatch.setattr(google_api, "get_all_spreadsheet_meta", _rejected)
+    server._google_auth.client = object()
+
+    body = client.get("/api/spreadsheets/google").get_json()
+    assert body["authenticated"] is False
+    assert body["auth_error"] == google_api.SIGN_IN_EXPIRED
+    assert body["credentials_paths"]
+    assert token.exists(), "only a Connect click may remove the saved sign-in"
+
+    done = threading.Event()
+
+    def _sign_in():
+        assert not token.exists()
+        done.set()
+        return object()
+
+    monkeypatch.setattr(cli, "authenticate_google", _sign_in)
+    client.post("/api/spreadsheets/google/auth", json={})
+    assert done.wait(5)
+
+
+@pytest.mark.parametrize("route", ["google", "worksheets", "open"])
+def test_no_internet_keeps_the_google_sign_in(client, monkeypatch, route):
+    import google_api
+    from google.auth.exceptions import TransportError
+
+    def _offline(_client):
+        raise TransportError("Max retries exceeded")
+
+    monkeypatch.setattr(google_api, "get_all_spreadsheet_meta", _offline)
+    server._google_auth.client = object()
+    source = {"type": "google", "id_or_path": "Alpha"}
+    if route == "open":
+        body = client.post("/api/spreadsheets/open", json=source).get_json()
+    else:
+        body = client.get(f"/api/spreadsheets/{route}", query_string=source).get_json()
+
+    assert "Check your internet" in (body.get("auth_error") or body["error"])
+    assert server._google_auth.client is not None
+    assert server._google_auth.expired is False
 
 
 # ---------- sheet-switch guard during active generation ---------------------

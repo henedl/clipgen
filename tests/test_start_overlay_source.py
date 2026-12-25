@@ -220,6 +220,20 @@ def test_refresh_always_clears_its_spinner():
     assert helper.index(".catch(") < helper.index('classList.remove("is-spinning")')
 
 
+def test_only_the_google_tab_loads_the_google_list():
+    """Opening the Start page must not contact Google; choosing the tab does."""
+    src = strip_comments(read("start-overlay.js"))
+
+    def body(name: str) -> str:
+        found = src[src.index(f"function {name}(") :]
+        return found[: found.index("\n  function ")]
+
+    assert "Google" not in body("refresh")
+    assert 'if (name === "google")' in body("setTab")
+    # Its definition, the tab, and the Refresh button.
+    assert src.count("loadGoogleSheets(") == 3
+
+
 def test_failed_listings_leave_the_panels_usable():
     """A rejected fetch must not strand a panel in its loading state."""
     src = strip_comments(read("start-overlay.js"))

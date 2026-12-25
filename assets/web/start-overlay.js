@@ -79,6 +79,7 @@
     licensesLoaded: false,
     licenseComponents: [],
     googleSheets: [],
+    googleListLoad: null,   // promise of the newest tab-triggered list load
     // Last unauthenticated Google payload (credentials paths, setup link); the auth poll re-renders without one.
     googleCreds: null,
     excelFiles: [],
@@ -910,6 +911,8 @@
     }
     clearSheetError();
     applyFieldStates();
+    // Choosing Google loads its list; opening the Start page must not.
+    if (name === "google") state.googleListLoad = loadGoogleSheets();
   }
 
   function setStartTab(name) {
@@ -1757,8 +1760,10 @@
   // force=true re-lists from Drive instead of the server's 5-minute cache (Refresh button).
   function loadGoogleSheets(force) {
     if (!els.googleStatus) return Promise.resolve();
-    setStatusShimmer(els.googleStatus, "Checking authentication…");
-    setHidden(els.googlePicker, true);
+    // A list already on the page stays usable while the new one loads.
+    var had = (state.googleSheets || []).length > 0;
+    setStatusShimmer(els.googleStatus, had ? "Refreshing…" : "Loading your Google Sheets…");
+    setHidden(els.googlePicker, !had);
     var url = "/api/spreadsheets/google" + (force ? "?refresh=true" : "");
     return apiGet(url).then(function (g) {
       if (!g.authenticated) {
@@ -1767,7 +1772,7 @@
       }
       if (g.auth_error) {
         // Signed in, but Drive didn't answer (rate limit, network).
-        keepPreviousGoogleList("Google: " + g.auth_error);
+        keepPreviousGoogleList(g.auth_error);
         return;
       }
       showGoogleSheets(g.sheets);
@@ -1941,6 +1946,14 @@
     if (state.selection && state.selection.type === "google") {
       highlightSelection("google", state.selection.id_or_path);
     }
+  }
+
+  // An open sheet missing from the list shows in the paste field instead.
+  function showUnlistedSheet(idOrPath) {
+    var sel = state.selection;
+    if (!sel || sel.type !== "google" || sel.id_or_path !== idOrPath) return;
+    var listed = state.googleSheets.some(function (sheet) { return sheet.name === idOrPath; });
+    if (!listed && !els.googlePaste.value) els.googlePaste.value = idOrPath;
   }
 
   // Google options key on data-id, file options on data-path.
@@ -2668,12 +2681,11 @@
   }
 
   function refresh() {
-    // Concurrent: the Drive call must not queue the local panels; only the prefill waits.
+    // Local panels only; the Google list waits for its tab (see setTab).
     Promise.all([
       loadStatus(true),
       loadDirs(),
       loadStartSettings(),
-      loadGoogleSheets(),
       loadFileList("excel"),
       loadFileList("mindnode"),
     ])
@@ -2709,11 +2721,7 @@
         worksheet: s.spreadsheet_worksheet || "",
       });
       if (s.spreadsheet_type === "google" && els.googlePaste) {
-        // Not in the listed sheets: show the identifier in the paste field instead.
-        var matches = (state.googleSheets || []).some(function (sheet) {
-          return sheet.name === s.spreadsheet_id_or_path;
-        });
-        if (!matches) els.googlePaste.value = s.spreadsheet_id_or_path;
+        state.googleListLoad.then(function () { showUnlistedSheet(s.spreadsheet_id_or_path); });
       } else if (s.spreadsheet_type === "excel" && els.excelPaste) {
         var inList = (state.excelFiles || []).some(function (f) {
           return f.path === s.spreadsheet_id_or_path;
@@ -2722,6 +2730,7 @@
       }
     } else if (s.sheet_loaded) {
       // CLI-loaded sheet without meta: baseline as no-sheet so the dirty glow doesn't misfire.
+      setTab(state.activeTab);
       state.baseline.sheetTab = state.activeTab;
       state.baseline.sheetKey = "";
     } else if (s.startup_notice) {
