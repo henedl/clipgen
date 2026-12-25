@@ -3,10 +3,8 @@
 import numpy as np
 import pytest
 
-import config
 import screenspace_frames
 import screenspace_scans
-import screenspace_server
 import screenspace_tools
 from screenspace_primitives import _RunGate
 
@@ -222,10 +220,9 @@ class TestToolLayer:
         )
         assert kwargs[kwarg] == 3
 
-    def test_server_clamps_and_drops_zero(self):
-        params = screenspace_server._coerce_task_params("change", {"min_hold": 999})
-        assert params["min_hold"] == config.SCREENSPACE_MIN_HOLD_MAX_SECONDS
-        params = screenspace_server._coerce_task_params(
-            "color", {"target_color": {"h": 0, "s": 255, "v": 255}, "min_hold": 0}
-        )
-        assert "min_hold" not in params
+    def test_check_params_limits_and_drops_zero(self):
+        with pytest.raises(ValueError, match="min_hold must be at most"):
+            screenspace_tools.check_params("change", {"min_hold": 999})
+        params = {"min_hold": 0}
+        screenspace_tools.check_params("change", params)
+        assert params == {}
