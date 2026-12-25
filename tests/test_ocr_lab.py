@@ -2,6 +2,7 @@
 
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -149,6 +150,15 @@ def test_page_takes_only_its_own_requests(lab, tmp_path):
     assert client.post("/api/collect", json=wanted).status_code == 400
     assert client.get("/", headers={"Host": "evil.example"}).status_code == 403
     assert client.post("/api/score", data="x").status_code == 415
+
+
+def test_a_second_job_waits(lab, monkeypatch):
+    client, gate = lab[2], threading.Event()
+    monkeypatch.setattr(ocr_lab, "run_score", lambda *a: gate.wait(5))
+    assert client.post("/api/score", json={}).status_code == 200
+    # The page follows the running job when it sees this code.
+    assert client.post("/api/score", json={}).status_code == 409
+    gate.set()
 
 
 def test_samples_stay_out_of_the_repo():

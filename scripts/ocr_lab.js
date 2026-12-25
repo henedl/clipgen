@@ -21,13 +21,19 @@
     return fetch(path, body === undefined ? {} : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     }).then(function (r) {
-      if (!r.ok) throw new Error(r.status);
+      if (!r.ok) throw r.status;
       note.textContent = "";
       return r.json();
     }).catch(function (err) {
-      note.textContent = "Not saved. Start the tool again.";
+      note.textContent = err instanceof TypeError ? "The tool is not running. Start it again."
+        : err === 400 ? "The recordings changed. Reload the page."
+        : "That failed (" + err + "). The terminal shows why.";
       throw err;
     });
+  }
+  // 409: a job already runs, so show its progress instead.
+  function run(path, body, then) {
+    send(path, body).catch(function (err) { if (err !== 409) throw err; }).then(function () { watch(then); });
   }
 
   function answerOf(s) {
@@ -228,7 +234,7 @@
     main.append(picture("preview/" + picked[0], [0, 0, 1, 1], region ? [{ box: region, cls: "on" }] : [], function (box) { region = box; draw(); }));
     main.append(row([button("Collect samples", "", function () {
       var area = region && [region[0], region[1], region[2] - region[0], region[3] - region[1]];
-      send("api/collect", { videos: picked, region: area }).then(function () { watch("correct"); });
+      run("api/collect", { videos: picked, region: area }, "correct");
     }, "btn-primary")].concat(region ? [button("Use the whole picture", "", function () { region = null; draw(); })] : [])));
   }
   // Setting names as clipgen's own panels show them.
@@ -236,7 +242,7 @@
     return text.replace(/(\w+)=(\S+)/g, function (_, key, value) { return (S.labels[key] || key) + " " + value; });
   }
   function drawScore() {
-    main.append(row([button("Score", "", function () { send("api/score", {}).then(function () { watch("score"); }); }, "btn-primary"),
+    main.append(row([button("Score", "", function () { run("api/score", {}, "score"); }, "btn-primary"),
       button("Show in Finder", "", function () { send("api/reveal", {}); })]));
     main.append(dim("Score writes the folder agents read: counts, plus the images you ticked."));
     if (!S.result) return;
