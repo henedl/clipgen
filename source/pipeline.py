@@ -769,53 +769,6 @@ def cut_each(
             yield futures[future], None if error else future.result(), error
 
 
-def _parallel_map_ordered(
-    items: list[Any],
-    worker_fn: Callable[[Any], Any],
-    *,
-    workers: int,
-    results: list[Any],
-    on_error: Callable[[int, Exception], Any],
-    cancel_flag: Callable[[], bool] | None = None,
-    on_done: Callable[[], None] | None = None,
-) -> dict[concurrent.futures.Future[Any], int]:
-    """Submit ``worker_fn`` over ``items`` to a ThreadPoolExecutor, collecting
-    each result into ``results`` at its original index.
-
-    The caller owns ``results`` (pre-allocated to ``len(items)``), so it sets the
-    sentinel/shape for slots that never complete. On cancel, pending futures are
-    cancelled and the collection loop breaks, leaving un-collected slots at their
-    pre-filled value. ``on_error`` receives ``(idx, exc)`` for a per-item failure
-    and returns the value to store. ``on_done`` fires once per collected future
-    (e.g. to advance a progress bar). Returns the future->index map so callers
-    that need post-cancel draining (see ``_run_clip_pipeline``) can use it.
-    """
-    # pipeline.clip / pipeline.pool_wall is effective parallelism, what
-    # CLIP_PARALLEL_WORKERS is tuned against; shared by every pool.
-    worker_fn = profiling.bind(profiling.timed("pipeline.clip")(worker_fn))
-    with (
-        profiling.span("pipeline.pool_wall"),
-        video.encode_pool(min(workers, len(items))),
-        concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
-    ):
-        future_to_idx = {
-            pool.submit(worker_fn, item): idx for idx, item in enumerate(items)
-        }
-        for future in concurrent.futures.as_completed(future_to_idx):
-            if cancel_flag and cancel_flag():
-                for f in future_to_idx:
-                    f.cancel()
-                break
-            idx = future_to_idx[future]
-            try:
-                results[idx] = future.result()
-            except Exception as exc:
-                results[idx] = on_error(idx, exc)
-            if on_done is not None:
-                on_done()
-    return future_to_idx
-
-
 def _clip_progress_label(clip: ClipRecord) -> str:
     """Progress-bar description: ``[P01] first words of the observation...``."""
     desc = (clip.get("desc") or "")[: config.PROGRESS_DESCRIPTION_LENGTH]
@@ -1443,7 +1396,8 @@ def _process_reel(
         "* Reel mode: generating individual clips, then concatenating into one file."
     )
     total = len(clips_list)
-    results: list[Any] = [None] * total
+    # By index, for the reel's order; a clip that never started stays empty.
+    all_results: list[Any] = [([], [], [], True)] * total
     global _active_progress
     with utils.progress_scope("Generating reel clips", total) as ps:
         _active_progress = ps.progress
@@ -1458,10 +1412,9 @@ def _process_reel(
         for done, (index, result, error) in enumerate(pairs):
             if error:
                 clip = clips_list[index]
-                desc = (clip.get("desc") or "").strip()
-                failure = f"[{clip.get('participant', '')}] {desc} — {error}"
-                result = ([], [], [failure], False)
-            results[index] = result
+                label = f"[{clip.get('participant', '')}] {(clip.get('desc') or '').strip()}"
+                result = ([], [], [f"{label} — {error}"], False)
+            all_results[index] = result
             if cancel_flag and cancel_flag():
                 continue
             ps.update(advance=1)
@@ -1469,8 +1422,6 @@ def _process_reel(
     _active_progress = None
     if missing_videos:
         utils.standard_print(f"* Missing source video files: {len(missing_videos)}")
-    # Clips a Stop kept from starting have no result.
-    all_results = [result for result in results if result is not None]
 
     # If cancelled, clean up any partial clip files and bail out
     if cancel_flag and cancel_flag():

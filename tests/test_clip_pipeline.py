@@ -1615,56 +1615,6 @@ def test_cut_each_closed_early_finishes_the_waiting_items():
     assert sorted(ran) == list(range(6))
 
 
-def test_parallel_map_ordered_collects_in_original_order():
-    items = [3, 1, 2, 4]
-    results: list = [None] * len(items)
-    pipeline._parallel_map_ordered(
-        items,
-        lambda n: n * 10,
-        workers=4,
-        results=results,
-        on_error=lambda idx, exc: "err",
-    )
-    assert results == [30, 10, 20, 40]
-
-
-def test_parallel_map_ordered_on_error_fills_failing_slot():
-    items = [1, 2, 3]
-    results: list = [None] * len(items)
-
-    def worker(n):
-        if n == 2:
-            raise ValueError("boom")
-        return n
-
-    pipeline._parallel_map_ordered(
-        items,
-        worker,
-        workers=3,
-        results=results,
-        on_error=lambda idx, exc: f"failed:{idx}",
-    )
-    assert results == [1, "failed:1", 3]
-
-
-def test_parallel_map_ordered_cancel_leaves_prefilled_sentinel():
-    items = list(range(6))
-    sentinel = (0, [])
-    results: list = [sentinel] * len(items)
-
-    # Cancel immediately: the as_completed loop breaks before collecting, so
-    # every slot keeps the caller's pre-filled sentinel.
-    pipeline._parallel_map_ordered(
-        items,
-        lambda n: (1, [str(n)]),
-        workers=2,
-        results=results,
-        on_error=lambda idx, exc: sentinel,
-        cancel_flag=lambda: True,
-    )
-    assert all(r == sentinel for r in results)
-
-
 def test_process_reel_records_cards_that_actually_landed(monkeypatch, make_clip):
     """A part whose card wrap soft-failed must not be recorded as carded.
 
