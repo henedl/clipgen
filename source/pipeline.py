@@ -304,6 +304,48 @@ def _prepare_and_check_clip(
     return (clip, base_video)
 
 
+def _pad_clip_times(
+    clip: ClipRecord,
+    base_video: str,
+    pad_pre: float,
+    pad_post: float,
+    max_duration: float,
+) -> ClipRecord:
+    """Return *clip* with padded ``times``, as a copy because nodes share records.
+
+    Pads are signed seconds; ``max_duration`` > 0 caps each span.
+    """
+    if pad_pre == 0.0 and pad_post == 0.0 and max_duration <= 0.0:
+        return clip
+    # Probe EOF only when extending the end.
+    limit: float | None = None
+    if pad_post > 0.0:
+        timeline = clip.get("source_timeline")
+        if timeline:
+            limit = float(sum(seg[1] for seg in timeline))
+        else:
+            limit = video.get_file_duration(base_video)
+    times = []
+    for start_time, end_time in clip["times"]:
+        start, end = utils.apply_span_padding(
+            utils.timestamp_to_seconds(start_time) or 0.0,
+            utils.timestamp_to_seconds(end_time) or 0.0,
+            pad_pre=pad_pre,
+            pad_post=pad_post,
+            max_duration=max_duration,
+            limit=limit,
+        )
+        times.append(
+            (
+                utils.seconds_to_timestamp(start, force_hours=True),
+                utils.seconds_to_timestamp(end, force_hours=True),
+            )
+        )
+    padded = clip.copy()
+    padded["times"] = times
+    return padded
+
+
 def _local_timestamp(seconds: float) -> str:
     """Format local *seconds* as ``H:MM:SS`` for ffmpeg, plus ``.mmm`` if fractional.
 
@@ -519,8 +561,6 @@ def _process_single_clip_segments(
     cancel_flag: Callable[[], bool] | None = None,
     titlecards_enabled: bool | None = None,
     titlecard_duration_seconds: int | None = None,
-    pad_pre: float = 0.0,
-    pad_post: float = 0.0,
     max_duration: float = 0.0,
     uncarded_paths: set[str] | None = None,
 ) -> tuple[int, list[tuple[str, int]], bool]:
@@ -548,11 +588,7 @@ def _process_single_clip_segments(
         cancel_flag: Optional callable; checked before each segment and forwarded to
             ffmpeg helpers so an in-flight encode can be terminated. Already-finished
             segments are kept; the partial output of the killed segment is unlinked.
-        pad_pre: Seconds to extend each clip's start earlier (negative trims inward).
-        pad_post: Seconds to extend each clip's end later (negative trims inward).
-            No effect on gifs/screenshots (they key off the start time only).
-        max_duration: When > 0, cap each (padded) clip's length to this many seconds
-            by pulling the end in; also caps gif duration.
+        max_duration: When > 0, caps gif duration; clip spans arrive already capped.
 
     Returns:
         (number of segments successfully generated, list of (out_path, time_index) pairs
@@ -587,33 +623,9 @@ def _process_single_clip_segments(
     # absent means single-video.
     timeline = clip.get("source_timeline")
 
-    # Workflows padding: probe EOF only when extending the end, so the recorded
-    # span stays accurate.
-    padding_active = pad_pre != 0.0 or pad_post != 0.0 or max_duration > 0.0
-    span_limit: float | None = None
-    if pad_post > 0.0:
-        if timeline:
-            span_limit = float(sum(seg[1] for seg in timeline))
-        else:
-            span_limit = video.get_file_duration(base_video)
-
     for time_idx, (start_time, end_time) in enumerate(clip["times"]):
         if cancel_flag and cancel_flag():
             break
-        # Screenshots are a single frame with no duration — leave them untouched.
-        if padding_active and output_format != "screen":
-            s0 = utils.timestamp_to_seconds(start_time) or 0.0
-            e0 = utils.timestamp_to_seconds(end_time) or 0.0
-            s0, e0 = utils.apply_span_padding(
-                s0,
-                e0,
-                pad_pre=pad_pre,
-                pad_post=pad_post,
-                max_duration=max_duration,
-                limit=span_limit,
-            )
-            start_time = utils.seconds_to_timestamp(s0, force_hours=True)
-            end_time = utils.seconds_to_timestamp(e0, force_hours=True)
         try:
             out_name = files.get_unique_filename(template, file_format=file_extension)
             if config.DEBUGGING:
@@ -686,8 +698,7 @@ def _process_single_clip_segments(
                     cancel_flag=cancel_flag,
                 )
             else:  # output_format == 'gif'
-                # pad_pre already shifted cut_ts; pad_post is moot. max_duration
-                # caps, floored at 1s.
+                # max_duration caps, floored at 1s.
                 gif_duration = config.DEFAULT_GIF_DURATION_SECONDS
                 if remaining is not None:
                     gif_duration = min(gif_duration, remaining)
@@ -1115,6 +1126,11 @@ def process_clips(
             elif base_video is None:
                 skipped_no_video += len(clip["times"])
             else:
+                # A screenshot is one frame, so padding would only move it.
+                if output_format != "screen":
+                    clip = _pad_clip_times(
+                        clip, base_video, pad_pre, pad_post, max_duration
+                    )
                 prepared.append((clip, base_video))
             ps.update(advance=1)
     _active_progress = None
@@ -1152,8 +1168,6 @@ def process_clips(
             cancel_flag=cancel_flag,
             titlecards_enabled=titlecards_enabled,
             titlecard_duration_seconds=titlecard_duration_seconds,
-            pad_pre=pad_pre,
-            pad_post=pad_post,
             max_duration=max_duration,
         )
 
@@ -1476,6 +1490,7 @@ def _process_reel(
             if not expected:
                 return ([], [], [], True)
             return ([], [], [f"{label} — source video not found"], False)
+        clip = _pad_clip_times(clip, base_video, pad_pre, pad_post, max_duration)
         uncarded: set[str] = set()
         _, segment_paths, cards_applied = _process_single_clip_segments(
             clip,
@@ -1486,9 +1501,6 @@ def _process_reel(
             cancel_flag=cancel_flag,
             titlecards_enabled=titlecards_enabled,
             titlecard_duration_seconds=titlecard_duration_seconds,
-            pad_pre=pad_pre,
-            pad_post=pad_post,
-            max_duration=max_duration,
             uncarded_paths=uncarded,
         )
         times = clip.get("times", [])
@@ -1798,6 +1810,7 @@ def regenerate_from_manifest(
 
     with utils.progress_scope("Regenerating", total) as ps:
         generated = _run(ps.progress, ps.task)
+    titlecards.clear_endcard_cache()
 
     if missing_videos:
         utils.standard_print(f"* Missing source video files: {len(missing_videos)}")
@@ -1920,11 +1933,11 @@ def _regenerate_reel(
 ) -> bool:
     """Regenerate a reel from its manifest entry by cutting components then concatenating.
 
-    A boundary-spanning component carries a ``parts`` list; each part is a
-    separate cut and the parts simply become consecutive entries. Single-segment
-    components cut directly from their mapped sub-video using local offsets. Any
-    missing source or failed cut aborts the whole reel (matching the
-    multipart-clip path) rather than silently producing a shorter reel.
+    A boundary-spanning component carries a ``parts`` list, stitched into one
+    clip so title cards wrap the whole of it. Single-segment components cut
+    directly from their mapped sub-video using local offsets. Any missing source
+    or failed cut aborts the whole reel (matching the multipart-clip path) rather
+    than silently producing a shorter reel.
 
     When *parallel* is True (a single large reel being regenerated on its own),
     the independent segment cuts run through a ThreadPoolExecutor, mirroring the
@@ -1939,6 +1952,7 @@ def _regenerate_reel(
     # the reel.
     tasks: list[dict[str, Any]] = []
     for comp in components:
+        pieces: list[tuple[str, float, float]] = []
         for segment in comp.get("parts") or [comp]:
             source = segment.get("sourceVideo", "")
             source_path = str(utils.resolve_input_path(source))
@@ -1949,30 +1963,31 @@ def _regenerate_reel(
                 return False
             local_start = segment.get("localStart", segment.get("start", 0))
             local_end = segment.get("localEnd", segment.get("end", 0))
-            tasks.append(
-                {
-                    "idx": len(tasks),
-                    "source_path": source_path,
-                    "start_ts": _local_timestamp(local_start),
-                    "end_ts": _local_timestamp(local_end),
-                }
-            )
-
-    if not tasks:
-        return False
+            pieces.append((source_path, local_start, local_end))
+        tasks.append({"idx": len(tasks), "comp": comp, "pieces": pieces})
 
     def _cut_segment(task: dict[str, Any]) -> tuple[int, str, bool]:
-        """Reserve a part name and cut one segment; returns (idx, path, ok)."""
+        """Reserve a part name and cut one component; returns (idx, path, ok)."""
+        comp, pieces = task["comp"], task["pieces"]
         out_name = files.get_unique_filename(
             f"_reel_part_{task['idx'] + 1}{config.FILEFORMAT}"
         )
-        ok = video.run_ffmpeg(
-            input_file=task["source_path"],
-            output_file=out_name,
-            start_pos=task["start_ts"],
-            end_pos=task["end_ts"],
-            reencode=config.REENCODING,
-        )
+        if len(pieces) > 1:
+            ok = _stitch_clip_pieces(pieces, out_name, config.FILEFORMAT, None)
+        else:
+            source_path, start, end = pieces[0]
+            ok = video.run_ffmpeg(
+                input_file=source_path,
+                output_file=out_name,
+                start_pos=_local_timestamp(start),
+                end_pos=_local_timestamp(end),
+                reencode=config.REENCODING,
+            )
+        if ok and reel.get("titlecards") and comp.get("carded", True):
+            card_duration = reel.get("titlecardDuration")
+            ok = _reapply_titlecards(
+                {**comp, "titlecardDuration": card_duration}, out_name
+            )
         return (task["idx"], out_name, ok)
 
     workers = _resolve_clip_workers()

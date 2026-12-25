@@ -648,9 +648,11 @@ def _build_ss_scan_params(tool_name: str, params: dict[str, Any]) -> dict[str, A
             "interval": _num("interval"),
         }
     if tool_name == "text":
+        # The node stores a percentage; the scan compares a 0-1 ratio.
+        match = _num("fuzzy_threshold")
         return {
             "search_string": str(params.get("search_string", "") or ""),
-            "fuzzy_threshold": _num("fuzzy_threshold"),
+            "fuzzy_threshold": match / 100 if match > 1 else match,
             "interval": _num("interval"),
         }
     if tool_name == "numbers":
@@ -714,10 +716,10 @@ def _attach_ss_reference(
     tool_name: str,
     base_params: dict[str, Any],
     params: dict[str, Any],
-    video_path: str,
+    video_paths: list[str],
     region_coords: dict[str, Any],
 ) -> bool:
-    """Self-extract a reference frame from ``video_path`` at ``reference_seconds``.
+    """Self-extract a reference frame from the recording at ``reference_seconds``.
 
     Similarity/scene/template/shape need reference image data that the canvas
     can't upload; instead we crop the node's region from a frame at
@@ -728,7 +730,11 @@ def _attach_ss_reference(
     import video as video_mod
 
     ref_ts = float(params.get("reference_seconds", 0.0) or 0.0)
-    frame = video_mod.extract_frame_at_timestamp(video_path, ref_ts)
+    source: tuple[str, float] | None = (video_paths[0], ref_ts)
+    timeline = video_mod.timeline_or_none(video_paths)
+    if timeline is not None:
+        source = utils.resolve_timeline_segment(timeline, ref_ts)
+    frame = video_mod.extract_frame_at_timestamp(*source) if source else None
     if frame is None:
         return False
     crop = screenspace.extract_region(frame, region_coords)
@@ -775,7 +781,7 @@ def _run_ss_detector(
 
     base_params = _build_ss_scan_params(tool_name, params)
     if tool_name in _SS_REFERENCE_DETECTORS and not _attach_ss_reference(
-        tool_name, base_params, params, paths[0], region_coords
+        tool_name, base_params, params, paths, region_coords
     ):
         return _events_out(
             src, __degraded__="Couldn't read the reference frame at the given time"
