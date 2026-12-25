@@ -201,6 +201,8 @@ _STRICT_FILES = sorted(
     [ROOT / "clipgen.py"]
     + list((ROOT / "source").glob("*.py"))
     + list((ROOT / "build").glob("*.py"))
+    + list((ROOT / "scripts").glob("*.py"))
+    + list((ROOT / "scripts").glob("*.js"))
     + list((ROOT / "assets" / "web").glob("*.js"))
 )
 _TEST_FILES = sorted(

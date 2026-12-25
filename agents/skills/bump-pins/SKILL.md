@@ -61,7 +61,8 @@ One pin per `build(deps):` PR. No `build/VERSION` bump.
 
 `source/ocr_engine.py` runs the models itself: a port of RapidOCR 3.9.2's pipeline,
 tuned for screen regions (smaller detection input, one line per recognition run), so its
-readings differ from RapidOCR's. Compare pins with `tests/perf/ocr_parity.py`.
+readings differ from RapidOCR's. Compare pins with
+[ocr-lab](../ocr-lab/SKILL.md): `demo --label old` before the change, `score` after, same `--folder`.
 RapidOCR's `default_models.yaml` (in its GitHub repo, per release tag) lists each ONNX
 export's modelscope URL and SHA256; copy the new ones into `OCR_MODEL_PINS` (`--repin`
 works once the URL is known). A new model generation can change input size or
@@ -123,8 +124,8 @@ re-run step 3.
     `cv2/licenses`. If upstream moves either line, the step stops with an error. Do not bundle
     the wheel's `LICENSE-3RD-PARTY.txt`: it describes the PyPI builds, FFmpeg included.
 - onnxruntime: raise the floor in `pyproject.toml`, `uv lock --upgrade-package onnxruntime`. Then:
-  - Run `tests/perf/ocr_parity.py` with the old and the new version on an M4 or newer Mac. Only
-    those chips showed the memory growth its `diff` checks for.
+  - Run `uv run python scripts/ocr_lab.py memory` with the old and the new version on an M4 or
+    newer Mac. Only those chips showed growth: 1.24.4 added about 60 MB per read, 1.32.0 none.
   - Compare `speakers.embed` against a session with `ORT_DISABLE_ALL`. The two must match: 1.24.4's
     graph optimizer changed the speaker model's output, and nothing reported it.
   - `config.py` sets `ORT_DISABLE_TELEMETRY`, since the official wheels send usage data to

@@ -48,4 +48,4 @@ Full-frame regions gain least: at 1080p the detector already ran near native siz
 
 ## How to re-measure
 
-`tests/perf/ocr_parity.py` (`corpus`, `run`, `diff`), back-to-back in one sitting, plus real Text and Numbers scans compared hit by hit.
+`scripts/ocr_lab.py` (`score --label before`, then `score`), back-to-back in one sitting, plus real Text and Numbers scans compared hit by hit.

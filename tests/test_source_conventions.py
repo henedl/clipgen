@@ -88,6 +88,7 @@ def test_onnxruntime_loads_only_with_telemetry_off() -> None:
     """clipgen is local: config.load_onnxruntime() is the only way to onnxruntime."""
     files = [*SOURCE.glob("*.py"), *(ROOT / "tests").rglob("*.py")]
     files += [*(ROOT / "build").glob("*.py"), ROOT / "clipgen.py"]
+    files += (ROOT / "scripts").glob("*.py")
     for path in files:
         text = path.read_text(encoding="utf-8")
         found = set(_ORT_IMPORT.findall(text))

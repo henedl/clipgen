@@ -10,6 +10,7 @@ Skill procedures for development workflows and CLI usage. Each skill is also ava
 - [test](test/SKILL.md) — run the test suite
 - [test-perf](test-perf/SKILL.md) — verify new tests are not slow, and fix the ones that are
 - [profile](profile/SKILL.md) — enable the instrumentation, capture numbers, prove a perf fix
+- [ocr-lab](ocr-lab/SKILL.md) — correct text readings by hand and score OCR settings
 - [bump](bump/SKILL.md) — increment patch version
 - [bump-pins](bump-pins/SKILL.md) — update the pinned ffmpeg / llama.cpp / OCR / PyInstaller versions
 - [new-mode](new-mode/SKILL.md) — checklist for adding a CLI mode or flag

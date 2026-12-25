@@ -86,7 +86,7 @@ exclude-dependencies = [
 # every first-party import comes back unresolved. `.` stays on the list so the
 # root `clipgen.py` launcher is still checked.
 # `tests/perf` holds the bench modules `tests/ui/ui_bench.py` imports by bare name.
-root = [".", "./source", "./tests/perf"]
+root = [".", "./source", "./tests/perf", "./scripts"]
 
 [tool.ruff]
 # Ruff 0.16 enables ~413 rules by default (up from 59 in 0.15). We run those defaults
@@ -129,11 +129,13 @@ ignore = [
 # interactive.py — raw-terminal browse UI (plain-text branches, key echo).
 # cli_args.py  — verbatim license text; see the comment at the call site.
 # build/**     — standalone build scripts, no utils import.
+# scripts/**   — development tools.
 "source/utils.py" = ["T201"]
 "source/profiling.py" = ["T201"]
 "source/interactive.py" = ["T201"]
 "source/cli_args.py" = ["T201"]
 "build/**" = ["T201"]
+"scripts/**" = ["T201"]
 
 [tool.coverage.run]
 source = ["."]
