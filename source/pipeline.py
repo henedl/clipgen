@@ -11,7 +11,7 @@ import hashlib
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -722,6 +722,53 @@ def _process_single_clip_segments(
     return (generated, output_paths, all_cards_applied and generated > 0)
 
 
+def cut_each(
+    items: Sequence[Any],
+    cut_one: Callable[[Any], Any],
+    *,
+    cancel_flag: Callable[[], bool] | None = None,
+    workers: int | None = None,
+    on_start: Callable[[int], None] | None = None,
+) -> Generator[tuple[int, Any, BaseException | None]]:
+    """Run *cut_one* over *items*; yield ``(index, result, error)`` as each ends.
+
+    A cancel drops the waiting items but still yields the ones that ran, so
+    callers can delete their files. A closed generator (the page went away) first
+    lets the pool finish every waiting item. With one worker or one item there is
+    no pool: cuts run on this thread, *on_start* gets each index before its cut,
+    and closing leaves the rest uncut.
+    """
+    workers = workers or _resolve_clip_workers()
+    if workers < 2 or len(items) < 2:
+        for index, item in enumerate(items):
+            if cancel_flag and cancel_flag():
+                return
+            if on_start:
+                on_start(index)
+            try:
+                result, error = cut_one(item), None
+            except Exception as exc:
+                result, error = None, exc
+            yield index, result, error
+        return
+    # CLIP_PARALLEL_WORKERS is tuned against pipeline.clip / pipeline.pool_wall.
+    cut_one = profiling.bind(profiling.timed("pipeline.clip")(cut_one))
+    with (
+        profiling.span("pipeline.pool_wall"),
+        video.encode_pool(min(workers, len(items))),
+        concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool,
+    ):
+        futures = {pool.submit(cut_one, item): i for i, item in enumerate(items)}
+        for future in concurrent.futures.as_completed(futures):
+            if cancel_flag and cancel_flag():
+                for waiting in futures:
+                    waiting.cancel()
+            if future.cancelled():
+                continue
+            error = future.exception()
+            yield futures[future], None if error else future.result(), error
+
+
 def _parallel_map_ordered(
     items: list[Any],
     worker_fn: Callable[[Any], Any],
@@ -1080,7 +1127,7 @@ def process_clips(
 
     Uses a three-phase approach:
     1. Sequential preparation (user prompts, fuzzy video matching)
-    2. Parallel ffmpeg execution via ThreadPoolExecutor (when workers >= 2)
+    2. ffmpeg work through ``cut_each``
     3. Sequential post-processing (artifact records, transcription)
 
     When *cancel_flag* is supplied and returns True, the pipeline short-circuits at
@@ -1158,14 +1205,6 @@ def process_clips(
     require_whisper_model([clip for clip, _ in prepared])
 
     # -- Phase 2: Execute ffmpeg work ------------------------------------------
-    workers = _resolve_clip_workers()
-    use_parallel = workers >= 2 and len(prepared) >= 2
-    _EMPTY_RESULT: tuple[int, list[tuple[str, int]], bool] = (0, [], False)
-    # Pre-allocate results in original order for deterministic artifact output
-    results: list[tuple[int, list[tuple[str, int]], bool]] = [_EMPTY_RESULT] * len(
-        prepared
-    )
-
     def _cut(
         pair: tuple[ClipRecord, str],
     ) -> tuple[int, list[tuple[str, int]], bool]:
@@ -1182,43 +1221,35 @@ def process_clips(
             max_duration=max_duration,
         )
 
-    def _cut_error(idx: int, exc: Exception) -> tuple[int, list[tuple[str, int]], bool]:
-        clip, _ = prepared[idx]
-        desc = (clip.get("desc") or "")[: config.PROGRESS_DESCRIPTION_LENGTH]
-        utils.error_print(
-            f"Clip failed: [{clip.get('participant', '')}] {desc}",
-            [str(exc)],
-        )
-        return _EMPTY_RESULT
+    # By index, so records keep the clips' order; a clip that never ran stays empty.
+    results: list[tuple[int, list[tuple[str, int]], bool]] = [(0, [], False)] * len(
+        prepared
+    )
+    with utils.progress_scope("Processing clips", len(prepared)) as ps:
 
-    if use_parallel:
-        with utils.progress_scope("Processing clips", len(prepared)) as ps:
-            _parallel_map_ordered(
-                prepared,
-                _cut,
-                workers=workers,
-                results=results,
-                on_error=_cut_error,
-                cancel_flag=cancel_flag,
-                on_done=lambda: ps.update(advance=1),
-            )
-    else:
-        # Sequential execution (workers=1 or single clip)
-        with utils.progress_scope("Processing clips", len(prepared)) as ps:
-            for idx, (clip, base_video) in enumerate(prepared):
-                if cancel_flag and cancel_flag():
-                    break
-                if ps.live:
-                    ps.update(description=_clip_progress_label(clip))
-                elif (
-                    getattr(config, "VERBOSITY", config.STANDARD) >= config.VERBOSE
-                    and len(prepared) > 1
-                ):
-                    utils.verbose_print(
-                        f"Processing clip {idx + 1} of {len(prepared)}..."
-                    )
-                results[idx] = _cut((clip, base_video))
-                ps.update(advance=1)
+        def _announce(index: int) -> None:
+            if ps.live:
+                ps.update(description=_clip_progress_label(prepared[index][0]))
+            elif len(prepared) > 1:
+                utils.verbose_print(
+                    f"Processing clip {index + 1} of {len(prepared)}..."
+                )
+
+        for index, result, error in cut_each(
+            prepared, _cut, cancel_flag=cancel_flag, on_start=_announce
+        ):
+            if error is None:
+                results[index] = result
+            elif len(prepared) == 1:
+                raise error  # Studio shows a single clip's error on its card.
+            else:
+                clip, _ = prepared[index]
+                desc = (clip.get("desc") or "")[: config.PROGRESS_DESCRIPTION_LENGTH]
+                utils.error_print(
+                    f"Clip failed: [{clip.get('participant', '')}] {desc}",
+                    [str(error)],
+                )
+            ps.update(advance=1)
 
     # -- Phase 3: Build artifacts and transcribe (sequential) ------------------
     outputs_generated = 0
@@ -1696,45 +1727,20 @@ def _regenerate_batch(
     *,
     describe: Callable[[dict[str, Any]], str],
     error_prefix: str,
-    workers: int,
-    progress: Any = None,
+    progress: utils.ProgressScope,
 ) -> int:
-    """Regenerate a batch of items (media artifacts or reels).
-
-    Runs in parallel when ``workers >= 2`` and there are at least 2 items, else
-    sequentially. Advances *progress* per item when a bar is active.
-    Returns the count of truthy ``worker_fn`` results.
-    """
-    if not items:
-        return 0
-
-    if workers >= 2 and len(items) >= 2:
-        results: list[bool] = [False] * len(items)
-
-        def _on_error(idx: int, exc: Exception) -> bool:
-            utils.error_print(f"{error_prefix}: {describe(items[idx])}", [str(exc)])
-            return False
-
-        _parallel_map_ordered(
-            items,
-            worker_fn,
-            workers=workers,
-            results=results,
-            on_error=_on_error,
-            on_done=(
-                (lambda: progress.update(advance=1)) if progress is not None else None
-            ),
-        )
-        return sum(1 for ok in results if ok)
-
+    """Regenerate media artifacts or reels; returns how many succeeded."""
     count = 0
-    for item in items:
-        if progress is not None:
-            progress.update(description=describe(item))
-        if worker_fn(item):
+    for index, ok, error in cut_each(
+        items,
+        worker_fn,
+        on_start=lambda i: progress.update(description=describe(items[i])),
+    ):
+        if error:
+            utils.error_print(f"{error_prefix}: {describe(items[index])}", [str(error)])
+        elif ok:
             count += 1
-        if progress is not None:
-            progress.update(advance=1)
+        progress.update(advance=1)
     return count
 
 
@@ -1765,8 +1771,7 @@ def regenerate_from_manifest(
     utils.print_mode_heading("Regenerating artifacts", "mode.regenerate")
     missing_videos: set[str] = set()
     missing_lock = threading.Lock()
-    workers = _resolve_clip_workers()
-    parallel_reels = workers >= 2 and len(reel_list) >= 2
+    parallel_reels = _resolve_clip_workers() >= 2 and len(reel_list) >= 2
 
     def _regen_artifact(artifact: dict[str, Any]) -> bool:
         local_missing: set[str] = set()
@@ -1793,25 +1798,20 @@ def regenerate_from_manifest(
     def _describe_reel(r: dict[str, Any]) -> str:
         return r.get("description", "Reel")[: config.PROGRESS_DESCRIPTION_LENGTH]
 
-    def _run(progress: Any) -> int:
-        return _regenerate_batch(
+    with utils.progress_scope("Regenerating", total) as ps:
+        generated = _regenerate_batch(
             media,
             _regen_artifact,
             describe=_describe_artifact,
             error_prefix="Regenerate failed",
-            workers=workers,
-            progress=progress,
+            progress=ps,
         ) + _regenerate_batch(
             reel_list,
             _regen_reel,
             describe=_describe_reel,
             error_prefix="Reel regen failed",
-            workers=workers,
-            progress=progress,
+            progress=ps,
         )
-
-    with utils.progress_scope("Regenerating", total) as ps:
-        generated = _run(ps.progress)
     titlecards.clear_endcard_cache()
 
     if missing_videos:

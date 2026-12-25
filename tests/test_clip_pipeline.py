@@ -442,7 +442,7 @@ def test_run_clip_pipeline_cancel_flag(monkeypatch):
 
 
 def _stop_mid_run(monkeypatch, tmp_path):
-    """Two workers, real files: clip "one" cuts at once, the rest end after a Stop."""
+    """Two workers, real files: clip "one" ends first, the others after a Stop."""
     from _concurrency import WAIT
 
     input_dir = tmp_path / "in"
@@ -455,18 +455,46 @@ def _stop_mid_run(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 2)
     monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
     monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
-    stop = threading.Event()
+    stop, second_started = threading.Event(), threading.Event()
     started: list[str] = []
 
     def run_ffmpeg(*, output_file, **_kwargs):
         started.append(output_file)
         pipeline.Path(output_file).write_bytes(b"cut")
-        if " one." not in output_file:
+        if " one." in output_file:
+            assert second_started.wait(WAIT), "no second clip started"
+        else:
+            second_started.set()
             assert stop.wait(WAIT), "the Stop never came"
         return True
 
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
     return output_dir, stop, started
+
+
+def test_stopped_process_clips_returns_every_file_it_cut(
+    monkeypatch, tmp_path, make_clip
+):
+    """Clips that end after the Stop are returned, so callers can delete them."""
+    output_dir, stop, _started = _stop_mid_run(monkeypatch, tmp_path)
+    clips = [
+        make_clip(row=3 + i, desc=desc)
+        for i, desc in enumerate(["one", "two", "three", "four", "five"])
+    ]
+    cut_one = pipeline._process_single_clip_segments
+
+    def stop_after_first(clip, *args, **kwargs):
+        result = cut_one(clip, *args, **kwargs)
+        if clip["desc"] == "one":
+            stop.set()
+        return result
+
+    monkeypatch.setattr(pipeline, "_process_single_clip_segments", stop_after_first)
+    count, artifacts = pipeline.process_clips(clips, cancel_flag=stop.is_set)
+
+    files_on_disk = sorted(p.name for p in output_dir.iterdir())
+    assert sorted(a["file"] for a in artifacts) == files_on_disk
+    assert count == len(files_on_disk) < len(clips)
 
 
 def test_stopped_reel_deletes_every_part(monkeypatch, tmp_path, make_clip):
@@ -1586,6 +1614,87 @@ def test_run_clip_pipeline_cancel_captures_started_clip_results(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("workers", [1, 3])
+def test_cut_each_yields_index_result_and_error(workers):
+    """One failure is yielded like any result and does not stop the others."""
+
+    def cut(n):
+        if n == 1:
+            raise ValueError("boom")
+        return n * 10
+
+    got = sorted(pipeline.cut_each([3, 1, 2, 4], cut, workers=workers))
+    assert [(index, result) for index, result, _ in got] == [
+        (0, 30),
+        (1, None),
+        (2, 20),
+        (3, 40),
+    ]
+    assert [str(error or "") for _, _, error in got] == ["", "boom", "", ""]
+
+
+def test_cut_each_one_at_a_time_stops_between_items():
+    """One worker cuts on this thread, names each item first and starts none after a Stop."""
+    order: list[object] = []
+
+    def cut(n):
+        order.append((n, threading.get_ident()))
+        return n
+
+    pairs = pipeline.cut_each(
+        [7, 8, 9],
+        cut,
+        workers=1,
+        on_start=lambda index: order.append(index),
+        cancel_flag=lambda: len(order) >= 4,
+    )
+    assert list(pairs) == [(0, 7, None), (1, 8, None)]
+    here = threading.get_ident()
+    assert order == [0, (7, here), 1, (8, here)]
+
+
+def test_cut_each_cancel_yields_what_ran_and_drops_the_rest():
+    """The item running at the Stop is still yielded; waiting ones never start."""
+    from _concurrency import WAIT
+
+    stop, second_started, dropped = (threading.Event() for _ in range(3))
+    checks: list[bool] = []
+    ran: list[int] = []
+
+    def cancel_flag():
+        checks.append(stop.is_set())
+        # The first check dropped the waiting items; now the workers may go on.
+        if len(checks) == 2:
+            dropped.set()
+        return checks[-1]
+
+    def cut(n):
+        ran.append(n)
+        if n == 0:
+            assert second_started.wait(WAIT)
+            stop.set()
+        elif n == 1:
+            second_started.set()
+            assert stop.wait(WAIT)
+        else:
+            assert dropped.wait(WAIT)
+        return n
+
+    pairs = pipeline.cut_each(range(9), cut, workers=2, cancel_flag=cancel_flag)
+    assert {index: result for index, result, _ in pairs} == {n: n for n in ran}
+    # Each freed worker may pick up one more item before the drop.
+    assert {0, 1} <= set(ran) <= {0, 1, 2, 3}
+
+
+def test_cut_each_closed_early_finishes_the_waiting_items():
+    """Closing is a page that went away, which must not stop the work."""
+    ran: list[int] = []
+    pairs = pipeline.cut_each(list(range(6)), ran.append, workers=2)
+    next(pairs)
+    pairs.close()
+    assert sorted(ran) == list(range(6))
+
+
 def test_parallel_map_ordered_collects_in_original_order():
     items = [3, 1, 2, 4]
     results: list = [None] * len(items)
@@ -1793,7 +1902,8 @@ def test_completion_message_never_celebrates_zero_outputs(
     assert f"All done, created 2 {noun}!" in capsys.readouterr().out
 
 
-def test_process_clips_parallel_survives_one_failing_clip(monkeypatch, make_clip):
+@pytest.mark.parametrize("workers", [1, 4])
+def test_process_clips_survives_one_failing_clip(monkeypatch, make_clip, workers):
     """A clip that raises is reported and skipped; the batch still completes."""
     clips = [make_clip(row=i, col=2) for i in range(3, 7)]
     monkeypatch.setattr(
@@ -1803,7 +1913,7 @@ def test_process_clips_parallel_survives_one_failing_clip(monkeypatch, make_clip
     )
     monkeypatch.setattr(pipeline.Path, "is_file", lambda self: True)
     monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
-    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 4)
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", workers)
     monkeypatch.setattr(
         pipeline.files,
         "get_unique_filename",
@@ -1827,6 +1937,44 @@ def test_process_clips_parallel_survives_one_failing_clip(monkeypatch, make_clip
 
     count, _artifacts = pipeline.process_clips(clips, output_format="clip")
     assert count == 3
+
+
+def test_process_clips_single_failure_raises(monkeypatch, make_clip):
+    """Studio cuts one clip per call and shows the raised text on its card."""
+    monkeypatch.setattr(
+        pipeline.files,
+        "prepare_clip",
+        lambda clip: _prepared_clip(clip, [("00:10", "00:20")]),
+    )
+    monkeypatch.setattr(pipeline.Path, "is_file", lambda self: True)
+    monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
+    boom = Mock(side_effect=RuntimeError("boom"))
+    monkeypatch.setattr(pipeline, "_process_single_clip_segments", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        pipeline.process_clips([make_clip()])
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_regenerate_carries_on_past_a_failure(monkeypatch, workers):
+    """One artifact that raises is reported; the others are still remade."""
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", workers)
+    monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
+    monkeypatch.setattr(pipeline.utils, "print_mode_heading", lambda *a, **k: None)
+    errors = Mock()
+    monkeypatch.setattr(pipeline.utils, "error_print", errors)
+
+    def remake(artifact, _missing):
+        if artifact["file"] == "b.mp4":
+            raise OSError("disk full")
+        return True
+
+    monkeypatch.setattr(pipeline, "_regenerate_single_artifact", remake)
+    artifacts = [
+        {"type": "clip", "file": f, "participant": "P01", "description": f}
+        for f in ("a.mp4", "b.mp4", "c.mp4")
+    ]
+    assert pipeline.regenerate_from_manifest(artifacts) == 2
+    errors.assert_called_once_with("Regenerate failed: [P01] b.mp4...", ["disk full"])
 
 
 def test_regenerate_gif_artifact_keeps_default_gif_length(monkeypatch, tmp_path):
