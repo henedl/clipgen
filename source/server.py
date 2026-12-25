@@ -886,20 +886,6 @@ def api_sheet_refresh() -> FlaskResponse:
 
         # Not _google_failure: this sheet may hold an older sign-in than the picker.
         return err(google_api.error_text(exc), 500)
-    new_context = open_sheet.current().context
-    # Each sibling pins its own context; without this they keep the old sheet.
-    import composer_server
-    import screenspace_server
-    import transcripts_server
-    import workflows_server
-
-    workflows_server.repin_sheet_state(sheet_context=new_context, worksheet=worksheet)
-    composer_server.repin_sheet_state(sheet_context=new_context)
-    for module in (screenspace_server, transcripts_server):
-        source = module._participant_source
-        if source is not None:
-            source["sheet_context"] = new_context
-    _invalidate_participant_caches()
     return ok()
 
 
@@ -3389,20 +3375,15 @@ def _swap_worksheet(worksheet: Any) -> None:
 
     A sheet that fails to parse raises before anything changes.
     """
-    import composer_server
     import screenspace_server
     import transcripts_server
-    import workflows_server
 
     # The re-inits reload from disk and drop any delayed save.
     screenspace_server._flush_pending_persist()
     transcripts_server._flush_pending_persist()
     _init_studio_state(worksheet)
-    ctx = open_sheet.current().context
-    screenspace_server._init_screenspace_state(sheet_context=ctx)
-    transcripts_server._init_transcripts_state(sheet_context=ctx)
-    workflows_server.repin_sheet_state(sheet_context=ctx, worksheet=worksheet)
-    composer_server.repin_sheet_state(sheet_context=ctx)
+    screenspace_server._init_screenspace_state()
+    transcripts_server._init_transcripts_state()
 
 
 def _cached_spreadsheet_meta(*, force: bool = False) -> list[dict[str, str]]:
@@ -3522,27 +3503,6 @@ def _current_mindnode_doc() -> dict[str, Any] | None:
         return _mindnode_doc
 
 
-def _invalidate_participant_caches() -> None:
-    """Force the Transcripts / Screenspace participant caches to rebuild.
-
-    Both only rebuild when the input directory's ``st_mtime_ns`` moves (see
-    ``server_utils.make_participant_cache``). A filename override changes which
-    files the same directory resolves to without touching the directory at all,
-    so the mtime gate has to be poked by hand or those two pages keep serving
-    the previous paths. ``dir = ""`` is the same force-a-build sentinel their
-    initialisers use; it can never equal a real directory string.
-
-    Composer and Remux resolve per request and need nothing here.
-    """
-    import screenspace_server
-    import transcripts_server
-
-    for module in (screenspace_server, transcripts_server):
-        source = module._participant_source
-        if source is not None:
-            source["dir"] = ""
-
-
 def _seed_filename_overrides(source: dict[str, str] | None) -> None:
     """Point ``config.FILENAME_OVERRIDES`` at the source that is now open.
 
@@ -3563,10 +3523,7 @@ def _seed_filename_overrides(source: dict[str, str] | None) -> None:
         else {}
     )
     with config.SETTINGS_LOCK:
-        if overrides == config.FILENAME_OVERRIDES:
-            return  # a needless rebuild costs a seekability probe per participant
         config.FILENAME_OVERRIDES = overrides
-    _invalidate_participant_caches()
 
 
 def _preview_source_rows(
@@ -3997,11 +3954,10 @@ def _init_combined_state(
         global _active_project_source
         _active_project_source = _active_sheet_meta
 
-    ctx = open_sheet.current().context
-    screenspace_server._init_screenspace_state(sheet_context=ctx)
-    transcripts_server._init_transcripts_state(sheet_context=ctx)
-    workflows_server._init_workflows_state(sheet_context=ctx, worksheet=worksheet)
-    composer_server._init_composer_state(sheet_context=ctx)
+    screenspace_server._init_screenspace_state()
+    transcripts_server._init_transcripts_state()
+    workflows_server._init_workflows_state()
+    composer_server._init_composer_state()
 
     # Inject the report agent's sheet/marks getters; import cycles rule out direct
     # imports.
@@ -4246,13 +4202,10 @@ def api_dirs_post() -> FlaskResponse:
             if moving:
                 _revalidate_cards()
                 _load_generated_output()
-                worksheet, ctx, _ = open_sheet.current()
-                screenspace_server._init_screenspace_state(sheet_context=ctx)
-                transcripts_server._init_transcripts_state(sheet_context=ctx)
-                workflows_server._init_workflows_state(
-                    sheet_context=ctx, worksheet=worksheet, keep_video_watch=True
-                )
-                composer_server._init_composer_state(sheet_context=ctx)
+                screenspace_server._init_screenspace_state()
+                transcripts_server._init_transcripts_state()
+                workflows_server._init_workflows_state(keep_video_watch=True)
+                composer_server._init_composer_state()
 
     # Announce what actually moved, also when the other folder was refused.
     if moved:

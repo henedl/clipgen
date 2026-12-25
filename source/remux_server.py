@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import files
+import open_sheet
 import video
 from server_utils import ApiError, JobRegistry, err, json_endpoint, ok
 
@@ -30,9 +31,9 @@ _jobs = JobRegistry(
 )
 
 
-def _participant_paths(sheet_context_getter: Any, pid: str) -> list[str]:
+def _participant_paths(pid: str) -> list[str]:
     """Existing source files for ``pid``; raises 404 when it has none."""
-    record = files.find_participant_record(sheet_context_getter(), pid)
+    record = files.find_participant_record(open_sheet.current().context, pid)
     paths = (
         [str(p) for p in record["video_paths"] if Path(p).is_file()] if record else []
     )
@@ -41,7 +42,7 @@ def _participant_paths(sheet_context_getter: Any, pid: str) -> list[str]:
     return paths
 
 
-def _media_state(sheet_context_getter: Any) -> tuple[dict[str, list[str]], list[str]]:
+def _media_state() -> tuple[dict[str, list[str]], list[str]]:
     """Per participant: kept ``.orig`` filenames, and who is currently unseekable.
 
     Both are read from disk on every poll rather than remembered, because the
@@ -56,7 +57,7 @@ def _media_state(sheet_context_getter: Any) -> tuple[dict[str, list[str]], list[
     """
     kept: dict[str, list[str]] = {}
     unseekable: list[str] = []
-    for participant in files.resolve_participant_videos(sheet_context_getter()):
+    for participant in files.resolve_participant_videos(open_sheet.current().context):
         backups = [
             video.original_backup_path(str(p)) for p in participant["video_paths"]
         ]
@@ -115,17 +116,13 @@ def _run_remux(pid: str, paths: list[str], token: dict[str, Any]) -> None:
         _publish(state="done", progress=1.0, message=" ".join(messages))
 
 
-def register_remux_routes(bp: Any, sheet_context_getter: Any) -> None:
-    """Attach the remux start / status / discard / restore routes to ``bp``.
-
-    ``sheet_context_getter`` is called per request (never snapshotted) so a
-    spreadsheet swapped mid-session resolves against the current one.
-    """
+def register_remux_routes(bp: Any) -> None:
+    """Attach the remux start / status / discard / restore routes to ``bp``."""
 
     @bp.route("/api/remux/<pid>", methods=["POST"])
     @json_endpoint
     def api_remux_start(pid: str):
-        paths = _participant_paths(sheet_context_getter, pid)
+        paths = _participant_paths(pid)
         # Check-and-set inside the registry: two clicks, one ffmpeg run.
         token = _jobs.start(
             pid, lambda token: _run_remux(pid, paths, token), name=f"remux-{pid}"
@@ -138,23 +135,23 @@ def register_remux_routes(bp: Any, sheet_context_getter: Any) -> None:
     @json_endpoint
     def api_remux_status():
         jobs = _jobs.snapshot()
-        kept, unseekable = _media_state(sheet_context_getter)
+        kept, unseekable = _media_state()
         return ok(jobs=jobs, kept=kept, unseekable=unseekable)
 
     @bp.route("/api/remux/<pid>/discard-original", methods=["POST"])
     @json_endpoint
     def api_remux_discard(pid: str):
-        return _apply_to_parts(sheet_context_getter, pid, video.discard_remux_original)
+        return _apply_to_parts(pid, video.discard_remux_original)
 
     @bp.route("/api/remux/<pid>/restore-original", methods=["POST"])
     @json_endpoint
     def api_remux_restore(pid: str):
-        return _apply_to_parts(sheet_context_getter, pid, video.restore_remux_original)
+        return _apply_to_parts(pid, video.restore_remux_original)
 
 
-def _apply_to_parts(sheet_context_getter: Any, pid: str, action: Any):
+def _apply_to_parts(pid: str, action: Any):
     """Run a discard/restore over every part, failing loudly if any part fails."""
-    paths = _participant_paths(sheet_context_getter, pid)
+    paths = _participant_paths(pid)
     failures = []
     applied = 0
     for path in paths:

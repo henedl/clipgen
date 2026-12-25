@@ -349,7 +349,7 @@ def remux_app():
 
     app = Flask(__name__)
     blueprint = pytest.importorskip("flask").Blueprint("probe", __name__)
-    remux_server.register_remux_routes(blueprint, lambda: None)
+    remux_server.register_remux_routes(blueprint)
     app.register_blueprint(blueprint, url_prefix="/probe")
     return app
 

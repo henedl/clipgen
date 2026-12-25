@@ -20,6 +20,7 @@ import manifest as manifest_io
 import utils
 import workflows
 import workflows_server
+from _open_sheet import set_sheet
 
 
 @pytest.fixture(scope="module")
@@ -46,8 +47,6 @@ def wf_client(wf_app, tmp_path, monkeypatch):
     )
     # The input dir is read live from config, not snapshotted on the module.
     monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path), raising=False)
-    monkeypatch.setattr(workflows_server, "_sheet_context", None)
-    monkeypatch.setattr(workflows_server, "_worksheet", None)
     # Reset run state so runners/SSE clients never leak across tests.
     monkeypatch.setattr(workflows_server, "_runs", {})
     monkeypatch.setattr(workflows_server, "_batches", {})
@@ -182,7 +181,7 @@ def test_catalog_returns_serializable_node_types(wf_client):
         "outputDir",
         "triggerTypes",
     }
-    assert data["context"]["sheet"] is False  # fixture sets _sheet_context=None
+    assert data["context"]["sheet"] is False  # no sheet is open
     assert isinstance(data["context"]["participants"], list)
     assert isinstance(data["context"]["outputDir"], str)  # run panel shows it
     # Auto-run trigger types flow through the catalog (no duplicated JS list).
@@ -939,7 +938,7 @@ def test_batch_seeds_sheet_selection_once(wf_client, monkeypatch):
     class _Sheet:
         study_name = "study"
 
-    monkeypatch.setattr(workflows_server, "_sheet_context", _Sheet())
+    set_sheet(monkeypatch, context=_Sheet())
     calls = {"n": 0}
 
     def _fake_generate_list(*a, **k):

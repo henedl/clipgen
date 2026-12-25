@@ -174,14 +174,12 @@ _VALID_STEP_TYPES = (
 _manifest: dict[str, Any] = {}
 _worker: "screenspace.ScreenspaceWorker | None" = None
 _participants: list[dict[str, Any]] = []
-# Source of _participants, or None before _init_screenspace_state; while None,
-# _refresh_participants() is a no-op.
-_participant_source: dict[str, Any] | None = None
+# What _participants was built from: None before init, () to force a build.
+_participants_key: tuple[Any, ...] | None = None
 _participants_lock = threading.Lock()
-# Multi-video timelines keyed by participant as (parts_mtimes, timeline); a re-encoded
-# part invalidates. Single-video never cached.
+# Multi-video timelines by participant as ((paths, mtimes), timeline).
 _participant_timeline_cache: dict[
-    str, tuple[tuple[int, ...], list[tuple[str, int, int]] | None]
+    str, tuple[tuple[list[str], tuple[int, ...]], list[tuple[str, int, int]]]
 ] = {}
 _participant_timeline_lock = threading.Lock()
 # Values are (mtime_ns, info) so a stale file is re-probed automatically.
@@ -328,10 +326,7 @@ server_utils.register_static_routes(
     media_error="Output directory not configured",
 )
 
-remux_server.register_remux_routes(
-    screenspace_bp,
-    lambda: _participant_source["sheet_context"] if _participant_source else None,
-)
+remux_server.register_remux_routes(screenspace_bp)
 
 
 # ---- Participants ----
@@ -345,6 +340,7 @@ _NOTES_MAX_BYTES = 64 * 1024
 _refresh_participants, _find_participant_record = make_participant_cache(
     sys.modules[__name__],
     input_dir_getter=utils.get_effective_input_dir,
+    sheet_getter=open_sheet.current,
     resolve=files.resolve_participant_videos,
 )
 
@@ -390,7 +386,7 @@ def api_participants() -> FlaskResponse:
     # off-sheet badge.
     return ok(
         participants=payload,
-        has_sheet=bool(_participant_source and _participant_source["sheet_context"]),
+        has_sheet=open_sheet.current().context is not None,
         config=utils.get_frontend_config(),
     )
 
@@ -965,8 +961,8 @@ def _part_mtimes(paths: list[str]) -> tuple[int, ...] | None:
 def _participant_timeline(participant_id: str) -> list[tuple[str, int, int]] | None:
     """Cached source timeline for a 2+ part participant; None for single video.
 
-    Keyed on every part's ``mtime_ns`` so replacing any part recomputes the
-    cumulative offsets. Single-video participants return None (mapping is a
+    Keyed on every part's path and ``mtime_ns`` so replacing any part recomputes
+    the cumulative offsets. Single-video participants return None (mapping is a
     no-op — no duration probe).
     """
     paths = _participant_video_paths(participant_id)
@@ -975,16 +971,17 @@ def _participant_timeline(participant_id: str) -> list[tuple[str, int, int]] | N
     mtimes = _part_mtimes(paths)
     if mtimes is None:
         return None
+    key = (paths, mtimes)
     with _participant_timeline_lock:
         cached = _participant_timeline_cache.get(participant_id)
-        if cached is not None and cached[0] == mtimes:
+        if cached is not None and cached[0] == key:
             return cached[1]
     timeline = video.build_source_timeline(paths)
     if timeline is None:
         # A failed probe must not stick as "single video".
         return None
     with _participant_timeline_lock:
-        _participant_timeline_cache[participant_id] = (mtimes, timeline)
+        _participant_timeline_cache[participant_id] = (key, timeline)
     return timeline
 
 
@@ -2641,18 +2638,13 @@ def _clean_task(task: dict[str, Any]) -> dict[str, Any]:
 # ---- State initialization ----
 
 
-def _init_screenspace_state(sheet_context: Any = None) -> None:
+def _init_screenspace_state() -> None:
     """Initialize module-level state for Screenspace routes.
 
     Loads manifest, resolves participant video paths, and starts the
-    background worker thread.
-
-    Keeps a reference to *sheet_context* so :func:`_refresh_participants` can
-    re-derive the participant union when the input directory changes.
-    ``server._swap_worksheet`` re-inits this blueprint on every sheet swap, so
-    the stored reference is replaced rather than going stale.
+    background worker thread. Runs at launch and when the output folder moves.
     """
-    global _manifest, _worker, _participant_source
+    global _manifest, _worker, _participants_key
 
     # Old worker callbacks resolve globals late and would pollute the new manifest; retire it first.
     if _worker is not None:
@@ -2663,10 +2655,8 @@ def _init_screenspace_state(sheet_context: Any = None) -> None:
 
     _manifest = screenspace.load_screenspace_manifest()
 
-    # mtime None forces the first _refresh_participants() call to build.
-    _participant_source = {"sheet_context": sheet_context, "dir": "", "mtime": None}
+    _participants_key = ()
     _refresh_participants()
-    _participant_timeline_cache.clear()
 
     _worker = screenspace.ScreenspaceWorker()
     _worker.on_task_complete = _on_task_complete

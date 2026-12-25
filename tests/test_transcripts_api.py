@@ -3994,7 +3994,6 @@ def test_reinit_stops_previous_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path))
     monkeypatch.setattr(transcripts_server, "_worker", None)
     monkeypatch.setattr(transcripts_server, "_manifest", {})
-    monkeypatch.setattr(transcripts_server, "_participant_source", None)
     monkeypatch.setattr(transcripts_server, "_participants", [])
 
     transcripts_server._init_transcripts_state()
@@ -4021,7 +4020,6 @@ def test_reinit_invalidates_the_corrected_segments_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path))
     monkeypatch.setattr(transcripts_server, "_worker", None)
     monkeypatch.setattr(transcripts_server, "_manifest", {})
-    monkeypatch.setattr(transcripts_server, "_participant_source", None)
     monkeypatch.setattr(transcripts_server, "_participants", [])
 
     old = [{"id": "P01:0", "start": 0.0, "end": 1.0, "text": "old study"}]

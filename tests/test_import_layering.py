@@ -131,7 +131,7 @@ _TREE_LAYERS = {
     "interactive": 5,
     "thinking_agents": 5,
     "agent_loop": 5,
-    "remux_server": 5,
+    "remux_server": 6,
     "pipeline": 6,
     "workflows": 6,
     "agent_tools": 6,

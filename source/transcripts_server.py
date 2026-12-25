@@ -88,6 +88,7 @@ import files
 import friction
 import llm_client
 import manifest as manifest_io
+import open_sheet
 import profiling
 import redact
 import remux_server
@@ -125,9 +126,8 @@ FlaskResponse = Response | tuple[Response, int]
 _manifest: dict[str, Any] = {}
 _worker: transcripts.TranscriptWorker | None = None
 _participants: list[dict[str, Any]] = []
-# Source of _participants; None until _init_transcripts_state runs, which
-# makes _refresh_participants() a no-op.
-_participant_source: dict[str, Any] | None = None
+# What _participants was built from: None before init, () to force a build.
+_participants_key: tuple[Any, ...] | None = None
 _participants_lock = threading.Lock()
 _manifest_lock = threading.Lock()
 # Merged once per task id, so a persist never re-applies frozen segments over edits.
@@ -537,10 +537,7 @@ server_utils.register_static_routes(
     media_error="Input directory not configured",
 )
 
-remux_server.register_remux_routes(
-    transcripts_bp,
-    lambda: _participant_source["sheet_context"] if _participant_source else None,
-)
+remux_server.register_remux_routes(transcripts_bp)
 
 
 # ---- Participants ----
@@ -551,6 +548,7 @@ remux_server.register_remux_routes(
 _refresh_participants, _find_participant_record = make_participant_cache(
     sys.modules[__name__],
     input_dir_getter=utils.get_effective_input_dir,
+    sheet_getter=open_sheet.current,
     resolve=files.resolve_participant_videos,
 )
 
@@ -666,7 +664,7 @@ def api_participants() -> FlaskResponse:
     # config (hotkey overrides).
     return ok(
         participants=result,
-        has_sheet=bool(_participant_source and _participant_source["sheet_context"]),
+        has_sheet=open_sheet.current().context is not None,
         transcribe_prewarm=_transcribe_prewarm_setting(),
         speaker_model=_speaker_model_ready(),
         redact_model=_redact_model_ready(),
@@ -4343,18 +4341,13 @@ _orchestrator = AgentOrchestrator(_manifest_lock)
 # ---- State initialization ----
 
 
-def _init_transcripts_state(sheet_context: Any = None) -> None:
+def _init_transcripts_state() -> None:
     """Initialize module-level state for Transcript routes.
 
     Loads manifest, resolves participant video paths, and starts the
-    background worker thread.
-
-    Keeps a reference to *sheet_context* so :func:`_refresh_participants` can
-    re-derive the participant union when the input directory changes.
-    ``server._swap_worksheet`` re-inits this blueprint on every sheet swap, so
-    the stored reference is replaced rather than going stale.
+    background worker thread. Runs at launch and when the output folder moves.
     """
-    global _manifest, _worker, _participant_source
+    global _manifest, _worker, _participants_key
 
     # Retire the old session's background work first, or it merges into the new
     # study's manifest.
@@ -4371,8 +4364,7 @@ def _init_transcripts_state(sheet_context: Any = None) -> None:
     # across studies.
     _bump_corrections_version()
 
-    # mtime None forces the first _refresh_participants() call to build.
-    _participant_source = {"sheet_context": sheet_context, "dir": "", "mtime": None}
+    _participants_key = ()
     _refresh_participants()
 
     _worker = transcripts.TranscriptWorker()
