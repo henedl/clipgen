@@ -30,7 +30,7 @@ Outcome: one tool registry inside the server process, reached three ways by exte
 | Consent and auth | `AGENT_ACCESS_ENABLED` setting, implied on by `--serve`/`--mcp`. On creates a bearer token in the server record; `/agent/api/*` requires it |
 | Actor tag | `created_by: "agent:<name>"`; absent means human. Name from MCP `clientInfo.name` or `X-Clipgen-Actor`, sanitized |
 | Write parity | Agents create everything a human can. They never overwrite or delete a record they did not create (marks and regions upsert by key today, so a collision returns `skipped`). Event exclusion is reversible and allowed |
-| Param schema | JSON-Schema properties on each `AnalysisTool`, defaults resolved from `config` at serve time. `_SS_DETECTOR_SPECS` stays separate (layering forbids the import); a parity test links them |
+| Param schema | JSON-Schema properties on each `AnalysisTool`, defaults resolved from `config` at serve time. Workflows builds its detector nodes from the same schema |
 | Evidence join | Python, built on the existing reference parsers. Applies convergence offsets; returns native times |
 | Privacy | Transcript tools return `redact.entry_texts` output only, never `words`, plus `redacted: bool` per participant. Consent copy states that frames, OCR text and sheet text leave unredacted |
 | Activity feed | In-memory ring plus cursor poll, only when access is on. No SSE |
@@ -155,7 +155,7 @@ Cut from v1: preview panels, pins and calibrate, multitool (`start_scan` refuses
 
 - `screenspace_tools.py`: `param_schema` and `internal_params` ClassVars per tool; a shared block for `interval`, `start_seconds`, `end_seconds`, `event_label`, `scan_mode`; `default_setting` names resolved in `tool_catalog()` (`:1396`), served by `GET /screenspace/api/tools`.
 - `scan_defaults` hold sentinels (`fuzzy_threshold: 0` means "use config"), so tests check against `_coerce_task_params` (`screenspace_server.py:1951`), never against `scan_defaults` values.
-- Tests: every `scan_defaults` key is in the schema or `internal_params`; schema defaults survive coercion; out-of-range values are rejected or clamped; each `_build_ss_scan_params` output key (`workflows.py:597`) is declared.
+- Tests: every `scan_defaults` key is in the schema or `internal_params`; schema defaults survive coercion; out-of-range values are rejected or clamped; each `_detector_scan_params` output key (`workflows.py`) is declared.
 - Add a schema step to `agents/skills/new-screenspace-tool/SKILL.md`.
 
 ### P2 — `feat:` read-only agent surface, `--serve`

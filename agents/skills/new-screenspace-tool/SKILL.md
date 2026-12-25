@@ -1,6 +1,6 @@
 # clipgen-new-screenspace-tool — Add a Screenspace analysis tool
 
-Nine files need touching. Work through this checklist in order.
+Ten files need touching. Work through this checklist in order.
 
 `screenspace.py` is a **re-export facade** — do not implement there. The scan goes in
 `screenspace_scans.py`, the `AnalysisTool` subclass in `screenspace_tools.py`, and any new
@@ -17,6 +17,7 @@ public/test-touched name must be added to the facade's re-export block (see
    - Declare `param_ui` for every param the panel shows: `label`, optional `help`, `min`/`max`/`step`, `display: "percent"`, `scale`, `unit`, `advanced`. `/api/tools` serves it as `ui`; `schemaRow` in `screenspace-params.js` builds the row, and task-Edit restore fills it by name. `tests/screenspace/test_param_schema.py` checks every key names a real param
    - A tool that runs a learned model sets `uses_ai = True`; task creation, the CLI and the tool picker then follow the AI switch
    - Re-export the new public names from `screenspace.py`
+   - List the settings Workflows offers in `_DETECTOR_FIELDS` and a line in `_DETECTOR_DESCRIPTIONS` (`workflows_catalog.py`); the node is built from `param_schema` and `param_ui`
    - **Reuse primitives, don't reimplement.** Static-frame skipping, template preparation, resolution scaling and the like already exist in `screenspace_primitives.py`. `scan_scene` grew its own mean-luminance static skip while every sibling used `_frame_is_static()`'s per-pixel absdiff, and silently skipped visually different frames (`d96c77a1`)
 
 2. **REST API** (`screenspace_server.py`)
