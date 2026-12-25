@@ -299,7 +299,7 @@ def test_reellate_user_filename_lands_in_output_dir(monkeypatch, tmp_path):
 
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
     monkeypatch.setattr(files, "discover_clips", lambda: ["a.mp4", "b.mp4"])
-    monkeypatch.setattr(utils, "use_progress", lambda: False)
+    monkeypatch.setattr(utils, "use_styling", lambda: False)
     _scripted(monkeypatch, ["A + B", "y", "myreel"])
     seen = {}
 
@@ -327,7 +327,7 @@ def test_reellate_failure_releases_output(monkeypatch, tmp_path):
 
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
     monkeypatch.setattr(files, "discover_clips", lambda: ["a.mp4", "b.mp4"])
-    monkeypatch.setattr(utils, "use_progress", lambda: False)
+    monkeypatch.setattr(utils, "use_styling", lambda: False)
     _scripted(monkeypatch, ["A + B", "y", "failed-reel"])
 
     def fail_concat(_clips, output_file, **_kwargs):

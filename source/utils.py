@@ -145,11 +145,6 @@ def use_styling() -> bool:
     return term.ansi_ok()
 
 
-def use_progress() -> bool:
-    """Check if live progress bars should be used."""
-    return use_styling()
-
-
 def style_print(text: str, style: str | None = None) -> None:
     """Print *text* in a ``term.STYLES`` style when styling is on."""
     if use_styling():
@@ -268,9 +263,8 @@ def info_print(message: str) -> None:
 class ProgressScope:
     """One progress task, or an inert stand-in when progress bars are off."""
 
-    def __init__(self, progress: term.Progress | None, task: int | None) -> None:
+    def __init__(self, progress: term.Progress | None) -> None:
         self.progress = progress
-        self.task = task
         self.live = progress is not None
 
     def update(self, **kwargs: Any) -> None:
@@ -283,15 +277,16 @@ def progress_scope(label: str, total: int) -> Generator[ProgressScope]:
     """Run a block under one progress task; callers never branch on styling."""
     progress = create_progress_bar()
     if progress is None:
-        yield ProgressScope(None, None)
+        yield ProgressScope(None)
         return
     with progress:
-        yield ProgressScope(progress, progress.add_task(label, total=total))
+        progress.add_task(label, total=total)
+        yield ProgressScope(progress)
 
 
 def create_progress_bar() -> term.Progress | None:
     """A live progress bar, or None when progress bars are off."""
-    return term.Progress() if use_progress() else None
+    return term.Progress() if use_styling() else None
 
 
 T = TypeVar("T")
@@ -299,7 +294,7 @@ T = TypeVar("T")
 
 def run_with_spinner(message: str, callback: Callable[[], T]) -> T:
     """Run callback under a spinner; if progress is off, run callback only."""
-    if not use_progress():
+    if not use_styling():
         return callback()
     with term.Progress() as progress:
         progress.add_task(message)
@@ -1336,13 +1331,12 @@ def parse_timestamps(
     ``tests/test_js_helpers.py``.
     """
     if config.DEBUGGING:
-        config.debug_ic(cell_value, cell_ref)
+        debug_print(f"{cell_value=} {cell_ref=}")
     parsed_timestamps = []
     skipped_timestamps = []
     ignored_tokens = get_ignored_timestamp_tokens()
     raw_times = _split_timestamp_tokens(cell_value)
     if config.DEBUGGING:
-        config.debug_ic(raw_times)
         debug_print(f"raw_times content after split is {raw_times}")
         debug_print(f"Timestamp list raw_times is {len(raw_times)} entries long")
 
@@ -1354,7 +1348,7 @@ def parse_timestamps(
         pair = _parse_single_timestamp_token(token, clock=clock)
         if pair is not None:
             if config.DEBUGGING and len(pair) == 2:
-                config.debug_ic(pair)
+                debug_print(f"{pair=}")
             parsed_timestamps.append(pair)
         elif token and token not in ignored_tokens:
             skipped_timestamps.append(token)
@@ -1362,7 +1356,7 @@ def parse_timestamps(
     # Report skipped timestamps: list up to MAX_SKIPPED_TIMESTAMPS_TO_SHOW, then "... and N more"
     if skipped_timestamps:
         if config.DEBUGGING:
-            config.debug_ic(skipped_timestamps)
+            debug_print(f"{skipped_timestamps=}")
         # Only show detailed skipped-timestamp warnings at verbose verbosity.
         if config.VERBOSITY >= config.VERBOSE:
             cell_info = f" in cell {cell_ref}" if cell_ref else ""
@@ -1382,7 +1376,7 @@ def parse_timestamps(
             )
 
     if config.DEBUGGING:
-        config.debug_ic(parsed_timestamps)
+        debug_print(f"{parsed_timestamps=}")
     return parsed_timestamps
 
 

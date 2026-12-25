@@ -3183,7 +3183,6 @@ def test_rich_output_gates_terminal_styling(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(config, "RICH_OUTPUT", True)
     assert utils.use_styling()
-    assert utils.use_progress()
     monkeypatch.setenv("NO_COLOR", "1")
     assert not utils.use_styling()
     monkeypatch.delenv("NO_COLOR")
@@ -3194,7 +3193,6 @@ def test_rich_output_gates_terminal_styling(monkeypatch):
     monkeypatch.setattr(utils.sys, "stdout", tty)
     monkeypatch.setattr(config, "RICH_OUTPUT", False)
     assert not utils.use_styling()
-    assert not utils.use_progress()
 
 
 def test_api_settings_includes_screenspace_cv_resolution_scale(client):

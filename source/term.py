@@ -233,13 +233,11 @@ class Progress:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def add_task(self, description: str, total: float | None = None) -> int:
+    def add_task(self, description: str, total: float | None = None) -> None:
         self.description, self.total, self.completed = description, total, 0.0
-        return 0
 
     def update(
         self,
-        task: int = 0,
         *,
         advance: float = 0,
         completed: float | None = None,

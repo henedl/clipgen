@@ -421,8 +421,7 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
     Returns:
         The same dict with 'times' added and sanitized 'desc' and 'category'
     """
-    if config.DEBUGGING:
-        config.debug_ic(clip)
+    utils.debug_print(f"{clip=}")
 
     # Pre-parsed fast path: synthetic clips arrive with times resolved.
     if clip.get("times"):
@@ -462,8 +461,7 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
             clip["times"] = utils.convert_clock_pairs_to_relative(
                 clip["times"], timestamp_baseline, cell_ref=cell_ref
             )
-        if config.DEBUGGING:
-            config.debug_ic(clip["times"])
+        utils.debug_print(f"{clip['times']=}")
 
         # Warn if no valid timestamps were parsed, except cells with only ignored tokens (e.g. "x").
         if not clip["times"] and utils.has_non_ignored_timestamp_content(  # noqa: SIM102 - the comment below belongs to the inner branch
@@ -483,17 +481,15 @@ def prepare_clip(clip: ClipRecord) -> ClipRecord:
     raw_desc = clip.get("desc") or ""
     cleaned_desc = re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", raw_desc).strip()
     clip["desc"] = utils.sanitize_filename(cleaned_desc)
-    if config.DEBUGGING:
-        config.debug_ic(clip["desc"])
+    utils.debug_print(f"{clip['desc']=}")
 
     # Sanitize category (handle missing/None/empty)
     if clip.get("category"):
         clip["category"] = utils.sanitize_filename(clip["category"])
     else:
         clip["category"] = "uncategorized"
-    if config.DEBUGGING:
-        config.debug_ic(clip["category"])
-        config.debug_ic(clip)
+    utils.debug_print(f"{clip['category']=}")
+    utils.debug_print(f"{clip=}")
     return clip
 
 

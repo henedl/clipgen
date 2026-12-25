@@ -121,7 +121,7 @@ def output_dir(monkeypatch, source_dir, tmp_path):
     monkeypatch.setattr(config, "DEBUGGING", False)
     # Keep live progress/spinner rendering out of the test output.
     monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
-    monkeypatch.setattr(pipeline.utils, "use_progress", lambda: False)
+    monkeypatch.setattr(pipeline.utils, "use_styling", lambda: False)
     return out
 
 

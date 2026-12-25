@@ -423,7 +423,7 @@ def select_worksheet(gspread_client: Any, args: Any, cli_mode: bool) -> Any:
             worksheet = app.select_spreadsheet(gspread_client, get_doc_list())
 
     if worksheet and config.DEBUGGING:
-        config.debug_ic(worksheet.title)
+        utils.debug_print(f"{worksheet.title=}")
     if app._is_excel_worksheet(worksheet):
         utils.standard_print("Using local Excel file.")
     else:
@@ -1610,8 +1610,7 @@ def main() -> None:
     # Frozen Python has no CA store; HTTPS needs certifi's.
     utils.use_bundled_certs()
 
-    if config.DEBUGGING:
-        config.debug_ic(args)
+    utils.debug_print(f"{args=}")
 
     # Validate mutually exclusive mode flags
     modes = _validate_mode_conflicts(args)

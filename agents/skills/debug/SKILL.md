@@ -32,7 +32,7 @@
 ## Development / debugging
 
 10. **Enable debug mode** — set `config.DEBUGGING = True` to:
-   - Enable `config.debug_ic()` output (argument source text and value, on stderr)
+   - Print debug lines (`utils.debug_print()`, on stdout)
    - Skip ffmpeg execution (video.py returns stubs)
    - Return stub transcript results without loading a Whisper model
 

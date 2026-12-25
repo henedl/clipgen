@@ -628,11 +628,9 @@ def _process_single_clip_segments(
             break
         try:
             out_name = files.get_unique_filename(template, file_format=file_extension)
-            if config.DEBUGGING:
-                config.debug_ic(out_name)
+            utils.debug_print(f"{out_name=}")
         except (TypeError, UnicodeEncodeError, UnicodeDecodeError) as e:
-            if config.DEBUGGING:
-                config.debug_ic(e, clip)
+            utils.debug_print(f"{e=} {clip=}")
             utils.error_print(
                 f"Character encoding issue occurred: {e}",
                 [
@@ -1099,8 +1097,7 @@ def process_clips(
     Returns:
         Tuple of (count of files generated, list of artifact records).
     """
-    if config.DEBUGGING:
-        config.debug_ic(len(clips_list))
+    utils.debug_print(f"{len(clips_list)=}")
 
     if not clips_list:
         utils.warning_print(
@@ -1632,11 +1629,7 @@ def _process_reel(
 
     ok = False
     try:
-        ok = (
-            utils.run_with_spinner("Concatenating clips into final reel...", _concat)
-            if utils.use_progress()
-            else _concat()
-        )
+        ok = utils.run_with_spinner("Concatenating clips into final reel...", _concat)
     finally:
         if not ok:
             # Ctrl-C or an ffmpeg error mid-concat must not leave the placeholder.
@@ -1705,12 +1698,11 @@ def _regenerate_batch(
     error_prefix: str,
     workers: int,
     progress: Any = None,
-    task: Any = None,
 ) -> int:
     """Regenerate a batch of items (media artifacts or reels).
 
     Runs in parallel when ``workers >= 2`` and there are at least 2 items, else
-    sequentially. Advances ``task`` per item when a progress bar is active.
+    sequentially. Advances *progress* per item when a bar is active.
     Returns the count of truthy ``worker_fn`` results.
     """
     if not items:
@@ -1730,9 +1722,7 @@ def _regenerate_batch(
             results=results,
             on_error=_on_error,
             on_done=(
-                (lambda: progress.update(task, advance=1))
-                if progress is not None
-                else None
+                (lambda: progress.update(advance=1)) if progress is not None else None
             ),
         )
         return sum(1 for ok in results if ok)
@@ -1740,11 +1730,11 @@ def _regenerate_batch(
     count = 0
     for item in items:
         if progress is not None:
-            progress.update(task, description=describe(item))
+            progress.update(description=describe(item))
         if worker_fn(item):
             count += 1
         if progress is not None:
-            progress.update(task, advance=1)
+            progress.update(advance=1)
     return count
 
 
@@ -1803,7 +1793,7 @@ def regenerate_from_manifest(
     def _describe_reel(r: dict[str, Any]) -> str:
         return r.get("description", "Reel")[: config.PROGRESS_DESCRIPTION_LENGTH]
 
-    def _run(progress: Any, task: Any) -> int:
+    def _run(progress: Any) -> int:
         return _regenerate_batch(
             media,
             _regen_artifact,
@@ -1811,7 +1801,6 @@ def regenerate_from_manifest(
             error_prefix="Regenerate failed",
             workers=workers,
             progress=progress,
-            task=task,
         ) + _regenerate_batch(
             reel_list,
             _regen_reel,
@@ -1819,11 +1808,10 @@ def regenerate_from_manifest(
             error_prefix="Reel regen failed",
             workers=workers,
             progress=progress,
-            task=task,
         )
 
     with utils.progress_scope("Regenerating", total) as ps:
-        generated = _run(ps.progress, ps.task)
+        generated = _run(ps.progress)
     titlecards.clear_endcard_cache()
 
     if missing_videos:

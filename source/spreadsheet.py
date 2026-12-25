@@ -226,8 +226,7 @@ def build_sheet_context(sheet: Any) -> SheetContext | None:
         return None
 
     id_cell, observation_cell, category_cell = header_result
-    if config.DEBUGGING:
-        config.debug_ic(id_cell, observation_cell, category_cell)
+    utils.debug_print(f"{id_cell=} {observation_cell=} {category_cell=}")
 
     baseline_row_idx = _detect_baseline_row(sheet_data)
 
@@ -664,8 +663,7 @@ def get_line_timestamps(ctx: SheetContext, line_index: int) -> list[ClipRecord]:
         List of clip records, one per timestamp found
     """
     if line_index < 0 or line_index >= len(ctx.sheet_data):
-        if config.DEBUGGING:
-            config.debug_ic(line_index, len(ctx.sheet_data))
+        utils.debug_print(f"{line_index=} {len(ctx.sheet_data)=}")
         utils.error_print(
             f"Line index {line_index} (row {line_index + 1}) is out of bounds.",
             [f"Spreadsheet has {len(ctx.sheet_data)} rows."],
@@ -689,8 +687,7 @@ def get_line_timestamps(ctx: SheetContext, line_index: int) -> list[ClipRecord]:
                 f"+ Found timestamp: {display_value} at address {cell_addr}"
             )
     except IndexError as e:
-        if config.DEBUGGING:
-            config.debug_ic(e, line_index)
+        utils.debug_print(f"{e=} {line_index=}")
         utils.error_print(
             f"Index error while reading row {line_index + 1}: {e}",
             ["The spreadsheet structure may be malformed."],
@@ -840,8 +837,7 @@ def generate_list(
 
     Passing a pre-built *ctx* skips the sheet API call.
     """
-    if config.DEBUGGING:
-        config.debug_ic(mode, line_numbers, range_start, range_end)
+    utils.debug_print(f"{mode=} {line_numbers=} {range_start=} {range_end=}")
 
     if ctx is None:
         ctx = build_sheet_context(sheet)

@@ -1087,7 +1087,7 @@ def mux_subtitles(
 
     utils.verbose_print(f"Muxing subtitles into {Path(output_video).name} ({codec}).")
     if config.DEBUGGING:
-        config.debug_ic(ffmpeg_command)
+        utils.debug_print(f"{ffmpeg_command=}")
         return False
 
     result = run_ffmpeg_process(
@@ -1133,8 +1133,7 @@ def run_ffmpeg(
     Returns:
         True if video was generated successfully, False otherwise.
     """
-    if config.DEBUGGING:
-        config.debug_ic(input_file, output_file, start_pos, end_pos)
+    utils.debug_print(f"{input_file=} {output_file=} {start_pos=} {end_pos=}")
     if not _check_input(input_file, "clip"):
         return False
 
@@ -1170,8 +1169,7 @@ def run_ffmpeg(
     if clamped is None:
         return False
     duration = clamped
-    if config.DEBUGGING:
-        config.debug_ic(duration, duration_seconds)
+    utils.debug_print(f"{duration=} {duration_seconds=}")
     if duration > config.MAX_CLIP_DURATION_SECONDS:
         if utils.NO_INPUT_MODE:
             utils.warning_print(
@@ -1255,8 +1253,7 @@ def extract_screenshot(
     Returns:
         True if screenshot was generated successfully, False otherwise.
     """
-    if config.DEBUGGING:
-        config.debug_ic(input_file, output_file, timestamp)
+    utils.debug_print(f"{input_file=} {output_file=} {timestamp=}")
     if output_file.lower().endswith(".webp") and not check_webp_support():
         _warn_encoder_missing_once("webp", output_file)
         return False
@@ -1328,7 +1325,7 @@ def extract_thumbnail_bytes(
     or ``None`` on any failure.
     """
     if config.DEBUGGING:
-        config.debug_ic(input_file, start_seconds, width)
+        utils.debug_print(f"{input_file=} {start_seconds=} {width=}")
         return None
 
     if not Path(input_file).is_file():
@@ -1382,7 +1379,9 @@ def extract_sprite_sheet_bytes(
     Studio switches at ``STUDIO_SCRUBBER_SEEK_SECONDS``.
     """
     if config.DEBUGGING:
-        config.debug_ic(input_file, start_seconds, duration_seconds, cols, rows)
+        utils.debug_print(
+            f"{input_file=} {start_seconds=} {duration_seconds=} {cols=} {rows=}"
+        )
         return None
 
     if not Path(input_file).is_file():
@@ -1506,7 +1505,9 @@ def extract_audio_segment_bytes(
     a video container. Returns WAV bytes or ``None`` on failure.
     """
     if config.DEBUGGING:
-        config.debug_ic(input_file, start_seconds, duration_seconds, sample_rate)
+        utils.debug_print(
+            f"{input_file=} {start_seconds=} {duration_seconds=} {sample_rate=}"
+        )
         return None
 
     if not Path(input_file).is_file():
@@ -1570,8 +1571,7 @@ def extract_gif(
     Returns:
         True if GIF was generated successfully, False otherwise.
     """
-    if config.DEBUGGING:
-        config.debug_ic(input_file, output_file, timestamp, duration_seconds)
+    utils.debug_print(f"{input_file=} {output_file=} {timestamp=} {duration_seconds=}")
     if output_file.lower().endswith(".webp") and not check_webp_support():
         _warn_encoder_missing_once("webp", output_file)
         return False
@@ -2818,7 +2818,7 @@ def _rewrite_in_place(
         tmp = src.parent / f".{src.stem}.{tag}.{os.getpid()}.{threading.get_ident()}"
         command = build_command(tmp)
         if debug_skip and config.DEBUGGING:
-            config.debug_ic(command)
+            utils.debug_print(f"{command=}")
             return "Skipped in DEBUGGING mode."
         try:
             result = run_ffmpeg_process(
@@ -3132,8 +3132,6 @@ def get_duration(start_time: str, end_time: str | None) -> float | None:
     Returns:
         Duration in seconds (an int for whole-second input), or None if invalid.
     """
-    if config.DEBUGGING:
-        config.debug_ic(start_time, end_time)
     utils.debug_print(f"start_time is {start_time}, end_time is {end_time}")
 
     if end_time is INVALID_END_TIMESTAMP:
@@ -3160,8 +3158,7 @@ def get_duration(start_time: str, end_time: str | None) -> float | None:
     span = end_seconds - start_seconds
     # Whole seconds stay int, so sheet cuts keep their "-t 22" argv.
     duration = int(span) if span == int(span) else round(span, 3)
-    if config.DEBUGGING:
-        config.debug_ic(duration)
+    utils.debug_print(f"{duration=}")
     return duration
 
 
