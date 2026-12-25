@@ -16,6 +16,7 @@ import functools
 import http.client
 import ipaddress
 import json
+import os
 import re
 import socket
 import subprocess
@@ -75,15 +76,20 @@ def active() -> bool:
     return bool(config.COLLAB_ENABLED or config.COLLAB_FORCED)
 
 
-def path_is_shared(path: str | Path) -> bool:
-    """True when *path* sits inside a folder the host shares with remote users."""
+def path_is_shared(path: str | Path, extra: tuple[Path, ...] = ()) -> bool:
+    """True when *path* sits inside a folder the host shares, or one of *extra*."""
     try:
-        target = Path(path).expanduser().resolve()
+        target = Path(path).expanduser()
+        written = Path(os.path.abspath(target))
     except (OSError, RuntimeError):
         return False
-    for folder in config.COLLAB_SHARED_FOLDERS:
+    for folder in (*config.COLLAB_SHARED_FOLDERS, *extra):
         try:
-            if target.is_relative_to(Path(folder).expanduser().resolve()):
+            base = Path(folder).expanduser()
+            real = base.resolve()
+            # Resolving a network path contacts its server, so compare text first.
+            named = any(map(written.is_relative_to, (os.path.abspath(base), real)))
+            if named and target.resolve().is_relative_to(real):
                 return True
         except (OSError, RuntimeError):
             continue

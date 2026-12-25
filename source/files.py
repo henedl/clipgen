@@ -182,7 +182,8 @@ def resolve_source_video_paths(
             return input_dir / name
         # Guests can play what this returns, so stay in the input or shared folders.
         path = Path(os.path.normpath(base / name))
-        if path.is_relative_to(base) or collab.path_is_shared(path):
+        # The host's sheet may name a shared folder another way, so resolve first.
+        if path.is_relative_to(base) or collab.path_is_shared(os.path.realpath(path)):
             return path
         return base / Path(name).name
 

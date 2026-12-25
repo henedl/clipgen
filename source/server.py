@@ -3815,21 +3815,9 @@ def _names_other_google_sheet() -> bool:
 
 def _remote_path_allowed(path: str) -> bool:
     """Shared folders and the open study's own folders are open to remote users."""
-    # Relative paths resolve against the working folder, as the routes do.
-    target = Path.cwd() / Path(path).expanduser()
-    if collab.path_is_shared(target):
-        return True
-    try:
-        resolved = target.resolve()
-        for folder in (
-            utils.get_effective_input_dir(),
-            utils.get_effective_output_dir(),
-        ):
-            if resolved.is_relative_to(Path(folder).resolve()):
-                return True
-    except (OSError, RuntimeError):
-        return False
-    return False
+    return collab.path_is_shared(
+        path, (utils.get_effective_input_dir(), utils.get_effective_output_dir())
+    )
 
 
 def _gate_remote() -> FlaskResponse | None:
@@ -3952,7 +3940,13 @@ def _reject_cross_site_read() -> FlaskResponse | None:
     An image tag elsewhere could make this server cut thumbnails or hold a
     stream open, though that page never sees the answer. A link that opens in
     a tab still works; a frame or a speculative prefetch is no such link.
+    Spreadsheet routes open a path the request names, so no link reaches them.
     """
+    if (
+        request.path.startswith("/api/spreadsheets/")
+        and request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+    ):
+        return err("Cross-site request refused", 403, reason="cross_site")
     if (
         request.method in _STATE_CHANGING_METHODS
         or "/api/" not in request.path

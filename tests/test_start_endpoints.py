@@ -2325,3 +2325,31 @@ def test_saved_card_survives_a_launch_in_another_folder(client, monkeypatch, tmp
     reply = client.post("/api/dirs", json={"output": str(project)})
     assert reply.status_code == 200, reply.get_json()
     assert config.TITLECARD_IMAGE == "mine.png"
+
+
+# ---- Paths named by an outside link ----
+
+
+@pytest.mark.parametrize("site", ["cross-site", "none", "same-origin"])
+@pytest.mark.parametrize(
+    "route, query",
+    [
+        ("mindnode/thumb", {"path": "/away/outsider"}),
+        ("mindnode/preview", {"path": "/away/outsider"}),
+        ("worksheets", {"type": "excel", "id_or_path": "/away/outsider"}),
+        ("preview", {"type": "excel", "id_or_path": "/away/outsider"}),
+    ],
+)
+def test_only_our_pages_reach_a_named_path(client, touched_paths, route, query, site):
+    ours = site == "same-origin"
+    reply = client.get(
+        f"/api/spreadsheets/{route}",
+        query_string=query,
+        headers={
+            "Sec-Fetch-Site": site,
+            "Sec-Fetch-Mode": "cors" if ours else "navigate",
+            "Sec-Fetch-Dest": "empty" if ours else "document",
+        },
+    )
+    assert (reply.status_code == 403) is not ours
+    assert any("outsider" in path for path in touched_paths) is ours

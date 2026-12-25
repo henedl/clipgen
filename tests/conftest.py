@@ -413,6 +413,23 @@ def _no_real_llama_server(monkeypatch):
 
 
 @pytest.fixture
+def touched_paths(monkeypatch):
+    """Paths looked up on disk during the test, in order."""
+    seen = []
+
+    def watch(lookup):
+        def looked_up(path, *args, **kwargs):
+            seen.append(str(path))
+            return lookup(path, *args, **kwargs)
+
+        return looked_up
+
+    for name in ("stat", "lstat"):
+        monkeypatch.setattr(os, name, watch(getattr(os, name)))
+    return seen
+
+
+@pytest.fixture
 def make_clip():
     def _make_clip(
         *,
