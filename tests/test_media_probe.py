@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 import config
+import titlecards
 import video
 
 requires_ffmpeg = pytest.mark.skipif(
@@ -253,14 +254,6 @@ def test_channel_layouts(tmp_path):
 
 
 @requires_ffmpeg
-def test_rotated_video_keeps_stored_size(tmp_path):
-    flat = _build(tmp_path, "flat.mp4", _video())
-    turn = ["-display_rotation", "90", "-i", flat, "-c", "copy"]
-    props = _props(_build(tmp_path, "turned.mp4", turn))
-    assert (props["width"], props["height"]) == (160, 90)
-
-
-@requires_ffmpeg
 def test_audio_only_file_has_a_duration_but_no_properties(tmp_path):
     path = _build(tmp_path, "voice.m4a", [*_tone(seconds=2), "-c:a", "aac"])
     assert video.probe_video_properties(path) is None
@@ -360,3 +353,27 @@ def test_log_parser_handles_windows_line_ends_and_long_files():
     assert (picture["pix_fmt"], picture["tbr"]) == ("yuv420p10le", 1000.0)
     assert (picture["tbn"], picture["codec"]) == (90000.0, "vp9")
     assert (sound["layout"], sound["title"]) == ("1 channels", "one\ntwo")
+
+
+@requires_ffmpeg
+def test_rotated_video_reads_upright(tmp_path):
+    halves = "color=red:s=80x90:d=1[l];color=blue:s=80x90:d=1[r];[l][r]hstack"
+    flat = _build(tmp_path, "flat.mp4", ["-f", "lavfi", "-i", halves])
+    turn = ["-display_rotation", "90", "-i", flat, "-c", "copy"]
+    turned = _build(tmp_path, "turned.mp4", turn)
+
+    props = _props(turned)
+    assert (props["width"], props["height"], props["rotation"]) == (90, 160, 90)
+
+    # The blue right half ends up on top.
+    frame = video.extract_frame_at_timestamp(turned, 0.0)
+    assert frame is not None and frame.shape == (160, 90, 3)
+    top, bottom = frame[4:76].astype(int), frame[84:156].astype(int)
+    assert (top[..., 0] > 200).all() and (top[..., 2] < 60).all()
+    assert (bottom[..., 2] > 200).all() and (bottom[..., 0] < 60).all()
+
+    # Same upright size, but a stream copy cannot join the two.
+    portrait = "color=red:s=90x160:d=1"
+    upright = _build(tmp_path, "upright.mp4", ["-f", "lavfi", "-i", portrait])
+    assert video._detect_clip_mismatches([turned, upright])[1]
+    assert not titlecards._body_is_copy_safe(props)

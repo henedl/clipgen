@@ -90,6 +90,9 @@ def _body_is_copy_safe(probed: dict | None) -> bool:
         return False
     if probed.get("pix_fmt") != "yuv420p":
         return False
+    # The cards carry no rotation, so a rotated body must be re-encoded upright.
+    if probed.get("rotation"):
+        return False
     fps = probed.get("fps") or 0.0
     if not (isinstance(fps, (int, float)) and fps > 0):
         return False
