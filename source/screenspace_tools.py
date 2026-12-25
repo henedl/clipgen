@@ -2199,14 +2199,18 @@ def tool_param_schema(tool: AnalysisTool) -> dict[str, Any] | None:
     }
 
 
-def _check_pairs(params: dict[str, Any], context: str) -> None:
+def _check_pairs(
+    params: dict[str, Any], context: str, named: Callable[[str], str]
+) -> None:
     """Refuse settings that are valid alone but not together."""
     cap = params.get("max_matches")
     if cap and params.get("min_matches", 1) > cap:
-        raise ValueError(f"{context}min_matches must not exceed max_matches")
+        raise ValueError(
+            f"{context}{named('min_matches')} must not exceed {named('max_matches')}"
+        )
     for low, high in (("scale_min", "scale_max"), ("scale_y_min", "scale_y_max")):
         if low in params and high in params and params[low] > params[high]:
-            raise ValueError(f"{context}{low} must not exceed {high}")
+            raise ValueError(f"{context}{named(low)} must not exceed {named(high)}")
     if "languages" in params:
         try:
             _resolve_ocr_model(params["languages"])
@@ -2215,16 +2219,26 @@ def _check_pairs(params: dict[str, Any], context: str) -> None:
 
 
 def check_params(
-    tool_type: str, params: dict[str, Any], context: str = "", partial: bool = False
+    tool_type: str,
+    params: dict[str, Any],
+    context: str = "",
+    partial: bool = False,
+    stored_names: bool = False,
 ) -> None:
     """Check *params* against the tool's schema and drop unset ones, in place.
 
     Raises ``ValueError``, its message starting with *context*. Undeclared keys
-    pass. *partial* lets required settings be missing or blank.
+    pass. *partial* lets required settings be missing or blank. Messages use the
+    panel's labels and units; *stored_names* keeps the task's own.
     """
     tool = TOOLS[tool_type]
     schema = tool_param_schema(tool)
     assert schema is not None  # multitool has none; its steps are checked instead
+    ui = {} if stored_names else tool_param_ui(tool)
+
+    def named(name: str) -> str:
+        return f'"{ui[name]["label"]}"' if name in ui else name
+
     # An uploaded image replaces the reference frame.
     uploaded = tool.reference is not None and params.get(tool.reference[0])
     for name, spec in schema["properties"].items():
@@ -2233,10 +2247,12 @@ def check_params(
             params.pop(name, None)
             optional = partial or (uploaded and name == "reference_timestamp")
             if name in schema["required"] and not optional:
-                raise ValueError(f"{context}{name} is required")
+                raise ValueError(f"{context}{named(name)} is required")
         else:
-            utils.check_schema(spec, value, f"{context}{name}")
-    _check_pairs(params, context)
+            scale = ui.get(name, {}).get("scale", 1)
+            show = str if stored_names else lambda n, by=scale: f"{n * by:g}"
+            utils.check_schema(spec, value, f"{context}{named(name)}", show)
+    _check_pairs(params, context, named)
     # Values that change nothing stay out of the saved task.
     if params.get("color_mode") != "presence":
         params.pop("color_mode", None)

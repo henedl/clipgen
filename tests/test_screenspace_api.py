@@ -1147,7 +1147,7 @@ def test_create_ocr_task_rejects_invalid_confidence_threshold(
         },
     )
     assert resp.status_code == 400
-    assert "ocr_confidence_threshold" in resp.get_json()["error"]
+    assert '"Min confidence" must be' in resp.get_json()["error"]
 
 
 def test_create_ocr_task_accepts_zero_confidence_threshold(client, monkeypatch):
@@ -1187,7 +1187,7 @@ def test_create_ocr_task_rejects_invalid_languages(client, monkeypatch, value):
         },
     )
     assert resp.status_code == 400
-    assert "languages" in resp.get_json()["error"]
+    assert '"Language"' in resp.get_json()["error"]
 
 
 @pytest.mark.parametrize("langs", [["de"], ["ja"], ["en", "ja"], ["ko", "en"]])
@@ -1652,7 +1652,7 @@ def test_create_similarity_task_invalid_reference_timestamp(client, monkeypatch)
         },
     )
     assert resp.status_code == 400
-    assert "reference_timestamp" in resp.get_json()["error"]
+    assert '"Reference"' in resp.get_json()["error"]
 
 
 def test_create_template_task_invalid_reference_timestamp(client, monkeypatch):
@@ -1668,7 +1668,7 @@ def test_create_template_task_invalid_reference_timestamp(client, monkeypatch):
         },
     )
     assert resp.status_code == 400
-    assert "reference_timestamp" in resp.get_json()["error"]
+    assert '"Template"' in resp.get_json()["error"]
 
 
 @pytest.mark.parametrize(
@@ -1814,12 +1814,18 @@ def test_create_shape_task_no_region_with_upload(client):
 @pytest.mark.parametrize(
     "params,fragment",
     [
-        ({"reference_timestamp": 0.0, "scale_min": -1}, "scale_min"),
-        ({"reference_timestamp": 0.0, "scale_min": 2.0, "scale_max": 1.0}, "scale_min"),
-        ({"reference_timestamp": 0.0, "scale_steps": "many"}, "scale_steps"),
+        (
+            {"reference_timestamp": 0.0, "scale_min": -1},
+            '"Smallest size" must be at least 10',
+        ),
+        (
+            {"reference_timestamp": 0.0, "scale_min": 2.0, "scale_max": 1.0},
+            '"Smallest size" must not exceed "Largest size"',
+        ),
+        ({"reference_timestamp": 0.0, "scale_steps": "many"}, '"Size steps"'),
         (
             {"reference_timestamp": 0.0, "scale_y_min": 2.0, "scale_y_max": 1.0},
-            "scale_y_min",
+            '"Smallest height" must not exceed "Largest height"',
         ),
     ],
 )
@@ -1843,10 +1849,13 @@ def test_create_shape_task_invalid_scale_params(client, monkeypatch, params, fra
 @pytest.mark.parametrize(
     "params,fragment",
     [
-        ({"min_matches": 0}, "min_matches must be at least 1"),
-        ({"max_matches": -1}, "max_matches must be at least 0"),
-        ({"min_matches": "two"}, "min_matches must be of type integer"),
-        ({"min_matches": 3, "max_matches": 2}, "must not exceed max_matches"),
+        ({"min_matches": 0}, '"Min matches" must be at least 1'),
+        ({"max_matches": -1}, '"Max matches" must be at least 0'),
+        ({"min_matches": "two"}, '"Min matches" must be of type integer'),
+        (
+            {"min_matches": 3, "max_matches": 2},
+            '"Min matches" must not exceed "Max matches"',
+        ),
     ],
 )
 def test_create_task_invalid_match_range(client, monkeypatch, tool, params, fragment):
@@ -1890,7 +1899,7 @@ def test_create_scene_task_invalid_scene_references(client, monkeypatch):
         },
     )
     assert resp.status_code == 400
-    assert "scene_references[0].timestamp" in resp.get_json()["error"]
+    assert '"Add Scene"[0].timestamp' in resp.get_json()["error"]
 
 
 def test_create_multitool_task_invalid_step_reference_timestamp(client, monkeypatch):
@@ -1916,7 +1925,7 @@ def test_create_multitool_task_invalid_step_reference_timestamp(client, monkeypa
         },
     )
     assert resp.status_code == 400
-    assert "Step 0: reference_timestamp" in resp.get_json()["error"]
+    assert 'Step 0: "Reference"' in resp.get_json()["error"]
 
 
 def test_create_task_persists_manifest(client, monkeypatch):
@@ -3466,7 +3475,7 @@ def test_check_params_drops_color_defaults():
     screenspace.check_params("color", average)
     assert average == target
 
-    with pytest.raises(ValueError, match="color_mode must be one of"):
+    with pytest.raises(ValueError, match='"Mode" must be one of'):
         screenspace.check_params("color", {**target, "color_mode": "weird"})
 
 

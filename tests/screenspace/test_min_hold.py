@@ -221,7 +221,7 @@ class TestToolLayer:
         assert kwargs[kwarg] == 3
 
     def test_check_params_limits_and_drops_zero(self):
-        with pytest.raises(ValueError, match="min_hold must be at most"):
+        with pytest.raises(ValueError, match='"Must last .* must be at most 30$'):
             screenspace_tools.check_params("change", {"min_hold": 999})
         params = {"min_hold": 0}
         screenspace_tools.check_params("change", params)

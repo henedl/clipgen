@@ -603,10 +603,10 @@
         renderCalibration();
         _calStatus("");
       })
-      .catch(function () {
+      .catch(function (err) {
         if (gen !== _calibrationGen || pid !== state.selectedParticipant) return;
         // Clear the now-stale dots so an error can't be read as current scores.
-        _calClear("Calibration unavailable.", "error");
+        _calClear(err.serverMessage || "Calibration unavailable.", "error");
       });
   }
 

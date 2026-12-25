@@ -255,7 +255,7 @@ def _ss_build_params(
         params["min_matches"] = args.ss_min_matches
         params["max_matches"] = args.ss_max_matches
 
-    screenspace.check_params(task_type, params)
+    screenspace.check_params(task_type, params, stored_names=True)
     params.setdefault("cv_resolution_scale", config.SCREENSPACE_CV_RESOLUTION_SCALE)
     screenspace.extract_tool_media(params, task_type, frame_at, region_coords)
     return params
