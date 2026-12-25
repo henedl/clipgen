@@ -382,7 +382,24 @@ def test_a_stray_call_on_the_last_step_gets_one_more_try(model, monkeypatch):
     assert script == []
 
 
-def test_a_prose_answer_stands_when_the_model_keeps_calling_tools(model):
+def test_a_plan_in_prose_is_not_the_answer(model):
+    script, sent = model
+    script += [
+        _turn(content="I'll start by looking at P01."),
+        _turn(_call("describe_detector")),
+        _finish("P01 struggled."),
+    ]
+
+    result, steps = _run(model)
+
+    assert (result["status"], result["answer"]) == ("done", "P01 struggled.")
+    assert [(s["tool"], s["ok"]) for s in steps] == [("describe_detector", True)]
+    # A reply after prose must be a call; once it is, prose is allowed again.
+    assert [request["must_call"] for request in sent] == [False, True, False]
+
+
+def test_a_prose_answer_stands_when_the_steps_run_out(model, monkeypatch):
+    monkeypatch.setattr(agent_loop, "MAX_TURNS", 2)
     script, _sent = model
     script += [_turn(content="P01 struggled.")]
     script += [_turn(_call("describe_detector"))] * 2
@@ -803,6 +820,67 @@ def test_the_turn_waits_for_a_transcription_it_started(
     told = json.loads(sent[1]["messages"][-1]["content"])
     assert told["ready"] == ready
     assert told.get("not_ready") == not_ready
+
+
+def test_the_turn_waits_for_a_transcription_already_running(model, monkeypatch):
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
+    states = [{"transcript": None, "transcribing": True}] * 2
+    project, polls = _transcribing_project(
+        [*states, {"transcript": {"readable": True}}]
+    )
+
+    def call_tool(name, arguments, actor):
+        if name == "start_transcription":
+            return {"queued": [], "skipped": ["P03"], "running": ["P03"]}
+        return project(name, arguments, actor)
+
+    script, sent = model
+    script += [_turn(_call("start_transcription", participants=["P03"])), _finish()]
+
+    _run(model, call_tool, offer=_offer(TRANSCRIBE_TOOLS))
+
+    assert len(polls) == 3
+    assert json.loads(sent[1]["messages"][-1]["content"])["ready"] == ["P03"]
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_the_turn_waits_for_a_scan(model, monkeypatch, stop):
+    monkeypatch.setattr(agent_loop, "POLL_SECONDS", 0)
+    cancel = threading.Event()
+    calls: list = []
+
+    def call_tool(name, arguments, actor):
+        calls.append((name, arguments))
+        if name != "get_scan":
+            return {"task_id": "t1", "status": "queued"}
+        reads = sum(n == "get_scan" for n, _a in calls)
+        if stop and reads == 2:
+            cancel.set()
+        done = {"status": "completed", "events_total": 0, "events": []}
+        return {"task_id": "t1", "status": "running"} | (done if reads == 4 else {})
+
+    tools = agent_loop.openai_tools(
+        [
+            {"name": name, "description": "", "params": {"type": "object"}}
+            for name in ("start_scan", "get_scan")
+        ]
+    )
+    script, sent = model
+    script += [_turn(_call("start_scan")), _turn(_call("get_scan", task_id="t1"))]
+    script += [_finish()]
+
+    result, steps = _run(
+        model, call_tool, _offer(tools, get_scan={"limit": 200}), cancel_event=cancel
+    )
+
+    if stop:
+        assert result["status"] == "cancelled"
+        assert calls[-1] == ("cancel_scan", {"task_id": "t1"})
+        return
+    assert (result["status"], len(sent)) == ("done", 3)
+    assert [s["tool"] for s in steps] == ["start_scan", "get_scan"]
+    assert calls[1:] == [("get_scan", {"task_id": "t1", "limit": 200})] * 4
+    assert json.loads(sent[2]["messages"][-1]["content"])["status"] == "completed"
 
 
 def test_the_wait_gives_up_after_its_limit(model, monkeypatch):

@@ -378,8 +378,8 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
     results, counts = transcripts_server.search_segments(
         args["query"].strip(), only, args.get("context", 0), strict=True
     )
-    # Unchecked transcripts drop out of a study-wide search and are named.
-    unchecked = sorted(pid for pid in counts if _screen_needed(states.get(pid, {})))
+    # A study-wide search leaves these out; naming only hits would leak them.
+    unchecked = [] if only else sorted(p for p in states if _screen_needed(states[p]))
     counts = {pid: n for pid, n in counts.items() if pid not in unchecked}
     results = [row for row in results if row["participant"] not in unchecked]
     answer: dict[str, Any] = {
@@ -390,10 +390,13 @@ def _search_transcript(args: dict[str, Any], actor: str) -> dict[str, Any]:
         "matching_lines": len(results),
         "results": results[: args.get("limit", 50)],
     }
-    if unchecked:
-        answer["unchecked"] = unchecked
     if only not in states:
         answer.update(_transcript_hint([only] if only else None))
+    if unchecked:
+        answer["unchecked"] = unchecked
+        left_out = f"Not searched: Redact has not checked {', '.join(unchecked)}."
+        hint = f"{left_out} Tell the researcher. {answer.get('hint', '')}"
+        answer["hint"] = hint.strip()
     return answer
 
 
@@ -492,9 +495,12 @@ def _start_transcription(args: dict[str, Any], actor: str) -> dict[str, Any]:
             reason="model_not_cached",
         ) from exc
     queued = [task["participant"] for task in tasks]
+    skipped = [pid for pid in pids if pid not in queued]
+    active = transcripts_server.untranscribed()
     result: dict[str, Any] = {
         "queued": queued,
-        "skipped": [pid for pid in pids if pid not in queued],
+        "skipped": skipped,
+        "running": [pid for pid in skipped if active.get(pid, "none") != "none"],
         "writes": [
             {"kind": "transcription", "id": task["id"], "participant": pid}
             for task, pid in zip(tasks, queued, strict=True)
@@ -1209,10 +1215,9 @@ TOOLS: list[dict[str, Any]] = [
         "writes": False,
         "loop": {
             "window": llm_client.MIN_CONTEXT,
-            "description": "A scan's status, and its events once it completes.",
+            "description": "Waits for a scan to end; returns its status and events.",
             "params": {
                 "task_id": "",
-                "wait_seconds": "Wait for the end, up to 25.",
             },
             "args": {"limit": _MAX_ROWS},
         },
@@ -1948,8 +1953,15 @@ def call_tool(name: str, args: Any, actor: str) -> Any:
             }:
                 if topic:
                     collab.bump(topic)
+        # The loop polls while it waits; one entry covers a run of reads.
+        repeat = actor == agent_loop.ACTOR and not (error or tool["writes"])
         with _activity_lock:
-            _activity_seq += 1
-            _activity.append({"seq": _activity_seq, **entry})
+            last = _activity[-1] if _activity else {}
+            for key in ("actor", "tool", "participant", "ok"):
+                repeat = repeat and last.get(key) == entry.get(key)
+            if not repeat:
+                _activity_seq += 1
+                _activity.append({"seq": _activity_seq, **entry})
         # The collaboration feed lists agent calls too.
-        collab.bump("activity")
+        if not repeat:
+            collab.bump("activity")

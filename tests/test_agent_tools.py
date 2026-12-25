@@ -415,6 +415,15 @@ def test_activity_records_each_call(project):
     assert agent_tools.recent_activity(since=2) == []
 
 
+def test_the_loops_repeated_reads_are_one_activity(project):
+    for _poll in range(3):
+        agent_tools.call_tool("get_project", {}, agent_loop.ACTOR)
+    assert len(agent_tools.recent_activity()) == 1
+    _call("get_project")
+    _call("get_project")
+    assert len(agent_tools.recent_activity()) == 3
+
+
 # ---- get_project / describe_detector ----
 
 
@@ -1407,6 +1416,17 @@ def test_a_study_wide_search_follows_the_setting(project, monkeypatch, agent, re
         assert ("unchecked" not in wide, wide["total_count"]) == (True, 1)
 
 
+@pytest.mark.parametrize("query", ["button", "zebra"])
+def test_a_study_wide_search_says_what_it_left_out(project, query):
+    _unscreen()
+    wide = _call("search_transcript", query=query)
+    # Named with or without a hit: a hit would tell what the text says.
+    assert (wide["unchecked"], wide["total_count"]) == (["P01"], 0)
+    assert "Redact has not checked P01" in wide["hint"]
+    # P02 has no transcript; that hint stays.
+    assert "start_transcription" in wide["hint"]
+
+
 def test_events_need_no_transcript_check(project):
     _unscreen()
     events = _call("find_evidence", **_WINDOW, kinds=["events"])
@@ -1871,6 +1891,13 @@ def test_start_transcription_queues_tagged_tasks(project, monkeypatch):
     assert write == [
         {"kind": "transcription", "id": queued[0]["id"], "participant": "P02"}
     ]
+
+
+def test_start_transcription_names_one_already_running(project, monkeypatch):
+    monkeypatch.setattr(transcripts_server, "untranscribed", lambda: {"P02": "running"})
+    monkeypatch.setattr(transcripts_server, "queue_transcription", lambda *a, **k: [])
+    result = _call("start_transcription", participants=["P01", "P02"])
+    assert (result["queued"], result["running"]) == ([], ["P02"])
 
 
 def test_get_project_names_a_running_transcription(project, monkeypatch):

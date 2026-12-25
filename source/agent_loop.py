@@ -349,13 +349,13 @@ def _await_transcripts(
     call_tool: Callable[[str, dict[str, Any], str], Any],
     cancel_event: threading.Event | None,
 ) -> dict[str, Any]:
-    """*started* plus how each transcript it queued ended.
+    """*started* plus how each transcript it queued, or found running, ended.
 
     The step shows on the page meanwhile. A transcript stops the wait once it
     is readable, or once nothing more is coming: no transcription or Redact
     pass left to run.
     """
-    waiting = list(started["queued"])
+    waiting = [*started["queued"], *started.get("running", [])]
     ready: list[str] = []
     stuck: dict[str, str] = {}
 
@@ -431,15 +431,28 @@ def _await_analyses(
 def _await_work(
     name: str,
     result: Any,
+    fixed: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     cancel_event: threading.Event | None,
 ) -> Any:
-    """*result*, once the work the tool *name* started has ended."""
+    """*result*, once the work *name* started or reports on has ended."""
     if not isinstance(result, dict):
         return result
+    # A paused scan is not waited for.
+    live = ("queued", "running")
     try:
-        if name == "start_transcription" and result.get("queued"):
+        if name == "start_transcription" and (
+            result.get("queued") or result.get("running")
+        ):
             return _await_transcripts(result, call_tool, cancel_event)
+        if name == "get_scan" and result.get("status") in live:
+            asked = {"task_id": result["task_id"], **fixed}
+
+            def ended() -> bool:
+                result.update(call_tool(name, asked, ACTOR))
+                return result["status"] not in live
+
+            _wait(ended, cancel_event)
         if name == "run_analysis" and result.get("status") == "running":
             return _await_analyses(result, call_tool, cancel_event)
     except Exception as exc:
@@ -703,7 +716,7 @@ def run_investigation(
         _cancel_started(undo, call_tool, on_step)
         return outcome("cancelled")
 
-    # A prose answer the model gave before being asked to call finish.
+    # A prose reply: the answer, unless the model then calls another tool.
     prose = ""
     # Calls other than finish, made once only finish is left.
     strays = 0
@@ -713,9 +726,10 @@ def run_investigation(
             nudge = "You are out of steps. Call finish now with what you found."
             nudge += _MAKE_REMINDER
             messages.append({"role": "user", "content": nudge})
-        closing = bool(prose) or turn_number >= MAX_TURNS
+        closing = turn_number >= MAX_TURNS
+        must_call = bool(prose) or closing
         _compact(messages, limits["history"], limits["frames"])
-        turn = _ask(messages, tools, model, cancel_event, limits["history"], closing)
+        turn = _ask(messages, tools, model, cancel_event, limits["history"], must_call)
         if cancel_event is not None and cancel_event.is_set():
             return cancelled()
         if isinstance(turn, str):
@@ -723,13 +737,16 @@ def run_investigation(
             return outcome("done", prose) if prose else outcome("failed", error=turn)
         calls = turn["tool_calls"][:MAX_CALLS_PER_TURN]
         if not calls:
-            if closing:
+            if must_call:
                 # Plain text again: take it as the answer, without evidence.
                 return outcome("done", turn["content"] or prose)
-            # Small models often answer in prose; ask once for the evidence.
+            # Small models often answer, or plan, in prose; ask which it was.
             prose = turn["content"]
             messages.append({"role": "assistant", "content": prose})
-            nudge = "Now call finish with that answer and the moments that support it."
+            nudge = (
+                "If that is your answer, call finish with it and the moments that "
+                "support it. If not, call the next tool."
+            )
             nudge += _MAKE_REMINDER
             messages.append({"role": "user", "content": nudge})
             continue
@@ -738,6 +755,7 @@ def run_investigation(
         frames: list[dict[str, Any]] = []
         for call in calls:
             arguments = call["arguments"]
+            fixed = offer["args"].get(call["name"], {})
             if call["name"] == "finish" and arguments is not None:
                 answer = str(arguments.get("answer") or turn["content"] or prose)
                 done = outcome("done", answer, arguments.get("evidence"))
@@ -763,7 +781,7 @@ def run_investigation(
                     arguments,
                     call_tool,
                     frames,
-                    offer["args"].get(call["name"], {}),
+                    fixed,
                     offer["hidden"].get(call["name"], []),
                 )
             step["ok"] = not (isinstance(result, dict) and "error" in result)
@@ -774,7 +792,7 @@ def run_investigation(
             step["ms"] = round((time.monotonic() - started) * 1000)
             if on_step is not None:
                 on_step(step)
-            result = _await_work(call["name"], result, call_tool, cancel_event)
+            result = _await_work(call["name"], result, fixed, call_tool, cancel_event)
             text = agent_view.render(call["name"], arguments, result, limits["result"])
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": text}
@@ -783,6 +801,8 @@ def run_investigation(
                 return cancelled()
         if frames:
             messages.append({"role": "user", "content": frames})
+        if not closing:
+            prose = ""
         strays += closing
         if strays > 1:
             break
