@@ -40,7 +40,7 @@ Why recognition keeps the 320 px minimum width: dropping it saves another 15%, b
 
 ## Not built
 
-- **Skipping the upside-down check**: about 4%, and rotated text would stop reading.
+- **Skipping the upside-down check**: about 4%, and rotated text would stop reading. Later replaced: the angle model turned short upright numbers over, so a low-scoring line is now read both ways instead.
 - **Reusing boxes on static frames**: plain scans already skip static frames (`_is_static_skip`); the Multitool change covers the rest.
 - **A one-line region option**: detection is about half of what remains, so it would gain at most 2x for a new control. Revisit if scans still feel slow.
 

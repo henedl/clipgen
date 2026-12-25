@@ -63,7 +63,7 @@ def _resolve_ocr_model(languages: list[str] | None) -> str:
 
 
 def _vendored_model(name: str) -> Path:
-    """Locate a vendored PP-OCR model file (``det``, ``cls`` or ``<family>_rec``).
+    """Locate a vendored PP-OCR model file (``det`` or ``<family>_rec``).
 
     Frozen bundles carry them under ``<_MEIPASS>/ocr_models/``; source
     checkouts get them from ``build/fetch_binaries.py`` in ``build/vendor/ocr/``.
@@ -78,7 +78,7 @@ def _vendored_model(name: str) -> Path:
 
 def require_models(languages: list[str] | None) -> None:
     """Fail fast, before any frame is decoded, when a needed model file is missing."""
-    for name in ("det", "cls", f"{_resolve_ocr_model(languages)}_rec"):
+    for name in ("det", f"{_resolve_ocr_model(languages)}_rec"):
         _vendored_model(name)
 
 
@@ -86,7 +86,6 @@ def _build_ocr_reader(model: str) -> ocr_engine.Engine:
     """Construct one OCR engine (the sole engine-construction site)."""
     return ocr_engine.Engine(
         _vendored_model("det"),
-        _vendored_model("cls"),
         _vendored_model(f"{model}_rec"),
         threads=_ocr_threads(),
         # Near zero, so ocr_confidence_threshold stays the single gate.

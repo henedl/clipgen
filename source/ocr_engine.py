@@ -1,8 +1,9 @@
-"""PP-OCR text reading on onnxruntime: DB text detection, 0/180 angle check, CTC recognition.
+"""PP-OCR text reading on onnxruntime: DB text detection, CTC recognition.
 
 A port of the RapidOCR 3.9.2 pipeline, tuned for screen regions, so readings
 differ from it: detection scales the short side up to 160 px instead of 736,
-and recognition reads one line at a time. The DB "unclip" step ports Clipper's
+recognition reads one line at a time, and a low-scoring line is also read turned
+by 180 degrees instead of asking an angle model. The DB "unclip" step ports Clipper's
 round-join polygon offset, which RapidOCR ran through pyclipper.
 Models are PP-OCR ONNX exports; a recognition model carries its character
 list in the ``character`` metadata key. Pure cv2/numpy; onnxruntime loads at
@@ -22,16 +23,16 @@ import config
 
 Reading = tuple[list[tuple[float, float]], str, float]
 
-# RapidOCR's Global, Det, Cls and Rec defaults.
+# RapidOCR's Global, Det and Rec defaults.
 MIN_SIDE, MAX_SIDE = 30, 2000
 PAD_MIN_HEIGHT, PAD_RATIO = 30, 8
 DET_LIMIT_SIDE = 160  # RapidOCR uses 736; screen text needs far less
 DET_THRESH, DET_BOX_THRESH, DET_UNCLIP, DET_MAX_CANDIDATES = 0.3, 0.5, 1.6, 1000
 DET_MIN_SIZE = 3
 LINE_Y_GAP = 10
-CLS_SHAPE, CLS_THRESH = (48, 192), 0.9
 REC_HEIGHT, REC_WIDTH = 48, 320
-CLS_BATCH = 6
+# A line turned by 180 degrees must score this much higher to win.
+TURN_GAIN = 0.1
 ARC_TOLERANCE = 0.25
 
 
@@ -206,9 +207,7 @@ class Engine:
     Calls keep no state on the engine, so threads may share one.
     """
 
-    def __init__(
-        self, det: Path, cls: Path, rec: Path, threads: int, min_score: float
-    ) -> None:
+    def __init__(self, det: Path, rec: Path, threads: int, min_score: float) -> None:
         ort = config.load_onnxruntime()
 
         opts = ort.SessionOptions()
@@ -224,7 +223,7 @@ class Engine:
                 str(path), sess_options=opts, providers=["CPUExecutionProvider"]
             )
 
-        self.det, self.cls, self.rec = session(det), session(cls), session(rec)
+        self.det, self.rec = session(det), session(rec)
         meta = self.rec.get_modelmeta().custom_metadata_map
         if "character" not in meta:
             raise ValueError(f"{rec.name} has no character list")
@@ -257,8 +256,7 @@ class Engine:
         boxes = self._detect(img)
         if len(boxes) == 0:
             return []
-        crops = self._turn_upside_down([_crop(img, box.copy()) for box in boxes])
-        texts = self._recognize(crops)
+        texts = self._recognize_both_ways([_crop(img, box.copy()) for box in boxes])
         boxes[:, :, 1] -= top
         boxes[:, :, 0] *= ratio_w
         boxes[:, :, 1] *= ratio_h
@@ -306,18 +304,16 @@ class Engine:
             boxes.append(box)
         return _sort_lines(np.array(boxes, dtype=np.float32))
 
-    def _turn_upside_down(self, crops: list[np.ndarray]) -> list[np.ndarray]:
-        """Rotate crops the angle model reads as 180 degrees."""
-        height, width = CLS_SHAPE
-        order = np.argsort([c.shape[1] / float(c.shape[0]) for c in crops])
-        for start in range(0, len(crops), CLS_BATCH):
-            idx = order[start : start + CLS_BATCH]
-            batch = np.stack([_norm(crops[i], width, height) for i in idx])
-            probs = self._run(self.cls, batch)
-            for i, p in zip(idx, probs, strict=True):
-                if int(p.argmax()) == 1 and p.max() > CLS_THRESH:
-                    crops[i] = cv2.rotate(crops[i], cv2.ROTATE_180)
-        return crops
+    def _recognize_both_ways(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
+        """Read each crop as it is; a low score also tries it upside down."""
+        texts = self._recognize(crops)
+        for i, (_text, score) in enumerate(texts):
+            # Scores stop at 1, so nothing can beat a higher one by enough.
+            if score < 1 - TURN_GAIN:
+                [turned] = self._recognize([cv2.rotate(crops[i], cv2.ROTATE_180)])
+                if turned[1] > score + TURN_GAIN:
+                    texts[i] = turned
+        return texts
 
     def _recognize(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
         """CTC-decode each crop: greedy, repeats collapsed, blanks dropped."""

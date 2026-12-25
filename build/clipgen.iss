@@ -81,6 +81,8 @@ Type: files; Name: "{app}\lib\bin\ffprobe.exe"
 ; default_rec.onnx reads these languages now.
 Type: files; Name: "{app}\lib\ocr_models\latin_rec.onnx"
 Type: files; Name: "{app}\lib\ocr_models\japan_rec.onnx"
+; The OCR angle model is gone.
+Type: files; Name: "{app}\lib\ocr_models\cls.onnx"
 
 [Run]
 ; The in-app updater runs this installer silently with /RELAUNCH=1 and quits;

@@ -150,6 +150,25 @@ def test_recognition_of_nothing_scores_zero():
     assert engine._recognize([np.zeros((48, 60, 3), np.uint8)]) == [("", 0.0)]
 
 
+@pytest.mark.parametrize(
+    ("upright", "turned", "expected"),
+    [
+        (("90%", 0.95), None, "90%"),  # confident: never read twice
+        (("ab", 0.6), ("ba", 0.8), "ba"),
+        (("ab", 0.6), ("ba", 0.65), "ab"),
+    ],
+)
+def test_only_a_clearly_better_turned_reading_wins(upright, turned, expected):
+    engine = object.__new__(ocr_engine.Engine)
+    readings = [r for r in (upright, turned) if r]
+    # Dark top row, so a turned crop is told apart by its first pixel.
+    crop = np.full((48, 100, 3), 255, np.uint8)
+    crop[0] = 0
+    engine._recognize = lambda crops: [readings[int(c[0, 0, 0] == 255)] for c in crops]
+    [(text, _score)] = engine._recognize_both_ways([crop])
+    assert text == expected
+
+
 def _models_present() -> bool:
     try:
         screenspace_ocr.require_models(["en"])
@@ -174,6 +193,29 @@ def test_reads_rendered_text_upright_and_upside_down():
         for box, _text, conf in readings:
             assert conf > 0.9
             assert all(isinstance(v, float) for point in box for v in point)
+
+
+@pytest.mark.skipif(not _models_present(), reason="run build/fetch_binaries.py")
+def test_short_numbers_stay_upright_and_sideways_labels_read():
+    import cv2
+    from PIL import Image, ImageDraw, ImageFont
+
+    engine = screenspace_ocr._build_ocr_reader("default")
+
+    def read(text, size, width, turn=None):
+        img = Image.new("RGB", (width, 60), (235, 235, 235))
+        font = ImageFont.load_default(size=size)
+        ImageDraw.Draw(img).text((12, 10), text, font=font, fill=(20, 20, 20))
+        pixels = np.array(img)
+        if turn is not None:
+            pixels = cv2.rotate(pixels, turn)
+        return [found for _box, found, _conf in engine(pixels)]
+
+    # The angle model turned both of these over at this size.
+    for number in ("90%", "0:09"):
+        assert read(number, 36, 120) == [number]
+    for turn in (cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_90_CLOCKWISE):
+        assert read("Revenue (USD)", 32, 300, turn) == ["Revenue (USD)"]
 
 
 @pytest.mark.skipif(not _models_present(), reason="run build/fetch_binaries.py")

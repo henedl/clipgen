@@ -182,12 +182,12 @@ def test_member_target_strips_dylib_minor_versions() -> None:
 
 
 def test_ocr_model_pins_match_the_ocr_module() -> None:
-    """One detector, one angle model, and a rec model per language family."""
+    """One detector, and a rec model per language family."""
     import screenspace_ocr
 
     pins = _fetch_binaries_module().OCR_MODEL_PINS
     families = set(screenspace_ocr._OCR_LANG_TO_MODEL.values())
-    expected = {"det.onnx", "cls.onnx"} | {f"{m}_rec.onnx" for m in families}
+    expected = {"det.onnx"} | {f"{m}_rec.onnx" for m in families}
     assert {pin["target"] for pin in pins} == expected
     for pin in pins:
         assert pin["url"].startswith(
@@ -201,7 +201,7 @@ def test_installer_removes_retired_ocr_models() -> None:
     installer = (_ROOT / "build" / "clipgen.iss").read_text(encoding="utf-8")
     removed = set(re.findall(r"lib\\ocr_models\\(\w+\.onnx)", installer))
     pinned = {pin["target"] for pin in _fetch_binaries_module().OCR_MODEL_PINS}
-    assert removed == {"latin_rec.onnx", "japan_rec.onnx"}
+    assert removed == {"latin_rec.onnx", "japan_rec.onnx", "cls.onnx"}
     assert not removed & pinned
 
 

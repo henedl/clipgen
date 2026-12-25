@@ -17,7 +17,7 @@ names each image and the recognition model it reads with.
 
 ``run`` reads every image (crops also through ``_preprocess_for_ocr``, as an
 opted-in task would) and writes readings plus per-image and per-stage times
-(detection, upside-down check, recognition). It starts with a memory check:
+(detection, recognition). It starts with a memory check:
 ``MEMORY_READS`` whole frames, no two alike, and how far each one past the
 warm-up raises the process's peak.
 
@@ -279,7 +279,7 @@ def run_corpus(corpus: Path, only_model: str | None = None) -> dict[str, Any]:
     def engine(model: str) -> Any:
         if model not in engines:
             eng = screenspace_ocr._build_ocr_reader(model)
-            for stage in ("_detect", "_turn_upside_down", "_recognize"):
+            for stage in ("_detect", "_recognize"):
                 setattr(eng, stage, _timed(getattr(eng, stage), stage, stages))
             engines[model] = eng
         return engines[model]
