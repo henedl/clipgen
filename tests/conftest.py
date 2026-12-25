@@ -318,6 +318,14 @@ def _reset_collab_state():
 
 
 @pytest.fixture(autouse=True)
+def _restore_open_sheet(monkeypatch):
+    """Put back the open sheet; ``open_worksheet`` replaces it for the process."""
+    import open_sheet
+
+    monkeypatch.setattr(open_sheet, "_current", open_sheet.current())
+
+
+@pytest.fixture(autouse=True)
 def _clear_participant_source():
     """Unset ``_participant_source`` in both blueprints around every test.
 

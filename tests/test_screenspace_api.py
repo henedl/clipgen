@@ -5,6 +5,7 @@ import os
 
 import numpy as np
 import pytest
+from _open_sheet import set_sheet
 
 Flask = pytest.importorskip("flask").Flask
 from flask.json.provider import DefaultJSONProvider
@@ -270,9 +271,7 @@ def test_participant_notes_isolated_per_participant(client):
 
 
 def test_participant_issues_no_sheet(client, monkeypatch):
-    import server
 
-    monkeypatch.setattr(server, "_sheet_context", None, raising=False)
     resp = client.get("/screenspace/api/participants/P01/issues")
     assert resp.status_code == 200
     data = resp.get_json()
@@ -282,8 +281,6 @@ def test_participant_issues_no_sheet(client, monkeypatch):
 
 def test_participant_issues_apply_baseline(client, monkeypatch):
     import types
-
-    import server
 
     sheet_data = [
         ["ID", "P01", "Observation", "Category"],
@@ -302,7 +299,7 @@ def test_participant_issues_apply_baseline(client, monkeypatch):
         first_data_row_idx=1,
         sheet_data=sheet_data,
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx, raising=False)
+    set_sheet(monkeypatch, context=ctx)
 
     issues = client.get("/screenspace/api/participants/P01/issues").get_json()["issues"]
 

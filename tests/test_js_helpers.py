@@ -12,7 +12,7 @@ helper fails loudly here.
 import json
 from functools import cache
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -20,6 +20,7 @@ from flask import Flask
 
 import config
 import files
+import open_sheet
 import server
 import utils
 from _frontend_source import NODE, node_table, read, slice_between
@@ -375,7 +376,12 @@ def _baseline_wire_values() -> dict[str, Any]:
     )
     app = Flask(__name__)
     app.register_blueprint(server.studio_bp, url_prefix="/studio")
-    with mock.patch.object(server, "_sheet_context", ctx), app.test_client() as client:
+    with (
+        mock.patch.object(
+            open_sheet, "_current", open_sheet.OpenSheet(None, cast(Any, ctx))
+        ),
+        app.test_client() as client,
+    ):
         sent = client.get("/studio/api/sheet/baseline").get_json()["baselines"]
     return {value: sent[pid] for pid, value in zip(pids, values, strict=True)}
 

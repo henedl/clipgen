@@ -22,6 +22,7 @@ import server
 import start_settings
 import transcripts_server
 from server_utils import ApiError
+from _open_sheet import set_sheet
 
 
 def _auto_run(monkeypatch, kind, on):
@@ -111,9 +112,8 @@ def project(tmp_path, monkeypatch):
         first_data_row_idx=1,
         sheet_data=sheet_data,
     )
-    monkeypatch.setattr(server, "_sheet_context", ctx)
+    set_sheet(monkeypatch, context=ctx)
     monkeypatch.setattr(server, "_sheet_payload_cache", None)
-    monkeypatch.setattr(server, "_worksheet", None)
 
 
 def _event(event_id, participant, at):

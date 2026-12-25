@@ -72,6 +72,7 @@ from flask import Blueprint, Response, request, send_file
 import collab
 import config
 import files
+import open_sheet
 import redact
 import remux_server
 import screenspace
@@ -440,9 +441,7 @@ def api_participant_issues(pid: str) -> FlaskResponse:
     if not _participant_exists(pid):
         return err(f"Unknown participant {pid}", 404)
 
-    import server  # lazy: avoid module-level snapshot of _sheet_context
-
-    ctx = getattr(server, "_sheet_context", None)
+    ctx = open_sheet.current().context
     if ctx is None:
         return ok(issues=[])
 

@@ -124,6 +124,7 @@ _TREE_LAYERS = {
     "workflows_runner": 4,
     "agent_client": 4,
     "agent_view": 0,
+    "open_sheet": 5,
     "titlecards": 5,
     "transcripts": 5,
     "viewer": 5,

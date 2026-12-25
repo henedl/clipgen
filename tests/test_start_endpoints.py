@@ -22,12 +22,14 @@ import threading
 from pathlib import Path
 
 import pytest
+from _open_sheet import set_sheet
 
 pytest.importorskip("flask")
 
 import config
 import native_dialogs
 import manifest
+import open_sheet
 import server
 import start_settings
 
@@ -71,12 +73,8 @@ def app(combined_app, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_google_auth", server._GoogleAuthState())
     monkeypatch.setattr(server, "_google_sheet_list_cache", None)
 
-    # /api/spreadsheets/open reassigns these module globals directly (no
-    # fixture owns them), so an opened workbook would otherwise outlive the
-    # test and feed its participants to anything later in the same worker that
-    # reads the live sheet. monkeypatch restores them however the route left them.
-    monkeypatch.setattr(server, "_worksheet", None)
-    monkeypatch.setattr(server, "_sheet_context", None)
+    # /api/spreadsheets/open reassigns these module globals directly;
+    # monkeypatch restores them however the route left them.
     monkeypatch.setattr(server, "_sheet_payload_cache", None)
     monkeypatch.setattr(server, "_active_sheet_meta", None)
 
@@ -1506,7 +1504,7 @@ def test_spreadsheets_open_unparseable_sheet_rolls_back(client, monkeypatch):
     import spreadsheet
 
     prev_ws = object()
-    monkeypatch.setattr(server, "_worksheet", prev_ws)
+    set_sheet(monkeypatch, worksheet=prev_ws)
     monkeypatch.setattr(
         server, "_open_worksheet_for", lambda *a, **k: (object(), "Broken")
     )
@@ -1517,7 +1515,7 @@ def test_spreadsheets_open_unparseable_sheet_rolls_back(client, monkeypatch):
     )
     assert resp.status_code == 500
     assert resp.get_json()["error"] == "Could not parse the spreadsheet"
-    assert server._worksheet is prev_ws
+    assert open_sheet.current().worksheet is prev_ws
 
 
 def test_spreadsheets_open_rejected_during_intake(client, monkeypatch):
@@ -1576,7 +1574,7 @@ def test_spreadsheets_open_rejected_during_tool_work(
     )
     assert resp.status_code == 409
     assert resp.get_json()["error"] == server._TOOL_BUSY_MESSAGE
-    assert server._worksheet is None
+    assert open_sheet.current().worksheet is None
 
 
 def test_spreadsheets_open_keeps_a_queued_transcription(client, monkeypatch, tmp_path):
@@ -1601,11 +1599,11 @@ def test_spreadsheets_open_keeps_a_queued_transcription(client, monkeypatch, tmp
 def test_spreadsheets_close_rejected_during_tool_work(client, monkeypatch, make_live):
     """Closing the sheet swaps too, so live work blocks it."""
     sentinel = object()
-    monkeypatch.setattr(server, "_worksheet", sentinel)
+    set_sheet(monkeypatch, worksheet=sentinel)
     make_live(monkeypatch)
     resp = client.post("/api/spreadsheets/close")
     assert resp.status_code == 409
-    assert server._worksheet is sentinel
+    assert open_sheet.current().worksheet is sentinel
 
 
 def test_combined_server_forces_non_interactive(monkeypatch):
@@ -2279,8 +2277,6 @@ def test_a_saved_switch_gets_its_token_once_settings_load(agent_access, monkeypa
     )
     for name in ("_revert_unsupported_formats", "_load_generated_output"):
         monkeypatch.setattr(server, name, lambda: None)
-    monkeypatch.setattr(server, "_set_sheet_context", lambda _ctx: None)
-    monkeypatch.setattr(server, "_worksheet", None)
 
     server._init_studio_state(None)
 

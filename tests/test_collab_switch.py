@@ -44,8 +44,6 @@ def client(combined_app, monkeypatch, tmp_path):
     out_dir.mkdir()
     monkeypatch.setattr(config, "INPUT_DIR", str(in_dir), raising=False)
     monkeypatch.setattr(config, "OUTPUT_DIR", str(out_dir), raising=False)
-    monkeypatch.setattr(server, "_worksheet", None)
-    monkeypatch.setattr(server, "_sheet_context", None)
     server._init_combined_state(worksheet=None)
     return combined_app.test_client()
 

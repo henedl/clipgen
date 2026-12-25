@@ -492,8 +492,6 @@ def mn_client(monkeypatch, tmp_path, make_bundle):
         )
     )
     monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path))
-    monkeypatch.setattr(server, "_worksheet", None)
-    monkeypatch.setattr(server, "_sheet_context", None)
     # Both are module-level and survive the request; a test that opens a
     # document would otherwise leak it into the next one.
     monkeypatch.setattr(server, "_mindnode_doc", None)
@@ -884,7 +882,6 @@ def test_intake_video_paths_follow_the_input_dir(monkeypatch, tmp_path):
     video.write_bytes(b"fake")
 
     monkeypatch.setattr(config, "INPUT_DIR", str(chosen))
-    monkeypatch.setattr(server, "_sheet_context", None)
     # Stale caches as after boot, before anyone opens Transcripts/Screenspace.
     monkeypatch.setattr(screenspace_server, "_participants", [])
     monkeypatch.setattr(transcripts_server, "_participants", [])
@@ -897,7 +894,6 @@ def test_effective_study_falls_back_to_the_mind_map(monkeypatch):
     """With no spreadsheet, artifacts must still get a study name."""
     import server
 
-    monkeypatch.setattr(server, "_sheet_context", None)
     monkeypatch.setattr(server, "_mindnode_doc", {"study": "from_the_map"})
     assert server._effective_study() == "from_the_map"
 
@@ -993,7 +989,6 @@ def test_generate_intake_accepts_mindnode_items(monkeypatch, tmp_path, make_bund
     )
     monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
-    monkeypatch.setattr(server, "_sheet_context", None)
     monkeypatch.setattr(server, "_mindnode_doc", {"study": "map_study", "path": "x"})
     monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
 
