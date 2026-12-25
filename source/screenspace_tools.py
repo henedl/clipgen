@@ -944,7 +944,7 @@ class ChangeTool(AnalysisTool):
         },
         "noise_threshold": {
             "label": "Noise floor",
-            "min": 0,
+            "min": 1,
             "max": 100,
             "step": 1,
             "advanced": True,
@@ -1797,7 +1797,7 @@ class InactivityTool(AnalysisTool):
         "threshold": {
             "label": "Sensitivity",
             "help": "How much change still counts as still; raise for more hits",
-            "min": 0,
+            "min": 1,
             "max": 30,
             "step": 1,
         },
@@ -1871,7 +1871,7 @@ class BoundaryTool(AnalysisTool):
         "threshold": {
             "label": "Min jump",
             "help": "Smallest frame-to-frame change that marks a screen change",
-            "min": 0,
+            "min": 1,
             "max": 64,
             "step": 1,
         },

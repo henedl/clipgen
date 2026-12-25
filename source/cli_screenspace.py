@@ -265,7 +265,7 @@ def _ss_build_params(
     elif task_type == "inactivity":
         if args.ss_threshold is None:
             raise ValueError("inactivity task requires --ss-threshold FLOAT")
-        params["threshold"] = args.ss_threshold
+        params["threshold"] = int(args.ss_threshold)
 
     # Optional here: overrides the normalized peak-jump distance for shift events.
     elif task_type == "attention" and args.ss_threshold is not None:

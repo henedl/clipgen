@@ -2,6 +2,7 @@
 
 import copy
 
+import agent_tools
 import config
 import pytest
 import screenspace
@@ -139,6 +140,17 @@ def test_param_ui_names_real_params(name):
     assert not set(ui) - known, f"{name}: param_ui names {sorted(set(ui) - known)}"
     for param, entry in ui.items():
         assert entry.get("label"), f"{name}.{param} has no label"
+
+
+@pytest.mark.parametrize("name", DESCRIBED)
+def test_panel_limits_pass_the_schema(name):
+    """Both ends of every slider and number field are values a scan accepts."""
+    properties = _schema(name)["properties"]
+    for param, ui in screenspace_tools.tool_param_ui(screenspace.TOOLS[name]).items():
+        for end in ("min", "max"):
+            if end in ui:
+                value = ui[end] / ui["scale"] if "scale" in ui else ui[end]
+                agent_tools.check_args(properties[param], value, f"{param} {end}")
 
 
 @pytest.mark.parametrize("name", DESCRIBED)
