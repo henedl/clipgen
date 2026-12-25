@@ -496,11 +496,14 @@ def _start_transcription(args: dict[str, Any], actor: str) -> dict[str, Any]:
         ) from exc
     queued = [task["participant"] for task in tasks]
     skipped = [pid for pid in pids if pid not in queued]
-    active = transcripts_server.untranscribed()
+    active = {p for p, s in transcripts_server.untranscribed().items() if s != "none"}
+    # A Redact pass the agent must wait for counts as running too.
+    states = transcripts_server.transcript_states()
+    active |= {p for p, s in states.items() if s["redacting"] and _screen_needed(s)}
     result: dict[str, Any] = {
         "queued": queued,
         "skipped": skipped,
-        "running": [pid for pid in skipped if active.get(pid, "none") != "none"],
+        "running": [pid for pid in skipped if pid in active],
         "writes": [
             {"kind": "transcription", "id": task["id"], "participant": pid}
             for task, pid in zip(tasks, queued, strict=True)
@@ -827,6 +830,12 @@ def _get_scan(args: dict[str, Any], actor: str) -> dict[str, Any]:
     }
     if task.get("error"):
         result["error"] = task["error"]
+    # Pausing the queue leaves its waiting tasks "queued".
+    worker = screenspace_server._worker
+    if task["status"] == "queued" and worker and worker.is_paused:
+        result["status"] = "paused"
+    if result["status"] == "paused":
+        result["hint"] = "The scan queue is paused. Tell the researcher."
     if task["status"] == "completed":
         # Events reach the manifest on a persist; do not race the worker's own.
         screenspace_server._persist_manifest()

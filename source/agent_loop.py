@@ -801,7 +801,8 @@ def run_investigation(
                 return cancelled()
         if frames:
             messages.append({"role": "user", "content": frames})
-        if not closing:
+        # A finish that did not parse is still an answer.
+        if not closing and any(call["name"] != "finish" for call in calls):
             prose = ""
         strays += closing
         if strays > 1:

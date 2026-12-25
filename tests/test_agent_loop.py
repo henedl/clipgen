@@ -398,6 +398,14 @@ def test_a_plan_in_prose_is_not_the_answer(model):
     assert [request["must_call"] for request in sent] == [False, True, False]
 
 
+def test_a_malformed_finish_keeps_the_prose_answer(model):
+    script, _sent = model
+    broken = {"id": "f", "name": "finish", "arguments": None}
+    script += [_turn(content="P01 struggled."), _turn(broken), None]
+    result, _steps = _run(model)
+    assert (result["status"], result["answer"]) == ("done", "P01 struggled.")
+
+
 def test_a_prose_answer_stands_when_the_steps_run_out(model, monkeypatch):
     monkeypatch.setattr(agent_loop, "MAX_TURNS", 2)
     script, _sent = model

@@ -811,6 +811,7 @@ class _FakeWorker:
         self.task = task
         self.reads_until_done = reads_until_done
         self.cancelled = []
+        self.is_paused = False
 
     def get_task(self, task_id):
         if task_id != self.task["id"]:
@@ -963,6 +964,15 @@ def test_cancel_scan_only_stops_its_own(scan):
 
 def _excluded():
     return {e["id"] for e in screenspace_server._manifest["events"] if e["excluded"]}
+
+
+def test_a_scan_held_by_a_paused_queue_reads_as_paused(scan):
+    # Pausing leaves waiting tasks "queued"; the loop would wait on them.
+    scan.task["status"] = "queued"
+    scan.is_paused = True
+    held = _call("get_scan", task_id="ss_a")
+    assert held["status"] == "paused"
+    assert "queue is paused" in held["hint"]
 
 
 def test_exclude_events_hides_and_restores(scan):
@@ -1898,6 +1908,16 @@ def test_start_transcription_names_one_already_running(project, monkeypatch):
     monkeypatch.setattr(transcripts_server, "queue_transcription", lambda *a, **k: [])
     result = _call("start_transcription", participants=["P01", "P02"])
     assert (result["queued"], result["running"]) == ([], ["P02"])
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_start_transcription_names_one_being_redacted(project, monkeypatch, required):
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    monkeypatch.setattr(transcripts_server, "queue_transcription", lambda *a, **k: [])
+    _set_state("redacting", monkeypatch)
+    result = _call("start_transcription", participants=["P01"])
+    # Readable at once when the setting is off.
+    assert result["running"] == (["P01"] if required else [])
 
 
 def test_get_project_names_a_running_transcription(project, monkeypatch):
