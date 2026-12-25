@@ -7,6 +7,9 @@ user-hostile — an app that opens off-screen with no way to drag it back, and a
 window that cannot be closed.
 """
 
+import sys
+from types import SimpleNamespace
+
 import desktop
 import pytest
 
@@ -149,3 +152,51 @@ def test_events_before_the_window_is_shown_are_ignored(monkeypatch):
     desktop._on_moved(300, 150)
     desktop._on_resized(1600, 1000)
     assert desktop._geometry is None
+
+
+def test_project_loads_only_after_the_boot_page(monkeypatch):
+    """The server's build waits for the window's own loaded event."""
+    seen = {}
+
+    def _fake_start(**_kwargs):
+        seen["before"] = seen["start_build"].is_set()
+        for hook in window.events.loaded.hooks:
+            if hook == seen["start_build"].set:
+                hook()
+        seen["after"] = seen["start_build"].is_set()
+
+    class Hooks:
+        def __init__(self):
+            self.hooks = []
+
+        def __iadd__(self, hook):
+            self.hooks.append(hook)
+            return self
+
+    names = ("loaded", "shown", "before_show", "moved", "resized", "closing")
+    window = SimpleNamespace(
+        events=SimpleNamespace(**{name: Hooks() for name in names}),
+        expose=lambda *_a: None,
+    )
+    webview = SimpleNamespace(
+        settings={}, create_window=lambda *_a, **_k: window, start=_fake_start
+    )
+
+    def _fake_serve(**kwargs):
+        seen["start_build"] = kwargs["start_build"]
+        return SimpleNamespace(origin="", url="")
+
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    monkeypatch.setattr(desktop.server, "serve_combined_app", _fake_serve)
+    monkeypatch.setattr(desktop.server, "stop_combined_app", lambda _live: None)
+    monkeypatch.setattr(desktop, "_sample_reset_modifier", lambda: None)
+    monkeypatch.setattr(
+        desktop, "_restore_geometry", lambda: {"width": 960, "height": 600}
+    )
+    monkeypatch.setattr(desktop.desktop_menu, "menus", lambda _window: [])
+    monkeypatch.setattr(desktop.desktop_chrome, "teardown", lambda: None)
+    monkeypatch.setattr(desktop.updater, "sweep_updates_dir", lambda: None)
+
+    desktop.launch_desktop()
+
+    assert (seen["before"], seen["after"]) == (False, True)

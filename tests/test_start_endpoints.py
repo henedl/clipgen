@@ -1346,7 +1346,7 @@ def test_rejected_google_sign_in_asks_to_connect_again(client, monkeypatch, tmp_
 
     token = tmp_path / "authorized_user.json"
     token.write_text("{}")
-    monkeypatch.setattr("gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", str(token))
+    monkeypatch.setattr(cli, "_gspread_config_dir", lambda: tmp_path)
     monkeypatch.setattr(google_api, "get_all_spreadsheet_meta", _rejected)
     server._google_auth.client = object()
 

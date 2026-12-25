@@ -65,7 +65,7 @@ def saved_sign_in(monkeypatch, tmp_path):
     token = tmp_path / "authorized_user.json"
     fields = ("client_id", "client_secret", "refresh_token", "token")
     token.write_text(json.dumps(dict.fromkeys(fields, "fake")))
-    monkeypatch.setattr("gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", token)
+    monkeypatch.setattr(cli, "_gspread_config_dir", lambda: tmp_path)
     # gspread fixes its default path at import, so name the made-up file here.
     real_oauth = gspread.oauth
     monkeypatch.setattr(
