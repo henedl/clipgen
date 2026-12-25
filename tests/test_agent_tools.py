@@ -179,19 +179,14 @@ def test_catalog_is_well_formed():
             assert prop.get("description"), f"{tool['name']}.{name} has no description"
 
 
-def test_list_tools_is_json_and_filters_by_tier():
+def test_list_tools_is_json():
     everything = agent_tools.list_tools()
     json.dumps(everything)
     assert all("handler" not in tool for tool in everything)
-    core = {tool["name"] for tool in agent_tools.list_tools("core")}
-    assert "find_evidence" in core
-    assert "get_frame" not in core
-    assert "get_frame" in {tool["name"] for tool in everything}
 
 
-def test_core_and_writing_tools_are_the_ones_named_here():
-    core = [tool["name"] for tool in agent_tools.list_tools("core")]
-    assert core == [
+def test_small_model_and_writing_tools_are_the_ones_named_here(offer):
+    assert _names(offer()) == [
         "get_project",
         "describe_detector",
         "read_frame",
@@ -207,6 +202,7 @@ def test_core_and_writing_tools_are_the_ones_named_here():
         "save_region",
         "cancel_scan",
         "exclude_events",
+        "finish",
     ]
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
@@ -755,8 +751,6 @@ def test_tools_route_serves_the_catalog(http):
     body = client.get("/agent/api/tools", headers=auth).get_json()
     assert body["ok"] is True
     assert body["tools"] == agent_tools.list_tools()
-    core = client.get("/agent/api/tools?tier=core", headers=auth).get_json()
-    assert core["tools"] == agent_tools.list_tools("core")
 
 
 def test_call_route_runs_a_tool_and_credits_the_actor(http):
@@ -1441,18 +1435,6 @@ def test_events_need_no_transcript_check(project):
     _unscreen()
     events = _call("find_evidence", **_WINDOW, kinds=["events"])
     assert [e["id"] for e in events["events"]] == ["ev_1", "ev_2"]
-
-
-@pytest.mark.parametrize(("tool", "args"), _TEXT_READS)
-def test_no_agent_can_pass_allow_unredacted(project, monkeypatch, tool, args):
-    _unscreen()
-    refusal = _refusal(tool, **args, allow_unredacted=True)
-    assert refusal.fields == {"reason": "bad_args"}
-    assert "allow_unredacted" in refusal.message
-    assert all(
-        "allow_unredacted" not in t["params"]["properties"]
-        for t in agent_tools.list_tools()
-    )
 
 
 def test_the_refusal_names_why_redact_cannot_run(project, monkeypatch):

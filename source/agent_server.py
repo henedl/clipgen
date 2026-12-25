@@ -65,8 +65,8 @@ def http_error(exc: Any) -> Any:
 
 @agent_bp.route("/api/tools")
 def api_tools() -> Any:
-    """The tool catalog; ``?tier=core`` drops the extended tools."""
-    return ok(tools=agent_tools.list_tools(request.args.get("tier", "")))
+    """The tool catalog."""
+    return ok(tools=agent_tools.list_tools())
 
 
 @agent_bp.route("/api/call/<name>", methods=["POST"])
