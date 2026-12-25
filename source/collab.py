@@ -12,6 +12,7 @@ switch on in Settings takes effect for other computers after a restart.
 from __future__ import annotations
 
 import collections
+import functools
 import http.client
 import ipaddress
 import json
@@ -155,9 +156,6 @@ def share_urls(port: int) -> list[str]:
 # Any "host[:port]": a bracketed IPv6 address (zone allowed), or an ASCII name.
 _NETLOC = re.compile(r"(\[[0-9a-f:.]+(?:%[\w.-]+)?\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
-_BONJOUR_TTL = 60.0
-# macOS renames itself on a clash, so the name is read again after a while.
-_bonjour: tuple[str, float] = ("", 0.0)
 
 
 def split_host(netloc: str) -> tuple[str, int | None] | None:
@@ -196,12 +194,11 @@ def _is_ip(host: str) -> bool:
     return True
 
 
+@functools.cache
 def _bonjour_name() -> str:
     """The name macOS announces on the network, which can differ from the hostname."""
-    global _bonjour
-    name, expires = _bonjour
-    if sys.platform != "darwin" or time.monotonic() < expires:
-        return name
+    if sys.platform != "darwin":
+        return ""
     try:
         reply = subprocess.run(
             ["/usr/sbin/scutil", "--get", "LocalHostName"],
@@ -210,11 +207,9 @@ def _bonjour_name() -> str:
             timeout=2,
             check=False,
         )
-        name = host_name(reply.stdout)
+        return host_name(reply.stdout)
     except (OSError, subprocess.SubprocessError):
-        name = ""
-    _bonjour = (name, time.monotonic() + _BONJOUR_TTL)
-    return name
+        return ""
 
 
 def _is_own_name(host: str) -> bool:
