@@ -178,6 +178,17 @@ def test_bad_handshakes_are_refused(live, cookie, tab, headers, status):
     assert caught.value.status_code == status
 
 
+def test_a_rebound_name_opens_no_socket(live):
+    evil = f"rebind.example:{live.port}"
+    with pytest.raises(_ws_client.Refused) as refused:
+        _ws_client.connect(
+            f"ws://127.0.0.1:{live.port}/collab/ws?tab=tabanna1",
+            headers={"Cookie": f"{collab.COOKIE}={ANNA}", "Origin": f"http://{evil}"},
+            host=evil,
+        )
+    assert refused.value.status_code == 403
+
+
 def test_channel_is_absent_while_off(live, monkeypatch):
     monkeypatch.setattr(config, "COLLAB_FORCED", False)
     with pytest.raises(_ws_client.Refused) as caught:
