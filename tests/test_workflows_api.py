@@ -9,6 +9,7 @@ tests/test_workflows_runner.py; here we exercise the HTTP surface.
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -188,6 +189,15 @@ def test_catalog_returns_serializable_node_types(wf_client):
     assert [t["id"] for t in data["context"]["triggerTypes"]] == [
         t["id"] for t in workflows.TRIGGER_TYPES
     ]
+
+
+def test_detector_nodes_keep_saved_fields(wf_client):
+    # Saved blueprints store these names and scales.
+    fixture = Path(__file__).parent / "fixtures" / "workflow_detectors.json"
+    expected = json.loads(fixture.read_text(encoding="utf-8"))
+    catalog = wf_client.get("/workflows/api/catalog").get_json()["catalog"]
+    start = [n["id"] for n in catalog].index("ss_text")
+    assert catalog[start : start + len(expected)] == expected
 
 
 def test_catalog_serves_node_descriptions(wf_client):
