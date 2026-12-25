@@ -1673,68 +1673,34 @@ def extract_gif(
 # NTSC rates; ffmpeg's log prints them rounded to two decimals.
 _NTSC_RATES = tuple(n * 1000 / 1001 for n in (12, 15, 24, 30, 48, 60, 120))
 
-# Channel layout names that do not spell their count as "5.1".
+# Named layouts; a titlecard with another channel count would mute an AAC clip.
 _NAMED_LAYOUT_CHANNELS = {
     "mono": 1,
     "stereo": 2,
-    "downmix": 2,
-    "binaural": 2,
     "quad": 4,
     "hexagonal": 6,
     "octagonal": 8,
-    "cube": 8,
-    "hexadecagonal": 16,
 }
 
 
 def _layout_channels(layout: str) -> int:
     """Channel count of an ffmpeg layout name, 0 if unknown.
 
-    The log names the layout but not the count: ``stereo``,
-    ``5.1(side)``, ``6 channels (FL+FR+...)``, ``ambisonic 1+stereo``.
+    The log names the layout but not the count: ``stereo``, ``5.1(side)`` or
+    ``6 channels (FL+FR+...)``.
     """
     counted = re.match(r"(\d+) channels", layout)
     if counted:
         return int(counted[1])
-    ambisonic = re.match(r"ambisonic (\d+)(?:\+(.+))?$", layout)
-    if ambisonic:
-        extra = _layout_channels(ambisonic[2]) if ambisonic[2] else 0
-        return (int(ambisonic[1]) + 1) ** 2 + extra
     base = layout.partition("(")[0]
     if re.fullmatch(r"\d+(\.\d+)+", base):
         return sum(int(part) for part in base.split("."))
     return _NAMED_LAYOUT_CHANNELS.get(base, 0)
 
 
-def _snap_frame_rate(printed: float, tick_rate: float) -> float:
-    """Undo the log's two-decimal rounding of a frame rate.
-
-    A frame lasts a whole number of time-base ticks when the container can
-    express its rate, so a candidate that does is preferred. Matroska's
-    1/1000 base cannot express most rates; there the NTSC list and ffmpeg's
-    own guess grid of 1/12 fps decide.
-    """
-    if printed <= 0:
-        return 0.0
-
-    def fits(rate: float) -> bool:
-        ticks = tick_rate / rate
-        return ticks >= 1 and abs(ticks - round(ticks)) < 1e-6
-
-    def prints_alike(rate: float) -> bool:
-        return abs(rate - printed) <= 0.0051
-
-    ntsc = next((rate for rate in _NTSC_RATES if prints_alike(rate)), None)
-    if ntsc and fits(ntsc):
-        return ntsc
-    if fits(printed):
-        return printed
-    twelfth = round(printed * 12) / 12
-    candidates = [ntsc or 0.0, twelfth]
-    ticks = round(tick_rate / printed)
-    if ticks:
-        candidates.append(tick_rate / ticks)
-    return next((rate for rate in candidates if rate and prints_alike(rate)), printed)
+def _snap_frame_rate(printed: float) -> float:
+    """The NTSC rate that the log prints as *printed*, else *printed*."""
+    return next((r for r in _NTSC_RATES if abs(r - printed) <= 0.0051), printed)
 
 
 def _parse_stream_line(kind: str, text: str) -> dict[str, Any]:
@@ -2087,7 +2053,6 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
         'audio_track_count' (int),
         'fps' (float, 0.0 if unknown), 'duration' (float seconds to 10 ms, 0.0 if
         unknown),
-        'nb_frames' (int, 0 if unknown),
         'video_timescale' (int ticks per second of the video track, 0 if unknown),
         or None if probe fails.
     """
@@ -2114,7 +2079,6 @@ def probe_video_properties(filepath: str) -> dict[str, Any] | None:
             "audio_track_count": 1,
             "fps": 30.0,
             "duration": 300.0,
-            "nb_frames": 9000,
             "start_time": 0.0,
             "video_timescale": 90000,
         }
@@ -2167,8 +2131,7 @@ def _probe_video_properties_uncached(
     # 15360 tbn is a 1/15360 time base; concat-copy needs every input to share it.
     tick_rate = picture["tbn"]
     video_timescale = int(tick_rate) if tick_rate.is_integer() else 0
-    fps = _snap_frame_rate(picture["tbr"], tick_rate)
-    nb_frames = _mp4_frame_count(filepath)
+    fps = _snap_frame_rate(picture["tbr"])
 
     audio_tracks: list[dict[str, Any]] = []
     for stream in (s for s in info["streams"] if s["kind"] == "Audio"):
@@ -2205,9 +2168,6 @@ def _probe_video_properties_uncached(
         )
 
     fmt_duration = info["duration"] or 0.0
-    # Fallback: compute from frame count and fps
-    if fmt_duration <= 0 and nb_frames > 0 and fps > 0:
-        fmt_duration = nb_frames / fps
 
     result = {
         "width": picture["width"],
@@ -2219,7 +2179,6 @@ def _probe_video_properties_uncached(
         "audio_track_count": len(audio_tracks),
         "fps": fps,
         "duration": fmt_duration,
-        "nb_frames": nb_frames,
         "start_time": max(0.0, info["start"]),
         "video_timescale": video_timescale,
     }
@@ -2632,43 +2591,6 @@ def _find_moov(handle: Any) -> tuple[int, int] | None:
     total = os.fstat(handle.fileno()).st_size
     top = itertools.islice(_mp4_boxes(handle, 0, total), _MAX_TOPLEVEL_BOXES)
     return next(((start, end) for name, start, end in top if name == b"moov"), None)
-
-
-def _mp4_frame_count(filepath: str) -> int:
-    """Sample count of the first MP4/MOV video track, 0 for other containers.
-
-    ffmpeg prints no frame count, so this reads ``stsz`` from the header.
-    A fragmented file keeps its samples elsewhere and counts 0.
-    """
-
-    def descend(span: tuple[int, int], *path: bytes) -> tuple[int, int] | None:
-        for name in path:
-            inner = next((b for t, *b in _mp4_boxes(handle, *span) if t == name), None)
-            if inner is None:
-                return None
-            span = (inner[0], inner[1])
-        return span
-
-    try:
-        with open(filepath, "rb") as handle:
-            moov = _find_moov(handle)
-            if moov is None:
-                return 0
-            for name, *trak in _mp4_boxes(handle, *moov):
-                if name != b"trak":
-                    continue
-                hdlr = descend((trak[0], trak[1]), b"mdia", b"hdlr")
-                sizes = descend((trak[0], trak[1]), b"mdia", b"minf", b"stbl", b"stsz")
-                if hdlr is None or sizes is None:
-                    continue
-                handle.seek(hdlr[0] + 8)
-                if handle.read(4) != b"vide":
-                    continue
-                handle.seek(sizes[0] + 8)
-                return struct.unpack(">I", handle.read(4))[0]
-    except (OSError, struct.error):
-        pass
-    return 0
 
 
 def _walk_mp4_for_seekability(filepath: str) -> dict[str, Any] | None:

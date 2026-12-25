@@ -154,7 +154,6 @@ def test_video_info_reports_audio_tracks(client, monkeypatch):
             "height": 1080,
             "fps": 30.0,
             "duration": 12.0,
-            "nb_frames": 360,
             "video_codec": "h264",
             "audio_tracks": [
                 {"index": 0, "label": "Microphone"},
@@ -2640,7 +2639,6 @@ def test_video_info_reprobes_on_mtime_change(client, tmp_path, monkeypatch):
             ],
             "fps": 30.0,
             "duration": duration,
-            "nb_frames": int(duration * 30),
         }
 
     monkeypatch.setattr(video_mod, "probe_video_properties", _fake_probe)
