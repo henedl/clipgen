@@ -21,7 +21,6 @@
     _updateMinAreaReadout = SS._updateMinAreaReadout,
     activeRegionRef = SS.activeRegionRef,
     applyColorMode = SS.applyColorMode,
-    applyNormalizeMode = SS.applyNormalizeMode,
     iconSpan = SS.iconSpan,
     normalizeRegionRef = SS.normalizeRegionRef,
     refreshCalibration = SS.refreshCalibration,
@@ -507,7 +506,7 @@
 
   // Writes a saved task's scalar values into the rows its panel just built.
   function restoreCatalogRows(tool, params) {
-    qsa("#workflowParams .param-row[data-param]").forEach(function (row) {
+    SS.panelRows().forEach(function (row) {
       var name = row.getAttribute("data-param");
       var value = params[name];
       if (value == null || typeof value === "object") return;
@@ -515,6 +514,10 @@
       if (!control) return;
       if (control.type === "checkbox") {
         control.checked = !!value;
+        return;
+      }
+      if (control.parentNode.classList.contains("cg-segtrack")) {
+        segTrackSetValue(control.parentNode, value);
         return;
       }
       var scale = SS.paramSpec(tool, name).ui.scale;
@@ -630,8 +633,7 @@
     state.suppressCalibrationRefresh = false;
 
     params = task.parameters || {};
-    var intervalEl = qs("#workflowIntervalSlot input");
-    if (intervalEl && params.interval != null) setInputValue("#" + intervalEl.id, params.interval);
+    restoreCatalogRows(task.type, params);
     if (task.type === "color") {
       var tc = params.target_color || {};
       var ch = numberOrDefault(tc.h, 90);
@@ -641,39 +643,22 @@
       var savedColorMode = _colorMode(params.color_mode);
       applyColorMode("paramColorMode", savedColorMode);
       // Server drops min_coverage at 0 ("any presence"); restore 0, not the default.
-      if (savedColorMode === "presence") {
-        setInputValue("#paramColorMinArea", params.min_coverage != null ? params.min_coverage * 100 : 0);
-      }
+      if (savedColorMode === "presence" && params.min_coverage == null) setInputValue("#paramColorMinArea", 0);
       _updateMinAreaReadout("");
-      if (params.min_hold != null) setInputValue("#paramColorMinHold", params.min_hold);
       // setTargetColor writes hidden h/s/v + hex input + preview + palette + brightness strip.
       SS.setTargetColor(ch, cs, cv);
-    } else if (task.type !== "multitool") {
-      restoreCatalogRows(task.type, params);
-    }
-    if (task.type === "text") {
-      applyNormalizeMode("paramTextOcrNormalize", params.ocr_normalize || "off");
+    } else if (task.type === "text") {
       restoreLanguages(params.languages);
     } else if (task.type === "numbers") {
       // Range/target row visibility follows the operator's change listener.
       var opSel = qs("#paramNumOperator");
       if (opSel) opSel.dispatchEvent(new Event("change"));
-      if (params.range_max != null) setInputValue("#paramNumMax", params.range_max);
     } else if (task.type === "shape" && (params.scale_y_min || params.scale_y_max)) {
       var linkEl = qs("#paramShapeLinkAxes");
       if (linkEl) {
         linkEl.checked = false;
         // The change handler owns the height-row visibility sync.
         linkEl.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    }
-
-    // Shared by every non-timelapse type; gatherWorkflowParams is the save path.
-    if (task.type !== "timelapse") {
-      if (params.event_label) setInputValue("#paramEventLabel", params.event_label);
-      if (params.detect_first) {
-        var dfEl = qs("#paramDetectFirst");
-        if (dfEl) dfEl.checked = true;
       }
     }
 

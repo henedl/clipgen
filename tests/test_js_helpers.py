@@ -769,3 +769,85 @@ def _page_results() -> dict[str, Any]:
 @pytest.mark.parametrize("name", list(PAGE_CASES))
 def test_page_helper(name):
     assert _page_results()[name] == PAGE_CASES[name][1]
+
+
+# ---- readPanel (screenspace-params.js) ----
+
+# Stub rows: r(param, {type, value}, hidden) as the page tags them.
+_PANEL = """
+var ROWS = [], state = { tools: { shape: {
+  params: { properties: {
+    scale_min: { type: "number", default: 0.9 },
+    scale_steps: { type: "integer", default: 3 },
+    min_hold: { type: "number", default: 0 },
+    region_box: { type: "object" }
+  } },
+  ui: { scale_min: { scale: 100 }, target_value: { default: null } }
+} } };
+globalThis.qsa = function () { return ROWS; };
+function r(name, control, hidden) {
+  return {
+    getAttribute: function () { return name; },
+    querySelector: function () { return control; },
+    closest: function (sel) { return sel === ".param-row.hidden" && hidden ? this : null; }
+  };
+}
+function panel() {
+  ROWS = Array.prototype.slice.call(arguments);
+  return readPanel("shape");
+}
+""" + slice_between(
+    read("screenspace-params.js"),
+    "  function paramSpec(",
+    "  // ---- Advanced section ----",
+)
+
+PANEL_CASES: Cases = {
+    "scaled_to_stored_units": (
+        'panel(r("scale_min", {type: "range", value: "75"}))',
+        {"scale_min": 0.75},
+    ),
+    "blank_number_is_the_default": (
+        'panel(r("scale_min", {type: "number", value: ""}))',
+        {"scale_min": 0.9},
+    ),
+    "blank_without_a_default_is_left_out": (
+        'panel(r("target_value", {type: "number", value: ""}))',
+        {},
+    ),
+    "integers_stay_whole": (
+        'panel(r("scale_steps", {type: "number", value: "4.7"}))',
+        {"scale_steps": 4},
+    ),
+    "checkbox": (
+        'panel(r("exact", {type: "checkbox", checked: false, value: "on"}))',
+        {"exact": False},
+    ),
+    "hidden_row_is_skipped": (
+        'panel(r("scale_steps", {type: "number", value: "4"}, true))',
+        {},
+    ),
+    "no_effect_default_is_left_out": (
+        'panel(r("min_hold", {type: "number", value: "0"}))',
+        {},
+    ),
+    "same_setting_changed_is_sent": (
+        'panel(r("min_hold", {type: "number", value: "1.5"}))',
+        {"min_hold": 1.5},
+    ),
+    "blank_text_is_left_out": ('panel(r("label", {type: "text", value: " "}))', {}),
+    "object_settings_are_not_read": (
+        'panel(r("region_box", {type: "number", value: "3"}))',
+        {},
+    ),
+}
+
+
+@cache
+def _panel_results() -> dict[str, Any]:
+    return _run([read("utils.js"), _PANEL], PANEL_CASES)
+
+
+@pytest.mark.parametrize("name", list(PANEL_CASES))
+def test_read_panel(name):
+    assert _panel_results()[name] == PANEL_CASES[name][1]

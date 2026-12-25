@@ -353,8 +353,9 @@ def test_task_restore_fills_catalog_rows():
     """Every catalog row restores by its param name, scaled into control units."""
     body = _tasks_fn("restoreTaskToWorkflow")
     assert "restoreCatalogRows(task.type, params);" in body
-    assert 'qs("#workflowIntervalSlot input")' in body
+    assert 'id="workflowIntervalSlot" data-param="interval"' in read("screenspace.html")
     helper = _tasks_fn("restoreCatalogRows")
+    assert "SS.panelRows()" in helper
     assert 'row.getAttribute("data-param")' in helper
     assert "SS.paramSpec(tool, name).ui.scale" in helper
 

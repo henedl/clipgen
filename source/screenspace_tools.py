@@ -588,7 +588,7 @@ _OCR_PARAMS: dict[str, dict[str, Any]] = {
 _SHARED_PARAM_UI: dict[str, dict[str, Any]] = {
     "interval": {"label": "Interval", "min": 0.5, "max": 60, "step": 0.5},
     "event_label": {"label": "Event label"},
-    "detect_first": {"label": "Detect first", "advanced": True},
+    "detect_first": {"label": "Detect first", "default": False, "advanced": True},
 }
 _MATCH_RANGE_UI: dict[str, dict[str, Any]] = {
     "min_matches": {
@@ -850,7 +850,7 @@ class ColorTool(AnalysisTool):
             "help": "How far from the target color still counts",
         },
         "color_mode": {"label": "Mode"},
-        "min_coverage": {"label": "Min area %"},
+        "min_coverage": {"label": "Min area %", "scale": 100, "default": 0.01},
         "min_hold": _MIN_HOLD_UI,
     }
     required_params = ("target_color",)
@@ -1172,7 +1172,8 @@ class NumbersTool(AnalysisTool):
     }
     param_ui: ClassVar[dict[str, dict[str, Any]]] = {
         "operator": {"label": "Operator"},
-        "target_value": {"label": "Target value"},
+        # Blank until typed: any default would match on an untouched panel.
+        "target_value": {"label": "Target value", "default": None},
         "range_min": {"label": "Range", "help": "Lowest and highest accepted values"},
         "integers_only": {"label": "Whole numbers"},
         "ocr_confidence_threshold": {

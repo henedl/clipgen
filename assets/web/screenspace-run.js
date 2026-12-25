@@ -123,12 +123,6 @@
     }
   }
 
-  // "Must last" seconds; zero stays off the wire.
-  function _holdParam(rd, p, tool, id) {
-    var hold = rd.num(id, paramDefault(tool, "min_hold"));
-    if (hold > 0) p.min_hold = hold;
-  }
-
   // Matches-per-frame range; defaults stay off the wire. False when min exceeds max.
   function _matchRange(rd, p, tool, prefix) {
     var low = rd.intv(prefix + "MinMatches", paramDefault(tool, "min_matches"));
@@ -214,182 +208,87 @@
     return p;
   }
 
-  function gatherWorkflowParams(type, opts) {
-    var rd = _paramReader("", opts);
-    var num = rd.num, intv = rd.intv, chk = rd.chk, str = rd.str, rawNum = rd.rawNum, toast = rd.toast;
-    var params = {};
-    if (type === "multitool") {
-      if (state.multitoolSteps.length < 2) {
-        toast("Add at least 2 steps");
-        return null;
-      }
-      params.steps = [];
-      for (var i = 0; i < state.multitoolSteps.length; i++) {
-        var stepP = gatherMultitoolStepParams(state.multitoolSteps[i].type, i, opts);
-        if (stepP === null) return null;
-        stepP.type = state.multitoolSteps[i].type;
-        if (i > 0) {
-          stepP.logic = (state.multitoolSteps[i].logic || "AND").toUpperCase();
-          var off = state.multitoolSteps[i].offset;
-          if (off && isFinite(off.min) && isFinite(off.max)) {
-            if (Number(off.min) > Number(off.max)) {
-              toast("Step " + (i + 1) + ": offset min must be ≤ max");
-              return null;
-            }
-            stepP.offset = { min: Number(off.min), max: Number(off.max) };
+  // The captured time, uploaded image or scene list, which no row holds.
+  function _addReference(p, type, refTs, upload, scenes) {
+    var usesImage = type === "template" || type === "shape";
+    if (type === "scene") {
+      if (scenes && scenes.length) p.scene_references = scenes.map(sceneRefPayload);
+    } else if (usesImage && upload) {
+      p[type + "_image_data"] = upload.data;
+    } else if ((usesImage || type === "similarity") && refTs != null) {
+      p.reference_timestamp = refTs;
+    }
+  }
+
+  // What a scan still needs, worded to follow "Step N: "; empty when ready.
+  function missingParam(type, p, opts) {
+    var hasTime = p.reference_timestamp !== undefined;
+    if (type === "scene" && !p.scene_references) return "add at least one scene reference";
+    if (type === "similarity" && !hasTime) return "capture a reference frame first";
+    if ((type === "template" || type === "shape") && !hasTime && !p[type + "_image_data"]) {
+      return "capture a " + type + " region or upload a PNG";
+    }
+    if (p.max_matches && (p.min_matches || 1) > p.max_matches) return "min matches cannot exceed max matches";
+    if (p.operator === "range") {
+      if (p.range_min === undefined || p.range_max === undefined) return "enter valid min and max values";
+      if (p.range_min > p.range_max) return "min must be less than or equal to max";
+    }
+    // opts.partial lets the readout list readings before a target exists.
+    if (opts && opts.partial) return "";
+    if (type === "text" && !p.search_string) return "enter a search string";
+    if (type === "numbers" && p.operator !== "range" && p.target_value === undefined) return "enter a target number";
+    return "";
+  }
+
+  // opts.silent mutes the toast for the calibration strip's probes.
+  function _refuse(message, opts) {
+    if (!(opts && opts.silent)) showToast(message);
+    return null;
+  }
+
+  // Adds the steps to a multitool's own settings; null when one is not ready.
+  function _addSteps(params, opts) {
+    var steps = state.multitoolSteps;
+    if (steps.length < 2) return _refuse("Add at least 2 steps", opts);
+    params.steps = [];
+    for (var i = 0; i < steps.length; i++) {
+      var stepP = gatherMultitoolStepParams(steps[i].type, i, opts);
+      if (stepP === null) return null;
+      stepP.type = steps[i].type;
+      if (i > 0) {
+        stepP.logic = (steps[i].logic || "AND").toUpperCase();
+        var off = steps[i].offset;
+        if (off && isFinite(off.min) && isFinite(off.max)) {
+          if (Number(off.min) > Number(off.max)) {
+            return _refuse("Step " + (i + 1) + ": offset min must be ≤ max", opts);
           }
-        }
-        params.steps.push(stepP);
-      }
-      params.interval = num("paramMultitoolInterval", paramDefault("multitool", "interval"));
-      // scan_multitool samples at steps[0].interval.
-      params.steps[0].interval = params.interval;
-    } else if (type === "color") {
-      _colorParams(rd, params);
-      _holdParam(rd, params, "color", "paramColorMinHold");
-      params.interval = num("paramColorInterval", paramDefault("color", "interval"));
-    } else if (type === "change") {
-      params.threshold = num("paramChangeThresh", paramDefault("change", "threshold"));
-      params.noise_threshold = intv("paramChangeNoise", paramDefault("change", "noise_threshold"));
-      params.interval = num("paramChangeInterval", paramDefault("change", "interval"));
-      _holdParam(rd, params, "change", "paramChangeMinHold");
-    } else if (type === "similarity") {
-      if (state.referenceTimestamp === null) {
-        toast("Capture a reference frame first");
-        return null;
-      }
-      params.reference_timestamp = state.referenceTimestamp;
-      params.threshold = num("paramSimThresh", paramDefault("similarity", "threshold"));
-      _holdParam(rd, params, "similarity", "paramSimMinHold");
-      params.interval = num("paramSimInterval", paramDefault("similarity", "interval"));
-    } else if (type === "text") {
-      params.search_string = str("paramTextSearch", "");
-      if (!params.search_string.trim() && !rd.partial) {
-        toast("Enter a search string");
-        return null;
-      }
-      params.fuzzy_threshold = num("paramTextFuzzy", paramDefault("text", "fuzzy_threshold"));
-      params.ocr_confidence_threshold = num("paramTextOcrConf", paramDefault("text", "ocr_confidence_threshold"));
-      params.ocr_preprocess = chk("paramTextOcrPreprocess");
-      params.ocr_normalize = str("paramTextOcrNormalize", "off");
-      params.interval = num("paramTextInterval", paramDefault("text", "interval"));
-      // A mix is one option, "de,ja" (restoreLanguages in screenspace-tasks.js).
-      params.languages = str("paramTextLang", "en").split(",");
-      _holdParam(rd, params, "text", "paramTextMinHold");
-    } else if (type === "numbers") {
-      var op = str("paramNumOperator", "gt");
-      params.operator = op;
-      if (op === "range") {
-        params.range_min = rawNum("paramNumMin");
-        params.range_max = rawNum("paramNumMax");
-        if (isNaN(params.range_min) || isNaN(params.range_max)) {
-          toast("Enter valid min and max values");
-          return null;
-        }
-        if (params.range_min > params.range_max) {
-          toast("Min must be less than or equal to max");
-          return null;
-        }
-      } else {
-        params.target_value = rawNum("paramNumTarget");
-        // The readout lists readings before a target exists.
-        if (isNaN(params.target_value) && rd.partial) {
-          delete params.target_value;
-        } else if (isNaN(params.target_value)) {
-          toast("Enter a target number");
-          return null;
+          stepP.offset = { min: Number(off.min), max: Number(off.max) };
         }
       }
-      params.ocr_confidence_threshold = num("paramNumOcrConf", paramDefault("numbers", "ocr_confidence_threshold"));
-      params.ocr_preprocess = chk("paramNumOcrPreprocess");
-      params.integers_only = chk("paramNumIntegersOnly");
-      params.interval = num("paramNumInterval", paramDefault("numbers", "interval"));
-      _holdParam(rd, params, "numbers", "paramNumMinHold");
-    } else if (type === "timelapse") {
-      params.speedup_factor = num("paramTlSpeed", paramDefault("timelapse", "speedup_factor"));
-      var si = rawNum("paramTlSampleInterval");
-      if (si > 0) params.sample_interval = si;
-      params.output_format = str("paramTlFormat", "mp4");
-    } else if (type === "template" || type === "shape") {
-      // Upload keys carry the tool prefix: template_image_data, shape_name, …
-      if (state.uploadedTemplate) {
-        params[type + "_image_data"] = state.uploadedTemplate.data;
-        if (state.uploadedTemplate.name) params[type + "_name"] = state.uploadedTemplate.name;
-      } else if (state.referenceTimestamp !== null) {
-        params.reference_timestamp = state.referenceTimestamp;
-        // Pin the sample to its capture region; the run target only scopes the search.
-        var capSnap = state.capturedRefPreview;
-        if (capSnap && capSnap.ts === state.referenceTimestamp && capSnap.region) {
-          params.reference_region = capSnap.region;
-        }
-      } else {
-        toast("Capture a " + type + " region or upload a PNG");
-        return null;
-      }
-      if (type === "template") {
-        params.threshold = num("paramTemplateThresh", paramDefault("template", "threshold"));
-        params.interval = num("paramTemplateInterval", paramDefault("template", "interval"));
-        var scalePct = rawNum("paramTemplateScale");
-        if (!isNaN(scalePct) && scalePct > 0 && scalePct !== paramDefault("template", "template_scale")) {
-          params.template_scale = scalePct / 100;
-        }
-      } else {
-        params.threshold = num("paramShapeThresh", paramDefault("shape", "threshold"));
-        params.scale_min = num("paramShapeScaleMin", paramDefault("shape", "scale_min")) / 100;
-        params.scale_max = num("paramShapeScaleMax", paramDefault("shape", "scale_max")) / 100;
-        params.scale_steps = intv("paramShapeSteps", paramDefault("shape", "scale_steps"));
-        var linkEl = qs("#paramShapeLinkAxes");
-        if (linkEl && !linkEl.checked) {
-          params.scale_y_min = num("paramShapeScaleYMin", paramDefault("shape", "scale_y_min")) / 100;
-          params.scale_y_max = num("paramShapeScaleYMax", paramDefault("shape", "scale_y_max")) / 100;
-          params.scale_y_steps = intv("paramShapeStepsY", paramDefault("shape", "scale_y_steps"));
-        }
-        params.interval = num("paramShapeInterval", paramDefault("shape", "interval"));
-      }
-      var rangePrefix = type === "template" ? "paramTemplate" : "paramShape";
-      _holdParam(rd, params, type, rangePrefix + "MinHold");
-      if (!_matchRange(rd, params, type, rangePrefix)) return null;
-    } else if (type === "flow") {
-      params.magnitude_threshold = num("paramFlowMag", paramDefault("flow", "magnitude_threshold"));
-      params.interval = num("paramFlowInterval", paramDefault("flow", "interval"));
-      _holdParam(rd, params, "flow", "paramFlowMinHold");
-    } else if (type === "scene") {
-      if (state.sceneReferences.length === 0) {
-        toast("Add at least one scene reference");
-        return null;
-      }
-      params.scene_references = state.sceneReferences.map(sceneRefPayload);
-      _holdParam(rd, params, "scene", "paramSceneMinHold");
-      params.interval = num("paramSceneInterval", paramDefault("scene", "interval"));
-    } else if (type === "inactivity") {
-      params.threshold = intv("paramInactThresh", paramDefault("inactivity", "threshold"));
-      params.min_duration = num("paramInactMinDur", paramDefault("inactivity", "min_duration"));
-      params.interval = num("paramInactInterval", paramDefault("inactivity", "interval"));
-    } else if (type === "boundary") {
-      params.threshold = intv("paramBoundaryThresh", paramDefault("boundary", "threshold"));
-      params.min_gap = num("paramBoundaryMinGap", paramDefault("boundary", "min_gap"));
-      params.interval = num("paramBoundaryInterval", paramDefault("boundary", "interval"));
-      // Auto ("") omits metric so the server applies its configured default.
-      var boundaryMetric = str("paramBoundaryMetric", "");
-      if (boundaryMetric) params.metric = boundaryMetric;
-    } else if (type === "attention") {
-      params.shift_threshold = num("paramAttnShift", paramDefault("attention", "shift_threshold"));
-      params.ema_alpha = num("paramAttnSmooth", paramDefault("attention", "ema_alpha"));
-      params.weight_spectral = num("paramAttnWSpectral", paramDefault("attention", "weight_spectral"));
-      params.weight_contrast = num("paramAttnWContrast", paramDefault("attention", "weight_contrast"));
-      params.weight_motion = num("paramAttnWMotion", paramDefault("attention", "weight_motion"));
-      params.weight_face = num("paramAttnWFace", paramDefault("attention", "weight_face"));
-      params.center_bias = num("paramAttnCenterBias", paramDefault("attention", "center_bias"));
-      params.interval = num("paramAttnInterval", paramDefault("attention", "interval"));
+      params.steps.push(stepP);
     }
-    var labelEl = qs("#paramEventLabel");
-    if (labelEl && labelEl.value.trim()) {
-      params.event_label = labelEl.value.trim();
+    // scan_multitool samples at steps[0].interval.
+    params.steps[0].interval = params.interval;
+    return params;
+  }
+
+  function gatherWorkflowParams(type, opts) {
+    var params = SS.readPanel(type);
+    if (params.event_label) params.event_label = params.event_label.trim();
+    if (type === "multitool") return _addSteps(params, opts);
+    var upload = state.uploadedTemplate;
+    _addReference(params, type, state.referenceTimestamp, upload, state.sceneReferences);
+    if (type === "template" || type === "shape") {
+      // Pin the sample to its capture region; the run target only scopes the search.
+      var snap = state.capturedRefPreview;
+      if (upload) {
+        if (upload.name) params[type + "_name"] = upload.name;
+      } else if (snap && snap.ts === state.referenceTimestamp && snap.region) {
+        params.reference_region = snap.region;
+      }
     }
-    var dfEl = qs("#paramDetectFirst");
-    if (dfEl && dfEl.checked) {
-      params.detect_first = true;
-    }
+    var missing = missingParam(type, params, opts);
+    if (missing) return _refuse(missing.charAt(0).toUpperCase() + missing.slice(1), opts);
     return params;
   }
 

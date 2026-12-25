@@ -71,13 +71,6 @@
     });
   }
 
-  // Reflect a saved mode onto an existing segmented control.
-  function applyNormalizeMode(id, mode) {
-    var hidden = qs("#" + id);
-    if (!hidden || !hidden.parentNode) return;
-    segTrackSetValue(hidden.parentNode, _normalizeMode(mode));
-  }
-
   // Color match mode: region mean color vs per-pixel presence; see ColorTool in
   // screenspace_tools.py.
   var COLOR_MODES = [
@@ -3199,7 +3192,6 @@
   SS.updateRunButton = updateRunButton;
   // Helpers for the tasks + results satellites; their own entry points publish from there.
   SS.applyColorMode = applyColorMode;
-  SS.applyNormalizeMode = applyNormalizeMode;
   // Helpers the overlay satellite reads; it publishes SS.renderOverlay itself.
   SS.regionColorForIndex = regionColorForIndex;
   SS.getThemeColors = getThemeColors;
