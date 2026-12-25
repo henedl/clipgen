@@ -61,6 +61,7 @@ import re
 import shlex
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -89,10 +90,8 @@ from flask import (
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
 from werkzeug.serving import (
-    BaseWSGIServer,
     ThreadedWSGIServer,
     WSGIRequestHandler,
-    make_server,
 )
 
 import collab
@@ -1807,6 +1806,7 @@ def api_generate() -> FlaskResponse:
                 return 0, []
             # Drop stale records and files so regeneration reuses the same filename/id.
             if stale:
+                pipeline.require_whisper_model([clip])
                 stale_ids = {a.get("id") for a in stale}
                 with _generated_output_lock:
                     _generated_artifacts[:] = [
@@ -3450,6 +3450,9 @@ def _swap_worksheet(new_worksheet: Any) -> None:
     prev_sheet_context = _sheet_context
     prev_artifacts = _generated_artifacts
     prev_reels = _generated_reels
+    # The re-inits reload from disk and drop any delayed save.
+    screenspace_server._flush_pending_persist()
+    transcripts_server._flush_pending_persist()
     try:
         _init_studio_state(new_worksheet)
         for repin in repins:
@@ -5469,6 +5472,13 @@ class QuietWSGIRequestHandler(WSGIRequestHandler):
         super().log_request(code, size)
 
 
+class NoLookupServer(ThreadedWSGIServer):
+    def server_bind(self) -> None:
+        # HTTPServer's version looks up the host name, so macOS asks for local-network access.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.host, self.server_address[1]
+
+
 @dataclass
 class LiveServer:
     """Handle for a combined server running on a background thread.
@@ -5686,6 +5696,7 @@ def serve_combined_app(
     gspread_client_factory: Any = None,
     worksheet_factory: Any = None,
     block_until_ready: bool = False,
+    start_build: threading.Event | None = None,
 ) -> LiveServer:
     """Serve the combined app on a background thread and return once listening.
 
@@ -5697,7 +5708,8 @@ def serve_combined_app(
     build (av/cv2 preload + blueprint imports, tens of seconds on a cold
     machine) runs on a background thread and is swapped in when done. Pass
     ``block_until_ready=True`` to instead wait for the real app — tests and
-    scripted callers want the built app, not the boot shell.
+    scripted callers want the built app, not the boot shell. The build waits
+    for *start_build* when given, so it cannot delay the desktop window.
 
     *gspread_client* is a client the caller already authenticated;
     *gspread_client_factory* is the deferred form — called on the build thread
@@ -5740,13 +5752,9 @@ def serve_combined_app(
         )
         requested = 0
 
-    def _bind(port: int) -> BaseWSGIServer:
-        return make_server(
-            config.BIND_HOST,
-            port,
-            dispatcher,
-            threaded=True,
-            request_handler=QuietWSGIRequestHandler,
+    def _bind(port: int) -> NoLookupServer:
+        return NoLookupServer(
+            config.BIND_HOST, port, dispatcher, QuietWSGIRequestHandler
         )
 
     try:
@@ -5758,8 +5766,6 @@ def serve_combined_app(
             raise
         srv = _bind(0)
 
-    # `threaded=True` guarantees this; make_server's return type is the base class.
-    assert isinstance(srv, ThreadedWSGIServer)
     # Otherwise server_close() joins every connection thread, and one open SSE
     # stream hangs shutdown forever.
     srv.block_on_close = False
@@ -5785,6 +5791,8 @@ def serve_combined_app(
         utils.info_print(_BOOT_MESSAGES[phase])
 
     def build() -> None:
+        if start_build is not None:
+            start_build.wait()
         try:
             # Preload before the blueprint imports pull cv2; see
             # preload_vision_libs_quietly for the ordering.

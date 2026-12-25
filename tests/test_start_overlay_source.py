@@ -391,3 +391,12 @@ def test_where_css_restates_hidden():
     assert ".start-overlay .start-section[hidden]" in css
     for cls in (".where__opt.is-active", ".host-row__forget", ".host-error"):
         assert cls in css, cls
+
+
+def test_studio_sends_large_requests_after_the_launch_panel():
+    """Sent alongside the panel's requests, they delay it on a large project."""
+    studio = read("studio.js")
+    wait = studio.index("ClipgenStartOverlay.launchLoad.then(")
+    block = studio[wait : studio.index("});", wait)]
+    for poller in ("state.ssIntakePoller.start()", "state.trIntakePoller.start()"):
+        assert poller in block and studio.count(poller) == 1

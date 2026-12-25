@@ -1,4 +1,5 @@
 import os
+import sys
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import Mock
@@ -786,6 +787,73 @@ def test_transcribe_sources_flag(monkeypatch, argv_extra, expected):
     assert (args.transcribe_sources, args.participants) == expected
 
 
+def test_transcribe_sources_keeps_words_and_speaker_choice(monkeypatch, tmp_path):
+    """Word timings are stored, and each participant's speaker switch decides."""
+    import config
+    import transcripts
+
+    source = tmp_path / "study_P01.mp4"
+    source.touch()
+    words = [{"start": 0.0, "end": 1.0, "text": "hi"}]
+    monkeypatch.setattr(
+        cli.spreadsheet, "build_sheet_context", lambda _ws: Mock(study_name="study")
+    )
+    monkeypatch.setattr(
+        cli.spreadsheet, "get_participant_list", lambda *_a: ["P01", "P02"]
+    )
+    monkeypatch.setattr(
+        cli.spreadsheet, "participant_filename_overrides", lambda _ctx: {}
+    )
+    monkeypatch.setattr(
+        cli.files, "resolve_source_video_paths", lambda *_a, **_k: [source]
+    )
+
+    def transcribe(*_a, **_k):
+        # The app saves a correction and flips switches while the model works.
+        live = transcripts.load_transcripts_manifest()
+        if "segments" not in live["source_transcripts"]["P01"]:
+            live["source_transcripts"]["P01"] = {
+                "speakers": {"enabled": True},
+                "redaction": {"enabled": False},
+            }
+        live["source_transcripts"]["P02"] = {"speakers": {"enabled": False}}
+        transcripts.save_transcripts_manifest(
+            live["source_transcripts"], [{"id": "c1", "from": "a", "to": "b"}]
+        )
+        return {
+            "segments": [{"start": 0.0, "end": 1.0, "text": "hi", "words": words}],
+            "language": "en",
+            "model": "tiny",
+            "source_file": source.name,
+        }
+
+    monkeypatch.setattr(cli.transcripts, "transcribe_video", transcribe)
+    monkeypatch.setattr(
+        cli.transcripts,
+        "label_speakers",
+        lambda *_a, **_k: {"enabled": True, "count": 1, "labels": {}},
+    )
+    # The pills beat the setting both ways.
+    monkeypatch.setattr(config, "TRANSCRIBE_SPEAKERS", 0)
+    transcripts.save_transcripts_manifest(
+        {
+            "P01": {"speakers": {"enabled": False}},
+            "P02": {"speakers": {"enabled": True}},
+        },
+        [],
+    )
+
+    cli._run_transcribe_sources(None, _base_args(participants=None))
+
+    manifest = transcripts.load_transcripts_manifest()
+    assert [c["id"] for c in manifest["corrections"]] == ["c1"]
+    saved = manifest["source_transcripts"]
+    assert saved["P01"]["segments"][0]["words"] == words
+    assert saved["P01"]["speakers"]["count"] == 1
+    assert saved["P01"]["redaction"] == {"enabled": False}
+    assert saved["P02"]["speakers"] == {"enabled": False}
+
+
 # ---- --settings flag ----
 
 
@@ -930,7 +998,7 @@ def test_credentials_search_path_order(monkeypatch, tmp_path):
         d.mkdir()
 
     monkeypatch.chdir(cwd)
-    monkeypatch.setattr("gspread.auth.DEFAULT_CONFIG_DIR", str(gspread_dir))
+    monkeypatch.setattr(cli, "_gspread_config_dir", lambda: gspread_dir)
     monkeypatch.setattr(start_settings, "config_dir", lambda: clipgen_dir)
 
     assert cli.resolve_credentials_path() is None
@@ -954,7 +1022,7 @@ def test_silent_auth_needs_only_a_cached_token(monkeypatch, tmp_path):
     """
     token = tmp_path / "authorized_user.json"
     token.write_text("{}")
-    monkeypatch.setattr("gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", str(token))
+    monkeypatch.setattr(cli, "_gspread_config_dir", lambda: tmp_path)
     monkeypatch.setattr(cli, "resolve_credentials_path", lambda: None)
 
     called = {}
@@ -966,11 +1034,18 @@ def test_silent_auth_needs_only_a_cached_token(monkeypatch, tmp_path):
     monkeypatch.setattr("gspread.oauth", fake_oauth)
     assert cli._try_silent_google_auth() == "client"
 
-    # No token -> no attempt at all.
-    monkeypatch.setattr(
-        "gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", str(tmp_path / "missing.json")
-    )
+    # No token -> no attempt at all, and no slow gspread import.
+    token.unlink()
+    for name in [n for n in sys.modules if n.split(".")[0] == "gspread"]:
+        monkeypatch.delitem(sys.modules, name)
     assert cli._try_silent_google_auth() is None
+    assert "gspread" not in sys.modules
+
+
+def test_gspread_config_dir_matches_gspread():
+    import gspread.auth
+
+    assert cli._gspread_config_dir() == gspread.auth.get_config_dir()
 
 
 # ---- frozen working directory ----

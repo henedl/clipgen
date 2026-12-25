@@ -314,6 +314,8 @@ def _exec_transcribe(
             "segments": {"segments": [], "source": src},
             "__note__": "No video wired",
         }
+    if error := transcripts.missing_model_error(model_name):
+        raise transcripts.WhisperModelError(error)
     if len(paths) >= 2:
         timeline = video.build_source_timeline(paths)
         if timeline is not None:

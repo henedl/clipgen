@@ -6,6 +6,7 @@ These tests exercise it as a plain WSGI callable — no sockets, no Flask.
 """
 
 import json
+import socket
 import threading
 from typing import Any
 
@@ -166,6 +167,35 @@ def test_serve_combined_app_returns_before_build_completes(monkeypatch):
         live.srv.server_close()
 
 
+def test_build_waits_for_start_build(monkeypatch):
+    """Until then pages show the boot page and no route can answer or save."""
+    built = threading.Event()
+
+    def _build(**kwargs: Any) -> Any:
+        built.set()
+        return _fake_app
+
+    monkeypatch.setattr(utils, "preload_vision_libs_quietly", lambda **kwargs: None)
+    monkeypatch.setattr(manifest, "sweep_stale_temp_artifacts", lambda: None)
+    monkeypatch.setattr(server, "build_combined_app", _build)
+
+    start_build = threading.Event()
+    live = server.serve_combined_app(port=0, start_build=start_build)
+    try:
+        assert not built.wait(timeout=0.05)
+        dispatcher = live.srv.app
+        assert b"api/boot-status" in _call(dispatcher, "/studio/")[2]
+        assert _call(dispatcher, "/studio/api/sheet")[0].startswith("503")
+
+        start_build.set()
+        assert live.ready.wait(timeout=10)
+        assert _call(dispatcher, "/studio/")[2] == b"real-app"
+    finally:
+        start_build.set()
+        live.srv.shutdown()
+        live.srv.server_close()
+
+
 def test_gspread_client_factory_runs_on_build_thread(monkeypatch):
     """The deferred silent-auth factory must run on the boot-build thread (its
     import cost is the reason it was deferred) and its client must reach
@@ -294,6 +324,16 @@ def _serve_fake_app(monkeypatch):
     monkeypatch.setattr(server, "build_combined_app", lambda **kwargs: _fake_app)
     monkeypatch.setattr(server, "_SERVER_POLL_INTERVAL", 0.01)
     return server.serve_combined_app(port=0)
+
+
+def test_bind_does_no_name_lookup(monkeypatch):
+    """A lookup at launch makes macOS ask for local-network access."""
+    lookups: list[str] = []
+    monkeypatch.setattr(socket, "getfqdn", lambda host="": lookups.append(host) or host)
+    live = _serve_fake_app(monkeypatch)
+    live.srv.shutdown()
+    live.srv.server_close()
+    assert lookups == []
 
 
 def test_server_record_lives_as_long_as_the_server(monkeypatch):

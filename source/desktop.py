@@ -336,12 +336,15 @@ def launch_desktop(
     # Otherwise a mousedown anywhere in the topnav (tabs, buttons) bubbles up and drags.
     webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
 
+    # Loading a large project holds the GIL and would delay the window and boot page.
+    boot_page_loaded = threading.Event()
     live = server.serve_combined_app(
         worksheet=worksheet,
         default_page=default_page,
         gspread_client=gspread_client,
         gspread_client_factory=gspread_client_factory,
         worksheet_factory=worksheet_factory,
+        start_build=boot_page_loaded,
     )
     profiling.mark("startup.server_bound")
     utils.info_print(f"clipgen running at {live.origin}")
@@ -378,6 +381,7 @@ def launch_desktop(
         window.expose(
             open_external, save_file, titlebar_double_click, set_window_appearance
         )
+        window.events.loaded += boot_page_loaded.set
         window.events.loaded += lambda: window.run_js(_EXTERNAL_LINK_SHIM)
         # First shown-hook: the closest observable proxy for first paint.
         window.events.shown += lambda: profiling.mark("startup.window_shown")

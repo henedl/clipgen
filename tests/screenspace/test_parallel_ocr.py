@@ -45,7 +45,6 @@ def engine(monkeypatch):
     fake = _LevelEngine()
     screenspace_ocr._ocr_engines.clear()
     monkeypatch.setattr(screenspace_ocr, "_build_ocr_reader", lambda _m: fake)
-    monkeypatch.setattr(screenspace_scans, "require_models", lambda *_a: None)
     monkeypatch.setattr(screenspace_frames, "_probe_video_meta", lambda _p: (30.0, 1e3))
     yield fake
     screenspace_ocr._ocr_engines.clear()

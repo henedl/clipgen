@@ -478,74 +478,70 @@ def _scan_via_ffmpeg_pipe(
     _t_last = time.perf_counter() if _prof else 0.0
     _t_dec = _t_cb = 0.0
 
-    try:
-        for ts, frame in _ffmpeg_pipe_frames(
-            video_path,
-            select_interval,
-            start_seconds=start_seconds,
-            end_seconds=end_seconds,
-            region=region,
-            frame_width=frame_width,
-            frame_height=frame_height,
-            max_dim=pipe_max_dim,
-            cv_scale=cv_scale,
-            skip_non_keyframes=skip_non_keyframes,
-            skip_non_reference=skip_non_reference,
-        ):
-            if _prof:
-                _t_dec = time.perf_counter()
-                _decode_s += _t_dec - _t_last
-            if _phash_skip:
-                fh = compute_phash(frame)
-                if prev_phash is not None and fh - prev_phash <= _phash_thresh:
-                    if _prof:
-                        _t_last = time.perf_counter()
-                        _filter_s += _t_last - _t_dec
-                        _n_skipped += 1
-                    continue
-                prev_phash = fh
-                if _max_dim > 0:
-                    frame = fit_within(frame, _max_dim)
-
-            if _prof:
-                _t_cb = time.perf_counter()
-                _filter_s += _t_cb - _t_dec
-            if _deep is not None and profiling.deep_enable(_deep):
-                # finally: a raising callback must not leave cProfile attached to
-                # the reused worker thread.
-                try:
-                    result = callback(ts, frame)
-                finally:
-                    _deep.disable()
-            else:
-                result = callback(ts, frame)
-            if _prof:
-                _t_last = time.perf_counter()
-                _cb_dt = _t_last - _t_cb
-                _cb_s += _cb_dt
-                _cb_max = max(_cb_max, _cb_dt)
-                _n_frames += 1
-            if result is False:
-                break
+    for ts, frame in _ffmpeg_pipe_frames(
+        video_path,
+        select_interval,
+        start_seconds=start_seconds,
+        end_seconds=end_seconds,
+        region=region,
+        frame_width=frame_width,
+        frame_height=frame_height,
+        max_dim=pipe_max_dim,
+        cv_scale=cv_scale,
+        skip_non_keyframes=skip_non_keyframes,
+        skip_non_reference=skip_non_reference,
+    ):
+        if _prof:
+            _t_dec = time.perf_counter()
+            _decode_s += _t_dec - _t_last
+        if _phash_skip:
+            fh = compute_phash(frame)
+            if prev_phash is not None and fh - prev_phash <= _phash_thresh:
+                if _prof:
+                    _t_last = time.perf_counter()
+                    _filter_s += _t_last - _t_dec
+                    _n_skipped += 1
+                continue
+            prev_phash = fh
+            if _max_dim > 0:
+                frame = fit_within(frame, _max_dim)
 
         if _prof:
-            _seen = _n_frames + _n_skipped
-            profiling.add("scan.decode_wait", _decode_s, _seen)
-            profiling.add("scan.fast_filter", _filter_s, _seen)
-            profiling.add(_cb_label, _cb_s, _n_frames, peak=_cb_max)
-            profiling.scan_summary(
-                Path(video_path).name,
-                [
-                    ("decode_wait", _decode_s, _seen),
-                    ("fast_filter", _filter_s, _seen),
-                    ("callback", _cb_s, _n_frames),
-                ],
-                kind=f"scan {profile_kind}" if profile_kind else "scan",
-            )
-        return True  # ffmpeg pipe succeeded (even if video had 0 frames)
-    except Exception as exc:
-        utils.warning_print(f"ffmpeg pipe scan failed: {exc}")
-        return False
+            _t_cb = time.perf_counter()
+            _filter_s += _t_cb - _t_dec
+        if _deep is not None and profiling.deep_enable(_deep):
+            # finally: a raising callback must not leave cProfile attached to
+            # the reused worker thread.
+            try:
+                result = callback(ts, frame)
+            finally:
+                _deep.disable()
+        else:
+            result = callback(ts, frame)
+        if _prof:
+            _t_last = time.perf_counter()
+            _cb_dt = _t_last - _t_cb
+            _cb_s += _cb_dt
+            _cb_max = max(_cb_max, _cb_dt)
+            _n_frames += 1
+        if result is False:
+            break
+
+    if _prof:
+        _seen = _n_frames + _n_skipped
+        profiling.add("scan.decode_wait", _decode_s, _seen)
+        profiling.add("scan.fast_filter", _filter_s, _seen)
+        profiling.add(_cb_label, _cb_s, _n_frames, peak=_cb_max)
+        profiling.scan_summary(
+            Path(video_path).name,
+            [
+                ("decode_wait", _decode_s, _seen),
+                ("fast_filter", _filter_s, _seen),
+                ("callback", _cb_s, _n_frames),
+            ],
+            kind=f"scan {profile_kind}" if profile_kind else "scan",
+        )
+    return True  # ffmpeg pipe succeeded (even if video had 0 frames)
 
 
 def build_timelapse_command(

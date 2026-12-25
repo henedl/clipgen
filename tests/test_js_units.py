@@ -661,3 +661,39 @@ def test_typed_slider_value_keeps_off_step_precision():
         snippet=_SET_RANGE,
     )
     assert out == ["1", "5", "0.001", "0.01", "0.05", "1"]
+
+
+def test_screenspace_markers_stay_with_their_study():
+    """Two studies can both have a P01; its range must not follow the ID."""
+    snippet = (
+        slice_between(
+            read("screenspace-timeline.js"),
+            "var MARKERS_STORAGE_KEY = ",
+            "function _commitMarkers()",
+        )
+        + slice_between(
+            read("screenspace-timeline.js"),
+            "function restoreMarkers(pid)",
+            "function clampMarkersToDuration",
+        ).rpartition("//")[0]
+    )
+    prelude = """
+    var store = {};
+    var sessionStorage = {
+      getItem: function (k) { return store[k] || null; },
+      setItem: function (k, v) { store[k] = v; },
+    };
+    var state = { selectedParticipant: "P01", inMarker: 5, outMarker: 9 };
+    function open(path) {
+      state.participants = [{ id: "P01", video_paths: [path] }];
+      if (arguments.length > 1) return;
+      restoreMarkers("P01");
+      return [state.inMarker, state.outMarker];
+    }
+    """
+    out = _probe(
+        '[open("/a/P01.mp4", "keep"), persistMarkers(), open("/b/P01.mp4"), open("/a/P01.mp4")]',
+        prelude=prelude,
+        snippet=snippet,
+    )
+    assert out[2:] == [[None, None], [5, 9]]

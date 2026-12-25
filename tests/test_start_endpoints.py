@@ -317,6 +317,24 @@ def test_dirs_post_flushes_pending_writes_to_old_folder(client, tmp_path):
     assert not new["transcripts"].get("known_terms")
 
 
+def test_sheet_swap_flushes_pending_writes(app, tmp_path):
+    """Edits still in the save delay survive opening or closing a sheet."""
+    import screenspace_server
+    import transcripts_server
+
+    transcripts_server._manifest["known_terms"] = ["Aterm"]
+    transcripts_server._schedule_persist()
+    screenspace_server._manifest["regions"] = {"hud": {"x": 0, "y": 0, "w": 1, "h": 1}}
+    screenspace_server._schedule_persist()
+
+    server._swap_worksheet(None)
+
+    saved = json.loads((tmp_path / "out" / "clipgen.json").read_text())
+    assert saved["transcripts"]["known_terms"] == ["Aterm"]
+    assert list(saved["screenspace"]["regions"]) == ["hud"]
+    assert transcripts_server._manifest["known_terms"] == ["Aterm"]
+
+
 def _live_batch(monkeypatch):
     import workflows_server
 
@@ -1346,7 +1364,7 @@ def test_rejected_google_sign_in_asks_to_connect_again(client, monkeypatch, tmp_
 
     token = tmp_path / "authorized_user.json"
     token.write_text("{}")
-    monkeypatch.setattr("gspread.auth.DEFAULT_AUTHORIZED_USER_FILENAME", str(token))
+    monkeypatch.setattr(cli, "_gspread_config_dir", lambda: tmp_path)
     monkeypatch.setattr(google_api, "get_all_spreadsheet_meta", _rejected)
     server._google_auth.client = object()
 

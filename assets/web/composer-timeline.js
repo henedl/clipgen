@@ -26,6 +26,7 @@
   var SOURCES = ["sheet", "screenspace", "transcript"];
 
   var _hitRects = [];          // marker + cut hover rects, rebuilt per render
+  var _css = { w: 0, h: 0, dpr: 1 }; // canvas size in CSS pixels, which all drawing uses
   var _cachedRect = null;
   var _laneColors = null;
   var _chromeColors = null;
@@ -178,8 +179,10 @@
     // Re-fit first: this resize may be the media banner toggling. Settles within 1px, never loops.
     updateTimelineHeight();
     var rect = canvas.getBoundingClientRect();
-    canvas.width = Math.floor(rect.width);
-    canvas.height = Math.floor(rect.height);
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    _css = { w: canvas.width / dpr, h: canvas.height / dpr, dpr: dpr };
     var ph = qs("#coPlayheadCanvas");
     ph.width = canvas.width;
     ph.height = canvas.height;
@@ -242,8 +245,9 @@
     var canvas = canvasEl();
     if (!canvas.width || !canvas.height) return;
     var ctx = canvas.getContext("2d");
-    var w = canvas.width;
-    var h = canvas.height;
+    ctx.setTransform(_css.dpr, 0, 0, _css.dpr, 0, 0);
+    var w = _css.w;
+    var h = _css.h;
     var tc = getCanvasThemeColors();
 
     ctx.clearRect(0, 0, w, h);
@@ -470,8 +474,9 @@
     var canvas = qs("#coPlayheadCanvas");
     if (!canvas.width || !canvas.height) return;
     var ctx = canvas.getContext("2d");
-    var w = canvas.width;
-    var h = canvas.height;
+    ctx.setTransform(_css.dpr, 0, 0, _css.dpr, 0, 0);
+    var w = _css.w;
+    var h = _css.h;
     ctx.clearRect(0, 0, w, h);
     if (!state.duration) return;
     var tc = getCanvasThemeColors();
@@ -526,7 +531,7 @@
     var rect = getRect();
     var mx = clientX - rect.left;
     var my = clientY - rect.top;
-    var w = canvasEl().width;
+    var w = _css.w;
     var L = layout();
     if (my < L.cutY || my > L.cutY + L.cutH) return null;
     var cuts = CO.participantCuts();

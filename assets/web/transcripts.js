@@ -88,7 +88,6 @@
     frictionMomentIndex: -1,
     transcribePrewarm: "queue_open",
     modelStatus: null,
-    modelFailSince: 0,
     videoPlaying: false,
     videoMuted: false,
     // From /api/audio-info; feeds the volume popover's track caption and mixer.
@@ -114,7 +113,6 @@
   var _lastTranscribeModel = null;
   var _modelHintPoller = null;
   var _hadActiveTranscriptionLastPoll = false;
-  var MODEL_FAIL_GRACE_MS = 10000;
 
   // ---- Helpers (showToast: 2500ms hide; shared default in utils.js is 3000ms) ----
 
@@ -335,13 +333,6 @@
     state.modelStatus = data;
     // Seed once; only settings saves update it afterwards.
     if (data.model && _lastTranscribeModel === null) _lastTranscribeModel = data.model;
-    // Time the failed-looking state so cold load doesn't flash red.
-    var looksFailed = !data.loaded && !data.warming && data.prewarm !== "off";
-    if (looksFailed) {
-      if (state.modelFailSince === 0) state.modelFailSince = Date.now();
-    } else {
-      state.modelFailSince = 0;
-    }
     updateStatusIndicator();
   }
 
@@ -413,19 +404,14 @@
     if (ms.loaded) return "Model: ready" + (ms.model ? " \u00B7 " + ms.model : "");
     if (ms.download) return "Model: downloading\u2026 " + _downloadPercent(ms.download);
     if (ms.warming) return "Model: loading\u2026";
+    if (ms.error) return ms.error;
     if (ms.prewarm === "off") return "Model: idle (loads on demand)";
-    if (state.modelFailSince && Date.now() - state.modelFailSince >= MODEL_FAIL_GRACE_MS) {
-      return ms.error || "Model: failed to load";
-    }
     return "Model: not loaded";
   }
 
   function _modelHasFailed() {
     var ms = state.modelStatus;
-    if (!ms) return false;
-    if (ms.loaded || ms.warming) return false;
-    if (ms.prewarm === "off") return false;
-    return state.modelFailSince > 0 && Date.now() - state.modelFailSince >= MODEL_FAIL_GRACE_MS;
+    return !!(ms && ms.error && !ms.loaded && !ms.warming);
   }
 
   function computeIndicatorState() {

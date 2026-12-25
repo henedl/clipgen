@@ -118,10 +118,15 @@ def width() -> int:
 def write(text: str) -> None:
     """Write one line to stdout, clearing a live progress bar's line first."""
     with _write_lock:
-        if _live is not None:
+        if _bars:
             sys.stdout.write("\r\x1b[2K")
         sys.stdout.write(text + "\n")
         sys.stdout.flush()
+
+
+def _trim(text: str, room: int) -> str:
+    """Cut *text* to *room* columns, ending in an ellipsis."""
+    return text if len(text) <= room else text[: max(0, room - 1)] + "…"
 
 
 def panel(
@@ -172,18 +177,17 @@ def table(
         widths.append(max(w, col.get("min_width", 0)))
     # Shrink the widest columns until the table fits the terminal.
     limit = width() - 2 * (len(columns) - 1)
-    while sum(widths) > limit and max(widths) > 8:
+    while sum(widths) > limit and max(widths) > 4:
         widths[widths.index(max(widths))] -= 1
 
     def cells(values: list[str]) -> list[list[str]]:
         out = []
         for col, w, value in zip(columns, widths, values, strict=True):
-            if len(value) <= w:
-                out.append([value])
-            elif col.get("overflow") == "fold":
+            value = value.replace("\n", " ")
+            if len(value) > w and col.get("overflow") == "fold":
                 out.append(textwrap.wrap(value, w) or [""])
             else:
-                out.append([value[: w - 1] + "…"])
+                out.append([_trim(value, w)])
         return out
 
     def render(values: list[str], row_style: str | None) -> list[str]:
@@ -201,7 +205,7 @@ def table(
     out = [paint(title, "bold")] if title else []
     out.append(
         "  ".join(
-            paint(c["name"].ljust(w), "bold cyan")
+            paint(_trim(c["name"], w).ljust(w), "bold cyan")
             for c, w in zip(columns, widths, strict=True)
         )
     )
@@ -212,7 +216,8 @@ def table(
 
 
 _write_lock = threading.Lock()
-_live: Progress | None = None
+# Running bars, outermost first; only the last one draws.
+_bars: list[Progress] = []
 
 
 class Progress:
@@ -249,14 +254,13 @@ class Progress:
             self.description = description
 
     def start(self) -> None:
-        global _live
-        _live = self
+        with _write_lock:
+            _bars.append(self)
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
-        global _live
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
@@ -264,29 +268,34 @@ class Progress:
         with _write_lock:
             sys.stdout.write("\r\x1b[2K")
             sys.stdout.flush()
-        _live = None
+            if self in _bars:
+                _bars.remove(self)
 
     def __enter__(self) -> Self:
         self.start()
         return self
 
-    def __exit__(self, *exc: object) -> None:
+    def __exit__(self, kind: object, *exc: object) -> None:
         self.stop()
-        write(self.line(final=True))
+        write(self.line(final=True, failed=kind is not None))
 
     def _loop(self) -> None:
         frame = 0
         while not self._stop.wait(0.1):
             with _write_lock:
-                sys.stdout.write("\r\x1b[2K" + self.line(frame))
-                sys.stdout.flush()
+                if _bars[-1] is self:
+                    sys.stdout.write("\r\x1b[2K" + self.line(frame))
+                    sys.stdout.flush()
             frame += 1
 
-    def line(self, frame: int = 0, final: bool = False) -> str:
-        """The rendered status line; *final* swaps the spinner for a check."""
-        mark = paint("✓", "green") if final else paint(_SPINNER[frame % 10], "green")
+    def line(self, frame: int = 0, final: bool = False, failed: bool = False) -> str:
+        """The rendered status line; *final* swaps the spinner for a check or cross."""
+        mark = paint("✓" if final else _SPINNER[frame % 10], "green")
+        if failed:
+            mark = paint("✗", "red")
+        # A wrapped line breaks the carriage-return redraw, so trim the description.
         if self.total is None:
-            return f"{mark} {self.description}"
+            return f"{mark} {_trim(self.description, width() - 3)}"
         done = min(self.completed, self.total)
         frac = done / self.total if self.total else 1.0
         size = min(40, max(10, width() // 3))
@@ -295,9 +304,5 @@ class Progress:
         secs = int(time.monotonic() - self._started)
         elapsed = f"{secs // 3600}:{secs // 60 % 60:02d}:{secs % 60:02d}"
         tail = f"{int(done)}/{int(self.total)} {frac:4.0%} "
-        # A wrapped line breaks the carriage-return redraw, so trim the description.
-        room = width() - size - len(tail) - len(elapsed) - 5
-        desc = self.description
-        if len(desc) > room:
-            desc = desc[: max(0, room - 1)] + "…"
+        desc = _trim(self.description, width() - size - len(tail) - len(elapsed) - 5)
         return f"{mark} {desc} {bar} {tail}{paint(elapsed, 'yellow')}"

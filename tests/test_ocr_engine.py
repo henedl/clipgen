@@ -122,7 +122,8 @@ def test_only_a_clearly_better_turned_reading_wins(upright, turned, expected):
 
 def _models_present() -> bool:
     try:
-        screenspace_ocr.require_models(["en"])
+        for name in ("det", "default_rec"):
+            screenspace_ocr._vendored_model(name)
     except FileNotFoundError:
         return False
     return True

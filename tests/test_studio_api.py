@@ -5676,6 +5676,49 @@ def test_api_generate_cancel_during_sheet_fetch_counts(client, monkeypatch, tmp_
     assert "a5c2s0" not in server._manifest_removals
 
 
+def test_api_generate_keeps_the_old_clip_without_a_model(client, monkeypatch, tmp_path):
+    """A missing Whisper model stops a remake before the old clip is deleted."""
+    import types
+
+    import transcripts
+
+    monkeypatch.setattr(server, "_worksheet", object())
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
+    monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr("config.INPUT_DIR", str(tmp_path))
+    monkeypatch.setattr("config.TRANSCRIBE_FORMAT", "md")
+    monkeypatch.setattr(transcripts, "missing_model_error", lambda: "No model.")
+    (tmp_path / "study_P01.mp4").write_bytes(b"video")
+    (tmp_path / "trimmed.mp4").write_bytes(b"video")
+    trimmed = {
+        "id": "a5c2s0",
+        "type": "clip",
+        "file": "trimmed.mp4",
+        "cellRow": 5,
+        "cellCol": 2,
+        "start": 1.0,
+        "end": 3.0,
+    }
+    _set_artifacts(monkeypatch, [trimmed])
+    clip = {
+        "participant": "P01",
+        "study": "study",
+        "desc": "",
+        "category": "",
+        "cell": types.SimpleNamespace(row=5, col=2, value="0:00-0:05"),
+        "times": [("0:00", "0:05")],
+    }
+    monkeypatch.setattr("spreadsheet.generate_list", lambda *_a, **_k: [clip])
+
+    lines = _drain_ndjson(
+        client.post("/studio/api/generate", json={"cells": ["P01.5"]})
+    )
+    assert lines == [{"cell": "P01.5", "ok": False, "error": "No model."}]
+    assert (tmp_path / "trimmed.mp4").exists()
+    assert server._generated_artifacts == [trimmed]
+    assert "a5c2s0" not in server._manifest_removals
+
+
 def test_api_reel_cancel_during_sheet_fetch_stops_early(client, monkeypatch):
     """A Cancel during the reel's sheet fetch ends the build before any work."""
     import types

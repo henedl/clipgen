@@ -88,3 +88,38 @@ def test_ansi_needs_no_setup_off_windows(monkeypatch) -> None:
         assert term.ansi_ok()
     finally:
         term.ansi_ok.cache_clear()
+
+
+def test_outer_bar_stays_live_after_a_nested_one(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(term.Progress, "_loop", lambda _self: None)
+    with term.Progress() as outer:
+        with term.Progress():
+            pass
+        assert term._bars == [outer]
+        capsys.readouterr()
+        term.write("message")
+        assert capsys.readouterr().out == "\r\x1b[2Kmessage\n"
+    assert term._bars == []
+
+
+def test_table_keeps_many_columns_and_line_breaks_in_shape() -> None:
+    names = ["Description", *(f"P{n:02}" for n in range(1, 9))]
+    row = ["one\ntwo", *["1:23-1:45"] * 8]
+    lines = _plain(term.table([{"name": n} for n in names], [row])).splitlines()
+    assert len(lines) == 3
+    assert {len(line) for line in lines} == {len(lines[0])}
+    assert len(lines[0]) <= 60
+
+
+def test_failed_block_ends_with_a_cross(capsys) -> None:
+    with pytest.raises(RuntimeError), term.Progress() as bar:
+        bar.add_task("Cutting", total=4)
+        raise RuntimeError
+    last = _plain(capsys.readouterr().out).splitlines()[-1]
+    assert "✗ Cutting" in last and "✓" not in last
+
+
+def test_spinner_without_a_total_fits_the_terminal() -> None:
+    bar = term.Progress()
+    bar.add_task("Opening document: " + "x" * 200)
+    assert len(_plain(bar.line())) <= 60

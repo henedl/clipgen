@@ -529,15 +529,14 @@ def _run_ss_task(args: argparse.Namespace) -> None:
         parameters=parameters,
     )
 
-    _ss_run_and_persist_task(task, manifest)
+    _ss_run_and_persist_task(task)
 
 
-def _ss_run_and_persist_task(task: dict[str, Any], manifest: dict[str, Any]) -> None:
+def _ss_run_and_persist_task(task: dict[str, Any]) -> None:
     """Enqueue a task, poll to completion, persist the manifest, and report.
 
     Shared by --ss-task (flag-built tasks) and --ss-run-task (manifest re-runs).
-    Restores the manifest's historical tasks so they survive the save, then enqueues
-    only ``task`` for execution.
+    Rereads the manifest at the save and adds only this run's task and events.
     """
     import time
 
@@ -548,7 +547,6 @@ def _ss_run_and_persist_task(task: dict[str, Any], manifest: dict[str, Any]) -> 
     region_name = task.get("region", "")
 
     worker = screenspace.ScreenspaceWorker()
-    worker.restore_tasks(manifest.get("tasks", []))
     worker.start()
     task_id = worker.enqueue(task)
     utils.info_print(f"Running {task_type} on {participant} (region: {region_name})...")
@@ -578,12 +576,13 @@ def _ss_run_and_persist_task(task: dict[str, Any], manifest: dict[str, Any]) -> 
                 time.sleep(0.25)
     finally:
         new_events = worker.drain_new_events()
-        all_tasks = worker.get_all_tasks()
-        events = list(manifest.get("events", [])) + new_events
+        ran = worker.get_task(task_id)
+        # Reread: a running app may have saved edits during the scan.
+        manifest = screenspace.load_screenspace_manifest()
         screenspace.save_screenspace_manifest(
             manifest.get("regions", {}),
-            all_tasks,
-            events,
+            [*manifest.get("tasks", []), *([ran] if ran else [])],
+            [*manifest.get("events", []), *new_events],
             stashes=manifest.get("stashes", []),
             per_participant=manifest.get("per_participant", {}),
             pins=manifest.get("pins") or {},
@@ -767,4 +766,4 @@ def _run_ss_rerun_task(args: argparse.Namespace) -> None:
         parameters=parameters,
     )
 
-    _ss_run_and_persist_task(task, manifest)
+    _ss_run_and_persist_task(task)

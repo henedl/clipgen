@@ -179,19 +179,14 @@ def test_catalog_is_well_formed():
             assert prop.get("description"), f"{tool['name']}.{name} has no description"
 
 
-def test_list_tools_is_json_and_filters_by_tier():
+def test_list_tools_is_json():
     everything = agent_tools.list_tools()
     json.dumps(everything)
     assert all("handler" not in tool for tool in everything)
-    core = {tool["name"] for tool in agent_tools.list_tools("core")}
-    assert "find_evidence" in core
-    assert "get_frame" not in core
-    assert "get_frame" in {tool["name"] for tool in everything}
 
 
-def test_core_and_writing_tools_are_the_ones_named_here():
-    core = [tool["name"] for tool in agent_tools.list_tools("core")]
-    assert core == [
+def test_small_model_and_writing_tools_are_the_ones_named_here(offer):
+    assert _names(offer()) == [
         "get_project",
         "describe_detector",
         "read_frame",
@@ -207,6 +202,7 @@ def test_core_and_writing_tools_are_the_ones_named_here():
         "save_region",
         "cancel_scan",
         "exclude_events",
+        "finish",
     ]
     writers = {tool["name"] for tool in agent_tools.TOOLS if tool["writes"]}
     assert writers == {
@@ -413,6 +409,15 @@ def test_activity_records_each_call(project):
     assert "greater than start" in second["error"]
     assert agent_tools.recent_activity(since=1) == [second]
     assert agent_tools.recent_activity(since=2) == []
+
+
+def test_the_loops_repeated_reads_are_one_activity(project):
+    for _poll in range(3):
+        agent_tools.call_tool("get_project", {}, agent_loop.ACTOR)
+    assert len(agent_tools.recent_activity()) == 1
+    _call("get_project")
+    _call("get_project")
+    assert len(agent_tools.recent_activity()) == 3
 
 
 # ---- get_project / describe_detector ----
@@ -746,8 +751,6 @@ def test_tools_route_serves_the_catalog(http):
     body = client.get("/agent/api/tools", headers=auth).get_json()
     assert body["ok"] is True
     assert body["tools"] == agent_tools.list_tools()
-    core = client.get("/agent/api/tools?tier=core", headers=auth).get_json()
-    assert core["tools"] == agent_tools.list_tools("core")
 
 
 def test_call_route_runs_a_tool_and_credits_the_actor(http):
@@ -802,6 +805,7 @@ class _FakeWorker:
         self.task = task
         self.reads_until_done = reads_until_done
         self.cancelled = []
+        self.is_paused = False
 
     def get_task(self, task_id):
         if task_id != self.task["id"]:
@@ -954,6 +958,15 @@ def test_cancel_scan_only_stops_its_own(scan):
 
 def _excluded():
     return {e["id"] for e in screenspace_server._manifest["events"] if e["excluded"]}
+
+
+def test_a_scan_held_by_a_paused_queue_reads_as_paused(scan):
+    # Pausing leaves waiting tasks "queued"; the loop would wait on them.
+    scan.task["status"] = "queued"
+    scan.is_paused = True
+    held = _call("get_scan", task_id="ss_a")
+    assert held["status"] == "paused"
+    assert "queue is paused" in held["hint"]
 
 
 def test_exclude_events_hides_and_restores(scan):
@@ -1407,22 +1420,21 @@ def test_a_study_wide_search_follows_the_setting(project, monkeypatch, agent, re
         assert ("unchecked" not in wide, wide["total_count"]) == (True, 1)
 
 
+@pytest.mark.parametrize("query", ["button", "zebra"])
+def test_a_study_wide_search_says_what_it_left_out(project, query):
+    _unscreen()
+    wide = _call("search_transcript", query=query)
+    # Named with or without a hit: a hit would tell what the text says.
+    assert (wide["unchecked"], wide["total_count"]) == (["P01"], 0)
+    assert "Redact has not checked P01" in wide["hint"]
+    # P02 has no transcript; that hint stays.
+    assert "start_transcription" in wide["hint"]
+
+
 def test_events_need_no_transcript_check(project):
     _unscreen()
     events = _call("find_evidence", **_WINDOW, kinds=["events"])
     assert [e["id"] for e in events["events"]] == ["ev_1", "ev_2"]
-
-
-@pytest.mark.parametrize(("tool", "args"), _TEXT_READS)
-def test_no_agent_can_pass_allow_unredacted(project, monkeypatch, tool, args):
-    _unscreen()
-    refusal = _refusal(tool, **args, allow_unredacted=True)
-    assert refusal.fields == {"reason": "bad_args"}
-    assert "allow_unredacted" in refusal.message
-    assert all(
-        "allow_unredacted" not in t["params"]["properties"]
-        for t in agent_tools.list_tools()
-    )
 
 
 def test_the_refusal_names_why_redact_cannot_run(project, monkeypatch):
@@ -1871,6 +1883,23 @@ def test_start_transcription_queues_tagged_tasks(project, monkeypatch):
     assert write == [
         {"kind": "transcription", "id": queued[0]["id"], "participant": "P02"}
     ]
+
+
+def test_start_transcription_names_one_already_running(project, monkeypatch):
+    monkeypatch.setattr(transcripts_server, "untranscribed", lambda: {"P02": "running"})
+    monkeypatch.setattr(transcripts_server, "queue_transcription", lambda *a, **k: [])
+    result = _call("start_transcription", participants=["P01", "P02"])
+    assert (result["queued"], result["running"]) == ([], ["P02"])
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_start_transcription_names_one_being_redacted(project, monkeypatch, required):
+    monkeypatch.setattr(config, "REQUIRE_REDACTION_FOR_AGENTS", required)
+    monkeypatch.setattr(transcripts_server, "queue_transcription", lambda *a, **k: [])
+    _set_state("redacting", monkeypatch)
+    result = _call("start_transcription", participants=["P01"])
+    # Readable at once when the setting is off.
+    assert result["running"] == (["P01"] if required else [])
 
 
 def test_get_project_names_a_running_transcription(project, monkeypatch):

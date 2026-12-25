@@ -256,12 +256,19 @@
     } catch (_) { return {}; }
   }
 
+  // Studies reuse participant IDs, so the video path is part of the key.
+  function _markersKey(pid) {
+    var p = state.participants.find(function (x) { return x.id === pid; });
+    return pid + "|" + ((p && p.video_paths && p.video_paths[0]) || "");
+  }
+
   function persistMarkers() {
     var pid = state.selectedParticipant;
     if (!pid) return;
     var all = _readStoredMarkers();
-    if (state.inMarker === null && state.outMarker === null) delete all[pid];
-    else all[pid] = { in: state.inMarker, out: state.outMarker };
+    var key = _markersKey(pid);
+    if (state.inMarker === null && state.outMarker === null) delete all[key];
+    else all[key] = { in: state.inMarker, out: state.outMarker };
     try {
       sessionStorage.setItem(MARKERS_STORAGE_KEY, JSON.stringify(all));
     } catch (_) { /* sessionStorage may be unavailable */ }
@@ -275,7 +282,7 @@
 
   // Load `pid`'s markers into state (nulls when it has none). Callers repaint.
   function restoreMarkers(pid) {
-    var entry = pid ? _readStoredMarkers()[pid] : null;
+    var entry = pid ? _readStoredMarkers()[_markersKey(pid)] : null;
     var inTs = entry && typeof entry.in === "number" ? entry.in : null;
     var outTs = entry && typeof entry.out === "number" ? entry.out : null;
     state.inMarker = inTs;

@@ -344,6 +344,7 @@ def test_probe_video_properties_parses_output(monkeypatch, tmp_path):
     assert result == {
         "width": 1920,
         "height": 1080,
+        "rotation": 0,
         "video_codec": "h264",
         "pix_fmt": "yuv420p",
         "audio_tracks": [
