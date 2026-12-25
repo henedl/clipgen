@@ -288,8 +288,7 @@ if sys.platform == "darwin":
             # macOS shows this when clipgen connects to another computer,
             # such as a shared study.
             "NSLocalNetworkUsageDescription": (
-                "clipgen connects to other computers on your network when you "
-                "join a shared study."
+                "clipgen connects to shared studies on your network."
             ),
         },
     )
