@@ -937,6 +937,19 @@ class TestLineMender:
         )
         assert len(out) == 2
 
+    def test_speech_without_full_stops_stays_in_short_lines(self):
+        """The widest pause comes last, which used to leave one huge first line."""
+        out: list = []
+        feed, flush = transcripts._line_mender(out.append)
+        for i in range(40):
+            start = i * 5 + (1 if i == 39 else 0)
+            feed(_line(start, start + 4.5, " ".join(["word"] * 10)))
+        assert out, "lines must stream before the recording ends"
+        flush()
+        sizes = [len(o["text"].split()) for o in out]
+        assert sum(sizes) == 400
+        assert max(sizes) <= transcripts._MEND_RUN_ON + 10
+
     def test_split_pieces_keep_the_decoded_text(self):
         """Hyphens and punctuation survive; pieces are slices, not re-joined words."""
         first = "This is real-time feedback, " + " ".join(["word"] * 8) + " end."

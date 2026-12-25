@@ -1124,11 +1124,16 @@ def _line_mender(
                 len(prev["text"].split()) < _MEND_RUN_ON
                 and len(prev["text"]) < _MEND_RUN_ON * 6
             )
+            recent = prev.get("words", [])[-_MEND_RUN_ON:]
+            run_on = len(recent) == _MEND_RUN_ON and not any(
+                _SENTENCE_END.search(w["text"]) for w in recent
+            )
             if (
                 not _SENTENCE_END.search(prev["text"])
                 and segment["start"] - prev["end"] < _MEND_GAP_S
                 and words_ok
                 and room
+                and not run_on
             ):
                 prev["text"] = _join_text(prev["text"], segment["text"])
                 prev["end"] = segment["end"]
