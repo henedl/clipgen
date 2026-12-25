@@ -394,3 +394,41 @@ def test_an_uploaded_image_replaces_the_reference(panel: Any, tool: str) -> None
     expected[f"{tool}_image_data"] = _PNG
     expected[f"{tool}_name"] = "icon.png"
     assert sent == expected
+
+
+def test_a_refused_setting_is_named_on_the_page(
+    panel: Any, live_server: LiveServer
+) -> None:
+    """The preview and Run both say which setting is wrong; nothing is queued."""
+    message = '"Must last (s)" must be at most 30'
+    panel.evaluate(_RESTORE, ["change", {}])
+    panel.click('.rp-tab[data-tab="preview"]')  # the page remembers the last tab
+    queued = "() => window.ClipgenScreenspace.state.tasks.length"
+    before = panel.evaluate(queued)
+    panel.fill("#paramChangeMinHold", "40")
+    preview = panel.locator("#modelViewMeta")
+    preview.filter(has_text=message).wait_for(timeout=10_000)
+    panel.evaluate("() => window.ClipgenScreenspace.state.runParticipants = ['P01']")
+    panel.click("#runBtn")
+    panel.get_by_text(f"Error: {message}").wait_for(timeout=10_000)
+    assert panel.evaluate(queued) == before
+    panel.fill("#paramChangeMinHold", "2")
+    panel.wait_for_selector("#modelViewPanels img", timeout=10_000)
+
+
+def test_color_reads_empty_before_the_tool_list_loads(panel: Any) -> None:
+    """The boot preview can ask before the Color panel is built."""
+    sent = panel.evaluate(
+        """() => {
+          var SS = window.ClipgenScreenspace;
+          var root = document.querySelector("#workflowParams");
+          root.innerHTML = "";
+          document.querySelector("#workflowIntervalSlot").innerHTML = "";
+          SS.state.toolsLoaded = false;
+          var sent = SS.readPanel("color");
+          SS.state.toolsLoaded = true;
+          SS.renderWorkflowParams();
+          return sent;
+        }"""
+    )
+    assert sent == {}

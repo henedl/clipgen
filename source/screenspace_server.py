@@ -1276,10 +1276,8 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
       prev=<seconds>       prior timestamp for change/flow (defaults to ts-1s)
       ref=<seconds>        reference timestamp for similarity (region crop) or template
                            capture preview (same as ``reference_timestamp`` in tasks)
-      noise=<int>          change tool's noise_threshold override
-      h,s,v=<int>          color tool's target HSV override
-      magnitude=<float>    flow tool's magnitude threshold override
-      ocr_preprocess=<bool> text/numbers ROI enhancement override
+      params=<json>        the tool's settings, named as in a task; required ones
+                           may be missing, and a bad one is refused by name
       layer=<id>           if set, return that single overlay layer as a PNG
                            at native region/frame resolution instead of the
                            panels. See ``screenspace_preview.OVERLAY_LAYERS``
@@ -1301,6 +1299,14 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
     tool = (request.args.get("tool") or "").strip() or "color"
     if tool not in _VALID_TASK_TYPES:
         return err(f"Unknown tool: {tool}")
+
+    params: dict[str, Any] = {}
+    if request.args.get("params"):
+        try:
+            params = json.loads(request.args["params"])
+        except ValueError as exc:
+            raise ApiError("params must be JSON") from exc
+        _check_task_params(tool, params, partial=True)
 
     frame_at = _participant_frame_extractor(participant)
     frame = frame_at(ts)
@@ -1334,22 +1340,6 @@ def api_preview(participant: str, timestamp: str) -> FlaskResponse:
         if prev_ts < ts:
             prev_frame = frame_at(prev_ts)
 
-    # Build params dict for the preview (subset of task parameters)
-    params: dict[str, Any] = {}
-    for key in tool_spec.preview_float_args if tool_spec else ():
-        value = opt_number(request.args, key)
-        if value is not None:
-            params[key] = value
-    for arg, param, kind in tool_spec.preview_args if tool_spec else ():
-        if kind == "bool":
-            raw = (request.args.get(arg) or "").strip().lower()
-            if raw in ("1", "true", "yes", "on"):
-                params[param] = True
-            continue
-        value = opt_number(request.args, arg)
-        if value is None or (kind == "int" and not math.isfinite(value)):
-            continue
-        params[param] = int(value) if kind == "int" else value
     if tool_spec is not None and tool_spec.reference_region_param:
         ref_ts = opt_number(request.args, "ref")
         if ref_ts is not None and region_coords is not None:

@@ -213,8 +213,8 @@ def test_model_view_previews_focused_multitool_step():
     """The server previews plain tools; multitool must send the focused step."""
     body = MODEL_VIEW_JS[MODEL_VIEW_JS.index("function _doRefreshModelView") :]
     assert "_focusStep()" in body
-    assert 'sfx = "_mt" + stepIdx' in body
-    assert "_collectPreviewParams(tool, sfx)" in body
+    assert "stepIdx = focus.idx;" in body
+    assert "SS.readPanel(tool, stepIdx)" in body
     assert "(state.multitoolSteps || [])[0]" not in MODEL_VIEW_JS
 
 

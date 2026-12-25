@@ -1490,7 +1490,8 @@ def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> N
     region = "0.0,0.0,0.5,0.5"
     raw = client.get(f"/screenspace/api/preview/P01/0.0?tool=text&region={region}")
     enhanced = client.get(
-        f"/screenspace/api/preview/P01/0.0?tool=text&region={region}&ocr_preprocess=1"
+        f"/screenspace/api/preview/P01/0.0?tool=text&region={region}&params="
+        + json.dumps({"ocr_preprocess": True})
     )
     assert raw.status_code == 200
     assert enhanced.status_code == 200
@@ -1502,6 +1503,46 @@ def test_api_preview_text_preprocess_changes_ocr_input(client, monkeypatch) -> N
     enhanced_img = _panel_image(enhanced_panel)
     assert raw_img is not None and enhanced_img is not None
     assert float(enhanced_img.mean()) > float(raw_img.mean())
+
+
+def test_api_preview_names_a_refused_setting(client, monkeypatch) -> None:
+    import video
+
+    _enable_video_task_setup(monkeypatch, "P01")
+    monkeypatch.setattr(
+        video,
+        "extract_frame_at_timestamp",
+        lambda _path, _ts: np.zeros((80, 120, 3), dtype=np.uint8),
+    )
+    url = "/screenspace/api/preview/P01/0.0?region=0,0,1,1"
+
+    def preview(tool, params):
+        return client.get(f"{url}&tool={tool}&params={json.dumps(params)}")
+
+    refused = preview("change", {"min_hold": 40})
+    assert refused.status_code == 400
+    assert refused.get_json()["error"] == '"Must last (s)" must be at most 30'
+    # Nothing typed yet: no search text, no reference.
+    assert preview("text", {"ocr_preprocess": False}).status_code == 200
+    assert client.get(f"{url}&tool=change&params=nope").status_code == 400
+
+
+def test_api_preview_color_shows_the_target(client, monkeypatch) -> None:
+    import video
+
+    _enable_video_task_setup(monkeypatch, "P01")
+    monkeypatch.setattr(
+        video,
+        "extract_frame_at_timestamp",
+        lambda _path, _ts: np.zeros((80, 120, 3), dtype=np.uint8),
+    )
+    params = json.dumps({"target_color": {"h": 60, "s": 255, "v": 255}})
+    resp = client.get(
+        "/screenspace/api/preview/P01/0.0?tool=color&region=0,0,1,1&params=" + params
+    )
+    panels = {p["label"]: p for p in resp.get_json()["panels"]}
+    # OpenCV hue 60 is pure green, in BGR.
+    assert _panel_image(panels["target"])[0, 0].tolist() == [0, 255, 0]
 
 
 def test_api_preview_layers_catalog(client) -> None:
@@ -2543,9 +2584,9 @@ def test_preview_change_cache_reuses_decoded_frames_until_mtime_changes(
     )
 
     base_url = "/screenspace/api/preview/P06/1.0?tool=change&prev=0.0&region=0,0,1,1"
-    first = client.get(f"{base_url}&noise=5")
+    first = client.get(base_url + '&params={"noise_threshold":5}')
     assert first.status_code == 200
-    again = client.get(f"{base_url}&noise=10")
+    again = client.get(base_url + '&params={"noise_threshold":10}')
     assert again.status_code == 200
     assert [(path, ts) for path, ts, _mtime in calls] == [
         (str(video_file), 1.0),
@@ -2554,7 +2595,7 @@ def test_preview_change_cache_reuses_decoded_frames_until_mtime_changes(
 
     new_mtime = video_file.stat().st_mtime_ns + 10**9
     os.utime(video_file, ns=(new_mtime, new_mtime))
-    fresh = client.get(f"{base_url}&noise=15")
+    fresh = client.get(base_url + '&params={"noise_threshold":15}')
     assert fresh.status_code == 200
     assert [(path, ts) for path, ts, _mtime in calls] == [
         (str(video_file), 1.0),
@@ -2600,7 +2641,7 @@ def test_preview_attention_extracts_prev_frame_and_weights(
 
     resp = client.get(
         "/screenspace/api/preview/P06/1.0?tool=attention"
-        "&weight_motion=2.0&weight_face=0&center_bias=0.1"
+        '&params={"weight_motion":2.0,"weight_face":0,"center_bias":0.1}'
     )
     assert resp.status_code == 200
     assert seen["prev_is_none"] is False

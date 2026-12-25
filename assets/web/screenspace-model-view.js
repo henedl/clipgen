@@ -403,65 +403,6 @@
     );
   }
 
-  function _collectPreviewParams(tool, sfx) {
-    sfx = sfx || "";
-    var out = {};
-    if (tool === "color") {
-      var c = sfx
-        ? { h: qs("#paramColorH" + sfx), s: qs("#paramColorS" + sfx), v: qs("#paramColorV" + sfx) }
-        : SS.getColorHiddenInputs();
-      if (c && c.h && c.s && c.v) {
-        out.h = c.h.value; out.s = c.s.value; out.v = c.v.value;
-      }
-    } else if (tool === "change") {
-      var n = qs("#paramChangeNoise" + sfx);
-      if (n) out.noise = n.value;
-    } else if (tool === "flow") {
-      var m = qs("#paramFlowMag" + sfx);
-      if (m) out.magnitude = m.value;
-    } else if (tool === "text") {
-      var tp = qs("#paramTextOcrPreprocess" + sfx);
-      if (tp && tp.checked) out.ocr_preprocess = "1";
-    } else if (tool === "numbers") {
-      var np = qs("#paramNumOcrPreprocess" + sfx);
-      if (np && np.checked) out.ocr_preprocess = "1";
-    } else if (tool === "template") {
-      var tsc = qs("#paramTemplateScale" + sfx);
-      if (tsc) out.template_scale = (parseFloat(tsc.value) || 100) / 100;
-    } else if (tool === "shape") {
-      var st = qs("#paramShapeThresh" + sfx);
-      if (st) out.threshold = st.value;
-      var smin = qs("#paramShapeScaleMin" + sfx);
-      if (smin) out.scale_min = (parseFloat(smin.value) || 0) / 100;
-      var smax = qs("#paramShapeScaleMax" + sfx);
-      if (smax) out.scale_max = (parseFloat(smax.value) || 0) / 100;
-      var sst = qs("#paramShapeSteps" + sfx);
-      if (sst) out.scale_steps = sst.value;
-      var slink = qs("#paramShapeLinkAxes" + sfx);
-      if (slink && !slink.checked) {
-        var symin = qs("#paramShapeScaleYMin" + sfx);
-        if (symin) out.scale_y_min = (parseFloat(symin.value) || 0) / 100;
-        var symax = qs("#paramShapeScaleYMax" + sfx);
-        if (symax) out.scale_y_max = (parseFloat(symax.value) || 0) / 100;
-        var systeps = qs("#paramShapeStepsY" + sfx);
-        if (systeps) out.scale_y_steps = systeps.value;
-      }
-    } else if (tool === "attention") {
-      var attnIds = {
-        weight_spectral: "paramAttnWSpectral",
-        weight_contrast: "paramAttnWContrast",
-        weight_motion: "paramAttnWMotion",
-        weight_face: "paramAttnWFace",
-        center_bias: "paramAttnCenterBias",
-      };
-      Object.keys(attnIds).forEach(function (key) {
-        var input = qs("#" + attnIds[key] + sfx);
-        if (input) out[key] = input.value;
-      });
-    }
-    return out;
-  }
-
   function _doRefreshModelView() {
     var gen = ++_modelViewGen;
     var meta = qs("#modelViewMeta");
@@ -479,8 +420,7 @@
 
     var tool = state.activeWorkflow;
     var toolKey = _previewToolKey();
-    var sfx = "";
-    var stepIdx = -1;
+    var stepIdx = null;
     // Reference frame / upload: hub state for plain tools, per-step fields for multitool.
     var refTs = state.referenceTimestamp;
     var upload = state.uploadedTemplate;
@@ -494,7 +434,6 @@
       }
       tool = focus.step.type;
       stepIdx = focus.idx;
-      sfx = "_mt" + stepIdx;
       refTs = focus.step._refTs;
       upload = focus.step._upload || null;
     }
@@ -512,7 +451,7 @@
     }
 
     if (tool === "template" || tool === "shape") {
-      var snapRegion = !sfx && state.capturedRefPreview
+      var snapRegion = stepIdx === null && state.capturedRefPreview
         && state.capturedRefPreview.ts === refTs
         && state.capturedRefPreview.region;
       if (upload && upload.data) {
@@ -531,18 +470,17 @@
       }
     }
 
-    var params = _collectPreviewParams(tool, sfx);
-    var qsParts = ["tool=" + encodeURIComponent(tool)];
+    var params = SS.readPanel(tool, stepIdx);
+    var qsParts = [
+      "tool=" + encodeURIComponent(tool),
+      "params=" + encodeURIComponent(JSON.stringify(params)),
+    ];
     if (regionStr) qsParts.push("region=" + regionStr);
     var maskStr = _regionMaskString();
     if (regionStr && maskStr) qsParts.push("mask=" + encodeURIComponent(maskStr));
     if (tool === "change" || tool === "flow" || tool === "attention") {
       // Attention's motion channel compares at its own sampling interval.
-      var prevGap = 1;
-      if (tool === "attention") {
-        var attnInterval = qs("#paramAttnInterval");
-        prevGap = attnInterval ? (parseFloat(attnInterval.value) || 0.5) : 0.5;
-      }
+      var prevGap = tool === "attention" ? params.interval : 1;
       var prevTs = Math.max(0, (state.currentTimestamp || 0) - prevGap);
       qsParts.push("prev=" + prevTs.toFixed(3));
     }
@@ -564,9 +502,6 @@
         }
       }
     }
-    Object.keys(params).forEach(function (k) {
-      qsParts.push(encodeURIComponent(k) + "=" + encodeURIComponent(params[k]));
-    });
     qsParts.push("_=" + gen);
 
     var ts = Number(state.currentTimestamp || 0).toFixed(3);
@@ -579,16 +514,15 @@
       meta.textContent = "Loading preview…";
     }
 
-    function applyPreviewError() {
+    function applyPreviewError(err) {
       if (gen !== _modelViewGen) return;
       meta.classList.remove("cg-shimmer");
-      meta.textContent = "Preview unavailable.";
+      meta.textContent = err.serverMessage || "Preview unavailable.";
       panelsEl.innerHTML = "";
     }
 
     function applyPanels(data) {
       if (gen !== _modelViewGen) return;
-      if (!data || !data.ok) { applyPreviewError(); return; }
       meta.classList.remove("cg-shimmer");
       meta.textContent = previewNote();
       _renderPanels(panelsEl, data.panels || []);

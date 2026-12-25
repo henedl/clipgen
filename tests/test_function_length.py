@@ -34,7 +34,7 @@ KNOWN_LONG: dict[str, int] = {
     "assets/web/composer-timeline.js::initTimeline": 301,
     "assets/web/composer-timeline.js::renderTimelineImpl": 157,
     "assets/web/primitives.js::createSwimLane": 325,
-    "assets/web/screenspace-model-view.js::_doRefreshModelView": 224,
+    "assets/web/screenspace-model-view.js::_doRefreshModelView": 193,
     "assets/web/screenspace-multitool-params.js::renderMultitoolParams": 326,
     "assets/web/screenspace-overlay-interaction.js::initRegionDrawing": 526,
     "assets/web/screenspace-overlay.js::renderOverlay": 308,

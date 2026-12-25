@@ -672,10 +672,6 @@ class AnalysisTool:
     # Temporal-pair tools preview against a prior frame; the setting names the gap.
     needs_prev_frame: ClassVar[bool] = False
     prev_gap_setting: ClassVar[str] = ""
-    # Preview query args copied into params as floats.
-    preview_float_args: ClassVar[tuple[str, ...]] = ()
-    # Preview query args as (arg, param, kind) with kind int | float | bool.
-    preview_args: ClassVar[tuple[tuple[str, str, str], ...]] = ()
     # Runs a learned model (OCR); the AI switch blocks it.
     uses_ai: ClassVar[bool] = False
     # JSON-Schema properties for the task parameters; empty means undescribed.
@@ -809,7 +805,6 @@ class ColorTool(AnalysisTool):
     name = "color"
     hold_kwarg = "min_run"
     fast_scan_description = "Lower resolution"
-    preview_float_args = ("h", "s", "v")
     fast_scan_region_dim = 32
     score_key = "_confidence"
     scan_fn_name = "scan_color"
@@ -911,7 +906,6 @@ class ChangeTool(AnalysisTool):
     fast_scan_description = "Lower resolution, skips unchanged frames"
     has_confidence = True
     needs_prev_frame = True
-    preview_args = (("noise", "noise_threshold", "int"),)
     fast_scan_region_dim = 128
     score_key = "magnitude"
     scan_fn_name = "scan_changes"
@@ -1044,7 +1038,6 @@ class TextTool(AnalysisTool):
     uses_ai = True
     fast_scan_description = "Skips unchanged frames"
     has_confidence = True
-    preview_args = (("ocr_preprocess", "ocr_preprocess", "bool"),)
     # Fuzzy match quality, a different axis from _extract_confidence's OCR "confidence"; keep them apart.
     score_key = "fuzzy_ratio"
     scan_fn_name = "scan_text"
@@ -1136,7 +1129,6 @@ class NumbersTool(AnalysisTool):
     uses_ai = True
     fast_scan_description = "Skips unchanged frames"
     has_confidence = True
-    preview_args = (("ocr_preprocess", "ocr_preprocess", "bool"),)
     score_key = "confidence"
     scan_fn_name = "scan_numbers"
     scan_interval_default = 2.0
@@ -1216,7 +1208,6 @@ class TemplateTool(AnalysisTool):
     fast_scan_description = "Downscales template 2\u00d7, skips unchanged frames"
     has_confidence = True
     reference = ("template_image_data", "template_image", "template_mask")
-    preview_float_args = ("template_scale",)
     fast_scan_extra_opts: ClassVar[dict[str, Any]] = {"template_downscale": True}
     score_key = "best_score"
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
@@ -1392,15 +1383,6 @@ class ShapeTool(AnalysisTool):
     )
     has_confidence = True
     reference = ("shape_image_data", "shape_image", "shape_mask")
-    preview_float_args = (
-        "threshold",
-        "scale_min",
-        "scale_max",
-        "scale_steps",
-        "scale_y_min",
-        "scale_y_max",
-        "scale_y_steps",
-    )
     fast_scan_extra_opts: ClassVar[dict[str, Any]] = {"template_downscale": True}
     score_key = "best_score"
     param_schema: ClassVar[dict[str, dict[str, Any]]] = {
@@ -1602,7 +1584,6 @@ class FlowTool(AnalysisTool):
     fast_scan_description = "Lower resolution, skips unchanged frames"
     has_confidence = True
     needs_prev_frame = True
-    preview_args = (("magnitude", "magnitude_threshold", "float"),)
     fast_scan_region_dim = 128
     score_key = "magnitude"
     scan_fn_name = "scan_flow"
@@ -1901,14 +1882,6 @@ class AttentionTool(AnalysisTool):
     has_confidence = True
     needs_prev_frame = True
     prev_gap_setting = "SCREENSPACE_ATTENTION_INTERVAL"
-    # Saliency overrides so the Model view tunes the scan's math.
-    preview_float_args = (
-        "weight_spectral",
-        "weight_contrast",
-        "weight_motion",
-        "weight_face",
-        "center_bias",
-    )
     # Dwell weighting needs every sampled frame; the fast-scan phash-skip would drop the static ones.
     supports_fast_scan = False
     # Scan-only (full-frame, temporal state): no check_frame or score_key, so calibration skips it.

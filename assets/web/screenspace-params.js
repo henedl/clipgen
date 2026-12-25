@@ -158,7 +158,8 @@
       if (LEAVE_OUT.indexOf(name) >= 0 && value === _storedDefault(tool, name)) return;
       out[name] = value;
     });
-    if (tool === "color") {
+    // The preview can ask before the tool list lands and the panel exists.
+    if (tool === "color" && state.toolsLoaded) {
       var sfx = stepIdx != null ? "_mt" + stepIdx : "";
       out.target_color = {
         h: numberOrDefault(qs("#paramColorH" + sfx).value, 0),
