@@ -606,6 +606,18 @@ def test_guest_lists_only_the_open_google_sheet(client, collab_on, monkeypatch):
     assert len(host["sheets"]) == 2
 
 
+def test_guest_start_page_does_not_contact_google(client, collab_on, monkeypatch):
+    monkeypatch.setattr(server, "_active_project_source", None)
+    monkeypatch.setattr(server._google_auth, "client", object())
+    monkeypatch.setattr(
+        server,
+        "_cached_spreadsheet_meta",
+        lambda **_kw: pytest.fail("a guest with no sheet open reached Google"),
+    )
+    guest = client.get("/api/spreadsheets/google", environ_base=REMOTE).get_json()
+    assert guest["authenticated"] is True and guest["sheets"] == []
+
+
 def test_guest_gets_no_google_setup_paths(client, collab_on, monkeypatch):
     monkeypatch.setattr(server._google_auth, "client", None)
     body = client.get("/api/spreadsheets/google", environ_base=REMOTE).get_json()

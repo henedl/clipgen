@@ -79,6 +79,7 @@
     licensesLoaded: false,
     licenseComponents: [],
     googleSheets: [],
+    googleListLoad: null,   // promise of the newest tab-triggered list load
     // Last unauthenticated Google payload (credentials paths, setup link); the auth poll re-renders without one.
     googleCreds: null,
     excelFiles: [],
@@ -910,6 +911,8 @@
     }
     clearSheetError();
     applyFieldStates();
+    // Choosing Google loads its list; opening the Start page must not.
+    if (name === "google") state.googleListLoad = loadGoogleSheets();
   }
 
   function setStartTab(name) {
@@ -1011,6 +1014,7 @@
         applyWorksheets(sel, data, reqVer);
       })
       .catch(function () {
+        reloadGoogleList(sel);
         // On failure just hide the section; the server auto-picks on open.
         if (reqVer === state.worksheetReqVer) hideWorksheetSection();
       });
@@ -1148,10 +1152,13 @@
           "&id_or_path=" + encodeURIComponent(sel.id_or_path) +
           "&worksheet=" + encodeURIComponent(worksheet) +
           "&input_dir=" + encodeURIComponent(inputDir))
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        state.previewCache[key] = data;
-        applySourcePreview(sel, data, reqVer);
+      .then(function (r) {
+        return r.json().then(function (data) {
+          // A 5xx (expired sign-in, no internet) can pass; ask again next time.
+          if (r.status < 500) state.previewCache[key] = data;
+          if (!r.ok) reloadGoogleList(sel);
+          applySourcePreview(sel, data, reqVer);
+        });
       })
       .catch(function () {
         // Network/parse failure: stay quiet rather than blaming the sheet, but
@@ -1757,8 +1764,10 @@
   // force=true re-lists from Drive instead of the server's 5-minute cache (Refresh button).
   function loadGoogleSheets(force) {
     if (!els.googleStatus) return Promise.resolve();
-    setStatusShimmer(els.googleStatus, "Checking authentication…");
-    setHidden(els.googlePicker, true);
+    // A list already on the page stays usable while the new one loads.
+    var had = (state.googleSheets || []).length > 0;
+    setStatusShimmer(els.googleStatus, had ? "Refreshing…" : "Loading your Google Sheets…");
+    setHidden(els.googlePicker, !had);
     var url = "/api/spreadsheets/google" + (force ? "?refresh=true" : "");
     return apiGet(url).then(function (g) {
       if (!g.authenticated) {
@@ -1767,7 +1776,7 @@
       }
       if (g.auth_error) {
         // Signed in, but Drive didn't answer (rate limit, network).
-        keepPreviousGoogleList("Google: " + g.auth_error);
+        keepPreviousGoogleList(g.auth_error);
         return;
       }
       showGoogleSheets(g.sheets);
@@ -1776,6 +1785,11 @@
       console.error("Google sheet list failed", err);
       keepPreviousGoogleList("Couldn't reach clipgen.");
     });
+  }
+
+  // A failed sheet request may have ended the sign-in; redraw the panel to match.
+  function reloadGoogleList(sel) {
+    if (sel && sel.type === "google") loadGoogleSheets();
   }
 
   // Keep the last list selectable and Refresh reachable so the user can retry.
@@ -1941,6 +1955,14 @@
     if (state.selection && state.selection.type === "google") {
       highlightSelection("google", state.selection.id_or_path);
     }
+  }
+
+  // An open sheet missing from the list shows in the paste field instead.
+  function showUnlistedSheet(idOrPath) {
+    var sel = state.selection;
+    if (!sel || sel.type !== "google" || sel.id_or_path !== idOrPath) return;
+    var listed = state.googleSheets.some(function (sheet) { return sheet.name === idOrPath; });
+    if (!listed && !els.googlePaste.value) els.googlePaste.value = idOrPath;
   }
 
   // Google options key on data-id, file options on data-path.
@@ -2482,6 +2504,7 @@
           if (!res2.ok || !res2.body.ok) {
             releaseConfirm();
             markSheetError((res2.body && res2.body.error) || "Could not open spreadsheet");
+            reloadGoogleList(openPayload);
             return;
           }
           // Hard reload so every frontend re-fetches; the flag stays set since the page unmounts.
@@ -2668,12 +2691,11 @@
   }
 
   function refresh() {
-    // Concurrent: the Drive call must not queue the local panels; only the prefill waits.
+    // Local panels only; the Google list waits for its tab (see setTab).
     Promise.all([
       loadStatus(true),
       loadDirs(),
       loadStartSettings(),
-      loadGoogleSheets(),
       loadFileList("excel"),
       loadFileList("mindnode"),
     ])
@@ -2709,11 +2731,7 @@
         worksheet: s.spreadsheet_worksheet || "",
       });
       if (s.spreadsheet_type === "google" && els.googlePaste) {
-        // Not in the listed sheets: show the identifier in the paste field instead.
-        var matches = (state.googleSheets || []).some(function (sheet) {
-          return sheet.name === s.spreadsheet_id_or_path;
-        });
-        if (!matches) els.googlePaste.value = s.spreadsheet_id_or_path;
+        state.googleListLoad.then(function () { showUnlistedSheet(s.spreadsheet_id_or_path); });
       } else if (s.spreadsheet_type === "excel" && els.excelPaste) {
         var inList = (state.excelFiles || []).some(function (f) {
           return f.path === s.spreadsheet_id_or_path;
@@ -2722,6 +2740,7 @@
       }
     } else if (s.sheet_loaded) {
       // CLI-loaded sheet without meta: baseline as no-sheet so the dirty glow doesn't misfire.
+      setTab(state.activeTab);
       state.baseline.sheetTab = state.activeTab;
       state.baseline.sheetKey = "";
     } else if (s.startup_notice) {

@@ -17,6 +17,31 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 
+SIGN_IN_EXPIRED = "Google sign-in expired. Connect again."
+_UNREACHABLE = "Couldn't reach Google. Check your internet connection."
+
+
+def sign_in_expired(exc: Exception) -> bool:
+    """True when Google rejected the saved sign-in, not when it was unreachable."""
+    from google.auth.exceptions import RefreshError
+
+    return isinstance(exc, RefreshError) and not exc.retryable
+
+
+def error_text(exc: Exception) -> str:
+    """Plain text for a sign-in or connection failure, else the error's own."""
+    import requests
+    from google.auth.exceptions import RefreshError, TransportError
+
+    if sign_in_expired(exc):
+        return SIGN_IN_EXPIRED
+    if isinstance(
+        exc, RefreshError | TransportError | requests.ConnectionError | requests.Timeout
+    ):
+        return _UNREACHABLE
+    return str(exc)
+
+
 def _is_transient_api_error(exc: gspread.exceptions.APIError) -> bool:
     """Return True if the APIError is worth retrying (5xx or rate limit)."""
     try:

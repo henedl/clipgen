@@ -217,6 +217,8 @@ class _GoogleAuthState:
     client: Any = None
     in_flight: bool = False
     error: str = ""
+    # Google rejected the saved sign-in; the next Connect must replace it.
+    expired: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -876,7 +878,13 @@ def api_sheet_refresh() -> FlaskResponse:
     # The adapter caches cells at open; reread so saved edits show up.
     if isinstance(_worksheet, excel_io.ExcelSheetAdapter) and not _worksheet.reload():
         return err("Could not reread the Excel file", 500)
-    new_context = spreadsheet.build_sheet_context(_worksheet)
+    try:
+        new_context = spreadsheet.build_sheet_context(_worksheet)
+    except Exception as exc:
+        import google_api
+
+        # Not _google_failure: this sheet may hold an older sign-in than the picker.
+        return err(google_api.error_text(exc), 500)
     if new_context is None:
         return err("Failed to refresh sheet data", 500)
     _set_sheet_context(new_context)
@@ -3494,16 +3502,15 @@ def _cached_spreadsheet_meta(*, force: bool = False) -> list[dict[str, str]]:
         return list(metas)
 
 
-def _warm_spreadsheet_meta_cache() -> None:
-    """Best-effort prime of the Drive listing cache (boot's warm thread).
+def _google_failure(exc: Exception) -> str:
+    """User text for a failed sheet request; drops a sign-in Google rejected."""
+    import google_api
 
-    Failures are the overlay's problem to report on its own request — a warm
-    miss must never surface as a boot error.
-    """
-    try:
-        _cached_spreadsheet_meta()
-    except Exception as exc:
-        utils.verbose_print(f"Drive listing warm-up failed: {exc}")
+    if google_api.sign_in_expired(exc):
+        _google_auth.client = None
+        _google_auth.expired = True
+        _google_auth.error = google_api.SIGN_IN_EXPIRED
+    return google_api.error_text(exc)
 
 
 def _invalidate_spreadsheet_meta() -> None:
@@ -4414,6 +4421,27 @@ def api_spreadsheets_mindnode_thumb() -> FlaskResponse:
     return send_file(str(thumb), mimetype="image/jpeg")
 
 
+def _google_signed_out(remote: bool) -> Response:
+    """The picker's signed-out payload, with setup help for the host only."""
+    if remote:
+        # A guest sees no setup guidance: it names paths on the host.
+        return ok(authenticated=False, auth_in_flight=False, auth_error="", sheets=[])
+    import cli as _cli
+
+    # Searched paths and setup link ride the unauthenticated response; windowed
+    # launches have no stdout.
+    return ok(
+        authenticated=False,
+        auth_in_flight=_google_auth.in_flight,
+        auth_error=_google_auth.error,
+        sheets=[],
+        credentials_filename=_cli.CREDENTIALS_FILENAME,
+        credentials_paths=[str(p) for p in _cli.credentials_search_paths()],
+        credentials_found=str(_cli.resolve_credentials_path() or ""),
+        credentials_guide_url="https://docs.gspread.org/en/latest/oauth2.html",
+    )
+
+
 def api_spreadsheets_google() -> Response:
     """List the account's spreadsheets for the Start overlay picker.
 
@@ -4423,33 +4451,20 @@ def api_spreadsheets_google() -> Response:
     """
     remote = not server_utils.is_local_request()
     if _google_auth.client is None:
-        import cli as _cli
-
-        if remote:
-            # A guest sees no setup guidance: it names paths on the host.
-            return ok(
-                authenticated=False, auth_in_flight=False, auth_error="", sheets=[]
-            )
-
-        # Searched paths and setup link ride the unauthenticated response; windowed
-        # launches have no stdout.
-        return ok(
-            authenticated=False,
-            auth_in_flight=_google_auth.in_flight,
-            auth_error=_google_auth.error,
-            sheets=[],
-            credentials_filename=_cli.CREDENTIALS_FILENAME,
-            credentials_paths=[str(p) for p in _cli.credentials_search_paths()],
-            credentials_found=str(_cli.resolve_credentials_path() or ""),
-            credentials_guide_url="https://docs.gspread.org/en/latest/oauth2.html",
-        )
+        return _google_signed_out(remote)
+    if remote and not _open_google_sheet():
+        # A guest may use only the open sheet, so there is nothing to ask Google.
+        return ok(authenticated=True, auth_in_flight=False, auth_error="", sheets=[])
     try:
         metas = _cached_spreadsheet_meta(force=request.args.get("refresh") == "true")
     except Exception as exc:
+        message = _google_failure(exc)
+        if _google_auth.client is None:
+            return _google_signed_out(remote)
         return ok(
             authenticated=True,
             auth_in_flight=False,
-            auth_error=str(exc),
+            auth_error=message,
             sheets=[],
         )
     if remote:
@@ -4507,7 +4522,7 @@ def api_spreadsheets_worksheets() -> Response:
                 _google_auth.client, id_or_path, doc_list=doc_list
             )
     except Exception as exc:
-        return err(str(exc), 500)
+        return err(_google_failure(exc), 500)
     return ok(worksheets=titles, recommended=recommended)
 
 
@@ -4549,7 +4564,7 @@ def api_spreadsheets_preview() -> Response:
             return err("Could not open spreadsheet", 404)
         ctx = spreadsheet.build_sheet_context(ws)
     except Exception as exc:
-        return err(str(exc), 500)
+        return err(_google_failure(exc), 500)
     if ctx is None:
         return err(
             "Could not read participants from this worksheet — check that it "
@@ -4648,6 +4663,10 @@ def api_spreadsheets_google_auth() -> FlaskResponse:
         try:
             import cli as _cli
 
+            if _google_auth.expired:
+                # gspread would reuse the rejected token instead of asking again.
+                _cli.forget_google_token()
+                _google_auth.expired = False
             client = _cli.authenticate_google()
             if client is None:
                 # Missing credentials.json is a setup step, not a broken file; the
@@ -4709,7 +4728,7 @@ def api_spreadsheets_open() -> FlaskResponse:
     try:
         new_ws, label = _open_worksheet_for(type_, id_or_path, worksheet)
     except Exception as exc:
-        return err(str(exc), 500)
+        return err(_google_failure(exc), 500)
 
     if new_ws is None:
         return err("Could not open spreadsheet", 404)
@@ -5801,14 +5820,6 @@ def serve_combined_app(
             if config.PROFILING:
                 # A live desktop session shouldn't need to exit to see startup attribution.
                 profiling.report_startup()
-            if _google_auth.client is not None:
-                # Warm the Drive listing cache; the overlay's own files.list moments
-                # later dedupes via single-flight.
-                threading.Thread(
-                    target=_warm_spreadsheet_meta_cache,
-                    daemon=True,
-                    name="clipgen-drive-warm",
-                ).start()
         except BaseException as exc:
             # BaseException on purpose: _init_studio_state calls sys.exit(1), and a
             # swallowed SystemExit spins the boot page forever.

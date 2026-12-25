@@ -202,6 +202,13 @@ def _cached_token_path() -> Path | None:
     return token if token.is_file() else None
 
 
+def forget_google_token() -> None:
+    """Delete the cached token so the next sign-in asks Google again."""
+    token = _cached_token_path()
+    if token is not None:
+        token.unlink(missing_ok=True)
+
+
 def _try_silent_google_auth() -> Any | None:
     """Reuse a cached gspread token without ever launching the OAuth flow.
 
