@@ -76,12 +76,6 @@ def _vendored_model(name: str) -> Path:
     raise FileNotFoundError("OCR models missing. Run build/fetch_binaries.py.")
 
 
-def require_models(languages: list[str] | None) -> None:
-    """Fail fast, before any frame is decoded, when a needed model file is missing."""
-    for name in ("det", f"{_resolve_ocr_model(languages)}_rec"):
-        _vendored_model(name)
-
-
 def _build_ocr_reader(model: str) -> ocr_engine.Engine:
     """Construct one OCR engine (the sole engine-construction site)."""
     return ocr_engine.Engine(
@@ -169,30 +163,26 @@ def _ocr_readtext(languages: list[str], image: np.ndarray) -> list[Any]:
         return engine(image)
 
 
-def _ocr_input_size(w: int, h: int, min_height: int = 0) -> tuple[int, int]:
-    """Size of the enhanced crop OCR reads; short crops upscale to ``min_height``."""
-    if min_height <= 0:
-        min_height = config.SCREENSPACE_OCR_MIN_HEIGHT
+def _ocr_input_size(w: int, h: int) -> tuple[int, int]:
+    """Size of the enhanced crop OCR reads; short crops upscale."""
+    min_height = config.SCREENSPACE_OCR_MIN_HEIGHT
     if h <= 0 or h >= min_height:
         return w, h
     return max(1, round(w * min_height / float(h))), min_height
 
 
-def _preprocess_for_ocr(pixels: np.ndarray, *, min_height: int = 0) -> np.ndarray:
+def _preprocess_for_ocr(pixels: np.ndarray) -> np.ndarray:
     """Enhance a region crop for OCR: upscale small crops and boost local contrast.
 
     Compressed HUDs render text below the OCR engine's comfortable size and contrast,
-    so crops shorter than ``min_height`` are cubic-upscaled (aspect preserved) and
-    CLAHE-equalized. Opt-in per task: it costs a few ms/frame and can ring on
-    already-clean text. Returns 3-channel BGR so the downstream call is identical
-    to the raw-crop path.
+    so short crops are cubic-upscaled (aspect preserved) and CLAHE-equalized.
+    Opt-in per task: it costs a few ms/frame and can ring on already-clean text.
+    Returns 3-channel BGR so the downstream call is identical to the raw-crop path.
     """
-    if min_height <= 0:
-        min_height = config.SCREENSPACE_OCR_MIN_HEIGHT
     h, w = pixels.shape[:2]
     if h == 0 or w == 0:
         return pixels
-    size = _ocr_input_size(w, h, min_height)
+    size = _ocr_input_size(w, h)
     if size != (w, h):
         pixels = cv2.resize(pixels, size, interpolation=cv2.INTER_CUBIC)
     gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY) if pixels.ndim == 3 else pixels

@@ -855,10 +855,8 @@ def test_scan_callback_label_uses_profile_kind(monkeypatch):
 def test_deep_profiler_disabled_when_scan_callback_raises(monkeypatch):
     """A raising callback must not leave cProfile attached to the thread.
 
-    The scan loop's `except Exception` swallows the callback error (warn +
-    return False), and a live server reuses the worker thread — a leaked
-    enable() would keep profiling everything that thread runs next, and the
-    next deep enable() on it would silently fail.
+    A live server reuses the worker thread, so a leaked enable() would profile
+    whatever runs next.
     """
     import numpy as np
     import sys as _sys
@@ -883,15 +881,15 @@ def test_deep_profiler_disabled_when_scan_callback_raises(monkeypatch):
     def _cb(_ts, _pixels):
         raise RuntimeError("boom")
 
-    ran = sf._scan_via_ffmpeg_pipe(
-        "/x.mp4",
-        {"x": 0, "y": 0, "w": 8, "h": 8},
-        0.1,
-        _cb,
-        duration=1,
-        profile_kind="change",
-    )
-    assert ran is False  # the loop swallowed the callback error
+    with pytest.raises(RuntimeError, match="boom"):
+        sf._scan_via_ffmpeg_pipe(
+            "/x.mp4",
+            {"x": 0, "y": 0, "w": 8, "h": 8},
+            0.1,
+            _cb,
+            duration=1,
+            profile_kind="change",
+        )
     # No profiler may still be attached to this thread.
     assert _sys.getprofile() is None
 
