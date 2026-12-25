@@ -147,7 +147,7 @@ def test_page_takes_only_its_own_requests(lab, tmp_path):
     ocr_lab.save_json(folder / "source.json", str(tmp_path))
     assert client.get("/api/state").json["videos"] == ["P01.mp4"]
     wanted = {"videos": [1], "region": None}
-    assert client.post("/api/collect", json=wanted).status_code == 400
+    assert client.post("/api/gather", json=wanted).status_code == 400
     assert client.get("/", headers={"Host": "evil.example"}).status_code == 403
     assert client.post("/api/score", data="x").status_code == 415
 

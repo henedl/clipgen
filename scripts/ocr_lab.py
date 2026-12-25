@@ -650,7 +650,8 @@ def create_app(folder: Path, handover: Path) -> Flask:
             save_json(folder / "source.json", picked)
         return state()
 
-    @app.post("/api/collect")
+    # Ad blockers drop requests to any address ending in /api/collect.
+    @app.post("/api/gather")
     def collect() -> Response:
         body, videos = request.get_json(), list_videos(chosen_folder())
         if not all(i in range(len(videos)) for i in body["videos"]):

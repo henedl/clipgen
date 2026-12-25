@@ -25,7 +25,7 @@
       note.textContent = "";
       return r.json();
     }).catch(function (err) {
-      note.textContent = err instanceof TypeError ? "The tool is not running. Start it again."
+      note.textContent = err instanceof TypeError ? "No answer. Is the tool running, or a blocker on?"
         : err === 400 ? "The recordings changed. Reload the page."
         : "That failed (" + err + "). The terminal shows why.";
       throw err;
@@ -234,7 +234,7 @@
     main.append(picture("preview/" + picked[0], [0, 0, 1, 1], region ? [{ box: region, cls: "on" }] : [], function (box) { region = box; draw(); }));
     main.append(row([button("Collect samples", "", function () {
       var area = region && [region[0], region[1], region[2] - region[0], region[3] - region[1]];
-      run("api/collect", { videos: picked, region: area }, "correct");
+      run("api/gather", { videos: picked, region: area }, "correct");
     }, "btn-primary")].concat(region ? [button("Use the whole picture", "", function () { region = null; draw(); })] : [])));
   }
   // Setting names as clipgen's own panels show them.
