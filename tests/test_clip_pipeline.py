@@ -441,6 +441,57 @@ def test_run_clip_pipeline_cancel_flag(monkeypatch):
     assert processed == [0]
 
 
+def _stop_mid_run(monkeypatch, tmp_path):
+    """Two workers, real files: clip "one" cuts at once, the rest end after a Stop."""
+    from _concurrency import WAIT
+
+    input_dir = tmp_path / "in"
+    output_dir = tmp_path / "out"
+    input_dir.mkdir()
+    output_dir.mkdir()
+    (input_dir / "study_P01.mp4").write_bytes(b"video")
+    monkeypatch.setattr(config, "INPUT_DIR", str(input_dir), raising=False)
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 2)
+    monkeypatch.setattr(config, "TITLECARD_IMAGE", config.CARD_IMAGE_NONE)
+    monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
+    stop = threading.Event()
+    started: list[str] = []
+
+    def run_ffmpeg(*, output_file, **_kwargs):
+        started.append(output_file)
+        pipeline.Path(output_file).write_bytes(b"cut")
+        if " one." not in output_file:
+            assert stop.wait(WAIT), "the Stop never came"
+        return True
+
+    monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
+    return output_dir, stop, started
+
+
+def test_stopped_reel_deletes_every_part(monkeypatch, tmp_path, make_clip):
+    """Parts that end after the Stop are deleted too, and waiting clips never start."""
+    output_dir, stop, started = _stop_mid_run(monkeypatch, tmp_path)
+    concat = Mock(return_value=True)
+    monkeypatch.setattr(pipeline.video, "concatenate_clips", concat)
+    clips = [
+        make_clip(row=3 + i, desc=desc)
+        for i, desc in enumerate(["one", "two", "three", "four", "five"])
+    ]
+
+    def stop_after_first(event):
+        if event["phase"] == "clip_done":
+            stop.set()
+
+    result = pipeline.process_reel(
+        clips, cancel_flag=stop.is_set, progress_cb=stop_after_first
+    )
+    assert result == (0, [])
+    assert list(output_dir.iterdir()) == []
+    assert 2 <= len(started) <= 3
+    concat.assert_not_called()
+
+
 def test_process_clips_forwards_cancel_flag_to_segments(monkeypatch, make_clip):
     """process_clips should forward cancel_flag into _process_single_clip_segments."""
     raw_clip = make_clip()

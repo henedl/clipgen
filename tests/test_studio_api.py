@@ -4693,6 +4693,48 @@ def test_api_job_status_cancelling_flag(client, monkeypatch, tmp_path):
     assert _poll_until(lambda: server._busy_slots["reel"] is False)
 
 
+def test_api_generate_finishes_waiting_cells_after_disconnect(
+    client, monkeypatch, tmp_path
+):
+    """A closed page still cuts, records and saves the cells that were waiting."""
+    import types
+
+    _setup_single_cell_generate(monkeypatch, tmp_path, "1:00")
+    rows = range(5, 11)
+    clips = [
+        {
+            "participant": "P01",
+            "cell": types.SimpleNamespace(row=r, col=2, value="1:00"),
+        }
+        for r in rows
+    ]
+    monkeypatch.setattr("spreadsheet.generate_list", lambda *_a, **_k: clips)
+    monkeypatch.setattr("pipeline._resolve_clip_workers", lambda: 2)
+    monkeypatch.setattr(
+        "pipeline.process_clips",
+        lambda clips, **_k: (1, [{"id": f"a{clips[0]['cell'].row}", "type": "clip"}]),
+    )
+    saved: list[int] = []
+    monkeypatch.setattr(
+        server,
+        "_save_manifest_quiet",
+        lambda: saved.append(len(server._generated_artifacts)),
+    )
+    server._generate_cancel_event.clear()
+
+    with client.post(
+        "/studio/api/generate",
+        json={"cells": [f"P01.{r}" for r in rows]},
+        buffered=False,
+    ) as resp:
+        next(resp.iter_encoded())  # read one line, then disconnect
+    assert _poll_until(lambda: server._busy_slots["generate"] is False)
+    assert sorted(a["id"] for a in server._generated_artifacts) == sorted(
+        f"a{r}" for r in rows
+    )
+    assert saved == [len(rows)]
+
+
 def test_api_generate_explicit_cancel_still_works(client, monkeypatch, tmp_path):
     """POST /api/generate/cancel during a generate must terminate the run and
     surface a cancelled event in the stream."""
