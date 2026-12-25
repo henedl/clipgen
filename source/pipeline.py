@@ -894,6 +894,18 @@ def _has_manifest_transcript(
     return bool(participant) and "segments" in source_transcripts.get(participant, {})
 
 
+def require_whisper_model(clips: list[ClipRecord]) -> None:
+    """Raise when *clips* need a transcription the server has no model for."""
+    if config.TRANSCRIBE_FORMAT == "off":
+        return
+    if error := transcripts.missing_model_error():
+        stored = transcripts.load_transcripts_manifest()["source_transcripts"]
+        if not all(
+            _has_manifest_transcript(stored, c.get("participant", "")) for c in clips
+        ):
+            raise transcripts.WhisperModelError(error)
+
+
 def _manifest_transcript(
     manifest: dict[str, Any], participant: str, fallback_source: str
 ) -> transcripts.TranscriptResult:
@@ -1146,15 +1158,7 @@ def process_clips(
             utils.standard_print(f"* Missing source video files: {len(missing_videos)}")
         return (0, [])
 
-    if config.TRANSCRIBE_FORMAT != "off" and (
-        error := transcripts.missing_model_error()
-    ):
-        stored = transcripts.load_transcripts_manifest()["source_transcripts"]
-        if not all(
-            _has_manifest_transcript(stored, c.get("participant", ""))
-            for c, _ in prepared
-        ):
-            raise transcripts.WhisperModelError(error)
+    require_whisper_model([clip for clip, _ in prepared])
 
     # -- Phase 2: Execute ffmpeg work ------------------------------------------
     workers = _resolve_clip_workers()
