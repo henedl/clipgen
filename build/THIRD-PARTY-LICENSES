@@ -796,10 +796,10 @@ The following components are licensed under the Apache License, Version 2.0:
 
 Copyright notices:
   RapidOCR: Copyright (c) RapidAI (https://github.com/RapidAI/RapidOCR);
-          source/ocr_engine.py is a port of its 3.9.2 detection, angle and
+          source/ocr_engine.py is a port of its 3.9.2 detection and
           recognition pipeline
   PP-OCR models: Copyright (c) PaddlePaddle Authors (converted to ONNX by
-          RapidAI; every detection, classification and recognition model is
+          RapidAI; every detection and recognition model is
           fetched at build time from the pinned, SHA256-verified URLs in
           build/fetch_binaries.py OCR_MODEL_PINS)
   WeSpeaker CAM++ speaker model: Copyright (c) WeNet Open Source Community

@@ -6,7 +6,7 @@ before the project venv matters, and it must never pull dependencies). It
 downloads the pinned archives for the host platform, verifies each archive's
 SHA256 against PINS below, extracts the tools into
 build/vendor/<platform>/bin/, and verifies the extracted binaries' SHA256 too.
-It also fetches the pinned PP-OCR detection, angle and recognition models (OCR_MODEL_PINS,
+It also fetches the pinned PP-OCR detection and recognition models (OCR_MODEL_PINS,
 platform-independent) into build/vendor/ocr/ and the speaker-embedding model
 (SPEAKER_MODEL_PINS) into build/vendor/speakers/ so the frozen bundle never
 downloads a model at runtime. The extracted-file hashes double as the
@@ -264,11 +264,6 @@ OCR_MODEL_PINS: list[dict] = [
         "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx",
         "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
         "target": "det.onnx",
-    },
-    {
-        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
-        "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
-        "target": "cls.onnx",
     },
     {
         "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx",

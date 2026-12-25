@@ -7,7 +7,7 @@ description: Update the pinned ffmpeg / llama.cpp / OCR-model / PyInstaller vers
 
 Every third-party binary in the desktop bundle is pinned by URL + SHA256 in
 `build/fetch_binaries.py` (`PINS` per platform, `OCR_MODEL_PINS` for the PP-OCR
-detection, angle and recognition models, `SPEAKER_MODEL_PINS` for the speaker-embedding model). PyInstaller is pinned once, in the `build` extra of `pyproject.toml`.
+detection and recognition models, `SPEAKER_MODEL_PINS` for the speaker-embedding model). PyInstaller is pinned once, in the `build` extra of `pyproject.toml`.
 Nothing updates these automatically — Dependabot cannot see `fetch_binaries.py` — so a
 bump is a deliberate PR. The weekly `pin-health` workflow only tells you when a pinned
 URL has vanished.
