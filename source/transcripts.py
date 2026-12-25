@@ -440,6 +440,19 @@ def is_whisper_model_cached(model_name: str | None = None) -> bool:
     return whisper_model_path(model_name) is not None
 
 
+def missing_model_error(name: str | None = None) -> str | None:
+    """Why clips and Workflows on the server must stop: only a page may ask to download."""
+    name = name or config.TRANSCRIBE_MODEL
+    if not _workers_running or utils.ai_blocked("transcription"):
+        return None
+    if is_whisper_model_cached(name):
+        return None
+    return (
+        missing_folder_error(name)
+        or f"Download Whisper model '{name}' on the Transcripts page first."
+    )
+
+
 def missing_folder_error(name: str) -> str | None:
     """Why the model folder *name* cannot load; None for downloadable models."""
     folder = model_folder(name)
@@ -1025,6 +1038,21 @@ def _join_text(left: str, right: str) -> str:
     return f"{left} {right}"
 
 
+def _words_text(line: TranscriptSegment, first: int, last: int) -> str:
+    """Text of words *first* to *last*, sliced so hyphens, CJK and spacing survive."""
+    words = line["words"]
+    ends, at = [0], 0
+    for w in words[:last]:
+        found = line["text"].find(w["text"], at)
+        if found < 0:
+            return functools.reduce(
+                _join_text, (w["text"] for w in words[first:last]), ""
+            )
+        at = found + len(w["text"])
+        ends.append(at)
+    return line["text"][ends[first] : ends[last]].strip()
+
+
 _MEND_GAP_S = 1.5  # a longer pause between lines keeps them apart
 _MEND_SPLIT_OVER = 30  # merged lines longer than this split at sentence ends
 _MEND_MIN_PIECE = 8  # fewest words in a piece of a split line
@@ -1061,35 +1089,11 @@ def _line_mender(
             )
         )
 
-    def _word_spans(text: str, words: list[TranscriptWord]) -> list[int] | None:
-        """Where each word ends in *text*, found in order; None when one is missing."""
-        ends, at = [], 0
-        for w in words:
-            found = text.find(w["text"], at)
-            if found < 0:
-                return None
-            at = found + len(w["text"])
-            ends.append(at)
-        return ends
-
     def _release(line: TranscriptSegment) -> None:
         words = line.get("words") or []
         if not merged[0] or len(words) <= _MEND_SPLIT_OVER:
             emit(line)
             return
-        # Slice the decoded text so hyphens, CJK and spacing survive the split.
-        text = line["text"]
-        ends = _word_spans(text, words)
-        cursor = [0]
-
-        def _text_of(first: int, last: int) -> str:
-            if ends is None:
-                return functools.reduce(
-                    _join_text, (w["text"] for w in words[first:last]), ""
-                )
-            start, cursor[0] = cursor[0], ends[last - 1]
-            return text[start : ends[last - 1]].strip()
-
         pieces: list[list[TranscriptWord]] = [[]]
         for i, w in enumerate(words):
             pieces[-1].append(w)
@@ -1108,11 +1112,11 @@ def _line_mender(
                     range(_MEND_MIN_PIECE, len(piece) - _MEND_MIN_PIECE),
                     key=lambda k, p=piece: p[k]["start"] - p[k - 1]["start"],
                 )
-                _piece(piece[:cut], _text_of(first, first + cut))
+                _piece(piece[:cut], _words_text(line, first, first + cut))
                 first += cut
                 piece = piece[cut:]
             last_end = line["end"] if n == len(pieces) - 1 else None
-            _piece(piece, _text_of(first, first + len(piece)), last_end)
+            _piece(piece, _words_text(line, first, first + len(piece)), last_end)
             first += len(piece)
 
     def feed(segment: TranscriptSegment) -> None:
@@ -1124,11 +1128,16 @@ def _line_mender(
                 len(prev["text"].split()) < _MEND_RUN_ON
                 and len(prev["text"]) < _MEND_RUN_ON * 6
             )
+            recent = prev.get("words", [])[-_MEND_RUN_ON:]
+            run_on = len(recent) == _MEND_RUN_ON and not any(
+                _SENTENCE_END.search(w["text"]) for w in recent
+            )
             if (
                 not _SENTENCE_END.search(prev["text"])
                 and segment["start"] - prev["end"] < _MEND_GAP_S
                 and words_ok
                 and room
+                and not run_on
             ):
                 prev["text"] = _join_text(prev["text"], segment["text"])
                 prev["end"] = segment["end"]
@@ -1464,14 +1473,14 @@ def _clip_to_cut(segment: TranscriptSegment, cut: float) -> TranscriptSegment | 
     words = segment.get("words")
     if not words:
         return segment if segment["start"] + segment["end"] > 2 * cut else None
-    kept = [w for w in words if w["start"] >= cut]
-    if not kept:
+    first = next((i for i, w in enumerate(words) if w["start"] >= cut), None)
+    if first is None:
         return None
     return {
         **segment,
-        "start": kept[0]["start"],
-        "text": " ".join(w["text"] for w in kept),
-        "words": kept,
+        "start": words[first]["start"],
+        "text": _words_text(segment, first, len(words)),
+        "words": words[first:],
     }
 
 

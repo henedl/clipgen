@@ -72,6 +72,39 @@ def _padding_test_setup(monkeypatch, make_clip, times):
     return raw_clip, run_ffmpeg
 
 
+@pytest.mark.parametrize("transcribed", [False, True])
+def test_a_missing_whisper_model_stops_clips_before_the_cut(
+    monkeypatch, make_clip, transcribed
+):
+    """The server never downloads unasked; a stored transcript needs no model."""
+    transcripts = pipeline.transcripts
+    raw_clip, run_ffmpeg = _padding_test_setup(
+        monkeypatch, make_clip, [("00:10", "00:20")]
+    )
+    entry = {"segments": [], "language": "en", "model": "base"}
+    stored = {raw_clip["participant"]: entry} if transcribed else {}
+    monkeypatch.setattr(
+        transcripts,
+        "load_transcripts_manifest",
+        lambda: {"source_transcripts": stored, "corrections": []},
+    )
+    monkeypatch.setattr(config, "TRANSCRIBE_FORMAT", "md")
+    monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "base")
+    monkeypatch.setattr(transcripts, "_workers_running", 1)
+    monkeypatch.setattr(transcripts, "is_whisper_model_cached", lambda _n=None: False)
+    monkeypatch.setattr(transcripts, "write_transcript", lambda *_a: False)
+    transcribe = Mock(return_value=None)
+    monkeypatch.setattr(transcripts, "transcribe_video", transcribe)
+
+    if transcribed:
+        assert pipeline.process_clips([raw_clip])[0] == 1
+    else:
+        with pytest.raises(transcripts.WhisperModelError, match="Transcripts page"):
+            pipeline.process_clips([raw_clip])
+        run_ffmpeg.assert_not_called()
+    transcribe.assert_not_called()
+
+
 def test_process_clips_pads_and_clamps_cut_timestamps(monkeypatch, make_clip):
     raw_clip, run_ffmpeg = _padding_test_setup(
         monkeypatch,

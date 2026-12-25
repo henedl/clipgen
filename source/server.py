@@ -1807,6 +1807,7 @@ def api_generate() -> FlaskResponse:
                 return 0, []
             # Drop stale records and files so regeneration reuses the same filename/id.
             if stale:
+                pipeline.require_whisper_model([clip])
                 stale_ids = {a.get("id") for a in stale}
                 with _generated_output_lock:
                     _generated_artifacts[:] = [
