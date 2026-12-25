@@ -808,8 +808,14 @@ def test_transcribe_sources_keeps_words_and_speaker_choice(monkeypatch, tmp_path
     )
 
     def transcribe(*_a, **_k):
-        # The app saves a correction while the model works.
+        # The app saves a correction and flips switches while the model works.
         live = transcripts.load_transcripts_manifest()
+        if "segments" not in live["source_transcripts"]["P01"]:
+            live["source_transcripts"]["P01"] = {
+                "speakers": {"enabled": True},
+                "redaction": {"enabled": False},
+            }
+        live["source_transcripts"]["P02"] = {"speakers": {"enabled": False}}
         transcripts.save_transcripts_manifest(
             live["source_transcripts"], [{"id": "c1", "from": "a", "to": "b"}]
         )
@@ -830,8 +836,8 @@ def test_transcribe_sources_keeps_words_and_speaker_choice(monkeypatch, tmp_path
     monkeypatch.setattr(config, "TRANSCRIBE_SPEAKERS", 0)
     transcripts.save_transcripts_manifest(
         {
-            "P01": {"speakers": {"enabled": True}},
-            "P02": {"speakers": {"enabled": False}},
+            "P01": {"speakers": {"enabled": False}},
+            "P02": {"speakers": {"enabled": True}},
         },
         [],
     )
@@ -843,6 +849,7 @@ def test_transcribe_sources_keeps_words_and_speaker_choice(monkeypatch, tmp_path
     saved = manifest["source_transcripts"]
     assert saved["P01"]["segments"][0]["words"] == words
     assert saved["P01"]["speakers"]["count"] == 1
+    assert saved["P01"]["redaction"] == {"enabled": False}
     assert saved["P02"]["speakers"] == {"enabled": False}
 
 

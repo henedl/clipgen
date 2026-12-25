@@ -637,9 +637,17 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
             utils.error_print(f"Transcription failed for {pid}.")
             continue
 
-        # An untranscribed entry can hold saved speaker and redaction choices.
+        # Reread: a running app may have saved edits or switches meanwhile.
+        manifest = transcripts.load_transcripts_manifest()
+        source_transcripts = manifest["source_transcripts"]
+        corrections = manifest["corrections"]
+        before = source_transcripts.get(pid, {})
+        if before.get("segments"):
+            utils.info_print(f"Skipping {pid}: transcribed meanwhile.")
+            skipped += 1
+            continue
         entry = {
-            **source_transcripts.get(pid, {}),
+            **before,
             "segments": result["segments"],
             "language": result["language"],
             "model": result["model"],
@@ -656,11 +664,13 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
                 entry["speakers"] = block
         transcribed += 1
 
-        # Reread: a running app may have saved edits meanwhile.
+        # The passes take time too; write only the fields this run changed.
         manifest = transcripts.load_transcripts_manifest()
         source_transcripts = manifest["source_transcripts"]
         corrections = manifest["corrections"]
-        source_transcripts[pid] = entry
+        source_transcripts.setdefault(pid, {}).update(
+            {k: v for k, v in entry.items() if v != before.get(k)}
+        )
         transcripts.save_transcripts_manifest(source_transcripts, corrections)
         utils.info_print(f"  {pid}: {len(result['segments'])} segments stored.")
 
@@ -781,6 +791,21 @@ def _saved_marks(manifest: dict[str, Any], pid: str) -> list[dict[str, Any]]:
     return sorted(resolved, key=lambda m: m["start"])
 
 
+def _analysis_inputs(manifest: dict[str, Any], pid: str, agent: Any) -> Any:
+    """What a result depends on, plus its stored field; None without an entry."""
+    entry = manifest["source_transcripts"].get(pid)
+    if entry is None:
+        return None
+    shown = transcripts.apply_corrections(
+        entry.get("segments") or [], manifest["corrections"]
+    )
+    return (
+        entry.get("transcribed_at"),
+        [seg["text"] for seg in shown],
+        [entry.get(key) for key in (agent["manifest_field"], *agent["depends_on"])],
+    )
+
+
 def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
     """Run one registry agent over the selected transcripts, storing its field."""
     import thinking_agents
@@ -831,6 +856,7 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
                 entry.get("segments") or [], manifest["corrections"]
             ),
         }
+        before = _analysis_inputs(manifest, pid, agent)
         result = agent["run"](snapshot, None)
         if not result:
             utils.warning_print(
@@ -839,15 +865,12 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
             skipped += 1
             continue
         # Reread: a running app may have saved edits meanwhile.
-        before = entry.get(field)
         manifest = transcripts.load_transcripts_manifest()
-        entry = manifest["source_transcripts"].get(pid)
-        if entry is None or entry.get(field) != before:
-            utils.warning_print(
-                f"{pid}: {field} changed meanwhile; kept the saved one."
-            )
+        if _analysis_inputs(manifest, pid, agent) != before:
+            utils.warning_print(f"{pid}: changed meanwhile; {field} not saved.")
             skipped += 1
             continue
+        entry = manifest["source_transcripts"][pid]
         entry[field] = result
         # The local model's now, not an outside agent's.
         (entry.get("agent_analyses") or {}).pop(field, None)

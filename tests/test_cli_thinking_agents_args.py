@@ -521,3 +521,38 @@ def test_analyze_matches_the_app(monkeypatch):
     assert after["segments"][0]["text"] == "teh menu"
     assert "P02" in saved["source_transcripts"]
     assert [m["id"] for m in saved["marks"]] == ["m1"]
+
+
+@pytest.mark.parametrize("change", ["transcribed_at", "text", "correction", "summary"])
+def test_analyze_drops_outdated_result(monkeypatch, capsys, change):
+    """A result is not saved once what the model read has changed."""
+    import thinking_agents
+    import transcripts
+
+    entry = {
+        "segments": [{"id": "P01:0", "start": 0, "end": 1, "text": "Anna spoke"}],
+        "transcribed_at": "t1",
+        "summary": "S",
+    }
+    transcripts.save_transcripts_manifest({"P01": entry}, [])
+
+    def cite(_summary, _segs, **_kw):
+        live = transcripts.load_transcripts_manifest()
+        now = live["source_transcripts"]["P01"]
+        if change == "text":
+            now["segments"][0]["text"] = "[GIVEN_NAME_1] spoke"
+        elif change == "correction":
+            live["corrections"] = [{"id": "c1", "from": "Anna", "to": "Anne"}]
+        else:
+            now[change] = "new"
+        transcripts.save_transcripts_manifest(
+            live["source_transcripts"], live["corrections"]
+        )
+        return [{"sentence": "Anna spoke", "refs": []}]
+
+    monkeypatch.setattr(thinking_agents, "find_citations", cite)
+    cli._run_analyze(_agent_args(analyze="citations", participants="P01"))
+
+    saved = transcripts.load_transcripts_manifest()["source_transcripts"]["P01"]
+    assert "citations" not in saved
+    assert "not saved" in capsys.readouterr().out
