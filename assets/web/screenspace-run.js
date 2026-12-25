@@ -19,9 +19,7 @@
     regionRefPayload = SS.regionRefPayload,
     enqueueTask = SS.enqueueTask,
     startSSE = SS.startSSE,
-    toolSupportsFastScan = SS.toolSupportsFastScan,
-    paramDefault = SS.paramDefault;
-
+    toolSupportsFastScan = SS.toolSupportsFastScan;
 
   function initRunButton() {
     qs("#runBtn").addEventListener("click", function () {
@@ -92,122 +90,6 @@
     });
   }
 
-  // Suffix-aware input readers; rawNum yields NaN so callers can test emptiness.
-  function _paramReader(sfx, opts) {
-    // opts.silent mutes missing-input toasts for the calibration strip's probes.
-    var silent = !!(opts && opts.silent);
-    // opts.partial lets the readout list OCR lines before a search string exists.
-    var partial = !!(opts && opts.partial);
-    function input(id) { return qs("#" + id + sfx) || {}; }
-    return {
-      num: function (id, d) { return numberOrDefault(input(id).value, d); },
-      intv: function (id, d) { return intOrDefault(input(id).value, d); },
-      chk: function (id) { return !!input(id).checked; },
-      str: function (id, d) { return input(id).value || d; },
-      rawNum: function (id) { return parseFloat(input(id).value); },
-      toast: function (msg) { if (!silent) showToast(msg); },
-      partial: partial,
-    };
-  }
-
-  function _colorParams(rd, p) {
-    p.target_color = {
-      h: rd.num("paramColorH", 0),
-      s: rd.num("paramColorS", 0),
-      v: rd.num("paramColorV", 0),
-    };
-    p.tolerance = colorTolerance(rd.num("paramColorTol", 30));
-    if (rd.str("paramColorMode", "") === "presence") {
-      p.color_mode = "presence";
-      p.min_coverage = rd.num("paramColorMinArea", 1) / 100;
-    }
-  }
-
-  // Matches-per-frame range; defaults stay off the wire. False when min exceeds max.
-  function _matchRange(rd, p, tool, prefix) {
-    var low = rd.intv(prefix + "MinMatches", paramDefault(tool, "min_matches"));
-    var cap = rd.intv(prefix + "MaxMatches", paramDefault(tool, "max_matches"));
-    if (cap > 0 && low > cap) {
-      rd.toast("Min matches cannot exceed max matches");
-      return false;
-    }
-    if (low > 1) p.min_matches = low;
-    if (cap > 0) p.max_matches = cap;
-    return true;
-  }
-
-  function gatherMultitoolStepParams(stepType, idx, opts) {
-    var rd = _paramReader("_mt" + idx, opts);
-    var num = rd.num, intv = rd.intv, chk = rd.chk, str = rd.str, rawNum = rd.rawNum, toast = rd.toast;
-    var p = {};
-    if (stepType === "color") {
-      _colorParams(rd, p);
-    } else if (stepType === "change") {
-      p.threshold = num("paramChangeThresh", paramDefault("change", "threshold"));
-      p.noise_threshold = intv("paramChangeNoise", paramDefault("change", "noise_threshold"));
-    } else if (stepType === "similarity") {
-      var step = state.multitoolSteps[idx];
-      if (!step || step._refTs === undefined) {
-        toast("Step " + (idx + 1) + ": capture a reference frame first");
-        return null;
-      }
-      p.reference_timestamp = step._refTs;
-      p.threshold = num("paramSimThresh", paramDefault("similarity", "threshold"));
-    } else if (stepType === "text") {
-      p.search_string = str("paramTextSearch", "");
-      if (!p.search_string.trim() && !rd.partial) {
-        toast("Step " + (idx + 1) + ": enter a search string");
-        return null;
-      }
-      p.fuzzy_threshold = num("paramTextFuzzy", paramDefault("text", "fuzzy_threshold"));
-      p.ocr_confidence_threshold = num("paramTextOcrConf", paramDefault("text", "ocr_confidence_threshold"));
-      p.ocr_preprocess = chk("paramTextOcrPreprocess");
-      p.ocr_normalize = str("paramTextOcrNormalize", "off");
-    } else if (stepType === "numbers") {
-      p.operator = str("paramNumOperator", "gt");
-      p.target_value = rawNum("paramNumTarget");
-      if (isNaN(p.target_value) && rd.partial) {
-        delete p.target_value;
-      } else if (isNaN(p.target_value)) {
-        toast("Step " + (idx + 1) + ": enter a target number");
-        return null;
-      }
-      p.ocr_confidence_threshold = num("paramNumOcrConf", paramDefault("numbers", "ocr_confidence_threshold"));
-      p.ocr_preprocess = chk("paramNumOcrPreprocess");
-      p.integers_only = chk("paramNumIntegersOnly");
-    } else if (stepType === "template") {
-      step = state.multitoolSteps[idx];
-      if (step && step._upload) {
-        p.template_image_data = step._upload.data;
-      } else if (step && step._refTs !== undefined) {
-        p.reference_timestamp = step._refTs;
-      } else {
-        toast("Step " + (idx + 1) + ": capture a template frame or upload a PNG");
-        return null;
-      }
-      p.threshold = num("paramTemplateThresh", paramDefault("template", "threshold"));
-      var tScalePct = rawNum("paramTemplateScale");
-      if (!isNaN(tScalePct) && tScalePct > 0 && tScalePct !== paramDefault("template", "template_scale")) {
-        p.template_scale = tScalePct / 100;
-      }
-      if (!_matchRange(rd, p, "template", "paramTemplate")) return null;
-    } else if (stepType === "flow") {
-      p.magnitude_threshold = num("paramFlowMag", paramDefault("flow", "magnitude_threshold"));
-    } else if (stepType === "scene") {
-      step = state.multitoolSteps[idx];
-      if (!step || !step._scenes || step._scenes.length === 0) {
-        toast("Step " + (idx + 1) + ": add at least one scene reference");
-        return null;
-      }
-      p.scene_references = step._scenes.map(sceneRefPayload);
-    }
-    var stepRegionRef = normalizeRegionRef(state.multitoolSteps[idx].region_ref)
-      || (state.multitoolSteps[idx].region ? activeRegionRef(state.multitoolSteps[idx].region) : null);
-    p.region = stepRegionRef ? stepRegionRef.name : "";
-    if (stepRegionRef) p.region_ref = regionRefPayload(stepRegionRef);
-    return p;
-  }
-
   // The captured time, uploaded image or scene list, which no row holds.
   function _addReference(p, type, refTs, upload, scenes) {
     var usesImage = type === "template" || type === "shape";
@@ -244,6 +126,18 @@
   function _refuse(message, opts) {
     if (!(opts && opts.silent)) showToast(message);
     return null;
+  }
+
+  function gatherMultitoolStepParams(stepType, idx, opts) {
+    var step = state.multitoolSteps[idx];
+    var p = SS.readPanel(stepType, idx);
+    _addReference(p, stepType, step._refTs, step._upload, step._scenes);
+    var missing = missingParam(stepType, p, opts);
+    if (missing) return _refuse("Step " + (idx + 1) + ": " + missing, opts);
+    var ref = normalizeRegionRef(step.region_ref) || (step.region ? activeRegionRef(step.region) : null);
+    p.region = ref ? ref.name : "";
+    if (ref) p.region_ref = regionRefPayload(ref);
+    return p;
   }
 
   // Adds the steps to a multitool's own settings; null when one is not ready.

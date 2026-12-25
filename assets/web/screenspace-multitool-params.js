@@ -35,7 +35,6 @@
     schemaRow = SS.schemaRow,
     tagRow = SS.tagRow,
     paramLabel = SS.paramLabel,
-    paramDefault = SS.paramDefault,
     groupAdvanced = SS.groupAdvanced;
 
   // Model-view satellite loads first; late-bound so its focus state stays there.
@@ -487,53 +486,7 @@
   // Write one step's inputs into step._values, the store its renderer reads.
   function saveStepValues(idx) {
     var step = state.multitoolSteps[idx];
-    var sfx = "_mt" + idx;
-    var init = step._values || {};
-    if (step.type === "color") {
-      var prevColor = init.target_color || {};
-      init.target_color = {
-        h: numberOrDefault((qs("#paramColorH" + sfx) || {}).value, prevColor.h || 0),
-        s: numberOrDefault((qs("#paramColorS" + sfx) || {}).value, prevColor.s || 0),
-        v: numberOrDefault((qs("#paramColorV" + sfx) || {}).value, prevColor.v || 0),
-      };
-      init.tolerance = colorTolerance(numberOrDefault((qs("#paramColorTol" + sfx) || {}).value, 30));
-      var snapMode = (qs("#paramColorMode" + sfx) || {}).value;
-      if (snapMode === "presence") {
-        init.color_mode = "presence";
-        init.min_coverage = numberOrDefault((qs("#paramColorMinArea" + sfx) || {}).value, 1) / 100;
-      } else {
-        init.color_mode = "average";
-        delete init.min_coverage;
-      }
-    } else if (step.type === "change") {
-      init.threshold = numberOrDefault((qs("#paramChangeThresh" + sfx) || {}).value, init.threshold);
-      init.noise_threshold = intOrDefault((qs("#paramChangeNoise" + sfx) || {}).value, init.noise_threshold);
-    } else if (step.type === "similarity") {
-      init.threshold = numberOrDefault((qs("#paramSimThresh" + sfx) || {}).value, init.threshold);
-    } else if (step.type === "text") {
-      var searchEl = qs("#paramTextSearch" + sfx);
-      if (searchEl) init.search_string = searchEl.value;
-      init.fuzzy_threshold = numberOrDefault((qs("#paramTextFuzzy" + sfx) || {}).value, init.fuzzy_threshold);
-      init.ocr_confidence_threshold = numberOrDefault((qs("#paramTextOcrConf" + sfx) || {}).value, init.ocr_confidence_threshold);
-      init.ocr_preprocess = !!((qs("#paramTextOcrPreprocess" + sfx) || {}).checked);
-      init.ocr_normalize = (qs("#paramTextOcrNormalize" + sfx) || {}).value || "off";
-    } else if (step.type === "numbers") {
-      var opEl = qs("#paramNumOperator" + sfx);
-      if (opEl) init.operator = opEl.value;
-      init.target_value = numberOrDefault((qs("#paramNumTarget" + sfx) || {}).value, init.target_value);
-      init.ocr_confidence_threshold = numberOrDefault((qs("#paramNumOcrConf" + sfx) || {}).value, init.ocr_confidence_threshold);
-      init.ocr_preprocess = !!((qs("#paramNumOcrPreprocess" + sfx) || {}).checked);
-      init.integers_only = !!((qs("#paramNumIntegersOnly" + sfx) || {}).checked);
-    } else if (step.type === "template") {
-      init.threshold = numberOrDefault((qs("#paramTemplateThresh" + sfx) || {}).value, init.threshold);
-      var tScalePct = numberOrDefault((qs("#paramTemplateScale" + sfx) || {}).value, paramDefault("template", "template_scale"));
-      init.template_scale = tScalePct / 100;
-      init.min_matches = intOrDefault((qs("#paramTemplateMinMatches" + sfx) || {}).value, paramDefault("template", "min_matches"));
-      init.max_matches = intOrDefault((qs("#paramTemplateMaxMatches" + sfx) || {}).value, paramDefault("template", "max_matches"));
-    } else if (step.type === "flow") {
-      init.magnitude_threshold = numberOrDefault((qs("#paramFlowMag" + sfx) || {}).value, init.magnitude_threshold);
-    }
-    step._values = init;
+    step._values = SS.readPanel(step.type, idx);
   }
 
   function renderMultitoolParams(container) {
