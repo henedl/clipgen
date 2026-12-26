@@ -1,5 +1,4 @@
-"""Clip processing pipeline: clips, reels, screenshots, GIFs, and manifest
-regeneration.
+"""Clip processing pipeline: clips, reels, screenshots, and GIFs.
 
 Deliberately separate from the CLI entry-point module so the web layer can drive
 the pipeline without importing it.
@@ -60,7 +59,7 @@ def _card_image_identity(kind: str) -> str:
       - the bundled default — including the silent fallback when a selected upload
         is missing on disk: the empty-string default. Collapsing the missing-upload
         case to "" (rather than recording the absent filename) means a clip rendered
-        with the fallback regenerates once the file later appears, instead of cache-
+        with the fallback is remade once the file later appears, instead of cache-
         matching on a filename it was never actually rendered with.
     """
     background_path, _allow_color, skip, fill_color = (
@@ -426,7 +425,7 @@ def cut_global_range(
     *,
     reencode: bool,
     cancel_flag: Callable[[], bool] | None = None,
-) -> dict[str, Any] | None:
+) -> str | None:
     """Cut a GLOBAL ``[start, end]`` span into *out_path*, mapping into sub-videos.
 
     For single-video participants (*timeline* is None) this is a plain cut from
@@ -435,9 +434,8 @@ def cut_global_range(
     sub-video at local offsets; a boundary-spanning span is stitched from each
     piece (via :func:`_stitch_clip_pieces`).
 
-    Returns the source-reference fields for the artifact —
-    ``{sourceVideo (basename), localStart, localEnd}`` plus ``parts`` for a
-    stitched span — or ``None`` on failure (caller releases the reservation).
+    Returns the name of the source file that holds the start, or ``None`` on
+    failure (caller releases the reservation).
     Shared by the clip pipeline and Studio's intake clips.
     """
     if timeline is None:
@@ -451,11 +449,7 @@ def cut_global_range(
         )
         if not ok:
             return None
-        return {
-            "sourceVideo": Path(base_video).name,
-            "localStart": start_seconds,
-            "localEnd": end_seconds,
-        }
+        return Path(base_video).name
 
     pieces = utils.map_global_range_to_segments(timeline, start_seconds, end_seconds)
     if not pieces:
@@ -472,30 +466,13 @@ def cut_global_range(
         )
         if not ok:
             return None
-        return {
-            "sourceVideo": Path(timeline[seg_index][0]).name,
-            "localStart": local_start,
-            "localEnd": local_end,
-        }
+        return Path(timeline[seg_index][0]).name
 
     extension = Path(out_path).suffix or config.FILEFORMAT
     sourced = [(timeline[i][0], start, end) for i, start, end in pieces]
     if not _stitch_clip_pieces(sourced, out_path, extension, cancel_flag):
         return None
-    parts = [
-        {
-            "sourceVideo": Path(timeline[index][0]).name,
-            "localStart": local_start,
-            "localEnd": local_end,
-        }
-        for index, local_start, local_end in pieces
-    ]
-    return {
-        "sourceVideo": parts[0]["sourceVideo"],
-        "localStart": parts[0]["localStart"],
-        "localEnd": parts[0]["localEnd"],
-        "parts": parts,
-    }
+    return Path(sourced[0][0]).name
 
 
 def extract_global_still(
@@ -507,14 +484,14 @@ def extract_global_still(
     output_format: str,
     *,
     cancel_flag: Callable[[], bool] | None = None,
-) -> dict[str, Any] | None:
+) -> str | None:
     """Write a screenshot or GIF for a GLOBAL span, keyed off its start.
 
-    The still counterpart of :func:`cut_global_range`: same source fields,
+    The still counterpart of :func:`cut_global_range`: same source file name,
     ``None`` on failure. A GIF runs ``DEFAULT_GIF_DURATION_SECONDS``, capped by
     the span and by what is left of the owning sub-video.
     """
-    src_path: str | None = base_video
+    src_path = base_video
     local_start = start_seconds
     remaining: float | None = None
     if timeline is not None:
@@ -525,7 +502,6 @@ def extract_global_still(
         src_path = timeline[index][0]
         remaining = timeline[index][1] - local_start
     if output_format == "screen":
-        duration = 0.0
         ok = video.extract_screenshot(
             input_file=src_path,
             output_file=out_path,
@@ -544,13 +520,7 @@ def extract_global_still(
             duration_seconds=duration,
             cancel_flag=cancel_flag,
         )
-    if not ok:
-        return None
-    return {
-        "sourceVideo": Path(src_path).name,
-        "localStart": local_start,
-        "localEnd": local_start + duration,
-    }
+    return Path(src_path).name if ok else None
 
 
 def _process_single_clip_segments(
@@ -601,8 +571,8 @@ def _process_single_clip_segments(
     """
     generated = 0
     output_paths: list[tuple[str, int]] = []
-    # One soft card failure marks the whole clip uncarded, so regeneration retries
-    # it.
+    # One soft card failure marks the whole clip uncarded, so the next
+    # Generate retries it.
     all_cards_applied = True
     extension_map = {
         "clip": config.FILEFORMAT,
@@ -735,7 +705,6 @@ def cut_each(
     cut_one: Callable[[Any], Any],
     *,
     cancel_flag: Callable[[], bool] | None = None,
-    workers: int | None = None,
     on_start: Callable[[int], None] | None = None,
 ) -> Generator[tuple[int, Any, BaseException | None]]:
     """Run *cut_one* over *items*; yield ``(index, result, error)`` as each ends.
@@ -746,7 +715,7 @@ def cut_each(
     no pool: cuts run on this thread, *on_start* gets each index before its cut,
     and closing leaves the rest uncut.
     """
-    workers = workers or _resolve_clip_workers()
+    workers = _resolve_clip_workers()
     if workers < 2 or len(items) < 2:
         for index, item in enumerate(items):
             if cancel_flag and cancel_flag():
@@ -1279,7 +1248,7 @@ def process_reel(
     Returns:
         Tuple of (1 if reel generated successfully else 0, reel records list).
         Each reel record contains an ``id``, ``file``, ``study``, ``description``,
-        and an ordered ``components`` list with per-segment metadata for regeneration.
+        and an ordered ``components`` list with per-segment metadata.
     """
     try:
         return _process_reel(
@@ -1572,295 +1541,3 @@ def _process_reel(
 
     _emit({"phase": "done"})
     return (1, [reel_record])
-
-
-# ---- Manifest regeneration ----
-
-
-def _regenerate_batch(
-    items: list[dict[str, Any]],
-    worker_fn: Callable[[dict[str, Any]], bool],
-    *,
-    describe: Callable[[dict[str, Any]], str],
-    error_prefix: str,
-    progress: utils.ProgressScope,
-) -> int:
-    """Regenerate media artifacts or reels; returns how many succeeded."""
-    count = 0
-    for index, ok, error in cut_each(
-        items,
-        worker_fn,
-        on_start=lambda i: progress.update(description=describe(items[i])),
-    ):
-        if error:
-            utils.error_print(f"{error_prefix}: {describe(items[index])}", [str(error)])
-        elif ok:
-            count += 1
-        progress.update(advance=1)
-    return count
-
-
-@profiling.scoped(
-    "regenerate",
-    work_of=lambda artifacts, reels=None: len(artifacts) + len(reels or []),
-)
-def regenerate_from_manifest(
-    artifacts: list[dict[str, Any]],
-    reels: list[dict[str, Any]] | None = None,
-) -> int:
-    """Regenerate media artifacts and reels from manifest entries.
-
-    Skips transcript-type artifacts. For each clip/screen/gif artifact,
-    resolves the source video, converts start/end seconds to timestamps,
-    and invokes the appropriate ffmpeg operation. For each reel, regenerates
-    component clips then concatenates them.
-
-    Returns the number of successfully regenerated items.
-    """
-    media = [a for a in artifacts if a.get("type") != "transcript"]
-    reel_list = reels or []
-    total = len(media) + len(reel_list)
-    if total == 0:
-        utils.warning_print("No media artifacts or reels to regenerate.")
-        return 0
-
-    utils.print_mode_heading("Regenerating artifacts", "mode.regenerate")
-    missing_videos: set[str] = set()
-    missing_lock = threading.Lock()
-    parallel_reels = _resolve_clip_workers() >= 2 and len(reel_list) >= 2
-
-    def _regen_artifact(artifact: dict[str, Any]) -> bool:
-        local_missing: set[str] = set()
-        ok = _regenerate_single_artifact(artifact, local_missing)
-        if local_missing:
-            with missing_lock:
-                missing_videos.update(local_missing)
-        return ok
-
-    def _regen_reel(reel: dict[str, Any]) -> bool:
-        local_missing: set[str] = set()
-        # Parallel reel batches cut components sequentially to avoid nested CPU
-        # oversubscription.
-        ok = _regenerate_reel(reel, local_missing, parallel=not parallel_reels)
-        if local_missing:
-            with missing_lock:
-                missing_videos.update(local_missing)
-        return ok
-
-    def _describe_artifact(a: dict[str, Any]) -> str:
-        desc = (a.get("description") or "")[: config.PROGRESS_DESCRIPTION_LENGTH]
-        return f"[{a.get('participant', '')}] {desc}..."
-
-    def _describe_reel(r: dict[str, Any]) -> str:
-        return r.get("description", "Reel")[: config.PROGRESS_DESCRIPTION_LENGTH]
-
-    with utils.progress_scope("Regenerating", total) as ps:
-        generated = _regenerate_batch(
-            media,
-            _regen_artifact,
-            describe=_describe_artifact,
-            error_prefix="Regenerate failed",
-            progress=ps,
-        ) + _regenerate_batch(
-            reel_list,
-            _regen_reel,
-            describe=_describe_reel,
-            error_prefix="Reel regen failed",
-            progress=ps,
-        )
-    titlecards.clear_endcard_cache()
-
-    if missing_videos:
-        utils.standard_print(f"* Missing source video files: {len(missing_videos)}")
-    return generated
-
-
-def _reapply_titlecards(artifact: dict[str, Any], output_path: str) -> bool:
-    """Reapply titlecards to a regenerated clip when the manifest entry used them.
-
-    Returns False unless the cards actually landed. The manifest entry claims this
-    artifact is carded, so a soft wrap failure means the regenerated file no longer
-    matches its own record — report that as a failed regeneration rather than
-    silently writing an uncarded clip under a carded manifest entry.
-    """
-    clip: ClipRecord = {"desc": artifact.get("description", "")}
-    clip_ok, cards_applied = titlecards.wrap_clip_with_cards(
-        clip,
-        output_path,
-        titlecards_enabled=True,
-        titlecard_duration_seconds=(
-            artifact.get("titlecardDuration") or config.TITLECARD_DURATION_SECONDS
-        ),
-    )
-    return clip_ok and cards_applied
-
-
-def _regenerate_single_artifact(
-    artifact: dict[str, Any], missing_videos: set[str]
-) -> bool:
-    """Regenerate one artifact from its manifest entry. Returns True on success.
-
-    Cuts from the artifact's mapped ``sourceVideo`` using ``localStart``/
-    ``localEnd`` (the offsets local to that sub-video; equal to the global
-    ``start``/``end`` for single-video participants). A boundary-spanning clip
-    carries a ``parts`` list — each part is re-cut from its sub-video and
-    stitched back together.
-    """
-    output_path = str(utils.resolve_output_path(artifact.get("file", "")))
-    artifact_type = artifact.get("type", "clip")
-
-    parts = artifact.get("parts")
-    if artifact_type == "clip" and parts:
-        pieces: list[tuple[str, float, float]] = []
-        for part in parts:
-            part_source = part.get("sourceVideo", "")
-            part_path = str(utils.resolve_input_path(part_source))
-            if not Path(part_path).is_file():
-                if part_path not in missing_videos:
-                    missing_videos.add(part_path)
-                    utils.warning_print(f"Source video not found: '{part_source}'")
-                return False
-            pieces.append(
-                (part_path, part.get("localStart", 0), part.get("localEnd", 0))
-            )
-        ok = _stitch_clip_pieces(pieces, output_path, config.FILEFORMAT, None)
-        if ok and artifact.get("titlecards"):
-            ok = _reapply_titlecards(artifact, output_path)
-        if ok:
-            video.enforce_filesize_limit(output_path)
-        return ok
-
-    source_name = artifact.get("sourceVideo", "")
-    if not source_name:
-        utils.warning_print(
-            f"Artifact '{artifact.get('file', '?')}' has no sourceVideo, skipping."
-        )
-        return False
-
-    source_path = str(utils.resolve_input_path(source_name))
-    if not Path(source_path).is_file():
-        if source_path not in missing_videos:
-            missing_videos.add(source_path)
-            utils.warning_print(f"Source video not found: '{source_name}'")
-        return False
-
-    local_start = artifact.get("localStart", artifact.get("start", 0))
-    local_end = artifact.get("localEnd", artifact.get("end", 0))
-    start_ts = _local_timestamp(local_start)
-    end_ts = _local_timestamp(local_end)
-
-    if artifact_type == "clip":
-        ok = video.run_ffmpeg(
-            input_file=source_path,
-            output_file=output_path,
-            start_pos=start_ts,
-            end_pos=end_ts,
-            reencode=config.REENCODING,
-        )
-        # Reapply titlecards if the manifest entry was generated with them.
-        if ok and artifact.get("titlecards"):
-            ok = _reapply_titlecards(artifact, output_path)
-        if ok:
-            video.enforce_filesize_limit(output_path)
-        return ok
-    if artifact_type == "screen":
-        return video.extract_screenshot(
-            input_file=source_path,
-            output_file=output_path,
-            timestamp=start_ts,
-        )
-    if artifact_type == "gif":
-        # The span is the clip's, not the GIF's; the GIF stays capped like generation.
-        duration = max(
-            1, min(int(local_end - local_start), config.DEFAULT_GIF_DURATION_SECONDS)
-        )
-        return video.extract_gif(
-            input_file=source_path,
-            output_file=output_path,
-            timestamp=start_ts,
-            duration_seconds=duration,
-        )
-    utils.warning_print(
-        f"Unknown artifact type '{artifact_type}' for '{artifact.get('file', '?')}', skipping."
-    )
-    return False
-
-
-def _regenerate_reel(
-    reel: dict[str, Any], missing_videos: set[str], parallel: bool = False
-) -> bool:
-    """Regenerate a reel from its manifest entry by cutting components then concatenating.
-
-    A boundary-spanning component carries a ``parts`` list, stitched into one
-    clip so title cards wrap the whole of it. Single-segment components cut
-    directly from their mapped sub-video using local offsets. Any missing source
-    or failed cut aborts the whole reel (matching the multipart-clip path) rather
-    than silently producing a shorter reel.
-
-    *parallel* cuts the components side by side. Callers that already run several
-    reels at once pass False, so the two levels don't oversubscribe the CPU.
-    """
-    components = reel.get("components", [])
-    if not components:
-        return False
-
-    # Pre-flight: stat every source before any ffmpeg time; a missing one aborts
-    # the reel.
-    tasks: list[tuple[dict[str, Any], list[tuple[str, float, float]]]] = []
-    for comp in components:
-        pieces: list[tuple[str, float, float]] = []
-        for segment in comp.get("parts") or [comp]:
-            source = segment.get("sourceVideo", "")
-            source_path = str(utils.resolve_input_path(source))
-            if not Path(source_path).is_file():
-                if source_path not in missing_videos:
-                    missing_videos.add(source_path)
-                    utils.warning_print(f"Source video not found: '{source}'")
-                return False
-            local_start = segment.get("localStart", segment.get("start", 0))
-            local_end = segment.get("localEnd", segment.get("end", 0))
-            pieces.append((source_path, local_start, local_end))
-        tasks.append((comp, pieces))
-
-    names = [
-        files.get_unique_filename(
-            f"{config.TEMP_ARTIFACT_PREFIX}{i + 1}{config.FILEFORMAT}"
-        )
-        for i in range(len(tasks))
-    ]
-
-    def _cut_segment(index: int) -> bool:
-        comp, pieces = tasks[index]
-        out_name = names[index]
-        if len(pieces) > 1:
-            ok = _stitch_clip_pieces(pieces, out_name, config.FILEFORMAT, None)
-        else:
-            source_path, start, end = pieces[0]
-            ok = video.run_ffmpeg(
-                input_file=source_path,
-                output_file=out_name,
-                start_pos=_local_timestamp(start),
-                end_pos=_local_timestamp(end),
-                reencode=config.REENCODING,
-            )
-        if ok and reel.get("titlecards") and comp.get("carded", True):
-            card_duration = reel.get("titlecardDuration")
-            ok = _reapply_titlecards(
-                {**comp, "titlecardDuration": card_duration}, out_name
-            )
-        return ok
-
-    try:
-        all_cut = True
-        for _index, ok, error in cut_each(
-            range(len(tasks)), _cut_segment, workers=None if parallel else 1
-        ):
-            if error:
-                raise error
-            all_cut = all_cut and ok
-        # Any failed cut aborts the whole reel.
-        output_file = str(utils.resolve_output_path(reel.get("file", "reel.mp4")))
-        return all_cut and video.concatenate_clips(names, output_file)
-    finally:
-        for name in names:
-            files.release_reservation(name)

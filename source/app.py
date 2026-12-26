@@ -37,7 +37,6 @@ from utils import ClipRecord
 from pipeline import (
     process_clips,
     process_reel,
-    regenerate_from_manifest,
 )
 from spreadsheet import is_excel_worksheet as _is_excel_worksheet
 
@@ -73,8 +72,6 @@ MODE_ALIASES = {
     "viewer": "viewer",
     "tv": "timeline-viewer",
     "timeline-viewer": "timeline-viewer",
-    "rg": "regenerate",
-    "regenerate": "regenerate",
     "gv": "gallery",
     "gallery": "gallery",
     "st": "studio",
@@ -896,30 +893,6 @@ def _run_viewer_mode(worksheet: Any) -> None:
         utils.info_print(f"Timeline viewer created: {viewer_path}")
 
 
-def _run_regenerate_mode() -> None:
-    """Regenerate all media artifacts and reels from saved manifest."""
-    existing_artifacts, existing_reels = viewer.load_manifest_both()
-    if not existing_artifacts and not existing_reels:
-        utils.info_print("No manifest file found.\nGenerate clips first to save one.")
-        return
-    media_count = sum(1 for a in existing_artifacts if a.get("type") != "transcript")
-    reel_count = len(existing_reels)
-    total = media_count + reel_count
-    if total == 0:
-        utils.info_print(
-            "Manifest contains only transcript artifacts; nothing to regenerate."
-        )
-        return
-    yn = utils.read_user_input(
-        f"Found {media_count} media artifact(s) and {reel_count} reel(s) in manifest.\n"
-        "Regenerate all? [y/n]\n>> "
-    )
-    if yn.strip().lower() != "y":
-        return
-    regenerated = regenerate_from_manifest(existing_artifacts, reels=existing_reels)
-    utils.info_print(f"Regenerated {regenerated} of {total} item(s).")
-
-
 def _run_gallery_mode_interactive() -> None:
     """Interactive gallery mode: select a video, generate interval captures, build gallery viewer."""
     utils.print_mode_heading("Gallery mode", "mode.gallery")
@@ -1041,9 +1014,6 @@ def _dispatch_interactive_mode(
     if mode == "viewer":
         _run_viewer_mode(worksheet)
         return None
-    if mode == "regenerate":
-        _run_regenerate_mode()
-        return None
     if mode == "gallery":
         _run_gallery_mode_interactive()
         return None
@@ -1127,7 +1097,7 @@ def run_interactive_mode(worksheet: Any, gspread_client: Any = None) -> None:
             utils.print_mode_heading("Mode selection", "mode.selection")
             input_mode = utils.read_user_input(
                 "\nEnter mode or input directly:\n"
-                "  Tools: (s)creen, (g)if, (re)el, (rl) reel-late, (rg) regenerate, (se)ttings \n"
+                "  Tools: (s)creen, (g)if, (re)el, (rl) reel-late, (se)ttings \n"
                 "  Front: (st) studio, (ss) screenspace, (tr)anscripts \n"
                 "  Packs: (v)iewer, (tv) timeline-viewer, (gv) gallery, (ex)port \n"
                 "  Modes: (b)atch, (r)ange, (c)ategory, (l)ine, (ce)ll, (p)articipant, (k)eyword, (sv) severity \n"

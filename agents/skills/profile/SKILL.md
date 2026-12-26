@@ -579,8 +579,8 @@ CLIPGEN_UI_CHECK=1 uv run --extra ui python tests/ui/shot.py transcripts \
   in-memory `get_all_values` is unlabelled (it is not an API call).
 - `pipeline.clip ÷ pipeline.pool_wall` is **effective parallelism**, the number
   `CLIP_PARALLEL_WORKERS` is otherwise tuned blind against (`ffmpeg.run.*` times
-  each encode but knows nothing about overlap). Both labels are shared by all five
-  clip pools — CLI, reel regeneration, and Studio's three — because the knob is
+  each encode but knows nothing about overlap). Both labels are shared by all four
+  clip pools — the CLI's and Studio's three — because the knob is
   global. A ratio near 1.0 with several clips queued means the pool is serializing.
 - `workflows.batch_child ÷ workflows.batch_wall` is the same ratio for
   `WORKFLOWS_BATCH_WORKERS`. `workflows.node <type>` splits a graph so a slow
@@ -642,7 +642,7 @@ CLIPGEN_UI_CHECK=1 uv run --extra ui python tests/ui/shot.py transcripts \
 label table sums across every job in the process; when a Studio generate and
 a Screenspace scan overlap it cannot say which one a slow `ffmpeg.run.cut`
 belonged to. Each job is also an operation record: clip batches (`clips` from
-the CLI, `generate` / `intake` / `reel` / `regenerate` from Studio), every
+the CLI, `generate` / `intake` / `reel` from Studio), every
 `screenspace_task`, `transcribe` / `speakers` task and thinking `agent`, and
 `workflow_run` / `workflow_batch` (children carry the batch as `parent`; a
 scan a workflow node launches carries the run). Fields: `id` (the task or

@@ -10,7 +10,7 @@ name (`import config`).
 | ------ | ------ |
 | [clipgen.py](../clipgen.py) | **The repo root's only `.py`.** A launcher: puts `source/` on `sys.path` (skipped when frozen, where PyInstaller bakes the modules into its archive) and calls `cli.main()`. Holds no product logic |
 | [app.py](../source/app.py) | Interactive application loop: mode alias table, spreadsheet opening helpers (`open_spreadsheet_by_*`, `select_spreadsheet` — also called by the Studio picker routes), `run_interactive_mode`; delegates to pipeline.py for processing |
-| [pipeline.py](../source/pipeline.py) | Clip processing pipeline: process_clips, process_reel, compute_reel_id, regenerate_from_manifest. `cut_each` is the one loop that cuts clips in parallel, for these and for Studio's sheet and intake routes: it yields each result as it finishes, and after a Stop it drops the waiting clips but still yields the ones that ran, so callers can delete their files |
+| [pipeline.py](../source/pipeline.py) | Clip processing pipeline: process_clips, process_reel, compute_reel_id. `cut_each` is the one loop that cuts clips in parallel, for these and for Studio's sheet and intake routes: it yields each result as it finishes, and after a Stop it drops the waiting clips but still yields the ones that ran, so callers can delete their files |
 | [viewer.py](../source/viewer.py) | Timeline viewer: artifact record building, data finalization, HTML generation with inlined CSS/JS |
 | [cli.py](../source/cli.py) | CLI mode detection, setup, Google auth, worksheet selection, CLI mode dispatch, `main()`; `_warn_open_app` warns before a scan, `--analyze` or `--transcribe-sources` when a running app has the same project open, since the app never rereads `clipgen.json` and its next save writes over the results; re-exports `parse_arguments` from cli_args.py |
 | [cli_screenspace.py](../source/cli_screenspace.py) | The Screenspace CLI modes (`--ss-task`, `--ss-run-task`, `--ss-list`): parameter parsing, media rehydration, and persisted runs. `cli.py`'s mode table dispatches here |
@@ -112,7 +112,7 @@ Opt-in via `--open composer`; no spreadsheet required. Served at `/composer/` by
 
 ## Artifact Manifest ([viewer.py](../source/viewer.py))
 
-Always on: every clip run, CLI or web, writes the `clips` section of `clipgen.json` alongside artifacts. Key functions: `save_manifest`, `load_manifest_artifacts`, `load_manifest_both` (reels are its second return value). Consumed by `--regenerate` and standalone `--viewer`.
+Always on: every clip run, CLI or web, writes the `clips` section of `clipgen.json` alongside artifacts. Key functions: `save_manifest`, `load_manifest_artifacts`, `load_manifest_both` (reels are its second return value). Consumed by Studio and standalone `--viewer`.
 
 ## Transcription ([transcripts.py](../source/transcripts.py))
 

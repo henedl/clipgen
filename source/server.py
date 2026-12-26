@@ -1023,7 +1023,7 @@ def _process_intake_item(
     # Cut the global span (stitched when multi-video); release the placeholder on any failure.
     try:
         if output_format == "clip":
-            source_fields = pipeline.cut_global_range(
+            source_video = pipeline.cut_global_range(
                 timeline,
                 video_paths[0],
                 start,
@@ -1033,7 +1033,7 @@ def _process_intake_item(
                 cancel_flag=cancel_flag,
             )
         else:
-            source_fields = pipeline.extract_global_still(
+            source_video = pipeline.extract_global_still(
                 timeline,
                 video_paths[0],
                 start,
@@ -1046,7 +1046,7 @@ def _process_intake_item(
         files.release_reservation(out_path)
         raise
 
-    if source_fields is None:
+    if source_video is None:
         files.release_reservation(out_path)
         return {"_ok": False, "_error": "ffmpeg failed"}
 
@@ -1095,11 +1095,10 @@ def _process_intake_item(
         "event_ids": event_ids,
         "mark_ids": mark_ids,
         "intake_label": event_type,
+        "sourceVideo": source_video,
         "_ok": True,
         "_error": "",
     }
-    # sourceVideo + localStart/localEnd (+ parts) drive regeneration.
-    artifact.update(source_fields)
     if source == "transcript":
         import transcripts_server
 

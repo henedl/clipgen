@@ -852,8 +852,6 @@ def _composer_artifact(
         "annotations": [],
         "source": "composer",
         "sourceVideo": source_video,
-        "localStart": round(start, 3),
-        "localEnd": round(end, 3),
     }
 
 
@@ -967,7 +965,7 @@ def _run_overlay_export(data: dict[str, Any], *, gif: bool) -> Any:
             prefix=config.TEMP_ARTIFACT_PREFIX, suffix=config.FILEFORMAT, dir=out_dir
         )
         os.close(fd)
-        stitched = pipeline.cut_global_range(
+        source_video_name = pipeline.cut_global_range(
             timeline,
             video_paths[0],
             start,
@@ -976,14 +974,13 @@ def _run_overlay_export(data: dict[str, Any], *, gif: bool) -> Any:
             reencode=config.REENCODING,
             cancel_flag=_export_cancel.is_set,
         )
-        if stitched is None:
+        if source_video_name is None:
             _unlink_quiet(stitch_tmp)
             return err(
                 "Export cancelled" if _export_cancel.is_set() else "ffmpeg failed"
             )
         overlay_input = stitch_tmp
         overlay_local_start = 0.0
-        source_video_name = stitched["sourceVideo"]
     elif pieces:
         assert timeline is not None  # a non-None pieces implies a real timeline
         seg_index, local_start, _ = pieces[0]

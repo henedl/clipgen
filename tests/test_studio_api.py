@@ -10,7 +10,6 @@ from _open_sheet import set_sheet
 Flask = pytest.importorskip("flask").Flask
 import config
 import open_sheet
-import pipeline
 import server
 import server_utils
 import titlecards
@@ -252,13 +251,13 @@ def test_process_intake_item_enforces_size_cap_for_clip_only(tmp_path, monkeypat
     monkeypatch.setattr(
         server.pipeline,
         "cut_global_range",
-        lambda *a, **k: {"sourceVideo": "v.mp4", "localStart": 0.0, "localEnd": 5.0},
+        lambda *a, **k: "v.mp4",
     )
 
     monkeypatch.setattr(
         server.pipeline,
         "extract_global_still",
-        lambda *a, **k: {"sourceVideo": "v.mp4", "localStart": 0.0, "localEnd": 0.0},
+        lambda *a, **k: "v.mp4",
     )
 
     enforce = Mock()
@@ -287,7 +286,7 @@ def test_process_intake_item_writes_stills_for_screen_and_gif(tmp_path, monkeypa
 
     def fake_still(timeline, base, start, end, out_path, output_format, **k):
         stills.append((out_path, output_format))
-        return {"sourceVideo": "v.mp4", "localStart": start, "localEnd": start}
+        return "v.mp4"
 
     monkeypatch.setattr(server.pipeline, "extract_global_still", fake_still)
     item = {"participant": "P01", "start": 3.0, "end": 8.0}
@@ -314,13 +313,13 @@ def test_extract_global_still_maps_into_owning_part(monkeypatch):
         lambda **kw: calls.append(kw) or True,
     )
     timeline = [("a.mp4", 80, 0), ("b.mp4", 120, 80)]
-    fields = pipeline.extract_global_still(
+    source = pipeline.extract_global_still(
         timeline, "a.mp4", 124.0, 127.0, "out.gif", "gif"
     )
     assert calls[0]["input_file"] == "b.mp4"
     assert calls[0]["timestamp"] == "0:00:44"
     assert calls[0]["duration_seconds"] == 3  # capped by the 3 s span
-    assert fields == {"sourceVideo": "b.mp4", "localStart": 44.0, "localEnd": 47.0}
+    assert source == "b.mp4"
 
 
 def test_settings_records_include_card_pickers(client):
@@ -5208,8 +5207,8 @@ def test_make_segment_reel_credits_its_maker(client, monkeypatch, tmp_path):
     assert server._generated_reels == [reel]
 
 
-def test_reel_direct_can_be_regenerated(client, monkeypatch, tmp_path):
-    """The record holds each part, so a regeneration repeats its cuts and cards."""
+def test_reel_direct_records_each_part(client, monkeypatch, tmp_path):
+    """The record keeps each part's participant, times and card text, in order."""
     joined = _reel_direct_env(
         monkeypatch, tmp_path, "study_P01.mp4", "study_P02-1.mp4", "study_P02-2.mp4"
     )
@@ -5243,11 +5242,8 @@ def test_reel_direct_can_be_regenerated(client, monkeypatch, tmp_path):
         (c["participant"], c["start"], c["end"], c["description"])
         for c in reel["components"]
     ] == segments
-    built = joined[-1]
-    assert "study_P02-1.mp4 0:00:04.250 0:00:06 + study_P02-2.mp4" in built[0]
-
-    assert pipeline.regenerate_from_manifest([], [reel]) == 1
-    assert joined[-1] == built
+    parts = joined[-1]
+    assert "study_P02-1.mp4 0:00:04.250 0:00:06 + study_P02-2.mp4" in parts[0]
     assert os.listdir(tmp_path / "out") == [reel["file"]]
 
 

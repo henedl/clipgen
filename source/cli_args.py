@@ -262,7 +262,7 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
     viewer_manifest.add_argument(
         "--viewer",
         action="store_true",
-        help="Generate a timeline HTML viewer file (clips_viewer.html). With a mode flag, creates viewer from that run's artifacts. Alone, regenerates from saved manifest.",
+        help="Generate a timeline HTML viewer file (clips_viewer.html). With a mode flag, creates viewer from that run's artifacts. Alone, rebuilds the page from saved clips.",
     )
     viewer_manifest.add_argument(
         "--export",
@@ -273,11 +273,6 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
         "--timeline-viewer",
         action="store_true",
         help="Batch-export all clips and generate a per-participant timeline HTML viewer",
-    )
-    viewer_manifest.add_argument(
-        "--regenerate",
-        action="store_true",
-        help="Regenerate all media artifacts from saved manifest (no spreadsheet needed)",
     )
     viewer_manifest.add_argument(
         "--open",
@@ -778,8 +773,7 @@ Examples:
   python clipgen.py -b --transcribe        Batch with Markdown transcripts per clip
   python clipgen.py -b --transcribe vtt     Batch with WebVTT transcripts per clip
   python clipgen.py -b --viewer            Timeline viewer after batch run
-  python clipgen.py --viewer               Regenerate clips_viewer.html from saved manifest
-  python clipgen.py --regenerate            Regenerate all media artifacts from saved manifest
+  python clipgen.py --viewer               Rebuild clips_viewer.html from saved clips
   python clipgen.py --open                  Launch Studio web interface
   python clipgen.py --open -s "My Study"    Studio with specific spreadsheet
   python clipgen.py --open composer --window desktop

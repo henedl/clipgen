@@ -41,7 +41,6 @@ STYLES: dict[str, str] = {
     "mode.participant": "bold cyan",
     "mode.keyword": "bold cyan",
     "mode.severity": "bold #FF8C00",
-    "mode.regenerate": "bold green",
     "severity.critical": "bold #8B0000",
     "severity.high": "bold red",
     "severity.medium": "bold #FF8C00",

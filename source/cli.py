@@ -1042,7 +1042,7 @@ _SELECTION_ATTRS = (
     "chronologic",
 )
 
-_BASE_SELECTOR_ATTRS = _SELECTION_ATTRS + ("screen", "gif", "viewer", "regenerate")
+_BASE_SELECTOR_ATTRS = _SELECTION_ATTRS + ("screen", "gif", "viewer")
 # Headless CLI modes additionally conflict with --highlights.
 _CLI_SELECTOR_ATTRS = _BASE_SELECTOR_ATTRS + ("highlights",)
 # Flags a served web page accepts, named in its conflict hint.
@@ -1075,13 +1075,13 @@ class _ModeSpec(NamedTuple):
 _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
     _ModeSpec(
         key="timeline_viewer",
-        error="--timeline-viewer cannot be combined with mode, format, or --viewer/--regenerate flags.",
+        error="--timeline-viewer cannot be combined with mode or format flags, or --viewer.",
         hint="Allowed with --timeline-viewer: -s, -i/-o, -v.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
     ),
     _ModeSpec(
         key="open",
-        error="--open cannot be combined with mode, format, or --viewer/--regenerate flags.",
+        error="--open cannot be combined with mode or format flags, or --viewer.",
         hint=f"Allowed with --open: {_WEB_PAGE_FLAGS}.",
         selector_attrs=_BASE_SELECTOR_ATTRS,
         is_value=True,
@@ -1090,7 +1090,7 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
     _ModeSpec(
         key="gallery",
         # `gallery` carries an optional VIDEO arg, so presence means active.
-        error="--gallery cannot be combined with selection modes, --viewer, --regenerate, --open, or --timeline-viewer.",
+        error="--gallery cannot be combined with selection modes, --viewer, --open, or --timeline-viewer.",
         hint="Only --gif, --interval, --set, -i/-o (directories), and -v (verbose) may be used alongside --gallery.",
         # Gallery permits --screen and --gif as output-format toggles.
         selector_attrs=tuple(
@@ -1167,15 +1167,6 @@ _EXCLUSIVE_MODES: tuple[_ModeSpec, ...] = (
         ),
         is_value=True,
         dispatch=cli_event_clips._run_transcript_mark,
-    ),
-    _ModeSpec(
-        key="regenerate",
-        error="--regenerate cannot be combined with mode, format, or other standalone flags.",
-        hint="Use --regenerate with -i/-o (directories) and -v (verbose) only.",
-        # Exclude self from selector_attrs to avoid a false self-conflict.
-        selector_attrs=tuple(a for a in _BASE_SELECTOR_ATTRS if a != "regenerate")
-        + ("highlights",),
-        implies_cli_mode=False,
     ),
 )
 
@@ -1504,18 +1495,6 @@ def _dispatch_agent_client(args: Any) -> None:
     args.mcp_stdout = out
 
 
-def _load_manifest_or_exit() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Load manifest artifacts and reels, exiting when both are empty."""
-    artifacts, reels = viewer.load_manifest_both()
-    if not artifacts and not reels:
-        utils.error_print(
-            "No manifest found or manifest is empty.",
-            [f"Run a clip generation mode first to create {config.MANIFEST_FILENAME}."],
-        )
-        sys.exit(1)
-    return artifacts, reels
-
-
 def _dispatch_standalone_mode(
     args: Any,
     cli_mode: bool,
@@ -1525,9 +1504,17 @@ def _dispatch_standalone_mode(
 
     Returns True if a standalone mode was dispatched (caller should exit).
     """
-    # Standalone viewer: regenerate viewer from saved manifest
+    # Standalone viewer: rebuild the page from the saved manifest
     if getattr(args, "viewer", False) and not cli_mode:
-        existing_artifacts, existing_reels = _load_manifest_or_exit()
+        existing_artifacts, existing_reels = viewer.load_manifest_both()
+        if not existing_artifacts and not existing_reels:
+            utils.error_print(
+                "No manifest found or manifest is empty.",
+                [
+                    f"Run a clip generation mode first to create {config.MANIFEST_FILENAME}."
+                ],
+            )
+            sys.exit(1)
         primary = existing_artifacts[0] if existing_artifacts else existing_reels[0]
         study = primary.get("study", "")
         participant = primary.get("participant", "")
@@ -1577,23 +1564,6 @@ def _dispatch_standalone_mode(
         _run_gallery_cli(args)
         return True
 
-    # Standalone regenerate from manifest
-    if getattr(args, "regenerate", False) and not cli_mode:
-        existing_artifacts, existing_reels = _load_manifest_or_exit()
-        media_count = sum(
-            1 for a in existing_artifacts if a.get("type") != "transcript"
-        )
-        reel_count = len(existing_reels)
-        total = media_count + reel_count
-        utils.info_print(
-            f"Found {media_count} media artifact(s) and {reel_count} reel(s) in manifest. Regenerating..."
-        )
-        regenerated = app.regenerate_from_manifest(
-            existing_artifacts, reels=existing_reels
-        )
-        utils.info_print(f"Regenerated {regenerated} of {total} item(s).")
-        return True
-
     return False
 
 
@@ -1630,8 +1600,8 @@ def main() -> None:
     gallery_arg = modes["gallery_arg"]
     transcribe_sources_mode = modes["transcribe_sources"]
 
-    # Headless modes set cli_mode via _ModeSpec.implies_cli_mode; web frontends,
-    # gallery, and regenerate do not.
+    # Headless modes set cli_mode via _ModeSpec.implies_cli_mode; web frontends
+    # and gallery do not.
     cli_mode = (
         any(getattr(args, a, None) for a in _SELECTION_ATTRS)
         or args.highlights

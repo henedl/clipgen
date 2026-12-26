@@ -31,7 +31,6 @@ def _ss_args(**overrides):
         "spreadsheet": None,
         "viewer": False,
         "manifest": False,
-        "regenerate": False,
         "open": None,
         "participants": None,
         "timeline_viewer": False,

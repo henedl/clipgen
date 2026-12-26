@@ -52,7 +52,7 @@ recurring. Every route that touches `_manifest_lock` (or any module-level mutabl
 
 Wrong output with no error is the most user-damaging class in this codebase's history.
 
-- **A partial-failure path must not return the success sentinel.** Reel regeneration warned on missing components, concatenated the survivors and returned `True`, silently replacing a correct reel with a shorter one (`d2b4fa8e`). A failed card concat silently kept the unwrapped clip (`52194ebe`). Multitool full-frame steps silently fell back to the parent region (`ec8fcd60`). Prefer failing loudly over warn-and-continue whenever the output would be quietly wrong.
+- **A partial-failure path must not return the success sentinel.** Rebuilding a reel once warned on missing components, concatenated the survivors and returned `True`, silently replacing a correct reel with a shorter one (`d2b4fa8e`). A failed card concat silently kept the unwrapped clip (`52194ebe`). Multitool full-frame steps silently fell back to the parent region (`ec8fcd60`). Prefer failing loudly over warn-and-continue whenever the output would be quietly wrong.
 - **A parse/probe helper that returns `None` on partial success reads as "skip"** to its caller, and the work vanishes without an error (`6bbc5b2c`: one `strptime` format applied to both ends of a range).
 - **Narrow `except Exception`** to the errors actually expected so genuine bugs surface (`1b444d0d`).
 - **A partial update must not overwrite full state.** A PUT carrying a subset of keys merges onto a full snapshot (`5683a96b` rewrote the settings file from the submitted subset and dropped everything else); a pause/resume branch prepends prior results rather than replacing them (`8eb42a1f` permanently dropped pre-pause detections).

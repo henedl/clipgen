@@ -29,7 +29,6 @@ def _agent_args(**overrides):
         "spreadsheet": None,
         "viewer": False,
         "manifest": False,
-        "regenerate": False,
         "open": None,
         "timeline_viewer": False,
         "gallery": None,
