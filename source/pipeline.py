@@ -222,6 +222,7 @@ def _check_source_video(
     suffix (``study_P01-1.mp4``, ``study_P01-2.mp4``).
 
     Resolution order:
+    - ``source_paths`` present → those files as they are; empty → skip clip.
     - Override present → resolve each plus-separated part; any missing → skip clip.
     - No override → the plain patterned name (``config.SOURCE_FILENAME_PATTERN``,
       default ``{study}_{participant}.mp4``) wins when present (single video).
@@ -239,7 +240,11 @@ def _check_source_video(
     )
 
     resolved: list[str] = []
-    if override:
+    if "source_paths" in clip:
+        resolved = clip["source_paths"]
+        if not resolved:
+            return None
+    elif override:
         for name in names:
             one = _resolve_one_source(name, missing_videos, skip_detail, fuzzy_matches)
             if one is None:
