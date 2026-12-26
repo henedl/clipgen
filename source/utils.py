@@ -19,7 +19,6 @@ from datetime import datetime
 from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, TypedDict, TypeVar
-from urllib.parse import urlsplit
 
 import config
 import term
@@ -1851,75 +1850,6 @@ def ai_off_message(kind: str = "ai") -> str:
     return config.AI_OFF_MESSAGES[kind]
 
 
-def coerce_bool(value: Any) -> bool:
-    """Bools pass through; strings like 'true'/'1'/'yes'/'on' are True."""
-    if isinstance(value, bool):
-        return value
-    return str(value).strip().lower() in ("true", "1", "yes", "on")
-
-
-_MARK_KEY_RE = re.compile(r"^[a-z0-9_]+$")
-_MARK_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-
-def coerce_mark_categories(value: Any) -> dict[str, dict[str, str]] | None:
-    """Clean a ``MARK_CATEGORIES`` value; None when its shape is wrong."""
-    if not isinstance(value, dict):
-        return None
-    cleaned: dict[str, dict[str, str]] = {}
-    for raw_key, raw_entry in value.items():
-        if not isinstance(raw_key, str):
-            return None
-        key = raw_key.strip()
-        if not key or not _MARK_KEY_RE.match(key):
-            return None
-        if not isinstance(raw_entry, dict):
-            return None
-        label = str(raw_entry.get("label", "")).strip()
-        color = str(raw_entry.get("color", "")).strip()
-        if not label or not _MARK_COLOR_RE.match(color):
-            return None
-        cleaned[key] = {"label": label, "color": color}
-    return cleaned
-
-
-def validate_prompt(text: str, placeholders: list[str]) -> str | None:
-    """Validate a user-edited thinking-agent prompt.
-
-    Returns an error string, or ``None`` if the prompt is safe to save. Prompts
-    that declare *placeholders* are ``.format()``-ed at runtime, so every
-    required placeholder must be present and the prompt must format cleanly with
-    exactly those keys. Prompts with no placeholders (the ``*_SYSTEM`` strings)
-    are sent to the model verbatim and accept any text.
-    """
-    if not placeholders:
-        return None
-    allowed = set(placeholders)
-    used: set[str] = set()
-    try:
-        for _literal, field_name, _spec, _conv in string.Formatter().parse(text):
-            if field_name:
-                # Strip any attribute/index access, e.g. "{a.b}" / "{a[0]}".
-                used.add(re.split(r"[.\[]", field_name, maxsplit=1)[0])
-    except (ValueError, IndexError):
-        return "unbalanced { } braces — escape literal braces as {{ and }}"
-    missing = allowed - used
-    if missing:
-        return "missing required placeholder(s): " + ", ".join(
-            "{" + p + "}" for p in sorted(missing)
-        )
-    # Ground truth: .format() catches stray positional {} and nested format-spec
-    # references parse() misses.
-    try:
-        text.format(**dict.fromkeys(placeholders, ""))
-    except (KeyError, IndexError, ValueError) as exc:
-        bad = exc.args[0] if exc.args else exc
-        return f"references an unknown placeholder ({bad}); allowed: " + ", ".join(
-            "{" + p + "}" for p in placeholders
-        )
-    return None
-
-
 # ---- Miscellaneous utilities ----
 
 
@@ -2009,8 +1939,7 @@ def numbered_parts_are_contiguous(indices: list[int]) -> bool:
 def validate_source_filename_pattern(text: str) -> str | None:
     """Validate a user-edited SOURCE_FILENAME_PATTERN.
 
-    Returns an error string, or ``None`` if the pattern is safe to save (same
-    contract as :func:`validate_prompt`). The pattern drives both filename
+    Returns an error string, or ``None`` if the pattern is safe to save. The pattern drives both filename
     construction (``str.format``) and discovery (a compiled regex), so it must
     parse cleanly, use only the ``{study}``/``{participant}`` placeholders
     (each at most once, ``{participant}`` required), and contain no characters
@@ -2052,146 +1981,6 @@ def validate_source_filename_pattern(text: str) -> str | None:
     except (KeyError, IndexError, ValueError, re.error) as exc:
         return f"pattern does not compile ({exc})"
     return None
-
-
-_MAX_HOST_NAMES = 20
-_SETTING_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-
-def coerce_setting(
-    name: str, value: Any, default: Any, meta: dict[str, Any]
-) -> tuple[bool, Any, str | None]:
-    """Coerce one setting value against its *meta*; the type follows *default*.
-
-    Returns ``(ok, coerced, error)``. A hard failure carries an error; a failed
-    number cast returns ``(False, None, None)``.
-    """
-    stype = meta.get("type")
-    if stype == "mark_categories":
-        cleaned = coerce_mark_categories(value)
-        if cleaned is None:
-            return False, None, f"Invalid {name} payload"
-        return True, cleaned, None
-    if stype == "prompt":
-        text = str(value)
-        err = validate_prompt(text, meta.get("placeholders") or [])
-        if err is not None:
-            return False, None, f"Invalid {name}: {err}"
-        return True, text, None
-    if stype == "multi_select":
-        options = meta.get("options") or []
-        picked = value.split(",") if isinstance(value, str) else value
-        if not isinstance(picked, list):
-            return False, None, f"Invalid {name}: expected a list"
-        picked = [str(v).strip() for v in picked if str(v).strip()]
-        bad = [v for v in picked if v not in options]
-        if bad:
-            return False, None, f"Invalid {name}: expected some of {', '.join(options)}"
-        return True, [o for o in options if o in picked], None
-    if stype == "host_list":
-        typed = value.split(",") if isinstance(value, str) else value
-        if not isinstance(typed, list) or len(typed) > _MAX_HOST_NAMES:
-            return False, None, f"Invalid {name}: expected a list of names"
-        # Imported here: collab pulls in urllib.request, which --help never needs.
-        import collab
-
-        hosts: list[str] = []
-        for entry in (str(v).strip() for v in typed):
-            host = collab.host_name(entry)
-            if entry and not host:
-                return False, None, f"Invalid {name}: {entry} is not a hostname"
-            if host and host not in hosts:
-                hosts.append(host)
-        return True, hosts, None
-    if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
-        color = str(value)
-        if not _SETTING_COLOR_RE.match(color):
-            return False, None, f"Invalid {name}: expected a #rrggbb hex color"
-        return True, color, None
-    if stype == "model_select" and meta.get("provider") == "whisper":
-        import transcripts
-
-        text = str(value).strip()
-        known = [str(m["name"]) for m in transcripts.WHISPER_MODELS]
-        # A Hugging Face repo id (owner/name) also loads.
-        if text not in known and "/" not in text:
-            return False, None, f"Invalid {name}: expected one of {', '.join(known)}"
-        return True, text, None
-    if name == "SOURCE_FILENAME_PATTERN":
-        text = str(value).strip()
-        err = validate_source_filename_pattern(text)
-        if err is not None:
-            return False, None, f"Invalid {name}: {err}"
-        return True, text, None
-
-    expected_type = type(default) if default is not None else str
-    try:
-        if expected_type is bool:
-            coerced: Any = coerce_bool(value)
-        elif expected_type is int:
-            coerced = int(value)
-        elif expected_type is float:
-            coerced = float(value)
-        else:
-            coerced = str(value)
-    except (ValueError, TypeError):
-        return False, None, None
-    options = meta.get("options")
-    if stype == "select" and options and coerced not in options:
-        shown = ", ".join(str(o) for o in options)
-        return False, None, f"Invalid {name}: expected one of {shown}"
-    if expected_type in (int, float) and isinstance(coerced, (int, float)):
-        if not math.isfinite(coerced):
-            return False, None, f"Invalid {name}: expected a number"
-        low, high = meta.get("min"), meta.get("max")
-        if low is not None and coerced < low:
-            return False, None, f"Invalid {name}: must be at least {low}"
-        if high is not None and coerced > high:
-            return False, None, f"Invalid {name}: must be at most {high}"
-    if meta.get("format") == "url" and isinstance(coerced, str):
-        coerced = coerced.strip()
-        parts = urlsplit(coerced)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            return False, None, f"Invalid {name}: expected an http:// address"
-    return True, coerced, None
-
-
-# Typed-text shapes a single value cannot express; Settings edits them.
-TEXT_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
-
-
-def pin_setting(name: str, value: Any) -> None:
-    """Set a setting for this run; saved settings cannot replace it."""
-    config.CLI_PINNED.add(name)
-    setattr(config, name, value)
-
-
-def parse_setting_text(name: str, raw: str) -> tuple[bool, Any, str | None]:
-    """Coerce typed text (``--set``, the settings grid) to setting *name*'s value."""
-    meta = config.STUDIO_SETTINGS.get(name)
-    if meta is None and name not in config.CLI_SETTING_DESCRIPTIONS:
-        return False, None, f"Unknown setting {name}."
-    meta = meta or {}
-    if meta.get("type") in TEXT_REFUSED_TYPES:
-        return False, None, f"Change {name} in Settings."
-    if meta.get("type") == "card_picker":
-        words = {
-            "default": "",
-            "color": config.CARD_IMAGE_COLOR,
-            "none": config.CARD_IMAGE_NONE,
-            "off": config.CARD_IMAGE_NONE,
-        }
-        text = raw.strip()
-        if text.lower() in words:
-            return True, words[text.lower()], None
-        pool = get_effective_output_dir() / config.TITLECARD_IMAGES_DIRNAME
-        if Path(text).name != text or not (pool / text).is_file():
-            return False, None, f"Invalid {name}: none, default, color or an upload"
-        return True, text, None
-    ok, value, error = coerce_setting(name, raw, getattr(config, name), meta)
-    if not ok:
-        return False, None, error or f"Invalid {name}: {raw!r}."
-    return True, value, None
 
 
 @functools.lru_cache(maxsize=8)

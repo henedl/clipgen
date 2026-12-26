@@ -1267,7 +1267,7 @@ def _settable_names() -> list[str]:
     studio = [
         name
         for name, meta in config.STUDIO_SETTINGS.items()
-        if meta.get("type") not in (*utils.TEXT_REFUSED_TYPES, "hidden")
+        if meta.get("type") not in (*settings.TEXT_REFUSED_TYPES, "hidden")
     ]
     return studio + list(config.CLI_SETTING_DESCRIPTIONS)
 
@@ -1290,12 +1290,12 @@ def _apply_set_pair(pair: str) -> None:
     if not sep or not name:
         utils.error_print(f"--set needs KEY=VALUE, got {pair!r}.")
         sys.exit(2)
-    ok, value, error = utils.parse_setting_text(name, raw)
+    ok, value, error = settings.parse_text(name, raw)
     if not ok:
         hint = ["Try --set help."] if str(error).startswith("Unknown") else []
         utils.error_print(str(error), hint)
         sys.exit(2)
-    utils.pin_setting(name, value)
+    settings.pin(name, value)
 
 
 def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
@@ -1330,7 +1330,7 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     if getattr(args, "serve", False):
         config.AGENT_ACCESS_FORCED = True
     if getattr(args, "transcribe", None):
-        utils.pin_setting("TRANSCRIBE_FORMAT", args.transcribe)
+        settings.pin("TRANSCRIBE_FORMAT", args.transcribe)
     for pair in getattr(args, "set_pairs", None) or []:
         _apply_set_pair(pair)
 

@@ -10,7 +10,6 @@ import cli
 import config
 import settings
 import start_settings
-import utils
 
 _READ_BY_BOTH = (
     "AI_ENABLED",
@@ -75,7 +74,7 @@ def test_allowed_names_survive_a_save_after_the_cli_read_them():
 
 def test_a_card_flag_keeps_the_card_another_project_saved():
     _save(TITLECARD_IMAGE="mine.png")
-    utils.pin_setting("TITLECARD_IMAGE", "")
+    settings.pin("TITLECARD_IMAGE", "")
     settings.load()
     settings.save()
     assert _saved() == {"TITLECARD_IMAGE": "mine.png"}
@@ -88,3 +87,16 @@ def test_only_changed_settings_reach_the_file():
     config.REENCODING = not config.REENCODING
     settings.save()
     assert not settings.path().is_file()
+
+
+def test_a_card_flag_takes_only_images(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+    settings.card_images_dir().mkdir()
+    for name in ("card.png", "notes.txt"):
+        (settings.card_images_dir() / name).write_bytes(b"x")
+    assert settings.parse_text("TITLECARD_IMAGE", "card.png") == (
+        True,
+        "card.png",
+        None,
+    )
+    assert settings.parse_text("TITLECARD_IMAGE", "notes.txt")[0] is False

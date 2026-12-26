@@ -8,9 +8,12 @@ owns the routes and stops the work a changed switch ends.
 """
 
 import copy
+import math
 import re
+import string
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import config
 import start_settings
@@ -32,6 +35,19 @@ HOTKEY_RESERVED_KEYS = ("Escape", "Tab")
 
 CARD_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 _MAX_SHARED_FOLDERS = 20
+_MAX_HOST_NAMES = 20
+_MARK_KEY_RE = re.compile(r"^[a-z0-9_]+$")
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+# Shapes that a single typed value can't express; the Settings page edits them.
+TEXT_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
+# What ``--set`` calls the built-in card choices.
+_CARD_WORDS = {
+    "default": "",
+    "color": config.CARD_IMAGE_COLOR,
+    "none": config.CARD_IMAGE_NONE,
+    "off": config.CARD_IMAGE_NONE,
+}
 
 
 # ---- Checking a value ----
@@ -98,13 +114,75 @@ def _is_card_choice(value: Any) -> bool:
     return _is_card_name(value) and (card_images_dir() / value).is_file()
 
 
-def check(name: str, value: Any) -> tuple[bool, Any, str | None]:
-    """Check *value* for the setting *name*, for a saved file and a change alike.
+def _check_marks(value: Any) -> dict[str, dict[str, str]] | None:
+    """Clean a ``MARK_CATEGORIES`` value; None when its shape is wrong."""
+    if not isinstance(value, dict):
+        return None
+    cleaned: dict[str, dict[str, str]] = {}
+    for raw_key, raw_entry in value.items():
+        if not isinstance(raw_key, str):
+            return None
+        key = raw_key.strip()
+        if not key or not _MARK_KEY_RE.match(key):
+            return None
+        if not isinstance(raw_entry, dict):
+            return None
+        label = str(raw_entry.get("label", "")).strip()
+        color = str(raw_entry.get("color", "")).strip()
+        if not label or not _COLOR_RE.match(color):
+            return None
+        cleaned[key] = {"label": label, "color": color}
+    return cleaned
 
-    Returns ``(ok, cleaned, error)``. A number that will not parse gives no
-    error: the Settings page skips it.
+
+def _prompt_error(text: str, placeholders: list[str]) -> str | None:
+    """Why a user-edited thinking-agent prompt can't be saved, or None.
+
+    A prompt with *placeholders* goes through ``.format()``, so it must hold each
+    one and no other. One without (the ``*_SYSTEM`` strings) takes any text.
     """
-    meta = config.STUDIO_SETTINGS[name]
+    if not placeholders:
+        return None
+    allowed = set(placeholders)
+    used: set[str] = set()
+    try:
+        for _literal, field_name, _spec, _conv in string.Formatter().parse(text):
+            if field_name:
+                # Strip any attribute/index access, e.g. "{a.b}" / "{a[0]}".
+                used.add(re.split(r"[.\[]", field_name, maxsplit=1)[0])
+    except (ValueError, IndexError):
+        return "unbalanced { } braces — escape literal braces as {{ and }}"
+    missing = allowed - used
+    if missing:
+        return "missing required placeholder(s): " + ", ".join(
+            "{" + p + "}" for p in sorted(missing)
+        )
+    # Ground truth: .format() catches stray positional {} and nested format-spec
+    # references parse() misses.
+    try:
+        text.format(**dict.fromkeys(placeholders, ""))
+    except (KeyError, IndexError, ValueError) as exc:
+        bad = exc.args[0] if exc.args else exc
+        return f"references an unknown placeholder ({bad}); allowed: " + ", ".join(
+            "{" + p + "}" for p in placeholders
+        )
+    return None
+
+
+def _to_bool(value: Any) -> bool:
+    """Bools pass through; strings like 'true'/'1'/'yes'/'on' are True."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def check(name: str, value: Any) -> tuple[bool, Any, str | None]:
+    """Check *value* for the setting *name*: saved, typed or sent by the page.
+
+    Returns ``(ok, cleaned, error)``. The type follows the default. A number
+    that will not parse gives no error: the Settings page skips it.
+    """
+    meta = config.STUDIO_SETTINGS.get(name, {})
     stype = meta.get("type")
     if stype == "hotkeys":
         hotkeys = _check_hotkeys(value)
@@ -120,7 +198,118 @@ def check(name: str, value: Any) -> tuple[bool, Any, str | None]:
         if folders is None:
             return False, None, f"Invalid {name}: expected absolute folder paths"
         return True, folders, None
-    return utils.coerce_setting(name, value, config.SETTING_DEFAULTS[name], meta)
+    if stype == "mark_categories":
+        marks = _check_marks(value)
+        if marks is None:
+            return False, None, f"Invalid {name} payload"
+        return True, marks, None
+    if stype == "prompt":
+        text = str(value)
+        err = _prompt_error(text, meta.get("placeholders") or [])
+        if err is not None:
+            return False, None, f"Invalid {name}: {err}"
+        return True, text, None
+    if stype == "multi_select":
+        options = meta.get("options") or []
+        picked = value.split(",") if isinstance(value, str) else value
+        if not isinstance(picked, list):
+            return False, None, f"Invalid {name}: expected a list"
+        picked = [str(v).strip() for v in picked if str(v).strip()]
+        bad = [v for v in picked if v not in options]
+        if bad:
+            return False, None, f"Invalid {name}: expected some of {', '.join(options)}"
+        return True, [o for o in options if o in picked], None
+    if stype == "host_list":
+        typed = value.split(",") if isinstance(value, str) else value
+        if not isinstance(typed, list) or len(typed) > _MAX_HOST_NAMES:
+            return False, None, f"Invalid {name}: expected a list of names"
+        # Imported here: collab pulls in urllib.request, which few runs need.
+        import collab
+
+        hosts: list[str] = []
+        for entry in (str(v).strip() for v in typed):
+            host = collab.host_name(entry)
+            if entry and not host:
+                return False, None, f"Invalid {name}: {entry} is not a hostname"
+            if host and host not in hosts:
+                hosts.append(host)
+        return True, hosts, None
+    if name in ("TITLECARD_COLOR", "ENDCARD_COLOR"):
+        color = str(value)
+        if not _COLOR_RE.match(color):
+            return False, None, f"Invalid {name}: expected a #rrggbb hex color"
+        return True, color, None
+    if stype == "model_select" and meta.get("provider") == "whisper":
+        import transcripts
+
+        text = str(value).strip()
+        known = [str(m["name"]) for m in transcripts.WHISPER_MODELS]
+        # A Hugging Face repo id (owner/name) also loads.
+        if text not in known and "/" not in text:
+            return False, None, f"Invalid {name}: expected one of {', '.join(known)}"
+        return True, text, None
+    if name == "SOURCE_FILENAME_PATTERN":
+        text = str(value).strip()
+        err = utils.validate_source_filename_pattern(text)
+        if err is not None:
+            return False, None, f"Invalid {name}: {err}"
+        return True, text, None
+
+    expected_type = type(config.SETTING_DEFAULTS[name])
+    try:
+        if expected_type is bool:
+            coerced: Any = _to_bool(value)
+        elif expected_type is int:
+            coerced = int(value)
+        elif expected_type is float:
+            coerced = float(value)
+        else:
+            coerced = str(value)
+    except (ValueError, TypeError):
+        return False, None, None
+    options = meta.get("options")
+    if stype == "select" and options and coerced not in options:
+        shown = ", ".join(str(o) for o in options)
+        return False, None, f"Invalid {name}: expected one of {shown}"
+    if expected_type in (int, float) and isinstance(coerced, (int, float)):
+        if not math.isfinite(coerced):
+            return False, None, f"Invalid {name}: expected a number"
+        low, high = meta.get("min"), meta.get("max")
+        if low is not None and coerced < low:
+            return False, None, f"Invalid {name}: must be at least {low}"
+        if high is not None and coerced > high:
+            return False, None, f"Invalid {name}: must be at most {high}"
+    if meta.get("format") == "url" and isinstance(coerced, str):
+        coerced = coerced.strip()
+        parts = urlsplit(coerced)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            return False, None, f"Invalid {name}: expected an http:// address"
+    return True, coerced, None
+
+
+def pin(name: str, value: Any) -> None:
+    """Set a setting for this run; saved settings cannot replace it."""
+    config.CLI_PINNED.add(name)
+    setattr(config, name, value)
+
+
+def parse_text(name: str, raw: str) -> tuple[bool, Any, str | None]:
+    """Check typed text (``--set``, the settings grid) for the setting *name*."""
+    if name not in config.SETTING_DEFAULTS:
+        return False, None, f"Unknown setting {name}."
+    stype = config.STUDIO_SETTINGS.get(name, {}).get("type")
+    if stype in TEXT_REFUSED_TYPES:
+        return False, None, f"Change {name} in Settings."
+    if stype == "card_picker":
+        text = raw.strip()
+        choice = _CARD_WORDS.get(text.lower(), text)
+        if not text or not _is_card_choice(choice):
+            return False, None, f"Invalid {name}: none, default, color or an upload"
+        return True, choice, None
+    ok, value, error = check(name, raw)
+    if not ok:
+        return False, None, error or f"Invalid {name}: {raw!r}."
+    return True, value, None
 
 
 # ---- The saved file ----
