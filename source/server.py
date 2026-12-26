@@ -21,7 +21,7 @@ Studio API endpoints (studio_bp, mounted under /studio/):
          POST /api/generate-intake/cancel – cancel an in-progress intake generation
          POST /api/highlights-preview  – preview highlights reel selection without generating
          POST /api/reel                – build a reel from specified cells
-         POST /api/reel-direct         – build a reel from explicit clip paths
+         POST /api/reel-direct         – build a reel from time spans, in panel order
          POST /api/reel/cancel         – cancel an in-progress reel build
          GET  /api/job-status          – poll the status of a background build job
   Export POST /api/viewer              – generate timeline viewer from session artifacts
@@ -1472,7 +1472,7 @@ def _ndjson_line(obj: Any) -> str:
 
 
 def _stream_reel_job(
-    work: Callable[[Callable[[dict[str, Any]], None]], None],
+    work: Callable[[Callable[[dict[str, Any]], None]], Any],
     *,
     slot: str = "reel",
     token: str | None = None,
@@ -1525,60 +1525,59 @@ def _stream_reel_job(
         yield _ndjson_line(event)
 
 
-def _stream_process_reel(
+def _build_reel(
     clips: list[Any],
-    cancel_flag: Any,
+    emit_event: Callable[[dict[str, Any]], None],
     *,
     titlecards_enabled: bool | None = None,
     titlecard_duration_seconds: int | None = None,
-    token: str | None = None,
-) -> Iterator[str]:
-    """Run pipeline.process_reel on a worker thread and yield its progress events
-    as NDJSON lines, finishing with a final result/error line."""
+    output_file: str | None = None,
+    fields: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Build and record one reel; None when it failed or was stopped.
 
-    def work(emit_event: Callable[[dict[str, Any]], None]) -> None:
-        failures: list[str] = []
+    Emits progress and a final ``{"ok": ...}`` event. *fields* replace those
+    ``process_reel`` put on the record. The caller holds the reel slot.
+    """
+    failures: list[str] = []
 
-        def on_progress(event: dict[str, Any]) -> None:
-            if event.get("phase") == "failed":
-                failures.extend(event.get("failures") or [])
-                return
-            emit_event(event)
+    def on_progress(event: dict[str, Any]) -> None:
+        if event.get("phase") == "failed":
+            failures.extend(event.get("failures") or [])
+            return
+        emit_event(event)
 
-        generated, reel_records = pipeline.process_reel(
-            clips,
-            cancel_flag=cancel_flag,
-            progress_cb=on_progress,
-            titlecards_enabled=titlecards_enabled,
-            titlecard_duration_seconds=titlecard_duration_seconds,
+    generated, reel_records = pipeline.process_reel(
+        clips,
+        output_file=output_file,
+        cancel_flag=_reel_cancel_event.is_set,
+        progress_cb=on_progress,
+        titlecards_enabled=titlecards_enabled,
+        titlecard_duration_seconds=titlecard_duration_seconds,
+    )
+    if _reel_cancel_event.is_set():
+        _discard_artifact_files(reel_records)
+        emit_event(
+            {"ok": False, "cancelled": True, "error": "Reel generation cancelled"}
         )
-        if cancel_flag and cancel_flag():
-            _discard_artifact_files(reel_records)
-            emit_event(
-                {
-                    "ok": False,
-                    "cancelled": True,
-                    "error": "Reel generation cancelled",
-                }
-            )
-            return
-        if not generated:
-            # process_reel prints why; the card must not read as built.
-            emit_event(
-                {
-                    "ok": False,
-                    "error": f"Reel aborted: {len(failures)} clip(s) failed"
-                    if failures
-                    else "No reel was generated",
-                    "failedSegments": failures,
-                }
-            )
-            return
-        _extend_generated_reels(reel_records)
-        _save_manifest_quiet()
-        emit_event({"ok": True, "generated": generated, "reels": reel_records})
-
-    yield from _stream_reel_job(work, token=token)
+        return None
+    if not generated:
+        # process_reel prints why; the card must not read as built.
+        emit_event(
+            {
+                "ok": False,
+                "error": f"Reel aborted: {len(failures)} clip(s) failed"
+                if failures
+                else "No reel was generated",
+                "failedSegments": failures,
+            }
+        )
+        return None
+    reel = reel_records[0] | (fields or {})
+    _extend_generated_reels([reel])
+    _save_manifest_quiet()
+    emit_event({"ok": True, "generated": generated, "reels": [reel]})
+    return reel
 
 
 def _apply_time_overrides(clips: list[Any], overrides: dict[str, Any]) -> None:
@@ -2004,13 +2003,14 @@ def api_reel() -> FlaskResponse:
                             return
 
                 _reset_reel_job_state("reel")
-                cancel_flag = _reel_cancel_event.is_set
                 started["worker"] = True
-                yield from _stream_process_reel(
-                    clips,
-                    cancel_flag,
-                    titlecards_enabled=titlecards_enabled,
-                    titlecard_duration_seconds=titlecard_duration_seconds,
+                yield from _stream_reel_job(
+                    lambda emit_event: _build_reel(
+                        clips,
+                        emit_event,
+                        titlecards_enabled=titlecards_enabled,
+                        titlecard_duration_seconds=titlecard_duration_seconds,
+                    ),
                     token=token,
                 )
         except Exception as e:
@@ -2886,214 +2886,50 @@ def api_generate_intake() -> FlaskResponse:
     return response
 
 
-def _cut_reel_segments(
-    segments: list[dict[str, Any]],
-    emit_event: Callable[[dict[str, Any]], None],
-    cards_enabled: bool,
-    card_duration: int,
-    temp_clips: list[str],
-) -> tuple[list[str], list[str], bool]:
-    """Cut each segment to a temp clip; returns paths, failures, all-cards flag."""
-    import tempfile
-
-    output_dir = Path(utils.get_effective_output_dir())
-    clip_paths: list[str] = []
-    failed_segments: list[str] = []
-    all_cards_applied = True
-    total = len(segments)
-    emit_event({"phase": "start", "total_clips": total})
-    completed = 0
-
-    def advance(failure_label: str | None = None) -> None:
-        nonlocal completed
-        if failure_label is not None:
-            failed_segments.append(failure_label)
-        completed += 1
-        emit_event(
-            {"phase": "clip_done", "clip_index": completed - 1, "total_clips": total}
-        )
-
-    for seg in segments:
-        if _reel_cancel_event.is_set():
-            break
-
-        participant = seg.get("participant", "")
-        start = float(seg.get("start", 0))
-        end = float(seg.get("end", 0))
-        seg_label = (
-            seg.get("event_type") or seg.get("desc") or ""
-        ).strip() or f"segment {completed + 1}"
-        if end <= start:
-            advance(f"{seg_label} — empty time span")
-            continue
-
-        video_paths = _resolve_intake_video_paths(participant)
-        if not video_paths:
-            advance(f"{seg_label} — no video for {participant}")
-            continue
-        timeline = video.timeline_or_none(video_paths)
-
-        fd, tmp_path = tempfile.mkstemp(
-            prefix=config.TEMP_ARTIFACT_PREFIX,
-            suffix=config.FILEFORMAT,
-            dir=str(output_dir),
-        )
-        # Track before anything can raise, so the caller deletes it.
-        temp_clips.append(tmp_path)
-        os.close(fd)
-
-        # Cut the global span, stitching across parts when multi-video.
-        ok = (
-            pipeline.cut_global_range(
-                timeline,
-                video_paths[0],
-                start,
-                end,
-                tmp_path,
-                reencode=config.REENCODING,
-                cancel_flag=_reel_cancel_event.is_set,
-            )
-            is not None
-        )
-        if ok and cards_enabled:
-            # Wrap at the cut clip's resolution; source parts can differ, and
-            # concat needs a match.
-            wrap_clip: utils.ClipRecord = {
-                "desc": seg.get("event_type") or seg.get("desc") or "",
-            }
-            ok, seg_cards_applied = titlecards.wrap_clip_with_cards(
-                wrap_clip,
-                tmp_path,
-                cancel_flag=_reel_cancel_event.is_set,
-                titlecards_enabled=cards_enabled,
-                titlecard_duration_seconds=card_duration,
-            )
-            if ok and not seg_cards_applied:
-                all_cards_applied = False
-        if ok:
-            clip_paths.append(tmp_path)
-        advance(None if ok else seg_label)
-    return clip_paths, failed_segments, all_cards_applied
-
-
-def _join_reel_clips(
-    clip_paths: list[str],
-    emit_event: Callable[[dict[str, Any]], None],
-    reel_carded: bool,
-    card_duration: int,
-    created_by: str,
-) -> dict[str, Any] | None:
-    """Concatenate cut clips into the reel and record it; None on failure."""
-    reel_study = _effective_study()
-    reel_base = f"{reel_study} intake reel" if reel_study else "intake_reel"
-    reel_name = files.get_unique_filename(f"{reel_base}{config.FILEFORMAT}")
-    # Throttle concat progress emissions to ~5 Hz.
-    concat_last_emit = [0.0]
-
-    def on_concat_progress(fraction: float) -> None:
-        now = time.monotonic()
-        if (
-            concat_last_emit[0] != 0.0
-            and fraction < 0.99
-            and now - concat_last_emit[0] < 0.2
-        ):
-            return
-        concat_last_emit[0] = now
-        emit_event({"phase": "concat", "progress": fraction})
-
-    try:
-        concat_ok = video.concatenate_clips(
-            clip_paths,
-            reel_name,
-            cancel_flag=_reel_cancel_event.is_set,
-            on_progress=on_concat_progress,
-        )
-    except Exception as exc:
-        utils.error_print(f"Concat failed: {exc}")
-        concat_ok = False
-
-    if not concat_ok:
-        files.release_reservation(reel_name)
-        # A cancel mid-concat also returns False; report it as a cancel.
-        if _reel_cancel_event.is_set():
-            emit_event(
-                {"ok": False, "error": "Reel generation cancelled", "cancelled": True}
-            )
-        else:
-            emit_event({"ok": False, "error": "Reel concatenation failed"})
-        return None
-
-    title_img, end_img = pipeline._resolve_titlecard_images(reel_carded)
-    reel_record: dict[str, Any] = {
-        "id": f"reel_intake_{hashlib.md5(reel_name.encode()).hexdigest()[:8]}",
-        "file": Path(reel_name).name,
-        "source": "intake",
-        "description": f"Intake reel ({len(clip_paths)} segments)",
-        "titlecards": reel_carded,
-        "titlecardDuration": card_duration if reel_carded else 0,
-        "titlecardImage": title_img,
-        "endcardImage": end_img,
-    }
-    if created_by:
-        reel_record["created_by"] = created_by
-    _extend_generated_reels([reel_record])
-    _save_manifest_quiet()
-    emit_event({"ok": True, "generated": 1, "reels": [reel_record]})
-    return reel_record
-
-
 def build_segment_reel(
     segments: list[dict[str, Any]],
     emit_event: Callable[[dict[str, Any]], None],
-    cards_enabled: bool,
-    card_duration: int,
+    titlecards_enabled: bool | None,
+    titlecard_duration_seconds: int | None,
     created_by: str = "",
 ) -> dict[str, Any] | None:
-    """Cut *segments* in order and join them into one reel.
-
-    Emits progress and a final ``{"ok": ...}`` event. Returns the reel record,
-    or None when the build failed. The caller holds the reel slot.
-    """
-    temp_clips: list[str] = []
-    try:
-        clip_paths, failed_segments, all_cards_applied = _cut_reel_segments(
-            segments, emit_event, cards_enabled, card_duration, temp_clips
+    """Build a reel from *segments* in the order given; see :func:`_build_reel`."""
+    study = _effective_study()
+    clips: list[utils.ClipRecord] = []
+    for seg in segments:
+        participant = seg.get("participant", "")
+        text = (seg.get("event_type") or seg.get("desc") or "").strip()
+        clips.append(
+            {
+                "study": study,
+                "participant": participant,
+                "desc": text,
+                "card_text": text,
+                "times": [(float(seg.get("start", 0)), float(seg.get("end", 0)))],
+                "source_paths": _resolve_intake_video_paths(participant),
+            }
         )
-        if _reel_cancel_event.is_set():
-            emit_event(
-                {"ok": False, "error": "Reel generation cancelled", "cancelled": True}
-            )
-            return None
-        if failed_segments:
-            # Abort rather than ship a reel missing marked moments.
-            emit_event(
-                {
-                    "ok": False,
-                    "error": (
-                        f"Reel aborted: {len(failed_segments)} of {len(segments)} "
-                        "segment(s) could not be generated"
-                    ),
-                    "failedSegments": failed_segments,
-                }
-            )
-            return None
-        if not clip_paths:
-            emit_event({"ok": False, "error": "No clips could be generated"})
-            return None
-        # Record the cards that landed, not those requested, or the
-        # generate-cache skips this reel forever.
-        reel_carded = cards_enabled and all_cards_applied
-        return _join_reel_clips(
-            clip_paths, emit_event, reel_carded, card_duration, created_by
-        )
-    finally:
-        # Endcard temp files are cached per process; purge so builds don't leak.
-        titlecards.clear_endcard_cache()
-        for tmp in temp_clips:
-            try:
-                Path(tmp).unlink(missing_ok=True)
-            except OSError:
-                pass
+    output_file = files.get_unique_filename(
+        f"{study} intake reel{config.FILEFORMAT}"
+        if study
+        else f"intake_reel{config.FILEFORMAT}"
+    )
+    # compute_reel_id needs sheet cells, so the file name makes the id here.
+    fields = {
+        "id": f"reel_intake_{hashlib.md5(output_file.encode()).hexdigest()[:8]}",
+        "source": "intake",
+        "description": f"Intake reel ({len(clips)} segments)",
+    }
+    if created_by:
+        fields["created_by"] = created_by
+    return _build_reel(
+        clips,
+        emit_event,
+        titlecards_enabled=titlecards_enabled,
+        titlecard_duration_seconds=titlecard_duration_seconds,
+        output_file=output_file,
+        fields=fields,
+    )
 
 
 def make_segment_reel(
@@ -3117,11 +2953,8 @@ def make_segment_reel(
             final.update(event)
 
     try:
-        cards_enabled, card_duration = pipeline._resolve_titlecard_options(
-            titlecards_enabled, None
-        )
         reel = build_segment_reel(
-            segments, emit_event, cards_enabled, card_duration, created_by
+            segments, emit_event, titlecards_enabled, None, created_by
         )
     finally:
         _release_busy("reel", token)
@@ -3136,12 +2969,11 @@ def make_segment_reel(
 
 @studio_bp.route("/api/reel-direct", methods=["POST"])
 def api_reel_direct() -> FlaskResponse:
-    """Build a reel from direct timestamp segments (for intake / mixed queues).
+    """Build a reel from time spans in panel order (for intake / mixed queues).
 
-    Concatenates in panel order from explicit start/end pairs. Titlecards take
-    each segment's ``desc``; highlights are not applied on this path.
-    Spreadsheet-only queues use ``/api/reel``, which resolves cells from the
-    sheet instead.
+    Titlecards take each segment's ``desc``; highlights are not applied on this
+    path. Spreadsheet-only queues use ``/api/reel``, which resolves cells from
+    the sheet instead. Both build through ``pipeline.process_reel``.
     """
     data = request.get_json(silent=True) or {}
     segments = data.get("segments", [])
@@ -3156,20 +2988,18 @@ def api_reel_direct() -> FlaskResponse:
     _reset_reel_job_state("reel-direct")
 
     titlecards_enabled, titlecard_duration_seconds = _parse_titlecard_request(data)
-    cards_enabled, card_duration = pipeline._resolve_titlecard_options(
-        titlecards_enabled, titlecard_duration_seconds
-    )
 
     # Once the generator runs, _stream_reel_job's worker owns the slot.
     started = {"stream": False}
 
     def stream() -> Iterator[str]:
         started["stream"] = True
-
-        def work(emit_event: Callable[[dict[str, Any]], None]) -> None:
-            build_segment_reel(segments, emit_event, cards_enabled, card_duration)
-
-        yield from _stream_reel_job(work, token=token)
+        yield from _stream_reel_job(
+            lambda emit_event: build_segment_reel(
+                segments, emit_event, titlecards_enabled, titlecard_duration_seconds
+            ),
+            token=token,
+        )
 
     response = ndjson_response(stream())
     response.call_on_close(
@@ -3184,10 +3014,10 @@ def api_job_status() -> FlaskResponse:
 
     A user who navigates from /studio/ to /screenspace/ mid-build aborts the
     original streaming fetch but the worker keeps running (see
-    _stream_process_reel + /api/reel-direct's worker). On return, Studio polls
-    this endpoint to restore the progress bar and Cancel button. Cancel still
-    works because /api/reel/cancel and /api/generate/cancel just set their
-    shared cancel events, which the workers continue to honor.
+    _stream_reel_job). On return, Studio polls this endpoint to restore the
+    progress bar and Cancel button. Cancel still works because /api/reel/cancel
+    and /api/generate/cancel just set their shared cancel events, which the
+    workers continue to honor.
     """
     with _busy_lock:
         reel_busy = _busy_slots["reel"]
@@ -5575,8 +5405,6 @@ def serve_combined_app(
                 on_phase=lambda lib: set_phase("vision_libs")
             )
             set_phase("workspace")
-            # Must precede the build: it unlinks *.json.tmp regardless of age, and
-            # workers atomic-write.
             manifest.sweep_stale_temp_artifacts()
             client = gspread_client
             if client is None and gspread_client_factory is not None:

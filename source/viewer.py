@@ -161,7 +161,8 @@ def _clip_metadata_fields(
         "participant": clip.get("participant", ""),
         "category": clip.get("category", ""),
         "severity": clip.get("severity", ""),
-        "description": clip.get("desc", ""),
+        # Regeneration draws the card from this, so keep the card's own text.
+        "description": clip.get("card_text") or clip.get("desc", ""),
         "cellRow": cell_row,
         "cellCol": cell_col,
         "cellA1": utils.safe_cell_a1(cell_row, cell_col),

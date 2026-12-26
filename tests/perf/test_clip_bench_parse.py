@@ -93,10 +93,10 @@ def test_check_work_requires_clip_count_and_files(tmp_path, make_doc):
     )
     assert clip_bench.check_work("clips-cards", carded, tmp_path) == []
     full = carded
-    # A reel needs one file; its `_reel_part_*` segments are not outputs.
+    # A reel needs one file; its temporary parts are not outputs.
     reel_dir = tmp_path / "reel"
     reel_dir.mkdir()
-    (reel_dir / "_reel_part_0.mp4").write_bytes(b"x")
+    (reel_dir / f"{config.TEMP_ARTIFACT_PREFIX}0.mp4").write_bytes(b"x")
     assert clip_bench.check_work("reel", full, reel_dir) == [
         "0 output files, expected 1"
     ]

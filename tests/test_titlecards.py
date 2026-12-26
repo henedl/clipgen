@@ -9,7 +9,8 @@ import video
 
 
 def test_build_titlecard_frame_uses_png_background_and_scaling(monkeypatch, make_clip):
-    clip = make_clip(desc="My description")
+    # card_text wins over the description cleaned for file names.
+    clip = make_clip(desc="My description_") | {"card_text": "My description?"}
 
     commands = []
 
@@ -30,7 +31,7 @@ def test_build_titlecard_frame_uses_png_background_and_scaling(monkeypatch, make
     assert "assets/titlecard.png" in joined
     assert "scale=1280x720:force_original_aspect_ratio=decrease" in joined
     assert "pad=1280:720:(ow-iw)/2:(oh-ih)/2" in joined
-    assert "drawtext=text='My description'" in joined
+    assert "drawtext=text='My description?'" in joined
 
 
 def test_build_titlecard_frame_uses_black_background_when_no_asset(

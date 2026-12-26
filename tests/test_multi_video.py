@@ -272,6 +272,24 @@ def test_check_source_video_override_plus_list(monkeypatch, tmp_path, make_clip)
     assert "source_timeline" in clip
 
 
+def test_check_source_video_takes_found_paths(monkeypatch, tmp_path, make_clip):
+    """Found paths are used as they are, even with a "+" in the folder name."""
+    _ctx_input_dir(monkeypatch, tmp_path)
+    (tmp_path / "study_P01.mp4").write_text("v")
+    monkeypatch.setattr(
+        pipeline.video,
+        "build_source_timeline",
+        lambda paths: [(p, 5, 0) for p in paths],
+    )
+    paths = ["/C++ study/a.mp4", "/C++ study/b.mp4"]
+    clip = cast(ClipRecord, make_clip() | {"source_paths": paths})
+    assert pipeline._check_source_video(clip, set(), "skip", {}) == paths[0]
+    assert [p for p, _d, _c in clip["source_timeline"]] == paths
+    # None found is final: study_P01.mp4 exists but must not be guessed.
+    clip = cast(ClipRecord, make_clip() | {"source_paths": []})
+    assert pipeline._check_source_video(clip, set(), "skip", {}) is None
+
+
 # ---- Cut mapping + stitch (pipeline) ----
 
 

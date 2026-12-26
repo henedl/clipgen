@@ -1,5 +1,7 @@
 import io
 import json
+import os
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -8,8 +10,10 @@ from _open_sheet import set_sheet
 Flask = pytest.importorskip("flask").Flask
 import config
 import open_sheet
+import pipeline
 import server
 import server_utils
+import titlecards
 import utils
 import itertools
 
@@ -1557,17 +1561,17 @@ def test_api_reel_applies_time_overrides(client, monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_stream(clips, cancel_flag, **kwargs):
+    def fake_build(clips, emit_event, **kwargs):
         captured["times"] = clips[0].get("times")
-        yield json.dumps({"ok": True, "generated": 1, "reels": [{"id": "x"}]}) + "\n"
+        emit_event({"ok": True, "generated": 1, "reels": [{"id": "x"}]})
 
-    monkeypatch.setattr(server, "_stream_process_reel", fake_stream)
+    monkeypatch.setattr(server, "_build_reel", fake_build)
 
     resp = client.post(
         "/studio/api/reel",
         json={"cells": ["P01.5"], "overrides": {"P01.5": [[10, 70]]}},
     )
-    assert resp.status_code == 200
+    assert _drain_ndjson(resp)[-1]["ok"] is True
     assert captured["times"] == [("0:10", "1:10")]
 
 
@@ -2870,7 +2874,7 @@ def test_api_generate_titlecard_options_on_pipeline_error(client, monkeypatch):
 
 
 def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
-    """Reel build forwards per-request titlecard options to the reel stream helper."""
+    """Reel build forwards per-request titlecard options to the reel builder."""
     import types
 
     import config
@@ -2897,21 +2901,16 @@ def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
     def fake_prepare_clip(clip):
         return clip
 
-    def fake_stream_process_reel(
-        clips,
-        cancel_flag,
-        *,
-        titlecards_enabled=None,
-        titlecard_duration_seconds=None,
-        token=None,
+    def fake_build(
+        clips, emit_event, *, titlecards_enabled, titlecard_duration_seconds
     ):
         captured["enabled"] = titlecards_enabled
         captured["duration"] = titlecard_duration_seconds
-        yield json.dumps({"ok": False, "error": "stub"}) + "\n"
+        emit_event({"ok": False, "error": "stub"})
 
     monkeypatch.setattr("spreadsheet.generate_list", fake_generate_list)
     monkeypatch.setattr("files.prepare_clip", fake_prepare_clip)
-    monkeypatch.setattr(server, "_stream_process_reel", fake_stream_process_reel)
+    monkeypatch.setattr(server, "_build_reel", fake_build)
 
     resp = client.post(
         "/studio/api/reel",
@@ -4154,9 +4153,6 @@ def test_api_reel_direct_continues_worker_after_client_disconnect(
     monkeypatch.setattr(server, "_generated_reels", [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
-    monkeypatch.setattr(
-        "files.get_unique_filename", lambda name, file_format=None: name
-    )
 
     concat_blocked = threading.Event()
     allow_finish = threading.Event()
@@ -4203,9 +4199,6 @@ def test_api_reel_direct_cleans_temp_clips_after_disconnect(
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server, "_generated_reels", [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
-    monkeypatch.setattr(
-        "files.get_unique_filename", lambda name, file_format=None: name
-    )
 
     # Track every tempfile that run_ffmpeg "produces".
     created_temps: list[str] = []
@@ -4262,9 +4255,6 @@ def test_api_reel_direct_explicit_cancel_still_works(client, monkeypatch, tmp_pa
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server, "_generated_reels", [])
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
-    monkeypatch.setattr(
-        "files.get_unique_filename", lambda name, file_format=None: name
-    )
 
     started = threading.Event()
 
@@ -4294,6 +4284,7 @@ def test_api_reel_direct_explicit_cancel_still_works(client, monkeypatch, tmp_pa
     final = json.loads(resp.data.decode().strip().split("\n")[-1])
     assert final.get("cancelled") is True
     assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert os.listdir(tmp_path) == []
 
 
 def test_api_generate_persists_artifacts_after_disconnect(
@@ -5032,16 +5023,13 @@ def test_api_reel_direct_wraps_segments_when_titlecards_enabled(
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
     monkeypatch.setattr("video.concatenate_clips", lambda *a, **kw: True)
-    monkeypatch.setattr(
-        "files.get_unique_filename", lambda name, file_format=None: name
-    )
 
     wrap_calls: list[dict] = []
 
     def fake_wrap(clip, clip_path, *, resolution=None, **kwargs):
         wrap_calls.append(
             {
-                "desc": clip.get("desc"),
+                "text": clip.get("card_text"),
                 "resolution": resolution,
                 "duration": kwargs.get("titlecard_duration_seconds"),
                 "enabled": kwargs.get("titlecards_enabled"),
@@ -5076,13 +5064,14 @@ def test_api_reel_direct_wraps_segments_when_titlecards_enabled(
     _drain_ndjson(resp)
     assert _poll_until(lambda: server._busy_slots["reel"] is False)
     assert len(wrap_calls) == 2
+    wrap_calls.sort(key=lambda call: call["text"])  # cut side by side
     assert wrap_calls[0]["duration"] == 3
     assert wrap_calls[0]["enabled"] is True
     # No forced resolution: wrap_clip_with_cards probes the cut clip itself, so a
     # span cut from a later source part is wrapped at that part's resolution.
     assert wrap_calls[0]["resolution"] is None
-    assert wrap_calls[0]["desc"] == "first"
-    assert wrap_calls[1]["desc"] == "second"
+    assert wrap_calls[0]["text"] == "first"
+    assert wrap_calls[1]["text"] == "second"
 
 
 def test_api_reel_direct_skips_wrap_when_titlecards_disabled(
@@ -5097,9 +5086,6 @@ def test_api_reel_direct_skips_wrap_when_titlecards_disabled(
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
     monkeypatch.setattr("video.concatenate_clips", lambda *a, **kw: True)
-    monkeypatch.setattr(
-        "files.get_unique_filename", lambda name, file_format=None: name
-    )
 
     wrap_calls: list[dict] = []
     monkeypatch.setattr(
@@ -5131,9 +5117,6 @@ def test_api_reel_direct_clears_endcard_cache(client, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
     monkeypatch.setattr("video.concatenate_clips", lambda *a, **kw: True)
-    monkeypatch.setattr(
-        "files.get_unique_filename", lambda name, file_format=None: name
-    )
 
     clear_calls = []
     monkeypatch.setattr("titlecards.clear_endcard_cache", lambda: clear_calls.append(1))
@@ -5146,6 +5129,126 @@ def test_api_reel_direct_clears_endcard_cache(client, monkeypatch, tmp_path):
     _drain_ndjson(resp)
     assert _poll_until(lambda: server._busy_slots["reel"] is False)
     assert len(clear_calls) == 1
+
+
+def _reel_direct_env(monkeypatch, tmp_path, *names):
+    """Fake cuts and joins for /api/reel-direct; returns the joined parts' spans.
+
+    Each fake part holds its source and span as text, so a join shows what was
+    cut and in which order.
+    """
+    inputs, out = tmp_path / "in", tmp_path / "out"
+    inputs.mkdir()
+    out.mkdir()
+    for name in names:
+        (inputs / name).write_bytes(b"x")
+    monkeypatch.setattr(config, "INPUT_DIR", str(inputs))
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(out))
+    monkeypatch.setattr(server, "_effective_study", lambda: "study")
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
+    monkeypatch.setattr(
+        server,
+        "_resolve_intake_video_paths",
+        lambda p: [str(inputs / n) for n in names if f"_{p}" in n],
+    )
+    joined: list[list[str]] = []
+
+    def cut(*, input_file, output_file, start_pos, end_pos, **_kw):
+        name = os.path.basename(input_file)
+        Path(output_file).write_text(f"{name} {start_pos} {end_pos}")
+        return True
+
+    def join(paths, output_file, **_kw):
+        joined.append([Path(p).read_text() for p in paths])
+        Path(output_file).write_text(" + ".join(joined[-1]))
+        return True
+
+    monkeypatch.setattr("video.run_ffmpeg", cut)
+    monkeypatch.setattr("video.concatenate_clips", join)
+    server._reel_cancel_event.clear()
+    return joined
+
+
+def _post_reel_direct(client, *segments, **body):
+    """Build a reel of ``(participant, start, end, desc)`` items; its last line."""
+    keys = ("participant", "start", "end", "desc")
+    body["segments"] = [dict(zip(keys, s, strict=True)) for s in segments]
+    body.setdefault("titlecards_enabled", False)
+    lines = _drain_ndjson(client.post("/studio/api/reel-direct", json=body))
+    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    return lines[-1]
+
+
+def test_reel_direct_keeps_panel_order_and_fractions(client, monkeypatch, tmp_path):
+    """Parts join in the order sent, cut to the millisecond."""
+    joined = _reel_direct_env(monkeypatch, tmp_path, "study_P01.mp4", "study_P02.mp4")
+    final = _post_reel_direct(
+        client,
+        ("P02", 83.45, 85.125, "from Composer"),
+        ("P01", 0.2, 0.4, "from the sheet"),
+        ("P02", 5, 9, "whole seconds"),
+    )
+    assert final["ok"] is True
+    assert joined == [
+        [
+            "study_P02.mp4 0:01:23.450 0:01:25.125",
+            "study_P01.mp4 0:00:00.200 0:00:00.400",
+            "study_P02.mp4 0:00:05 0:00:09",
+        ]
+    ]
+    assert os.listdir(tmp_path / "out") == ["study intake reel.mp4"]
+
+
+def test_make_segment_reel_credits_its_maker(client, monkeypatch, tmp_path):
+    """An agent's reel is recorded under the agent's name."""
+    _reel_direct_env(monkeypatch, tmp_path, "study_P01.mp4")
+    span = {"participant": "P01", "start": 1.5, "end": 2, "desc": "quote"}
+    reel = server.make_segment_reel([span], False, "agent:helper")
+    assert reel["created_by"] == "agent:helper"
+    assert server._generated_reels == [reel]
+
+
+def test_reel_direct_can_be_regenerated(client, monkeypatch, tmp_path):
+    """The record holds each part, so a regeneration repeats its cuts and cards."""
+    joined = _reel_direct_env(
+        monkeypatch, tmp_path, "study_P01.mp4", "study_P02-1.mp4", "study_P02-2.mp4"
+    )
+    monkeypatch.setattr(
+        "video.build_source_timeline",
+        lambda paths: [(p, 6, 6 * i) for i, p in enumerate(paths)],
+    )
+    monkeypatch.setattr(
+        "titlecards._build_card_frame",
+        lambda *, drawtext_filter, **_kw: drawtext_filter,
+    )
+
+    def add_card(clip, path, **_kw):
+        card = titlecards.build_titlecard_frame(clip, "16x16")
+        Path(path).write_text(f"{card} {Path(path).read_text()}")
+        return (True, True)
+
+    monkeypatch.setattr("titlecards.wrap_clip_with_cards", add_card)
+    segments = [
+        ("P02", 4.25, 7.75, "[P02] across: two files?"),
+        ("P01", 10.4, 11.65, "What's 50%?"),
+    ]
+    final = _post_reel_direct(client, *segments, titlecards_enabled=True)
+    (reel,) = final["reels"]
+    assert server._generated_reels == [reel]
+    assert (reel["source"], reel["description"]) == (
+        "intake",
+        "Intake reel (2 segments)",
+    )
+    assert [
+        (c["participant"], c["start"], c["end"], c["description"])
+        for c in reel["components"]
+    ] == segments
+    built = joined[-1]
+    assert "study_P02-1.mp4 0:00:04.250 0:00:06 + study_P02-2.mp4" in built[0]
+
+    assert pipeline.regenerate_from_manifest([], [reel]) == 1
+    assert joined[-1] == built
+    assert os.listdir(tmp_path / "out") == [reel["file"]]
 
 
 # ── Card scrubber media endpoints (opt-in hover scrub) ──────────────────────
@@ -5469,7 +5572,7 @@ def test_reel_direct_aborts_on_segment_without_video(client, monkeypatch, tmp_pa
     assert _poll_until(lambda: server._busy_slots["reel"] is False)
     final = lines[-1]
     assert final["ok"] is False
-    assert final["failedSegments"] == ["gone — no video for P09"]
+    assert final["failedSegments"] == ["P09 gone — source video not found"]
     concat.assert_not_called()
 
 

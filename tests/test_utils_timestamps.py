@@ -50,6 +50,10 @@ def test_timestamp_to_seconds_valid_and_invalid():
     assert utils.timestamp_to_seconds("  00:05  ") == 5.0
     assert utils.timestamp_to_seconds("") is None
     assert utils.timestamp_to_seconds("not-a-time") is None
+    # Seconds pass through; fractions in text still do not parse.
+    assert utils.timestamp_to_seconds(83.45) == 83.45
+    assert utils.timestamp_to_seconds(0) == 0.0
+    assert utils.timestamp_to_seconds("0:01:23.450") is None
 
 
 def test_timestamp_to_seconds_allows_minutes_over_59_in_mmss():

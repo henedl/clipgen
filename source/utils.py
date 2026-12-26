@@ -97,7 +97,7 @@ class ClipRecord(TypedDict, total=False):
     Always present after _make_clip_record: cell, desc, study, participant, category.
     Added by prepare_clip: times, cell_annotations, segment_annotations.
     Optionally set before prepare_clip: selected_segment_indexes, timestamp_baseline,
-    source_filename.
+    source_filename, source_paths, card_text.
     """
 
     cell: Any  # gspread.Cell or ExcelSheetAdapter equivalent
@@ -107,8 +107,13 @@ class ClipRecord(TypedDict, total=False):
     category: str
     severity: str
     source_filename: str
+    # Videos already found, in order; beats source_filename. Empty means none.
+    source_paths: list[str]
+    # Titlecard text as written; desc is cleaned for file names.
+    card_text: str
     timestamp_baseline: str
-    times: list[tuple[str, str]]
+    # Timestamp text, or seconds when the span has fractions.
+    times: list[tuple[Any, Any]]
     cell_annotations: list[str]
     segment_annotations: dict[str, list[int]]
     selected_segment_indexes: list[int]
@@ -1317,15 +1322,18 @@ def parse_cell_annotations(
     return (" ".join(cleaned_tokens), segment_annotations, cell_annotations)
 
 
-def timestamp_to_seconds(ts_str: str) -> float | None:
+def timestamp_to_seconds(ts_str: str | float) -> float | None:
     """Convert MM:SS or HH:MM:SS timestamp string to seconds.
 
     Args:
-        ts_str: Timestamp string in MM:SS or HH:MM:SS format
+        ts_str: Timestamp string in MM:SS or HH:MM:SS format, or seconds,
+            which pass through
 
     Returns:
         Total seconds as float, or None if the timestamp cannot be parsed.
     """
+    if isinstance(ts_str, (int, float)):
+        return float(ts_str)
     ts = (ts_str or "").strip()
     if not ts:
         return None

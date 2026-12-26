@@ -222,6 +222,7 @@ def _check_source_video(
     suffix (``study_P01-1.mp4``, ``study_P01-2.mp4``).
 
     Resolution order:
+    - ``source_paths`` present → those files as they are; empty → skip clip.
     - Override present → resolve each plus-separated part; any missing → skip clip.
     - No override → the plain patterned name (``config.SOURCE_FILENAME_PATTERN``,
       default ``{study}_{participant}.mp4``) wins when present (single video).
@@ -239,7 +240,11 @@ def _check_source_video(
     )
 
     resolved: list[str] = []
-    if override:
+    if "source_paths" in clip:
+        resolved = clip["source_paths"]
+        if not resolved:
+            return None
+    elif override:
         for name in names:
             one = _resolve_one_source(name, missing_videos, skip_detail, fuzzy_matches)
             if one is None:
@@ -433,8 +438,7 @@ def cut_global_range(
     Returns the source-reference fields for the artifact —
     ``{sourceVideo (basename), localStart, localEnd}`` plus ``parts`` for a
     stitched span — or ``None`` on failure (caller releases the reservation).
-    Used by the Studio intake (single clip + intake reel); mirrors the artifact
-    contract the main clip pipeline writes.
+    Shared by the clip pipeline and Studio's intake clips.
     """
     if timeline is None:
         ok = video.run_ffmpeg(
@@ -577,7 +581,7 @@ def _process_single_clip_segments(
     Args:
         clip: Prepared clip dict with 'times', 'category', 'study', 'participant', 'desc'
         base_video: Path to source video file
-        filename_prefix: Prefix for output filename (e.g. '_reel_part_' for reel)
+        filename_prefix: Names the output by itself, for temporary reel parts
         collect_paths: If True, return list of (output_path, time_index) pairs; otherwise return empty list
         enforce_size: If True (default), compress each final clip to config.MAX_FILESIZE_MB
             after the titlecard wrap. Pass False for intermediate cuts (e.g. reel parts)
@@ -613,7 +617,11 @@ def _process_single_clip_segments(
     severity_tag = (
         f"[{clip['severity']}]" if include_severity and clip.get("severity") else ""
     )
-    template = f"{filename_prefix}[{clip['category']}]{severity_tag} {clip['study']} {clip['participant']} {clip['desc']}{file_extension}"
+    # Parts carry no text: a line break in a name breaks ffmpeg's concat list.
+    template = (
+        filename_prefix
+        or f"[{clip['category']}]{severity_tag} {clip['study']} {clip['participant']} {clip['desc']}"
+    ) + file_extension
 
     cards_enabled, card_duration = _resolve_titlecard_options(
         titlecards_enabled, titlecard_duration_seconds
@@ -1366,7 +1374,7 @@ def _process_reel(
         _, segment_paths, cards_applied = _process_single_clip_segments(
             clip,
             base_video,
-            filename_prefix="_reel_part_",
+            filename_prefix=config.TEMP_ARTIFACT_PREFIX,
             collect_paths=True,
             enforce_size=False,  # parts are concatenated into an uncapped reel
             cancel_flag=cancel_flag,
@@ -1428,6 +1436,7 @@ def _process_reel(
         for segment_paths, _, _, _ in all_results:
             for entry in segment_paths:
                 files.release_reservation(entry[0])
+        files.release_reservation(output_file)
         return (0, [])
 
     # Assemble ordered paths and components from per-clip results
@@ -1814,7 +1823,9 @@ def _regenerate_reel(
         tasks.append((comp, pieces))
 
     names = [
-        files.get_unique_filename(f"_reel_part_{i + 1}{config.FILEFORMAT}")
+        files.get_unique_filename(
+            f"{config.TEMP_ARTIFACT_PREFIX}{i + 1}{config.FILEFORMAT}"
+        )
         for i in range(len(tasks))
     ]
 

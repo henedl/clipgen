@@ -1,4 +1,5 @@
 import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -259,7 +260,7 @@ def test_process_reel_concatenates_and_cleans_temp_parts(monkeypatch, make_clip)
     generated_parts = []
 
     def unique_name(_template, file_format=None):
-        next_name = f"_reel_part_{len(generated_parts) + 1}{file_format or '.mp4'}"
+        next_name = f"clipgen_tmp_{len(generated_parts) + 1}{file_format or '.mp4'}"
         generated_parts.append(next_name)
         return next_name
 
@@ -307,7 +308,7 @@ def test_process_reel_returns_zero_when_no_segments_generated(monkeypatch, make_
     monkeypatch.setattr(
         pipeline.files,
         "get_unique_filename",
-        lambda *_args, **_kwargs: "_reel_part_1.mp4",
+        lambda *_args, **_kwargs: "clipgen_tmp_1.mp4",
     )
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_kwargs: False)
     monkeypatch.setattr(pipeline.Path, "is_file", lambda self: True)
@@ -411,7 +412,7 @@ def test_resolve_clip_workers(monkeypatch):
 
 
 def _stop_mid_run(monkeypatch, tmp_path):
-    """Two workers, real files: clip "one" ends first, the others after a Stop."""
+    """Two workers, real files: the first cut ends first, the rest after a Stop."""
     from _concurrency import WAIT
 
     input_dir = tmp_path / "in"
@@ -430,7 +431,7 @@ def _stop_mid_run(monkeypatch, tmp_path):
     def run_ffmpeg(*, output_file, **_kwargs):
         started.append(output_file)
         pipeline.Path(output_file).write_bytes(b"cut")
-        if " one." in output_file:
+        if output_file == started[0]:
             assert second_started.wait(WAIT), "no second clip started"
         else:
             second_started.set()
@@ -454,8 +455,7 @@ def test_stopped_process_clips_returns_every_file_it_cut(
 
     def stop_after_first(clip, *args, **kwargs):
         result = cut_one(clip, *args, **kwargs)
-        if clip["desc"] == "one":
-            stop.set()
+        stop.set()
         return result
 
     monkeypatch.setattr(pipeline, "_process_single_clip_segments", stop_after_first)
@@ -480,8 +480,12 @@ def test_stopped_reel_deletes_every_part(monkeypatch, tmp_path, make_clip):
         if event["phase"] == "clip_done":
             stop.set()
 
+    # A caller's reserved name goes too, not just the parts.
     result = pipeline.process_reel(
-        clips, cancel_flag=stop.is_set, progress_cb=stop_after_first
+        clips,
+        output_file=pipeline.files.get_unique_filename("named.mp4"),
+        cancel_flag=stop.is_set,
+        progress_cb=stop_after_first,
     )
     assert result == (0, [])
     assert list(output_dir.iterdir()) == []
@@ -846,7 +850,7 @@ def test_process_clips_compresses_after_titlecard_wrap(monkeypatch, make_clip):
     assert order == ["wrap", "enforce"]
 
 
-def test_reel_part_cut_is_not_size_capped(monkeypatch, make_clip):
+def testclipgen_tmp_cut_is_not_size_capped(monkeypatch, make_clip):
     """Reel parts (enforce_size=False) skip compression; the cap applies to the reel-less final clip only."""
     monkeypatch.setattr(config, "MAX_FILESIZE_MB", 50)
     monkeypatch.setattr(
@@ -1314,7 +1318,7 @@ def test_process_reel_forwards_cancel_and_titlecard_options_to_segments(
 
     def fake_segments(*_args, **kwargs):
         captured.update(kwargs)
-        return (1, [("_reel_part_1.mp4", 0)], True)
+        return (1, [("clipgen_tmp_1.mp4", 0)], True)
 
     monkeypatch.setattr(pipeline, "_process_single_clip_segments", fake_segments)
     monkeypatch.setattr(pipeline.video, "concatenate_clips", lambda *_a, **_k: True)
@@ -1638,7 +1642,7 @@ def test_process_reel_records_cards_that_actually_landed(monkeypatch, make_clip)
     monkeypatch.setattr(
         pipeline,
         "_process_single_clip_segments",
-        lambda *_a, **_k: (1, [("_reel_part_1.mp4", 0)], False),
+        lambda *_a, **_k: (1, [("clipgen_tmp_1.mp4", 0)], False),
     )
     generated, records = pipeline.process_reel(
         [raw_clip], output_file="reel.mp4", titlecards_enabled=True
@@ -1651,7 +1655,7 @@ def test_process_reel_records_cards_that_actually_landed(monkeypatch, make_clip)
     monkeypatch.setattr(
         pipeline,
         "_process_single_clip_segments",
-        lambda *_a, **_k: (1, [("_reel_part_2.mp4", 0)], True),
+        lambda *_a, **_k: (1, [("clipgen_tmp_2.mp4", 0)], True),
     )
     _generated, records = pipeline.process_reel(
         [raw_clip], output_file="reel2.mp4", titlecards_enabled=True
@@ -1686,6 +1690,20 @@ def test_process_reel_aborts_cleanly_when_a_clip_raises(monkeypatch, make_clip):
     assert len(failed) == 1 and "disk full" in failed[0]["failures"][0]
 
 
+def test_reel_parts_carry_no_clip_text(monkeypatch, make_clip, tmp_path):
+    """A line break in a cell once broke the concat list, and with it the reel."""
+    monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+    (tmp_path / "study_P01.mp4").write_bytes(b"x")
+    monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_k: True)
+    concat = Mock(return_value=True)
+    monkeypatch.setattr(pipeline.video, "concatenate_clips", concat)
+    clip = make_clip(desc="first line\nsecond line")
+    assert pipeline.process_reel([clip], titlecards_enabled=False)[0] == 1
+    (part,) = concat.call_args.args[0]
+    assert Path(part).name == f"{config.TEMP_ARTIFACT_PREFIX}.mp4"
+
+
 def test_process_reel_marks_parts_whose_cards_soft_failed(monkeypatch, make_clip):
     """Each reel component records whether its own part got cards."""
     clips = [make_clip(row=3, col=2), make_clip(row=4, col=2)]
@@ -1700,7 +1718,7 @@ def test_process_reel_marks_parts_whose_cards_soft_failed(monkeypatch, make_clip
     monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 1)
 
     def fake_segments(clip, _base, *, uncarded_paths=None, **_k):
-        path = f"_reel_part_{clip['cell'].row}.mp4"
+        path = f"clipgen_tmp_{clip['cell'].row}.mp4"
         if clip["cell"].row == 4 and uncarded_paths is not None:
             uncarded_paths.add(path)  # this part's wrap soft-failed
             return (1, [(path, 0)], False)

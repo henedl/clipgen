@@ -389,7 +389,9 @@ def build_titlecard_frame(
         resolution=resolution,
         background_path=background_path,
         label="titlecard",
-        drawtext_filter=_build_drawtext_filter(str(clip.get("desc", ""))),
+        drawtext_filter=_build_drawtext_filter(
+            str(clip.get("card_text") or clip.get("desc", ""))
+        ),
         allow_color_fallback=allow_color,
         fill_color=fill_color,
         cancel_flag=cancel_flag,
