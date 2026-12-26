@@ -259,7 +259,7 @@ def test_process_reel_concatenates_and_cleans_temp_parts(monkeypatch, make_clip)
     generated_parts = []
 
     def unique_name(_template, file_format=None):
-        next_name = f"_reel_part_{len(generated_parts) + 1}{file_format or '.mp4'}"
+        next_name = f"clipgen_tmp_{len(generated_parts) + 1}{file_format or '.mp4'}"
         generated_parts.append(next_name)
         return next_name
 
@@ -307,7 +307,7 @@ def test_process_reel_returns_zero_when_no_segments_generated(monkeypatch, make_
     monkeypatch.setattr(
         pipeline.files,
         "get_unique_filename",
-        lambda *_args, **_kwargs: "_reel_part_1.mp4",
+        lambda *_args, **_kwargs: "clipgen_tmp_1.mp4",
     )
     monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_kwargs: False)
     monkeypatch.setattr(pipeline.Path, "is_file", lambda self: True)
@@ -846,7 +846,7 @@ def test_process_clips_compresses_after_titlecard_wrap(monkeypatch, make_clip):
     assert order == ["wrap", "enforce"]
 
 
-def test_reel_part_cut_is_not_size_capped(monkeypatch, make_clip):
+def testclipgen_tmp_cut_is_not_size_capped(monkeypatch, make_clip):
     """Reel parts (enforce_size=False) skip compression; the cap applies to the reel-less final clip only."""
     monkeypatch.setattr(config, "MAX_FILESIZE_MB", 50)
     monkeypatch.setattr(
@@ -1314,7 +1314,7 @@ def test_process_reel_forwards_cancel_and_titlecard_options_to_segments(
 
     def fake_segments(*_args, **kwargs):
         captured.update(kwargs)
-        return (1, [("_reel_part_1.mp4", 0)], True)
+        return (1, [("clipgen_tmp_1.mp4", 0)], True)
 
     monkeypatch.setattr(pipeline, "_process_single_clip_segments", fake_segments)
     monkeypatch.setattr(pipeline.video, "concatenate_clips", lambda *_a, **_k: True)
@@ -1638,7 +1638,7 @@ def test_process_reel_records_cards_that_actually_landed(monkeypatch, make_clip)
     monkeypatch.setattr(
         pipeline,
         "_process_single_clip_segments",
-        lambda *_a, **_k: (1, [("_reel_part_1.mp4", 0)], False),
+        lambda *_a, **_k: (1, [("clipgen_tmp_1.mp4", 0)], False),
     )
     generated, records = pipeline.process_reel(
         [raw_clip], output_file="reel.mp4", titlecards_enabled=True
@@ -1651,7 +1651,7 @@ def test_process_reel_records_cards_that_actually_landed(monkeypatch, make_clip)
     monkeypatch.setattr(
         pipeline,
         "_process_single_clip_segments",
-        lambda *_a, **_k: (1, [("_reel_part_2.mp4", 0)], True),
+        lambda *_a, **_k: (1, [("clipgen_tmp_2.mp4", 0)], True),
     )
     _generated, records = pipeline.process_reel(
         [raw_clip], output_file="reel2.mp4", titlecards_enabled=True
@@ -1700,7 +1700,7 @@ def test_process_reel_marks_parts_whose_cards_soft_failed(monkeypatch, make_clip
     monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 1)
 
     def fake_segments(clip, _base, *, uncarded_paths=None, **_k):
-        path = f"_reel_part_{clip['cell'].row}.mp4"
+        path = f"clipgen_tmp_{clip['cell'].row}.mp4"
         if clip["cell"].row == 4 and uncarded_paths is not None:
             uncarded_paths.add(path)  # this part's wrap soft-failed
             return (1, [(path, 0)], False)

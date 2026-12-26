@@ -582,7 +582,7 @@ def _process_single_clip_segments(
     Args:
         clip: Prepared clip dict with 'times', 'category', 'study', 'participant', 'desc'
         base_video: Path to source video file
-        filename_prefix: Prefix for output filename (e.g. '_reel_part_' for reel)
+        filename_prefix: Prefix for output filename (the temp prefix for reel parts)
         collect_paths: If True, return list of (output_path, time_index) pairs; otherwise return empty list
         enforce_size: If True (default), compress each final clip to config.MAX_FILESIZE_MB
             after the titlecard wrap. Pass False for intermediate cuts (e.g. reel parts)
@@ -1371,7 +1371,7 @@ def _process_reel(
         _, segment_paths, cards_applied = _process_single_clip_segments(
             clip,
             base_video,
-            filename_prefix="_reel_part_",
+            filename_prefix=config.TEMP_ARTIFACT_PREFIX,
             collect_paths=True,
             enforce_size=False,  # parts are concatenated into an uncapped reel
             cancel_flag=cancel_flag,
@@ -1819,7 +1819,9 @@ def _regenerate_reel(
         tasks.append((comp, pieces))
 
     names = [
-        files.get_unique_filename(f"_reel_part_{i + 1}{config.FILEFORMAT}")
+        files.get_unique_filename(
+            f"{config.TEMP_ARTIFACT_PREFIX}{i + 1}{config.FILEFORMAT}"
+        )
         for i in range(len(tasks))
     ]
 

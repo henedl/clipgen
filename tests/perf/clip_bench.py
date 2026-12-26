@@ -154,7 +154,9 @@ def check_work(scenario: str, doc: dict[str, Any], out_dir: Path) -> list[str]:
                 f"{compressed} compress passes, expected >= {EXPECTED_CLIPS}"
                 " (clips under the 100 KB cap?)"
             )
-    outputs = [p for p in out_dir.rglob("*.mp4") if not p.name.startswith("_")]
+    # Temp parts are not outputs; clipgen_tmp_ is config.TEMP_ARTIFACT_PREFIX.
+    temp = ("_", "clipgen_tmp_")
+    outputs = [p for p in out_dir.rglob("*.mp4") if not p.name.startswith(temp)]
     expected = 1 if scenario == "reel" else EXPECTED_CLIPS
     if len(outputs) < expected:
         reasons.append(f"{len(outputs)} output files, expected {expected}")
