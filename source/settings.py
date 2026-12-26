@@ -398,24 +398,15 @@ def revert_unsupported() -> None:
     ``cli.main`` checks flags and defaults before the saved file loads. By now
     the server is starting, so this warns instead of exiting.
     """
-    webp_names = [
-        name
-        for name in ("SCREENSHOT_FORMAT", "GIF_FORMAT")
-        if str(getattr(config, name)).lower() == ".webp"
-    ]
-    if webp_names and not video.check_webp_support():
+    for name in video.FORMAT_SETTINGS:
+        ext = getattr(config, name)
+        missing = video.missing_encoder(ext)
+        if missing is None:
+            continue
         with config.SETTINGS_LOCK:
-            for name in webp_names:
-                setattr(config, name, config.SETTING_DEFAULTS[name])
+            setattr(config, name, config.SETTING_DEFAULTS[name])
         utils.warning_print(
-            f"{', '.join(webp_names)} set to .webp but ffmpeg lacks libwebp; "
-            f"reverting to the default format."
-        )
-    if config.GIF_FORMAT.lower() == ".webm" and not video.check_vp9_support():
-        with config.SETTINGS_LOCK:
-            config.GIF_FORMAT = config.SETTING_DEFAULTS["GIF_FORMAT"]
-        utils.warning_print(
-            "GIF_FORMAT set to .webm but ffmpeg lacks libvpx-vp9; "
+            f"{name} set to {ext} but ffmpeg lacks {missing[1]}; "
             "reverting to the default format."
         )
     if (
@@ -498,22 +489,17 @@ def _reset(directive: Any) -> tuple[dict[str, Any], str | None, dict[str, Any]]:
 
 def _refuse_unsupported(values: dict[str, Any]) -> tuple[str, str] | None:
     """The setting and message for a choice this ffmpeg can't carry out."""
-    for name in ("SCREENSHOT_FORMAT", "GIF_FORMAT"):
-        if name not in values:
-            continue
-        new_value = str(values[name]).lower()
+    for name in video.FORMAT_SETTINGS:
+        ext = str(values.get(name, "")).lower()
         # A stored value must not block edits to other settings.
-        if new_value == str(getattr(config, name)).lower():
+        if ext == getattr(config, name):
             continue
-        if new_value == ".webp" and not video.check_webp_support():
+        missing = video.missing_encoder(ext)
+        if missing is not None:
+            label, encoder, library = missing
             return name, (
-                f"WebP not available: ffmpeg has no libwebp encoder. "
-                f"Install an ffmpeg build with libwebp to set {name} to .webp."
-            )
-        if new_value == ".webm" and not video.check_vp9_support():
-            return name, (
-                f"WebM not available: ffmpeg has no libvpx-vp9 encoder. "
-                f"Install an ffmpeg build with libvpx to set {name} to .webm."
+                f"{label} not available: ffmpeg has no {encoder} encoder. "
+                f"Install an ffmpeg build with {library} to set {name} to {ext}."
             )
     off = config.CARD_IMAGE_NONE
     if (

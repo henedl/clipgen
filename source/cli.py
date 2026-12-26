@@ -1658,30 +1658,16 @@ def main() -> None:
     if not video.check_ffmpeg_tools_available():
         sys.exit(1)
 
-    webp_formats = [
-        name
-        for name, value in (
-            ("SCREENSHOT_FORMAT", config.SCREENSHOT_FORMAT),
-            ("GIF_FORMAT", config.GIF_FORMAT),
-        )
-        if value.lower() == ".webp"
-    ]
-    if webp_formats and not video.check_webp_support():
+    for name in video.FORMAT_SETTINGS:
+        missing = video.missing_encoder(getattr(config, name))
+        if missing is None:
+            continue
+        label, encoder, library = missing
         utils.fatal_startup_error(
-            "WebP output is configured but ffmpeg lacks libwebp support.",
+            f"{label} output is configured but ffmpeg lacks {encoder} support.",
             [
-                f"Affected config: {', '.join(webp_formats)}",
-                "Install an ffmpeg build with libwebp, or change the format(s) back to .png/.jpg/.gif in config.py.",
-            ],
-        )
-        sys.exit(1)
-
-    if config.GIF_FORMAT.lower() == ".webm" and not video.check_vp9_support():
-        utils.fatal_startup_error(
-            "WebM output is configured but ffmpeg lacks libvpx-vp9 support.",
-            [
-                "Affected config: GIF_FORMAT",
-                "Install an ffmpeg build with libvpx, or change GIF_FORMAT back to .gif/.webp in config.py.",
+                f"Affected setting: {name}",
+                f"Install an ffmpeg build with {library}, or pick another format.",
             ],
         )
         sys.exit(1)

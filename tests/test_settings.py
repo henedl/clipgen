@@ -10,6 +10,7 @@ import cli
 import config
 import settings
 import start_settings
+import video
 
 _READ_BY_BOTH = (
     "AI_ENABLED",
@@ -100,3 +101,53 @@ def test_a_card_flag_takes_only_images(tmp_path, monkeypatch):
         None,
     )
     assert settings.parse_text("TITLECARD_IMAGE", "notes.txt")[0] is False
+
+
+_FORMATS = [
+    ("SCREENSHOT_FORMAT", ".webp", "libwebp"),
+    ("GIF_FORMAT", ".webp", "libwebp"),
+    ("GIF_FORMAT", ".webm", "libvpx-vp9"),
+]
+
+
+@pytest.fixture
+def bare_ffmpeg(monkeypatch):
+    """An ffmpeg without the WebP and WebM encoders."""
+    monkeypatch.setattr(video, "check_webp_support", lambda: False)
+    monkeypatch.setattr(video, "check_vp9_support", lambda: False)
+
+
+@pytest.mark.parametrize("name, ext, encoder", _FORMATS)
+def test_a_saved_format_ffmpeg_lacks_falls_back(
+    bare_ffmpeg, capsys, name, ext, encoder
+):
+    _save(**{name: ext})
+    settings.load()
+    settings.revert_unsupported()
+    assert getattr(config, name) == config.SETTING_DEFAULTS[name]
+    assert encoder in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name, ext, encoder", _FORMATS)
+def test_a_new_format_ffmpeg_lacks_is_refused(bare_ffmpeg, name, ext, encoder):
+    applied, error, extra = settings.apply({"settings": {name: ext}}, local=True)
+    assert applied == {}
+    assert error is not None and encoder in error
+    assert extra == {"setting": name}
+    # Already stored: it must not block saving something else.
+    setattr(config, name, ext)
+    change = {"settings": {name: ext, "WEBP_QUALITY": 70}}
+    assert settings.apply(change, local=True)[1] is None
+
+
+@pytest.mark.parametrize("name, ext, encoder", _FORMATS)
+def test_a_format_flag_ffmpeg_lacks_stops_the_run(
+    bare_ffmpeg, monkeypatch, capsys, name, ext, encoder
+):
+    monkeypatch.setattr(video, "check_ffmpeg_tools_available", lambda: True)
+    argv = ["clipgen.py", "--gallery", "--no-input", "--set", f"{name}={ext}"]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 1
+    assert encoder in capsys.readouterr().out

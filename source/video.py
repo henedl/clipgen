@@ -383,6 +383,19 @@ def check_vp9_support() -> bool:
     return _vp9_support_cache
 
 
+# The settings that pick an output format this ffmpeg may not write.
+FORMAT_SETTINGS = ("SCREENSHOT_FORMAT", "GIF_FORMAT")
+
+
+def missing_encoder(ext: str) -> tuple[str, str, str] | None:
+    """What ffmpeg lacks to write *ext*: format label, encoder, library to install."""
+    if ext == ".webp" and not check_webp_support():
+        return "WebP", "libwebp", "libwebp"
+    if ext == ".webm" and not check_vp9_support():
+        return "WebM", "libvpx-vp9", "libvpx"
+    return None
+
+
 def check_videotoolbox_support() -> bool:
     """Return True when ffmpeg can encode H.264 via Apple's VideoToolbox.
 
@@ -404,11 +417,7 @@ def resolve_video_encoder() -> str:
 
     Honors ``config.FFMPEG_VIDEO_ENCODER``: ``"auto"`` prefers VideoToolbox when
     it is available, an explicit ``"h264_videotoolbox"`` warns once and degrades
-    if unsupported, and anything else (including ``"libx264"`` and a junk value)
-    means libx264. The junk case is real: ``select`` settings are coerced with
-    ``str()`` and not validated against their options list
-    (``server._coerce_studio_setting``), so an unknown value must degrade quietly
-    rather than raise mid-encode.
+    if unsupported, and anything else means libx264.
 
     A runtime failure (``_hw_encode_failed``) is session-sticky for **both**
     hardware modes, not just ``"auto"``. On hardware that lists the encoder but
