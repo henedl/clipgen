@@ -725,20 +725,6 @@
     return cells;
   }
 
-  // Newer screenshots and GIFs must not undo a clip's trim, so only clips count.
-  function trimOverrides(pid, artifacts) {
-    var entries = [];
-    ((state.sheetData && state.sheetData.rows) || []).forEach(function (row) {
-      var cell = row.cells[pid];
-      if (!cell || !cell.valid) return;
-      entries = entries.concat(window.ClipgenOverview.expandCellToSegments({
-        participant: pid, row: row.rowNum, timestamp: cell.value,
-      }));
-    });
-    keepTrims(entries, artifacts.filter(function (a) { return a.type === "clip"; }));
-    return buildCellOverrides(entries);
-  }
-
   function loadClips(pid, g) {
     apiGet("../studio/api/manifest")
       .then(function (data) {
@@ -783,7 +769,7 @@
         takeSnapshot();
         cells = sheetCellsFor(pid);
         rpState.clipsTotal = cells.length;
-        var overrides = trimOverrides(pid, loaded[1].artifacts || []);
+        var overrides = window.ClipgenOverview.trimOverrides(pid, loaded[1].artifacts || []);
         var body = { cells: cells, format: "clip" };
         if (Object.keys(overrides).length) body.overrides = overrides;
         return apiPostNDJSON("../studio/api/generate", body, {

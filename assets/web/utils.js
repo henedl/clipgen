@@ -695,6 +695,21 @@ var createSheetXrefHelpers = function (getState) {
     return entries;
   }
 
+  // Newer screenshots and GIFs must not undo a clip's trim, so only clips count.
+  function trimOverrides(pid, artifacts) {
+    var sheet = getState().sheetData;
+    var entries = [];
+    ((sheet && sheet.rows) || []).forEach(function (row) {
+      var cell = row.cells[pid];
+      if (!cell || !cell.valid) return;
+      entries = entries.concat(expandCellToSegments({
+        participant: pid, row: row.rowNum, timestamp: cell.value,
+      }));
+    });
+    keepTrims(entries, artifacts.filter(function (a) { return a.type === "clip"; }));
+    return buildCellOverrides(entries);
+  }
+
   var ROW_FUNCTIONS = {
     Count: function (row, participants) {
       var total = 0;
@@ -759,6 +774,7 @@ var createSheetXrefHelpers = function (getState) {
     ROW_FUNCTIONS: ROW_FUNCTIONS,
     findOverlappingData: findOverlappingData,
     expandCellToSegments: expandCellToSegments,
+    trimOverrides: trimOverrides,
   };
 };
 

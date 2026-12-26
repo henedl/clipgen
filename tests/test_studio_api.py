@@ -5650,6 +5650,86 @@ def test_api_generate_reuses_a_cell_with_one_trim(client, monkeypatch, tmp_path)
     assert (tmp_path / "0.mp4").exists()
 
 
+def _build_viewer_over_trims(client, monkeypatch, tmp_path, cell, trims, overrides):
+    """Build a timeline viewer over trimmed clips; returns its cuts and clips."""
+    import types
+
+    import viewer
+
+    set_sheet(monkeypatch, worksheet=type("FakeWS", (), {"title": "S"})())
+    monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
+    base = {"type": "clip", "participant": "P01", "cellRow": 5, "cellCol": 2}
+    records = []
+    for i, trim in enumerate(trims):
+        (tmp_path / f"trim{i}.mp4").write_bytes(b"video")
+        records.append(base | {"id": f"a5c2s{i}", "file": f"trim{i}.mp4"} | trim)
+    _set_artifacts(monkeypatch, records)
+    fake_cell = types.SimpleNamespace(row=5, col=2, value=cell)
+    monkeypatch.setattr(
+        "spreadsheet.generate_list",
+        lambda ws, mode, **kw: [{"participant": "P01", "cell": fake_cell}],
+    )
+    cuts = []
+
+    def fake_process(clips, **kw):
+        cuts.extend(clips)
+        details = []
+        for i in range(len(clips[0]["times"])):
+            out = tmp_path / f"cut{i}.mp4"
+            out.write_bytes(b"video")
+            details.append((str(out), i))
+        return len(details), viewer.build_artifact_records_for_clip(
+            clips[0], "study_P01.mp4", details, "clip"
+        )
+
+    monkeypatch.setattr("pipeline.process_clips", fake_process)
+    shown: list = []
+    monkeypatch.setattr(
+        viewer, "finalize_timeline_data", lambda arts, **kw: shown.extend(arts) or {}
+    )
+    monkeypatch.setattr(viewer, "generate_timeline_viewer", lambda *a, **kw: "v.html")
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
+    resp = client.post("/studio/api/timeline-viewer", json={"overrides": overrides})
+    assert resp.get_json()["ok"]
+    return cuts, shown
+
+
+def test_api_timeline_viewer_keeps_a_trim(client, monkeypatch, tmp_path):
+    trim = {"start": 70, "end": 80, "trimmedFrom": [60, 90]}
+    cuts, shown = _build_viewer_over_trims(
+        client,
+        monkeypatch,
+        tmp_path,
+        "1:00-1:30",
+        [trim],
+        {"P01.5": [[70, 80, [60, 90]]]},
+    )
+    assert (tmp_path / "trim0.mp4").exists()
+    assert cuts == []
+    assert [(a["start"], a["end"], a["file"]) for a in shown] == [(70, 80, "trim0.mp4")]
+
+
+def test_api_timeline_viewer_follows_changed_sheet_times(client, monkeypatch, tmp_path):
+    """The changed segment follows the sheet; the other keeps its trim and mark."""
+    trims = [
+        {"start": 70, "end": 80, "trimmedFrom": [60, 90]},
+        {"start": 202, "end": 205, "trimmedFrom": [200, 210]},
+    ]
+    cuts, shown = _build_viewer_over_trims(
+        client,
+        monkeypatch,
+        tmp_path,
+        "1:05-1:30, 3:20-3:30 !key",
+        trims,
+        {"P01.5": [[65, 90, None], [202, 205, [200, 210]]]},
+    )
+    assert cuts[0]["segment_annotations"] == {"key": [1]}
+    assert [(a["start"], a["end"], a.get("trimmedFrom")) for a in shown] == [
+        (65, 90, None),
+        (202, 205, [200, 210]),
+    ]
+
+
 def test_save_manifest_puts_a_remade_clip_last(monkeypatch, tmp_path):
     """Studio reads a cell's trim from its newest record."""
     import viewer
