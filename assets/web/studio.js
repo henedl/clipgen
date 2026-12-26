@@ -844,6 +844,22 @@
     });
   }
 
+  // Restore each segment's last generated times, unless its sheet times changed since.
+  function keepTrims(entries, artifacts) {
+    entries.forEach(function (entry) {
+      var start = entry.start, end = entry.end;
+      artifacts.forEach(function (a) {
+        if (a.cellRow !== entry.row || a.participant !== entry.participant) return;
+        var from = a.trimmedFrom || [a.start, a.end];
+        if (from[0] !== start || from[1] !== end) return;
+        entry.start = a.start;
+        entry.end = a.end;
+        entry.edited = !!a.trimmedFrom;
+        entry.trimmedFrom = a.trimmedFrom;
+      });
+    });
+  }
+
   // Badge generated cells; seedQueue (first load only) also re-queues them, minus dismissed ones.
   function loadManifestState(seedQueue) {
     apiGet("api/manifest")
@@ -886,6 +902,7 @@
             timestamp: cellData.value || "",
           };
           var entries = expandCellToSegments(info);
+          keepTrims(entries, artifacts);
           for (var ei = 0; ei < entries.length; ei++) state.artifactQueue.push(entries[ei]);
         }
 
@@ -2230,6 +2247,7 @@
       end: item.end,
       // Without this the destination queue sends no override for a trim.
       edited: item.edited,
+      trimmedFrom: item.trimmedFrom,
       segTotal: item.segTotal,
       source: source,
     };
