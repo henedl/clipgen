@@ -1268,6 +1268,7 @@ def _stream_reel_job(
         try:
             work(emit_event)
         except Exception as exc:
+            _log_error(exc)
             emit_event({"ok": False, "error": str(exc)})
         finally:
             if on_cleanup is not None:
@@ -1462,9 +1463,9 @@ def api_generate() -> FlaskResponse:
             cell_specs=cell_specs,
         )
         _apply_time_overrides(clips, overrides)
-    except Exception as e:
+    except Exception:
         _release_busy("generate", token)
-        return err(str(e), 500)
+        raise
 
     # Count progress per segment, not per cell; the pipeline's later prepare_clip
     # is then a no-op.
@@ -1598,6 +1599,7 @@ def api_generate() -> FlaskResponse:
             clip, cell_str, _stale = to_generate[index]
             _bump_job_done(_generate_job_state, len(clip.get("times") or []))
             if error:
+                _log_error(error)
                 yield _ndjson_line({"cell": cell_str, "ok": False, "error": str(error)})
             else:
                 yield _cell_result(clip, cell_str, *result)
@@ -1786,8 +1788,9 @@ def api_reel() -> FlaskResponse:
                     ),
                     token=token,
                 )
-        except Exception as e:
-            yield _ndjson_line({"ok": False, "error": str(e)})
+        except Exception as exc:
+            _log_error(exc)
+            yield _ndjson_line({"ok": False, "error": str(exc)})
         finally:
             if not started["worker"]:
                 _release_busy("reel", token)
@@ -1807,24 +1810,20 @@ def api_viewer() -> FlaskResponse:
     if not artifacts:
         return err("No artifacts to build viewer from. Generate artifacts first.")
 
-    try:
-        study = artifacts[0].get("study", "")
-        participant = artifacts[0].get("participant", "")
-        ss_events = viewer.load_screenspace_events_for_viewer()
-        data = viewer.finalize_timeline_data(
-            artifacts,
-            study=study,
-            participant=participant,
-            mode="studio",
-            screenspace_events=ss_events or None,
-        )
-        viewer_path = viewer.generate_timeline_viewer(data)
-        if viewer_path:
-            return ok(file=str(viewer_path))
-        return err("Failed to generate viewer", 500)
-
-    except Exception as e:
-        return err(str(e), 500)
+    study = artifacts[0].get("study", "")
+    participant = artifacts[0].get("participant", "")
+    ss_events = viewer.load_screenspace_events_for_viewer()
+    data = viewer.finalize_timeline_data(
+        artifacts,
+        study=study,
+        participant=participant,
+        mode="studio",
+        screenspace_events=ss_events or None,
+    )
+    viewer_path = viewer.generate_timeline_viewer(data)
+    if viewer_path:
+        return ok(file=str(viewer_path))
+    return err("Failed to generate viewer", 500)
 
 
 @studio_bp.route("/api/timeline-viewer", methods=["POST"])
@@ -1931,9 +1930,6 @@ def api_timeline_viewer() -> FlaskResponse:
                 generated=generated + len(intake_artifacts),
             )
         return err("Failed to generate timeline viewer", 500)
-
-    except Exception as e:
-        return err(str(e), 500)
     finally:
         _release_busy("timeline_viewer")
 
@@ -2028,9 +2024,6 @@ def api_gallery() -> FlaskResponse:
         if gallery_path:
             return ok(file=str(gallery_path))
         return err("Failed to generate gallery viewer", 500)
-
-    except Exception as e:
-        return err(str(e), 500)
     finally:
         _release_busy("gallery")
 
@@ -2438,6 +2431,7 @@ def api_generate_intake() -> FlaskResponse:
                 range(len(items)), _run_item, cancel_flag=cancel_flag
             ):
                 if error:
+                    _log_error(error)
                     line = _ndjson_line(
                         {"index": idx, "ok": False, "error": str(error)}
                     )
@@ -3117,6 +3111,18 @@ def _forget_actor(_exc: BaseException | None = None) -> None:
     collab.set_actor(None)
 
 
+def _log_error(exc: BaseException) -> None:
+    """Print *exc* with its traceback; the browser only gets the message."""
+    details = "".join(traceback.format_exception(exc)).splitlines()
+    utils.error_print(f"Request failed: {exc}", details)
+
+
+def _json_error(exc: Exception) -> FlaskResponse:
+    """App-level handler for uncaught errors; HTTP errors go to ``http_error``."""
+    _log_error(exc)
+    return err(str(exc), 500)
+
+
 def _announce_change(response):
     """after_request hook: tell other browsers which topic a write changed.
 
@@ -3440,10 +3446,7 @@ def api_export() -> FlaskResponse:
     screenspace_server._flush_pending_persist()
     transcripts_server._flush_pending_persist()
     output_dir = Path(utils.get_effective_output_dir())
-    try:
-        written = data_export.write_export_bundle()
-    except Exception as exc:
-        return err(str(exc), 500)
+    written = data_export.write_export_bundle()
     if not written:
         return err(
             f"Nothing to export: no Screenspace or Transcript manifest in {output_dir}. "
@@ -4608,8 +4611,9 @@ def build_combined_app(
     combined.register_blueprint(overview.overview_bp, url_prefix="/overview")
     combined.register_blueprint(agent_server.agent_bp, url_prefix="/agent")
     combined.register_blueprint(collab_server.collab_bp, url_prefix="/collab")
-    # Agents parse JSON; give them JSON for 404/405/500 too.
+    # Agents parse JSON; give them JSON for 404/405 too.
     combined.register_error_handler(HTTPException, agent_server.http_error)
+    combined.register_error_handler(Exception, _json_error)
 
     combined.after_request(_set_cache_headers)
     combined.after_request(_announce_change)

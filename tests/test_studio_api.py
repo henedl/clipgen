@@ -4087,7 +4087,9 @@ def test_api_reel_releases_slot_on_cached_match(client, monkeypatch, tmp_path):
     assert server._busy_slots["reel"] is False
 
 
-def test_api_reel_releases_slot_on_pipeline_exception(client, monkeypatch, tmp_path):
+def test_api_reel_releases_slot_on_pipeline_exception(
+    client, monkeypatch, tmp_path, capsys
+):
     """If pipeline.process_reel raises, the worker's finally still releases the
     busy slot — the route does not need to know the worker failed."""
     _setup_api_reel(monkeypatch, tmp_path)
@@ -4104,6 +4106,8 @@ def test_api_reel_releases_slot_on_pipeline_exception(client, monkeypatch, tmp_p
         ln.get("ok") is False and "ffmpeg exploded" in ln.get("error", "")
         for ln in lines
     )
+    printed = capsys.readouterr()
+    assert "Traceback" in printed.out + printed.err
     assert _poll_until(lambda: server._busy_slots["reel"] is False)
 
 
@@ -5469,7 +5473,7 @@ def _fake_intake_item(item, output_format, study, index=0, *, cancel_flag=None):
     }
 
 
-def test_generate_intake_exception_keeps_streaming(client, monkeypatch):
+def test_generate_intake_exception_keeps_streaming(client, monkeypatch, capsys):
     """One raising item reports an error line; later items still run."""
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
     monkeypatch.setattr(server, "_process_intake_item", _fake_intake_item)
@@ -5479,6 +5483,8 @@ def test_generate_intake_exception_keeps_streaming(client, monkeypatch):
         client.post("/studio/api/generate-intake", json={"items": items})
     )
     assert lines[0] == {"index": 0, "ok": False, "error": "cut exploded"}
+    printed = capsys.readouterr()
+    assert "Traceback" in printed.out + printed.err
     assert lines[1]["ok"] is True
     assert server._intake_job_state["done"] == 2
 

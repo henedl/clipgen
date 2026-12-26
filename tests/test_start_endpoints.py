@@ -200,6 +200,22 @@ def test_dirs_post_rejects_output_under_file(client, tmp_path):
     assert "output" in body["errors"]
 
 
+def test_an_uncaught_error_replies_with_json(client, monkeypatch, capsys):
+    def boom():
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(start_settings, "load_start_settings", boom)
+    resp = client.get("/api/dirs")
+    assert resp.status_code == 500
+    assert resp.get_json() == {"ok": False, "error": "disk gone"}
+    printed = capsys.readouterr()
+    assert "Traceback" in printed.out + printed.err
+
+    missing = client.get("/no-such-page")
+    assert missing.status_code == 404
+    assert not missing.is_json
+
+
 def test_dirs_post_rejected_during_generation(client, monkeypatch, tmp_path):
     """A folder switch mid-build would send the build's output to the new folder."""
     monkeypatch.setitem(server._busy_slots, "generate", True)
