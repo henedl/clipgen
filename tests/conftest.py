@@ -285,18 +285,14 @@ def _reset_no_input_mode():
 @pytest.fixture(autouse=True)
 def _reset_cli_pins():
     """Forget CLI flag pins, or a later settings load skips the pinned names."""
-    import sys
-
     import config
+    import settings
 
     try:
         yield
     finally:
         config.CLI_PINNED = set()
-        server = sys.modules.get("server")
-        if server is not None:
-            vars(server)["_pinned_saved"].clear()
-            vars(server)["_unresolved_cards"].clear()
+        settings._kept.clear()
 
 
 @pytest.fixture(autouse=True)

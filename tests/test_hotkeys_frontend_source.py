@@ -21,7 +21,7 @@ import re
 
 import pytest
 
-import server
+import settings
 
 from _frontend_source import WEB
 
@@ -129,8 +129,8 @@ def test_catalog_ids_unique_and_valid(catalog, sections):
     assert len(ids) == len(set(ids)), "Duplicate action ids in HOTKEY_CATALOG"
     section_ids = {s["id"] for s in sections}
     for action in catalog:
-        assert server._HOTKEY_ID_RE.match(action["id"]), (
-            f"Action id {action['id']!r} does not match server._HOTKEY_ID_RE"
+        assert settings.HOTKEY_ID_RE.match(action["id"]), (
+            f"Action id {action['id']!r} does not match settings.HOTKEY_ID_RE"
         )
         assert action["section"] in section_ids, (
             f"Action {action['id']} references unknown section {action['section']!r}"
@@ -146,11 +146,11 @@ def test_catalog_combos_valid(catalog):
             continue
         assert combos, f"Action {action['id']} has no default combos"
         for combo in combos:
-            assert server._HOTKEY_COMBO_RE.match(combo), (
+            assert settings.HOTKEY_COMBO_RE.match(combo), (
                 f"Combo {combo!r} of {action['id']} does not match "
-                f"server._HOTKEY_COMBO_RE"
+                f"settings.HOTKEY_COMBO_RE"
             )
-            assert combo.split("+")[-1] not in server._HOTKEY_RESERVED_KEYS, (
+            assert combo.split("+")[-1] not in settings.HOTKEY_RESERVED_KEYS, (
                 f"Combo {combo!r} of {action['id']} uses a reserved key"
             )
 
@@ -328,20 +328,20 @@ def test_start_overlay_is_a_blocking_modal():
 
 
 def test_coerce_hotkey_overrides():
-    ok = server._coerce_hotkey_overrides(
+    ok = settings._check_hotkeys(
         {"transport.playPause": "Space", "edit.redo": "Mod+Shift+Z Mod+Y"}
     )
     assert ok == {"transport.playPause": "Space", "edit.redo": "Mod+Shift+Z Mod+Y"}
     # Empty string disables a shortcut.
-    assert server._coerce_hotkey_overrides({"nav.next": ""}) == {"nav.next": ""}
+    assert settings._check_hotkeys({"nav.next": ""}) == {"nav.next": ""}
     # Structural rejections.
-    assert server._coerce_hotkey_overrides("nope") is None
-    assert server._coerce_hotkey_overrides({"BadId": "X"}) is None
-    assert server._coerce_hotkey_overrides({"nav.next": 5}) is None
-    assert server._coerce_hotkey_overrides({"nav.next": "Bogus+X"}) is None
+    assert settings._check_hotkeys("nope") is None
+    assert settings._check_hotkeys({"BadId": "X"}) is None
+    assert settings._check_hotkeys({"nav.next": 5}) is None
+    assert settings._check_hotkeys({"nav.next": "Bogus+X"}) is None
     # Escape/Tab are reserved.
-    assert server._coerce_hotkey_overrides({"nav.next": "Escape"}) is None
-    assert server._coerce_hotkey_overrides({"nav.next": "Mod+Tab"}) is None
+    assert settings._check_hotkeys({"nav.next": "Escape"}) is None
+    assert settings._check_hotkeys({"nav.next": "Mod+Tab"}) is None
 
 
 def test_hotkey_overrides_flow_through_frontend_config():

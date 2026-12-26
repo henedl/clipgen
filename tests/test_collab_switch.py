@@ -17,6 +17,7 @@ import collab
 import config
 import server
 import server_utils
+import settings
 import start_settings
 
 WEB = Path(__file__).resolve().parent.parent / "assets" / "web"
@@ -135,10 +136,9 @@ def test_remote_page_is_marked_guest_without_desktop_chrome(
 
 
 def test_reset_never_flips_sharing(monkeypatch, collab_on):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "COLLAB_SHARED_FOLDERS", ["/srv/studies"])
     for directive in ("all", "tab:Collaboration"):
-        applied, error, extra = server._apply_settings_payload({"reset": directive})
+        applied, error, extra = settings.apply({"reset": directive}, local=True)
         assert error is None
         assert not any(name.startswith("COLLAB_") for name in applied)
         assert {"COLLAB_ENABLED", "COLLAB_SHARED_FOLDERS"} <= set(extra["skipped"])
@@ -152,21 +152,18 @@ def test_saved_switch_survives_a_later_save(monkeypatch):
     start_settings.save_config_json(
         config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ENABLED": True}
     )
-    server._load_studio_settings()
+    settings.load()
     assert config.COLLAB_ENABLED is True
-    _, error, _ = server._apply_settings_payload({"settings": {"REENCODING": True}})
+    _, error, _ = settings.apply({"settings": {"REENCODING": True}}, local=True)
     assert error is None
     saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
     assert saved["COLLAB_ENABLED"] is True
 
 
-def test_turning_the_switch_off_drops_live_state(monkeypatch, collab_on):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+def test_turning_the_switch_off_drops_live_state(client, collab_on):
     collab.bump("marks")
-    _, error, _ = server._apply_settings_payload(
-        {"settings": {"COLLAB_ENABLED": False}}
-    )
-    assert error is None
+    reply = client.put("/api/settings", json={"settings": {"COLLAB_ENABLED": False}})
+    assert reply.status_code == 200
     assert collab.versions() == {}
 
 
@@ -181,7 +178,7 @@ def test_turning_the_switch_off_drops_live_state(monkeypatch, collab_on):
     ],
 )
 def test_folder_list_coercion(value, expected):
-    assert server._coerce_folder_list(value) == expected
+    assert settings._check_folders(value) == expected
 
 
 def test_collaboration_tab_holds_the_switch_and_folders():
@@ -337,9 +334,7 @@ def test_every_host_action_refuses_a_remote_browser(combined_app, client, collab
             assert reply.get_json()["reason"] == "host_only", (method, rule.rule)
 
 
-def test_remote_browser_may_still_start_the_model_server(
-    client, collab_on, monkeypatch
-):
+def test_remote_browser_may_still_start_the_model_server(client, collab_on):
     reply = client.delete("/transcripts/api/models/redact", environ_base=REMOTE)
     assert reply.get_json()["reason"] == "host_only"
     assert not server._HOST_ONLY_PATH.search("/transcripts/api/models/llm/start")
@@ -354,7 +349,6 @@ def test_host_keeps_its_own_dialogs(client, collab_on, monkeypatch):
 
 
 def test_remote_browser_cannot_change_sharing_settings(client, collab_on, monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "CROSS_REFERENCES_ENABLED", False)
     changed = client.put(
         "/studio/api/settings",
@@ -408,7 +402,6 @@ def test_guest_settings_are_a_short_allowlist():
 
 
 def test_guest_cannot_repoint_the_llm_server(client, collab_on, monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "LLM_BASE_URL", "http://127.0.0.1:8790")
     reply = client.put(
         "/api/settings",
@@ -421,7 +414,6 @@ def test_guest_cannot_repoint_the_llm_server(client, collab_on, monkeypatch):
 
 
 def test_guest_may_change_an_allowed_setting(client, collab_on, monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "TITLECARD_DURATION_SECONDS", 2)
     reply = client.put(
         "/api/settings",
@@ -434,14 +426,12 @@ def test_guest_may_change_an_allowed_setting(client, collab_on, monkeypatch):
 
 @pytest.mark.parametrize("scope", ["all", "tab:Models"])
 def test_guest_cannot_reset_settings(client, collab_on, monkeypatch, scope):
-    saved = []
-    monkeypatch.setattr(server, "_save_studio_settings", saved.append)
     monkeypatch.setattr(config, "LLM_BASE_URL", "http://127.0.0.1:1")
     reply = client.put("/api/settings", json={"reset": scope}, environ_base=REMOTE)
     assert reply.status_code == 403
     assert reply.get_json()["reason"] == "host_only"
     assert config.LLM_BASE_URL == "http://127.0.0.1:1"
-    assert saved == []
+    assert not settings.path().is_file()
 
 
 def test_guest_cannot_download_a_whisper_model(client, collab_on, monkeypatch):
@@ -653,7 +643,6 @@ def test_guest_reads_no_host_recents_or_paths(client, collab_on):
 
 
 def test_guest_cannot_answer_the_first_run_ai_question(client, collab_on, monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "AI_CHOICE_MADE", False)
     reply = client.put(
         "/api/settings",
@@ -862,7 +851,6 @@ def test_every_agent_write_kind_has_a_topic():
 
 
 def test_successful_writes_announce_their_topic(client, collab_on, monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     seen = []
     monkeypatch.setattr(collab, "bump", lambda topic: seen.append(topic) or 1)
     client.get("/studio/api/settings")
@@ -875,7 +863,6 @@ def test_successful_writes_announce_their_topic(client, collab_on, monkeypatch):
 
 
 def test_solo_writes_announce_nothing(client, monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     seen = []
     monkeypatch.setattr(collab, "bump", lambda topic: seen.append(topic) or 1)
     client.put("/studio/api/settings", json={"settings": {}})
@@ -964,8 +951,7 @@ def test_open_and_close_need_a_confirm_too(client, ben_connected):
     assert closed.get_json()["reason"] == "others_connected"
 
 
-def test_a_write_from_a_stale_study_is_refused(client, collab_on, monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
+def test_a_write_from_a_stale_study_is_refused(client, collab_on):
     current = str(collab.study_seq())
     fresh = client.put(
         "/studio/api/settings",
@@ -1053,7 +1039,7 @@ def test_start_overlay_warns_before_switching_others():
 # ---- Comments UI ----
 
 
-def test_collab_scripts_load_hub_first_with_their_styles(monkeypatch, collab_on):
+def test_collab_scripts_load_hub_first_with_their_styles(collab_on):
     assert server_utils._COLLAB_SCRIPTS[0] == "collab.js"
     html = server_utils.render_index_html(WEB, "transcripts.html")
     positions = [html.index(f'src="{name}"') for name in server_utils._COLLAB_SCRIPTS]
@@ -1249,9 +1235,7 @@ def test_port_probe_sees_a_loopback_listener_behind_a_wildcard_bind(monkeypatch)
     assert server._port_available(port) is True
 
 
-def test_a_switch_call_is_not_refused_as_stale(
-    client, ben_connected, tmp_path, monkeypatch
-):
+def test_a_switch_call_is_not_refused_as_stale(client, ben_connected, tmp_path):
     target = tmp_path / "next-study"
     target.mkdir()
     stamp = {"X-Clipgen-Study": str(collab.study_seq())}
@@ -1268,7 +1252,6 @@ def test_a_switch_call_is_not_refused_as_stale(
     )
     assert opened.get_json().get("reason") != "stale_study"
     # Everything else from that tab is still refused.
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     stale = client.put("/studio/api/settings", json={"settings": {}}, headers=stamp)
     assert stale.get_json()["reason"] == "stale_study"
 

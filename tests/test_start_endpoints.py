@@ -31,6 +31,7 @@ import native_dialogs
 import manifest
 import open_sheet
 import server
+import settings
 import start_settings
 
 
@@ -2217,7 +2218,6 @@ def agent_access(monkeypatch):
 
     monkeypatch.setattr(config, "AGENT_ACCESS_ENABLED", False)
     monkeypatch.setattr(config, "AGENT_ACCESS_FORCED", False)
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     agent_server.sync_access(9100)
     return agent_server
 
@@ -2277,8 +2277,8 @@ def test_a_saved_switch_gets_its_token_once_settings_load(agent_access, monkeypa
     start_settings.save_config_json(
         config.STUDIO_SETTINGS_FILENAME, {"AGENT_ACCESS_ENABLED": True}
     )
-    for name in ("_revert_unsupported_formats", "_load_generated_output"):
-        monkeypatch.setattr(server, name, lambda: None)
+    monkeypatch.setattr(settings, "revert_unsupported", lambda: None)
+    monkeypatch.setattr(server, "_load_generated_output", lambda: None)
 
     server._init_studio_state()
 
@@ -2389,7 +2389,7 @@ def test_saved_card_survives_a_launch_in_another_folder(client, monkeypatch, tmp
     server.start_settings.save_config_json(
         config.STUDIO_SETTINGS_FILENAME, {"TITLECARD_IMAGE": "mine.png"}
     )
-    server._load_studio_settings()
+    settings.load()
     # The bundled card stands in, so titlecards stay on.
     assert config.TITLECARD_IMAGE == ""
     # An unrelated save keeps the pick for its project.

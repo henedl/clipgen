@@ -236,7 +236,6 @@ def test_allowed_names_refuse_wildcards_and_junk(value):
 
 def test_allowing_a_name_takes_effect_at_once(combined_app, monkeypatch):
     monkeypatch.setattr(config, "COLLAB_ALLOWED_NAMES", [])
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     assert not collab.host_allowed("studio.example")
     save = {"settings": {"COLLAB_ALLOWED_NAMES": ["Studio.Example"]}}
     reply = combined_app.test_client().put("/api/settings", json=save)

@@ -2,7 +2,7 @@
 
 Also owns the generic config-dir JSON helpers (:func:`config_json_path`,
 :func:`load_config_json`, :func:`save_config_json`, :func:`remove_config_json`)
-that ``server.py`` uses for ``studio_settings.json`` — the settings modal's
+that ``settings.py`` uses for ``studio_settings.json`` — the settings modal's
 values are application preferences, so they live beside ``start.json`` rather
 than in whichever output directory happens to be open.
 

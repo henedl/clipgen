@@ -1,6 +1,7 @@
 """One rule set for saved settings, whichever side reads the file."""
 
 import argparse
+import copy
 from pathlib import Path
 
 import pytest
@@ -8,8 +9,9 @@ import pytest
 import cli
 import cli_event_clips
 import config
-import server
+import settings
 import start_settings
+import utils
 
 _READ_BY_BOTH = (
     "AI_ENABLED",
@@ -21,9 +23,11 @@ _READ_BY_BOTH = (
 
 
 @pytest.fixture(autouse=True)
-def _restore_config(monkeypatch):
-    for name in (*config.STUDIO_SETTINGS, "BIND_HOST"):
-        monkeypatch.setattr(config, name, getattr(config, name))
+def _start_from_defaults(monkeypatch):
+    monkeypatch.setattr(config, "BIND_HOST", config.BIND_HOST)
+    for name in config.STUDIO_SETTINGS:
+        default = copy.deepcopy(config.SETTING_DEFAULTS[name])
+        monkeypatch.setattr(config, name, default)
 
 
 def _save(**values):
@@ -57,7 +61,7 @@ def _read_by_cli() -> dict:
 def test_cli_and_app_agree_on_a_bad_saved_value(bad):
     _save(**dict.fromkeys(_READ_BY_BOTH, bad))
     by_cli = _read_by_cli()
-    server._load_studio_settings()
+    settings.load()
     assert by_cli == {name: getattr(config, name) for name in _READ_BY_BOTH}
 
 
@@ -65,6 +69,23 @@ def test_allowed_names_survive_a_save_after_the_cli_read_them():
     """The command line sets them first; they must not become the default."""
     _save(COLLAB_ALLOWED_NAMES=["lab.example"])
     _read_by_cli()
-    server._load_studio_settings()
-    server._save_studio_settings(server._settings_snapshot())
+    settings.load()
+    settings.save()
     assert _saved() == {"COLLAB_ALLOWED_NAMES": ["lab.example"]}
+
+
+def test_a_card_flag_keeps_the_card_another_project_saved():
+    _save(TITLECARD_IMAGE="mine.png")
+    utils.pin_setting("TITLECARD_IMAGE", "")
+    settings.load()
+    settings.save()
+    assert _saved() == {"TITLECARD_IMAGE": "mine.png"}
+
+
+def test_only_changed_settings_reach_the_file():
+    config.REENCODING = not config.SETTING_DEFAULTS["REENCODING"]
+    settings.save()
+    assert _saved() == {"REENCODING": config.REENCODING}
+    config.REENCODING = not config.REENCODING
+    settings.save()
+    assert not settings.path().is_file()
