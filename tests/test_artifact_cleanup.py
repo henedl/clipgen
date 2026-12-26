@@ -5,6 +5,9 @@ the Workflows launch-time cleanup that reclaims a stale empty manifest left by a
 prior abandoned session.
 """
 
+import os
+import time
+
 import config
 import manifest as manifest_io
 import workflows
@@ -41,6 +44,9 @@ class TestSweepStaleTempArtifacts:
         # Our orphans: an atomic-write tmp sibling and a reel temp-clip.
         (tmp_path / (config.MANIFEST_FILENAME + ".tmp")).write_text("partial")
         (tmp_path / (config.TEMP_ARTIFACT_PREFIX + "ab12.mp4")).write_bytes(b"")
+        two_days_ago = time.time() - 2 * 24 * 3600
+        for orphan in tmp_path.iterdir():
+            os.utime(orphan, (two_days_ago, two_days_ago))
         # User files that must survive.
         (tmp_path / "keep.json").write_text("{}")
         (tmp_path / "keep.mp4").write_bytes(b"data")
@@ -51,6 +57,19 @@ class TestSweepStaleTempArtifacts:
         assert not (tmp_path / (config.TEMP_ARTIFACT_PREFIX + "ab12.mp4")).exists()
         assert (tmp_path / "keep.json").exists()
         assert (tmp_path / "keep.mp4").exists()
+
+    def test_keeps_files_of_a_running_build(self, tmp_path, monkeypatch):
+        """A CLI reel may be using this folder when a server starts on it."""
+        monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+        part = tmp_path / (config.TEMP_ARTIFACT_PREFIX + "1.mp4")
+        saving = tmp_path / (config.MANIFEST_FILENAME + ".tmp")
+        part.write_bytes(b"cut")
+        saving.write_text("partial")
+
+        manifest_io.sweep_stale_temp_artifacts()
+
+        assert part.exists()
+        assert saving.exists()
 
     def test_missing_output_dir_is_noop(self, tmp_path, monkeypatch):
         monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path / "nope"))

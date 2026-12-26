@@ -251,15 +251,17 @@ def sweep_stale_temp_artifacts() -> None:
 
     Targets only our own artifacts — ``*.json.tmp`` siblings (manifest atomic
     writes) and ``{TEMP_ARTIFACT_PREFIX}*`` reel temp-clips — so user files are
-    never touched. Meant to run once at server startup, before any worker thread,
-    to reclaim leftovers from a prior hard kill.
+    never touched. Runs once at server startup to reclaim leftovers from a prior
+    hard kill. Files under a day old stay: a CLI run may be using them.
     """
     base = Path(get_effective_output_dir())
     if not base.is_dir():
         return
+    cutoff = time.time() - 24 * 3600
     for pattern in ("*.json.tmp", config.TEMP_ARTIFACT_PREFIX + "*"):
         for stale in base.glob(pattern):
             try:
-                stale.unlink(missing_ok=True)
+                if stale.stat().st_mtime < cutoff:
+                    stale.unlink()
             except OSError:
                 pass

@@ -5405,8 +5405,6 @@ def serve_combined_app(
                 on_phase=lambda lib: set_phase("vision_libs")
             )
             set_phase("workspace")
-            # Must precede the build: it unlinks *.json.tmp regardless of age, and
-            # workers atomic-write.
             manifest.sweep_stale_temp_artifacts()
             client = gspread_client
             if client is None and gspread_client_factory is not None:
