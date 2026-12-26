@@ -697,3 +697,99 @@ def test_screenspace_markers_stay_with_their_study():
         snippet=snippet,
     )
     assert out[2:] == [[None, None], [5, 9]]
+
+
+# ---- Studio: trims after a restart ----
+
+_STUDIO = read("studio.js")
+_SEEDING = "\n".join(
+    [
+        slice_between(_UTILS, "var parseTimestamp = ", "// ---- Math ----"),
+        slice_between(
+            _STUDIO,
+            "  function expandCellToSegments(",
+            "  function clearGridHighlights(",
+        ),
+        slice_between(
+            _STUDIO, "  function appendUnique(", "  // Re-attach to a background build"
+        ),
+        slice_between(
+            read("studio-trim.js"),
+            "  function buildCellOverrides(",
+            "  STUDIO.appendDurationBadge",
+        ),
+    ]
+)
+_SEEDING_STUBS = """
+var CLIPGEN_CONFIG = {annotationKeyphrases: ["!key"], ignoredTimestampTokens: ["x"], defaultDuration: 60};
+var no = function () { return false; };
+var isIntakeSource = no, isArtifactQueueLocked = no, renderArtifactQueue = no, updateCellClasses = no, renderLog = no;
+var stampLog = function (x) { return x; };
+var cellKey = function (p, r) { return p + "." + r; };
+var findInQueue = function () { return -1; };
+var parseClipTimestamps = function (raw) { return parseClipSegmentsForCell(raw, null, 60); };
+"""
+
+
+def _seeded_queue(cell: str, artifacts: list[dict]) -> tuple[list, dict]:
+    """Seed an empty queue from a manifest; returns its spans and overrides."""
+    records = [
+        {"id": f"a5c2s{i}", "file": f"{i}.mp4", "participant": "P01", "cellRow": 5}
+        | {"type": "clip"}
+        | artifact
+        for i, artifact in enumerate(artifacts)
+    ]
+    row = {"rowNum": 5, "cells": {"P01": {"value": cell, "valid": True}}}
+    state = {
+        "sheetData": {"rows": [row]},
+        "cellResults": {},
+        "artifactQueue": [],
+        "generatedArtifacts": [],
+        "generatedReels": [],
+    }
+    manifest = {"ok": True, "artifacts": records, "reels": []}
+    out = node_eval(
+        _SEEDING,
+        "loadManifestState(true);"
+        "console.log(JSON.stringify([state.artifactQueue.map(function (q) {"
+        " return [q.start, q.end]; }), buildCellOverrides(state.artifactQueue)]));",
+        _SEEDING_STUBS
+        + f"var state = {json.dumps(state)}, manifest = {json.dumps(manifest)};"
+        + "var apiGet = function () { return {then: function (f) {"
+        " f(manifest); return {catch: no}; }}; };",
+    )
+    spans, overrides = json.loads(out[0])
+    return spans, overrides
+
+
+def test_restart_keeps_a_trim():
+    trim = {"start": 70, "end": 80, "trimmedFrom": [60, 90]}
+    whole = {"start": 200, "end": 210}
+    spans, overrides = _seeded_queue("1:00-1:30, 3:20-3:30 !key", [trim, whole])
+    assert spans == [[70, 80], [200, 210]]
+    assert overrides == {"P01.5": [[70, 80, [60, 90]], [200, 210, None]]}
+
+
+def test_restart_prefers_changed_sheet_times():
+    """Only the segment whose sheet times changed loses its trim."""
+    trims = [
+        {"start": 70, "end": 80, "trimmedFrom": [60, 90]},
+        {"start": 202, "end": 205, "trimmedFrom": [200, 210]},
+    ]
+    spans, _ = _seeded_queue("1:05-1:30, 3:20-3:30", trims)
+    assert spans == [[65, 90], [202, 205]]
+
+
+def test_restart_without_a_recorded_source_uses_the_sheet():
+    spans, overrides = _seeded_queue("1:00-1:30", [{"start": 70, "end": 80}])
+    assert spans == [[60, 90]]
+    assert overrides == {}
+
+
+def test_restart_follows_the_newest_record_of_a_segment():
+    """An untrimmed remake in another format beats an older trim."""
+    trim = {"start": 70, "end": 80, "trimmedFrom": [60, 90]}
+    remake = {"id": "a5c2s0-gif", "type": "gif", "start": 60, "end": 90}
+    spans, overrides = _seeded_queue("1:00-1:30", [trim, remake])
+    assert spans == [[60, 90]]
+    assert overrides == {}

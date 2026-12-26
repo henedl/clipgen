@@ -275,6 +275,10 @@ def build_artifact_records_for_clip(
         )
         for out_path, time_idx in segment_details
     ]
+    trimmed_from = clip.get("trimmed_from") or []
+    for record, (_, time_idx) in zip(records, segment_details, strict=True):
+        if time_idx < len(trimmed_from) and trimmed_from[time_idx]:
+            record["trimmedFrom"] = trimmed_from[time_idx]
     if artifact_type == "clip":
         for record in records:
             record["titlecards"] = titlecards
@@ -714,6 +718,8 @@ def save_manifest(
         existing, existing_reels = load_manifest_both()
         merged = {a["id"]: a for a in existing if a["id"] not in removed}
         for a in new_artifacts:
+            # Newest last: Studio restores a cell's times from its latest record.
+            merged.pop(a["id"], None)
             merged[a["id"]] = a
         all_artifacts = list(merged.values())
 

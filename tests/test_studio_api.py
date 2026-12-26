@@ -1480,8 +1480,8 @@ def test_apply_time_overrides_skips_invalid_and_empty():
 def test_api_generate_applies_time_overrides_and_forces_regen(
     client, monkeypatch, tmp_path
 ):
-    """An override replaces the clip times AND forces regeneration even when a
-    matching cached artifact exists (cache is keyed only by cell/format)."""
+    """An override replaces the clip times and recuts a cached clip that has
+    other times."""
     import types
 
     set_sheet(monkeypatch, worksheet=object())
@@ -5611,6 +5611,60 @@ def test_api_generate_regenerates_when_cached_span_differs(
     )
     assert process.call_count == 1
     assert "skipped" not in lines[0]
+
+
+def test_api_generate_reuses_a_trim_after_restart(client, monkeypatch, tmp_path):
+    """A kept trim is not recut; one made from other sheet times is."""
+    import types
+
+    import viewer
+
+    set_sheet(monkeypatch, worksheet=object())
+    monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
+    _set_artifacts(monkeypatch, [])
+    cell = types.SimpleNamespace(row=5, col=2, value="1:00-1:30")
+    monkeypatch.setattr(
+        "spreadsheet.generate_list",
+        lambda ws, mode, **kw: [{"participant": "P01", "cell": cell}],
+    )
+    cuts = []
+
+    def fake_process(clips, **kw):
+        cuts.append(clips[0]["times"])
+        out = tmp_path / f"cut{len(cuts)}.mp4"
+        out.write_bytes(b"video")
+        return 1, viewer.build_artifact_records_for_clip(
+            clips[0], "study_P01.mp4", [(str(out), 0)], "clip"
+        )
+
+    monkeypatch.setattr("pipeline.process_clips", fake_process)
+
+    def generate(trimmed_from):
+        overrides = {"P01.5": [[70, 80, trimmed_from]]}
+        resp = client.post(
+            "/studio/api/generate", json={"cells": ["P01.5"], "overrides": overrides}
+        )
+        return _drain_ndjson(resp)[0]
+
+    generate([60, 90])
+    server._load_generated_output()  # what a restart reads back
+    assert server._generated_artifacts[0]["trimmedFrom"] == [60, 90]
+    assert generate([60, 90])["skipped"] is True
+    assert cuts == [[("1:10", "1:20")]]
+    assert (tmp_path / "cut1.mp4").exists()
+
+    assert "skipped" not in generate([50, 90])
+    assert viewer.load_manifest_artifacts()[0]["trimmedFrom"] == [50, 90]
+
+
+def test_save_manifest_puts_a_remade_clip_last(monkeypatch, tmp_path):
+    """Studio reads a cell's trim from its newest record."""
+    import viewer
+
+    monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
+    viewer.save_manifest([{"id": "clip"}, {"id": "gif"}])
+    viewer.save_manifest([{"id": "clip"}])
+    assert [a["id"] for a in viewer.load_manifest_artifacts()] == ["gif", "clip"]
 
 
 def test_api_generate_cancel_during_sheet_fetch_counts(client, monkeypatch, tmp_path):

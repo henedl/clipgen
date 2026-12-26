@@ -25,7 +25,7 @@
     isIntakeSource = STUDIO.isIntakeSource;
 
   // ---- Duration-badge trim pop-over ----
-  // Edits set item.start/end (seconds) and item.edited; see buildCellOverrides.
+  // The first edit saves the sheet's span in item.trimmedFrom.
   var TRIM_SECONDS_PER_PX = 0.2; // drag sensitivity (seconds per pixel)
   var TRIM_MIN_CLIP = 1; // shortest allowed clip, seconds
   var TRIM_STEP = 30; // ±30s quick-button step
@@ -192,6 +192,7 @@
       newStart = Math.max(0, Math.round(newStart));
       newEnd = Math.round(newEnd);
       if (newEnd < newStart + TRIM_MIN_CLIP) newEnd = newStart + TRIM_MIN_CLIP;
+      if (!item.edited) item.trimmedFrom = [item.start, item.end];
       item.start = newStart;
       item.end = newEnd;
       item.edited = true;
@@ -354,7 +355,7 @@
         return (a.segIdx || 0) - (b.segIdx || 0);
       });
       overrides[key] = segs.map(function (seg) {
-        return [Math.round(seg.start), Math.round(seg.end)];
+        return [Math.round(seg.start), Math.round(seg.end), seg.trimmedFrom || null];
       });
     });
     return overrides;

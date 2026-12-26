@@ -1584,11 +1584,13 @@ def _apply_time_overrides(clips: list[Any], overrides: dict[str, Any]) -> None:
     """Replace a clip's parsed timestamps with frontend-edited in/out points.
 
     ``overrides`` maps a ``"participant.row"`` cell key to the complete,
-    segment-ordered list of ``[start_seconds, end_seconds]`` pairs currently
-    shown for that cell in the Studio queue (the user dragged/typed new in/out
-    points on the duration badge). Setting ``clip["times"]`` here makes
-    ``files.prepare_clip()`` take its pre-parsed fast path and skip the cell
-    re-parse, so the edited durations win over the spreadsheet values.
+    segment-ordered list of ``[start_seconds, end_seconds, trimmed_from]``
+    currently shown for that cell in the Studio queue (the user dragged/typed new
+    in/out points on the duration badge). ``trimmed_from`` is the sheet's own
+    ``[start, end]`` for a trimmed segment, else null or absent. Setting
+    ``clip["times"]`` here makes ``files.prepare_clip()`` take its pre-parsed
+    fast path and skip the cell re-parse, so the edited durations win over the
+    spreadsheet values.
 
     Must run *before* the caller prepares the clips (``/api/generate`` and
     ``/api/reel`` both prepare in the route so they can count segments), or the
@@ -1605,6 +1607,7 @@ def _apply_time_overrides(clips: list[Any], overrides: dict[str, Any]) -> None:
         if not seg_times:
             continue
         new_times: list[tuple[str, str]] = []
+        trimmed_from: list[list[float] | None] = []
         for pair in seg_times:
             try:
                 start_sec = float(pair[0])
@@ -1623,8 +1626,10 @@ def _apply_time_overrides(clips: list[Any], overrides: dict[str, Any]) -> None:
                     utils.seconds_to_timestamp(round(end_sec), force_hours=needs_hours),
                 )
             )
+            trimmed_from.append(pair[2] if len(pair) > 2 else None)
         if new_times:
             clip["times"] = new_times
+            clip["trimmed_from"] = trimmed_from
 
 
 def _discard_artifact_files(artifacts: list[dict[str, Any]]) -> None:
@@ -1663,8 +1668,6 @@ def api_generate() -> FlaskResponse:
     cell_strings = data.get("cells", [])
     output_format = data.get("format", "clip")
     overrides: dict[str, Any] = data.get("overrides") or {}
-    # Folded for the same reason as _apply_time_overrides.
-    override_keys = {str(k).lower() for k in overrides}
     titlecards_enabled, titlecard_duration_seconds = _parse_titlecard_request(data)
 
     if not cell_strings:
@@ -1732,25 +1735,31 @@ def api_generate() -> FlaskResponse:
                 output_format,
                 existence_cache=existence_cache,
             )
-            # Reuse only when the cached titlecard state matches; an overridden cell
-            # is always stale.
-            cell_overridden = cell_str.lower() in override_keys
+            # Reuse only when the cached titlecard state matches.
             fresh: list[dict[str, Any]] = []
             stale: list[dict[str, Any]] = []
             for a in existing:
-                matches = not cell_overridden and (
-                    output_format != "clip"
-                    or _titlecards_match(
-                        a, req_cards, req_dur, req_title_img, req_end_img
-                    )
+                matches = output_format != "clip" or _titlecards_match(
+                    a, req_cards, req_dur, req_title_img, req_end_img
                 )
                 (fresh if matches else stale).append(a)
-            # A trim or a failed segment leaves cached spans that differ from this request.
+            # Differs after a trim, a failed segment, or new sheet times under a trim.
+            times = clip.get("times") or []
             wanted = Counter(
-                (utils.timestamp_to_seconds(s), utils.timestamp_to_seconds(e))
-                for s, e in clip.get("times") or []
+                (
+                    utils.timestamp_to_seconds(s),
+                    utils.timestamp_to_seconds(e),
+                    tuple(source or ()),
+                )
+                for (s, e), source in zip(
+                    times, clip.get("trimmed_from") or [None] * len(times), strict=True
+                )
             )
-            if Counter((a.get("start"), a.get("end")) for a in fresh) != wanted:
+            cached = Counter(
+                (a.get("start"), a.get("end"), tuple(a.get("trimmedFrom") or ()))
+                for a in fresh
+            )
+            if cached != wanted:
                 stale.extend(fresh)
                 fresh = []
 
