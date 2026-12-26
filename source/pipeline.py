@@ -1433,6 +1433,7 @@ def _process_reel(
         for segment_paths, _, _, _ in all_results:
             for entry in segment_paths:
                 files.release_reservation(entry[0])
+        files.release_reservation(output_file)
         return (0, [])
 
     # Assemble ordered paths and components from per-clip results

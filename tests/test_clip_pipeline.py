@@ -480,8 +480,12 @@ def test_stopped_reel_deletes_every_part(monkeypatch, tmp_path, make_clip):
         if event["phase"] == "clip_done":
             stop.set()
 
+    # A caller's reserved name goes too, not just the parts.
     result = pipeline.process_reel(
-        clips, cancel_flag=stop.is_set, progress_cb=stop_after_first
+        clips,
+        output_file=pipeline.files.get_unique_filename("named.mp4"),
+        cancel_flag=stop.is_set,
+        progress_cb=stop_after_first,
     )
     assert result == (0, [])
     assert list(output_dir.iterdir()) == []
