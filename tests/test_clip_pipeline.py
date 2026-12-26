@@ -133,7 +133,6 @@ def test_padding_records_the_cut_times(monkeypatch, make_clip):
 
     for record in (artifacts[0], reels[0]["components"][0]):
         assert (record["start"], record["end"]) == (7, 22)
-        assert (record["localStart"], record["localEnd"]) == (7, 22)
     # Nodes share records, so padding must not build up on the input.
     assert raw_clip["times"] == [("00:10", "00:20")]
     assert run_ffmpeg.call_args.kwargs["start_pos"] == "0:00:07"
@@ -696,80 +695,6 @@ def test_resolve_one_source_never_prompts_without_input(monkeypatch, tmp_path):
     assert prompts == []
 
 
-def _two_part_reel(monkeypatch, tmp_path):
-    """A two-component reel whose cuts record the thread they ran on."""
-    input_dir = tmp_path / "in"
-    output_dir = tmp_path / "out"
-    input_dir.mkdir()
-    output_dir.mkdir()
-    (input_dir / "study_P01.mp4").write_bytes(b"\x00")
-    monkeypatch.setattr(config, "INPUT_DIR", str(input_dir), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
-    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 4)
-    monkeypatch.setattr(pipeline.video, "concatenate_clips", lambda *_a, **_k: True)
-    threads: list[int] = []
-    monkeypatch.setattr(
-        pipeline.video,
-        "run_ffmpeg",
-        lambda **_k: threads.append(threading.get_ident()) or True,
-    )
-    reel = {
-        "file": "reel.mp4",
-        "components": [
-            {"sourceVideo": "study_P01.mp4", "start": 0, "end": 10},
-            {"sourceVideo": "study_P01.mp4", "start": 20, "end": 30},
-        ],
-    }
-    return reel, threads
-
-
-def test_regenerate_reel_cuts_inline_by_default(monkeypatch, tmp_path):
-    """Callers that fan out across reels rely on each reel staying on its thread."""
-    reel, threads = _two_part_reel(monkeypatch, tmp_path)
-
-    assert pipeline._regenerate_reel(reel, set()) is True
-    assert threads == [threading.get_ident()] * 2
-
-
-def test_regenerate_reel_parallel_cuts_run_on_pool_threads(monkeypatch, tmp_path):
-    reel, threads = _two_part_reel(monkeypatch, tmp_path)
-
-    assert pipeline._regenerate_reel(reel, set(), parallel=True) is True
-    assert len(threads) == 2
-    assert threading.get_ident() not in threads
-
-
-def test_regenerate_reel_reapplies_title_cards(monkeypatch, tmp_path):
-    reel, _threads = _two_part_reel(monkeypatch, tmp_path)
-    source = "study_P01.mp4"
-    reel["components"] = [
-        {"sourceVideo": source, "start": 0, "end": 10, "description": "one"},
-        {
-            "description": "split",
-            "parts": [
-                {"sourceVideo": source, "localStart": 50, "localEnd": 60},
-                {"sourceVideo": source, "localStart": 0, "localEnd": 5},
-            ],
-        },
-        {"sourceVideo": source, "start": 20, "end": 30, "carded": False},
-    ]
-    wraps: list[tuple[str, int]] = []
-
-    def fake_wrap(clip, _path, **kwargs):
-        wraps.append((clip["desc"], kwargs["titlecard_duration_seconds"]))
-        return (True, True)
-
-    monkeypatch.setattr(pipeline.titlecards, "wrap_clip_with_cards", fake_wrap)
-
-    assert pipeline._regenerate_reel(reel, set()) is True
-    assert wraps == []
-
-    reel.update({"titlecards": True, "titlecardDuration": 4})
-    assert pipeline._regenerate_reel(reel, set()) is True
-    # One wrap around the joined clip, none between its parts.
-    assert wraps == [("one", 4), ("split", 4)]
-
-
 def test_process_clips_forwards_titlecard_options_to_wrap(monkeypatch, make_clip):
     """Per-request titlecard settings reach wrap_clip_with_cards without config overrides."""
     raw_clip = make_clip()
@@ -1110,156 +1035,6 @@ def test_process_reel_releases_caller_reserved_output_when_no_clips(
     assert list(output_dir.iterdir()) == []
 
 
-def test_regenerate_reel_releases_reservation_on_ffmpeg_failure(monkeypatch, tmp_path):
-    """A reel part whose ffmpeg encode fails must not leave a 0-byte placeholder
-    behind from get_unique_filename's atomic reservation."""
-    input_dir = tmp_path / "in"
-    output_dir = tmp_path / "out"
-    input_dir.mkdir()
-    output_dir.mkdir()
-    (input_dir / "study_P01.mp4").write_bytes(b"\x00")
-    monkeypatch.setattr(config, "INPUT_DIR", str(input_dir), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_k: False)
-
-    reel = {
-        "file": "reel.mp4",
-        "components": [{"sourceVideo": "study_P01.mp4", "start": 0, "end": 10}],
-    }
-    ok = pipeline._regenerate_reel(reel, set())
-
-    assert ok is False
-    # The reserved placeholder for the failed part was cleaned up.
-    assert list(output_dir.iterdir()) == []
-
-
-def test_regenerate_reel_leaves_no_parts_when_a_cut_raises(monkeypatch, tmp_path):
-    """The error reaches the batch, which reports it; no part file stays behind."""
-    reel, _threads = _two_part_reel(monkeypatch, tmp_path)
-
-    def run_ffmpeg(*, output_file, start_pos, **_kwargs):
-        pipeline.Path(output_file).write_bytes(b"cut")
-        if start_pos == "0:00:20":
-            raise OSError("disk full")
-        return True
-
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
-    with pytest.raises(OSError, match="disk full"):
-        pipeline._regenerate_reel(reel, set(), parallel=True)
-    assert list((tmp_path / "out").iterdir()) == []
-
-
-def test_regenerate_reel_aborts_when_component_source_missing(monkeypatch, tmp_path):
-    """A missing source for any component must fail the whole reel rather than
-    silently concatenating the surviving components into a shorter reel."""
-    input_dir = tmp_path / "in"
-    output_dir = tmp_path / "out"
-    input_dir.mkdir()
-    output_dir.mkdir()
-    (input_dir / "study_P01.mp4").write_bytes(b"\x00")
-    monkeypatch.setattr(config, "INPUT_DIR", str(input_dir), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
-
-    # The present component would cut fine; the second source is absent.
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_k: True)
-    concat_calls: list = []
-    monkeypatch.setattr(
-        pipeline.video,
-        "concatenate_clips",
-        lambda *a, **k: concat_calls.append(a) or True,
-    )
-
-    missing: set[str] = set()
-    reel = {
-        "file": "reel.mp4",
-        "components": [
-            {"sourceVideo": "study_P01.mp4", "start": 0, "end": 10},
-            {"sourceVideo": "gone_P02.mp4", "start": 0, "end": 10},
-        ],
-    }
-    ok = pipeline._regenerate_reel(reel, missing)
-
-    assert ok is False
-    assert concat_calls == []  # never concatenated a partial reel
-    assert any("gone_P02.mp4" in p for p in missing)  # missing source recorded
-    # No truncated output or leftover temp segments remain.
-    assert list(output_dir.iterdir()) == []
-
-
-def test_regenerate_reel_aborts_on_component_ffmpeg_failure(monkeypatch, tmp_path):
-    """An ffmpeg failure on any component aborts the reel without concatenating
-    or leaving temp segments behind."""
-    input_dir = tmp_path / "in"
-    output_dir = tmp_path / "out"
-    input_dir.mkdir()
-    output_dir.mkdir()
-    (input_dir / "study_P01.mp4").write_bytes(b"\x00")
-    (input_dir / "study_P02.mp4").write_bytes(b"\x00")
-    monkeypatch.setattr(config, "INPUT_DIR", str(input_dir), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(output_dir), raising=False)
-
-    # First component's cut succeeds, second fails.
-    calls = {"n": 0}
-
-    def fake_ffmpeg(**_k):
-        calls["n"] += 1
-        return calls["n"] == 1
-
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", fake_ffmpeg)
-    concat_calls: list = []
-    monkeypatch.setattr(
-        pipeline.video,
-        "concatenate_clips",
-        lambda *a, **k: concat_calls.append(a) or True,
-    )
-
-    reel = {
-        "file": "reel.mp4",
-        "components": [
-            {"sourceVideo": "study_P01.mp4", "start": 0, "end": 10},
-            {"sourceVideo": "study_P02.mp4", "start": 0, "end": 10},
-        ],
-    }
-    ok = pipeline._regenerate_reel(reel, set())
-
-    assert ok is False
-    assert concat_calls == []  # never concatenated a partial reel
-    # The first component's temp segment and the failed reservation are cleaned up.
-    assert list(output_dir.iterdir()) == []
-
-
-def test_regenerate_from_manifest_parallel(monkeypatch):
-    """Independent artifacts regenerate concurrently when workers >= 2."""
-    artifacts = [
-        {
-            "id": f"a{i}",
-            "type": "clip",
-            "file": f"clip{i}.mp4",
-            "sourceVideo": "study_P01.mp4",
-            "start": 0,
-            "end": 10,
-            "description": f"clip {i}",
-            "participant": "P01",
-        }
-        for i in range(4)
-    ]
-    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 4)
-    monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
-    monkeypatch.setattr(pipeline.utils, "print_mode_heading", lambda *a, **k: None)
-
-    calls: list[str] = []
-
-    def fake_regenerate(artifact, missing_videos):
-        calls.append(artifact["id"])
-        return True
-
-    monkeypatch.setattr(pipeline, "_regenerate_single_artifact", fake_regenerate)
-
-    count = pipeline.regenerate_from_manifest(artifacts)
-    assert count == 4
-    assert sorted(calls) == ["a0", "a1", "a2", "a3"]
-
-
 def test_process_clips_skips_titlecard_cache_clear_when_disabled(
     monkeypatch, make_clip
 ):
@@ -1446,47 +1221,6 @@ def test_build_artifact_records_for_clip_stamps_titlecard_state(make_clip):
     assert "titlecardDuration" not in screen_recs[0]
 
 
-def test_regenerate_single_artifact_applies_titlecards_from_manifest(monkeypatch):
-    """A clip artifact recorded with titlecards is re-wrapped on regeneration;
-    one without titlecards is not."""
-    monkeypatch.setattr(pipeline.utils, "resolve_input_path", lambda p: p)
-    monkeypatch.setattr(pipeline.utils, "resolve_output_path", lambda p: p)
-    monkeypatch.setattr(pipeline.Path, "is_file", lambda self: True)
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_k: True)
-
-    wrap_calls: list[tuple] = []
-
-    def fake_wrap(clip, out_path, **kwargs):
-        wrap_calls.append((clip, out_path, kwargs))
-        return (True, True)
-
-    monkeypatch.setattr(pipeline.titlecards, "wrap_clip_with_cards", fake_wrap)
-
-    with_cards = {
-        "type": "clip",
-        "file": "clip.mp4",
-        "sourceVideo": "study_P01.mp4",
-        "start": 0,
-        "end": 10,
-        "description": "an observation",
-        "titlecards": True,
-        "titlecardDuration": 4,
-    }
-    assert pipeline._regenerate_single_artifact(with_cards, set()) is True
-    assert len(wrap_calls) == 1
-    clip_arg, _out_arg, kwargs = wrap_calls[0]
-    assert clip_arg["desc"] == "an observation"
-    assert kwargs["titlecards_enabled"] is True
-    assert kwargs["titlecard_duration_seconds"] == 4
-
-    # Without the titlecards flag, no wrap happens.
-    wrap_calls.clear()
-    without_cards = dict(with_cards)
-    without_cards["titlecards"] = False
-    assert pipeline._regenerate_single_artifact(without_cards, set()) is True
-    assert wrap_calls == []
-
-
 # ---- pure helpers ----
 
 
@@ -1539,15 +1273,16 @@ def test_compute_reel_id_is_deterministic_and_order_independent():
 
 
 @pytest.mark.parametrize("workers", [1, 3])
-def test_cut_each_yields_index_result_and_error(workers):
+def test_cut_each_yields_index_result_and_error(monkeypatch, workers):
     """One failure is yielded like any result and does not stop the others."""
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", workers)
 
     def cut(n):
         if n == 1:
             raise ValueError("boom")
         return n * 10
 
-    got = sorted(pipeline.cut_each([3, 1, 2, 4], cut, workers=workers))
+    got = sorted(pipeline.cut_each([3, 1, 2, 4], cut))
     assert [(index, result) for index, result, _ in got] == [
         (0, 30),
         (1, None),
@@ -1557,8 +1292,9 @@ def test_cut_each_yields_index_result_and_error(workers):
     assert [str(error or "") for _, _, error in got] == ["", "boom", "", ""]
 
 
-def test_cut_each_one_at_a_time_stops_between_items():
+def test_cut_each_one_at_a_time_stops_between_items(monkeypatch):
     """One worker cuts on this thread, names each item first and starts none after a Stop."""
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 1)
     order: list[object] = []
 
     def cut(n):
@@ -1568,7 +1304,6 @@ def test_cut_each_one_at_a_time_stops_between_items():
     pairs = pipeline.cut_each(
         [7, 8, 9],
         cut,
-        workers=1,
         on_start=lambda index: order.append(index),
         cancel_flag=lambda: len(order) >= 4,
     )
@@ -1577,10 +1312,11 @@ def test_cut_each_one_at_a_time_stops_between_items():
     assert order == [0, (7, here), 1, (8, here)]
 
 
-def test_cut_each_cancel_yields_what_ran_and_drops_the_rest():
+def test_cut_each_cancel_yields_what_ran_and_drops_the_rest(monkeypatch):
     """The item running at the Stop is still yielded; waiting ones never start."""
     from _concurrency import WAIT
 
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 2)
     stop, second_started, dropped = (threading.Event() for _ in range(3))
     checks: list[bool] = []
     ran: list[int] = []
@@ -1604,16 +1340,17 @@ def test_cut_each_cancel_yields_what_ran_and_drops_the_rest():
             assert dropped.wait(WAIT)
         return n
 
-    pairs = pipeline.cut_each(range(9), cut, workers=2, cancel_flag=cancel_flag)
+    pairs = pipeline.cut_each(range(9), cut, cancel_flag=cancel_flag)
     assert {index: result for index, result, _ in pairs} == {n: n for n in ran}
     # Each freed worker may pick up one more item before the drop.
     assert {0, 1} <= set(ran) <= {0, 1, 2, 3}
 
 
-def test_cut_each_closed_early_finishes_the_waiting_items():
+def test_cut_each_closed_early_finishes_the_waiting_items(monkeypatch):
     """Closing is a page that went away, which must not stop the work."""
+    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", 2)
     ran: list[int] = []
-    pairs = pipeline.cut_each(list(range(6)), ran.append, workers=2)
+    pairs = pipeline.cut_each(list(range(6)), ran.append)
     next(pairs)
     pairs.close()
     assert sorted(ran) == list(range(6))
@@ -1842,49 +1579,6 @@ def test_process_clips_single_failure_raises(monkeypatch, make_clip):
         pipeline.process_clips([make_clip()])
 
 
-@pytest.mark.parametrize("workers", [1, 4])
-def test_regenerate_carries_on_past_a_failure(monkeypatch, workers):
-    """One artifact that raises is reported; the others are still remade."""
-    monkeypatch.setattr(config, "CLIP_PARALLEL_WORKERS", workers)
-    monkeypatch.setattr(pipeline.utils, "create_progress_bar", lambda: None)
-    monkeypatch.setattr(pipeline.utils, "print_mode_heading", lambda *a, **k: None)
-    errors = Mock()
-    monkeypatch.setattr(pipeline.utils, "error_print", errors)
-
-    def remake(artifact, _missing):
-        if artifact["file"] == "b.mp4":
-            raise OSError("disk full")
-        return True
-
-    monkeypatch.setattr(pipeline, "_regenerate_single_artifact", remake)
-    artifacts = [
-        {"type": "clip", "file": f, "participant": "P01", "description": f}
-        for f in ("a.mp4", "b.mp4", "c.mp4")
-    ]
-    assert pipeline.regenerate_from_manifest(artifacts) == 2
-    errors.assert_called_once_with("Regenerate failed: [P01] b.mp4...", ["disk full"])
-
-
-def test_regenerate_gif_artifact_keeps_default_gif_length(monkeypatch, tmp_path):
-    """The stored span is the clip's; the GIF stays capped like generation."""
-    monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
-    (tmp_path / "study_P01.mp4").write_text("v")
-    extract_gif = Mock(return_value=True)
-    monkeypatch.setattr(pipeline.video, "extract_gif", extract_gif)
-
-    artifact = {
-        "type": "gif",
-        "file": "clip.gif",
-        "sourceVideo": "study_P01.mp4",
-        "localStart": 0.0,
-        "localEnd": 60.0,
-    }
-    assert pipeline._regenerate_single_artifact(artifact, set()) is True
-    _, kwargs = extract_gif.call_args
-    assert kwargs["duration_seconds"] == config.DEFAULT_GIF_DURATION_SECONDS
-
-
 def test_cut_global_range_passes_milliseconds(monkeypatch):
     """A Composer span is cut to the millisecond; whole seconds keep today's form."""
     run_ffmpeg = Mock(return_value=True)
@@ -1895,27 +1589,6 @@ def test_cut_global_range_passes_milliseconds(monkeypatch):
     pipeline.cut_global_range(None, "x.mp4", 83, 105, "o.mp4", reencode=False)
     assert run_ffmpeg.call_args.kwargs["start_pos"] == "0:01:23"
     assert run_ffmpeg.call_args.kwargs["end_pos"] == "0:01:45"
-
-
-def test_regenerate_artifact_keeps_fractional_local_times(monkeypatch, tmp_path):
-    """Regeneration cuts the recorded span to the millisecond, like the original."""
-    monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
-    (tmp_path / "study_P01.mp4").write_text("v")
-    run_ffmpeg = Mock(return_value=True)
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
-
-    artifact = {
-        "type": "clip",
-        "file": "clip.mp4",
-        "sourceVideo": "study_P01.mp4",
-        "localStart": 10.6,
-        "localEnd": 20.4,
-    }
-    assert pipeline._regenerate_single_artifact(artifact, set()) is True
-    _, kwargs = run_ffmpeg.call_args
-    assert kwargs["start_pos"] == "0:00:10.600"
-    assert kwargs["end_pos"] == "0:00:20.400"
 
 
 def test_empty_reel_releases_its_reserved_output(tmp_path):

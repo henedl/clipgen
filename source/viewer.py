@@ -24,7 +24,7 @@ Gallery (--gallery), from gallery.html::
 Gallery artifacts are NOT written to the manifest by default.
 
 The manifest helpers merge new artifacts/reels into the manifest's clips section,
-deduplicating by id (newer wins), for --regenerate and standalone --viewer.
+deduplicating by id (newer wins), for Studio and standalone --viewer.
 """
 
 import base64
@@ -61,74 +61,11 @@ def _export_config() -> dict[str, Any]:
     return cfg
 
 
-def _resolve_segment_source_fields(
-    clip: utils.ClipRecord,
-    base_video: str,
-    start_str: str,
-    end_str: str,
-    *,
-    allow_split: bool,
-) -> dict[str, Any]:
-    """Resolve the source-video fields for one persisted segment record.
-
-    ``sourceVideo`` is always a **basename** (matching ``pipeline.cut_global_range``);
-    regeneration resolves it against the input dir via ``resolve_input_path``.
-    Single-video (no ``source_timeline``): ``sourceVideo`` is *base_video*'s
-    basename and the local times equal the global times. Multi-video: the global
-    ``[start, end]`` is mapped onto ``clip['source_timeline']`` into the owning
-    sub-video plus local offsets. When *allow_split* is True (video clips) and the
-    range straddles a recording boundary, a ``parts`` list describes each piece so
-    it can be re-cut and stitched; ``sourceVideo``/``localStart``/``localEnd``
-    carry the first piece. When *allow_split* is False (screenshots/GIFs/
-    transcripts) a single frame's position maps by start only — never split.
-
-    ``start``/``end`` (global seconds) stay on the record for the timeline
-    viewer; these fields drive regeneration, which re-cuts from ``sourceVideo``.
-    """
-    global_start = utils.timestamp_to_seconds(start_str) or 0.0
-    global_end = utils.timestamp_to_seconds(end_str) or 0.0
-    fallback: dict[str, Any] = {
-        "sourceVideo": Path(base_video).name,
-        "localStart": global_start,
-        "localEnd": global_end,
-    }
+def _source_file_name(clip: utils.ClipRecord, base_video: str, start: float) -> str:
+    """Name the video file that holds *start*, in seconds on the whole timeline."""
     timeline = clip.get("source_timeline")
-    if not timeline or len(timeline) < 2:
-        return fallback
-
-    if allow_split:
-        pieces = utils.map_global_range_to_segments(timeline, global_start, global_end)
-        if pieces:
-            parts = [
-                {
-                    "sourceVideo": Path(timeline[index][0]).name,
-                    "localStart": local_start,
-                    "localEnd": local_end,
-                }
-                for index, local_start, local_end in pieces
-            ]
-            first = parts[0]
-            fields: dict[str, Any] = {
-                "sourceVideo": first["sourceVideo"],
-                "localStart": first["localStart"],
-                "localEnd": first["localEnd"],
-            }
-            if len(parts) > 1:
-                fields["parts"] = parts
-            return fields
-        return fallback
-
-    mapped = utils.map_global_to_segment(timeline, global_start)
-    if mapped is None:
-        return fallback
-    index, local_start = mapped
-    seg_duration = timeline[index][1]
-    local_end = min(float(seg_duration), local_start + (global_end - global_start))
-    return {
-        "sourceVideo": Path(timeline[index][0]).name,
-        "localStart": local_start,
-        "localEnd": local_end,
-    }
+    owner = utils.resolve_timeline_segment(timeline, start) if timeline else None
+    return Path(owner[0] if owner else base_video).name
 
 
 def _clip_metadata_fields(
@@ -136,8 +73,6 @@ def _clip_metadata_fields(
     base_video: str,
     start_str: str,
     end_str: str,
-    *,
-    allow_split: bool = False,
 ) -> dict[str, Any]:
     """Extract the shared per-segment metadata that every persisted record needs.
 
@@ -147,33 +82,28 @@ def _clip_metadata_fields(
     persisted record flows from one place.
 
     ``start``/``end`` are GLOBAL seconds (the timeline viewer positions artifacts
-    by them). ``sourceVideo``/``localStart``/``localEnd`` (and ``parts`` for a
-    boundary-spanning clip) describe where the segment was actually cut from and
-    drive regeneration — see :func:`_resolve_segment_source_fields`.
+    by them). ``sourceVideo`` names the file that holds the start.
     """
     cell = clip.get("cell")
     cell_row = getattr(cell, "row", None)
     cell_col = getattr(cell, "col", None)
-    fields: dict[str, Any] = {
+    return {
         "start": utils.timestamp_to_seconds(start_str),
         "end": utils.timestamp_to_seconds(end_str),
         "study": clip.get("study", ""),
         "participant": clip.get("participant", ""),
         "category": clip.get("category", ""),
         "severity": clip.get("severity", ""),
-        # Regeneration draws the card from this, so keep the card's own text.
+        # The title card's own text, not the one cleaned for file names.
         "description": clip.get("card_text") or clip.get("desc", ""),
         "cellRow": cell_row,
         "cellCol": cell_col,
         "cellA1": utils.safe_cell_a1(cell_row, cell_col),
         "annotations": list(clip.get("cell_annotations", [])),
+        "sourceVideo": _source_file_name(
+            clip, base_video, utils.timestamp_to_seconds(start_str) or 0.0
+        ),
     }
-    fields.update(
-        _resolve_segment_source_fields(
-            clip, base_video, start_str, end_str, allow_split=allow_split
-        )
-    )
-    return fields
 
 
 def build_artifact_record(
@@ -206,11 +136,7 @@ def build_artifact_record(
         "type": artifact_type,
         "file": Path(out_path).name,
         "thumbnail": "",
-        # Only video clips may span a recording boundary; screenshots and GIFs map
-        # by start.
-        **_clip_metadata_fields(
-            clip, base_video, start_str, end_str, allow_split=(artifact_type == "clip")
-        ),
+        **_clip_metadata_fields(clip, base_video, start_str, end_str),
     }
 
 
@@ -227,7 +153,7 @@ def build_reel_component(
     file/id/type fields (the rendered output is the reel itself, not the
     component). Stored in the ``components`` list of a reel manifest entry.
     """
-    return _clip_metadata_fields(clip, base_video, start_str, end_str, allow_split=True)
+    return _clip_metadata_fields(clip, base_video, start_str, end_str)
 
 
 def build_artifact_records_for_clip(
@@ -250,7 +176,7 @@ def build_artifact_records_for_clip(
             ``time_index`` is the index into ``clip['times']`` for this segment.
         output_format: 'clip', 'screen', or 'gif'
         titlecards: Whether titlecards were applied (recorded on clip artifacts
-            only; lets the Studio skip logic and manifest regeneration detect a
+            only; lets the Studio skip logic detect a
             mismatch with the requested titlecard setting).
         titlecard_duration: Titlecard duration in seconds (clip artifacts only).
         titlecard_image: Selected titlecard background id (clip artifacts only).

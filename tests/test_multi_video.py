@@ -440,10 +440,10 @@ def test_multi_video_gif_duration_clamped_to_segment_end(monkeypatch, make_clip)
     assert kwargs["duration_seconds"] == min(config.DEFAULT_GIF_DURATION_SECONDS, 3)
 
 
-# ---- Artifact records carry local + global fields ----
+# ---- Artifact records name the source file and keep global times ----
 
 
-def test_artifact_record_single_video_local_equals_global(make_clip):
+def test_artifact_record_single_video(make_clip):
     clip = cast(ClipRecord, dict(make_clip()))
     clip["cell_annotations"] = []
     record = viewer.build_artifact_record(
@@ -457,11 +457,9 @@ def test_artifact_record_single_video_local_equals_global(make_clip):
     )
     assert record["sourceVideo"] == "study_P01.mp4"
     assert record["start"] == 10.0 and record["end"] == 20.0
-    assert record["localStart"] == 10.0 and record["localEnd"] == 20.0
-    assert "parts" not in record
 
 
-def test_artifact_record_multi_video_maps_local(make_clip):
+def test_artifact_record_multi_video_names_the_owning_file(make_clip):
     clip = _multi_clip(make_clip, [("2:04", "2:10")])
     clip["cell_annotations"] = []
     record = viewer.build_artifact_record(
@@ -475,11 +473,9 @@ def test_artifact_record_multi_video_maps_local(make_clip):
     )
     assert record["sourceVideo"] == "video2.mp4"
     assert record["start"] == 124.0 and record["end"] == 130.0  # global preserved
-    assert record["localStart"] == 44.0 and record["localEnd"] == 50.0
-    assert "parts" not in record
 
 
-def test_artifact_record_boundary_clip_has_parts(make_clip):
+def test_artifact_record_boundary_clip_names_the_first_file(make_clip):
     clip = _multi_clip(make_clip, [("1:00", "1:30")])
     clip["cell_annotations"] = []
     record = viewer.build_artifact_record(
@@ -491,31 +487,8 @@ def test_artifact_record_boundary_clip_has_parts(make_clip):
         artifact_type="clip",
         seg_idx=0,
     )
-    assert record["parts"] == [
-        {"sourceVideo": "video1.mp4", "localStart": 60.0, "localEnd": 80.0},
-        {"sourceVideo": "video2.mp4", "localStart": 0.0, "localEnd": 10.0},
-    ]
-    # Top-level fields carry the first piece.
     assert record["sourceVideo"] == "video1.mp4"
-
-
-def test_artifact_record_screenshot_never_splits(make_clip):
-    # A screenshot's [start,end] window would straddle the boundary, but a single
-    # frame must map by start only — never split.
-    clip = _multi_clip(make_clip, [("1:00", "1:30")])
-    clip["cell_annotations"] = []
-    record = viewer.build_artifact_record(
-        clip,
-        "video1.mp4",
-        "out.png",
-        "1:00",
-        "1:30",
-        artifact_type="screen",
-        seg_idx=0,
-    )
-    assert "parts" not in record
-    assert record["sourceVideo"] == "video1.mp4"
-    assert record["localStart"] == 60.0
+    assert record["start"] == 60.0 and record["end"] == 90.0
 
 
 def test_artifact_record_full_path_base_video_normalized_to_basename(make_clip):
@@ -537,8 +510,7 @@ def test_artifact_record_full_path_base_video_normalized_to_basename(make_clip):
 
 
 def test_artifact_record_full_path_timeline_normalized_to_basenames(make_clip):
-    # Multi-video: full-path source_timeline entries must persist as basenames at
-    # both the top level and inside the boundary-spanning parts list.
+    # Multi-video: full-path source_timeline entries must persist as basenames.
     clip = cast(ClipRecord, dict(make_clip()))
     clip["cell_annotations"] = []
     clip["times"] = [("1:00", "1:30")]
@@ -557,65 +529,6 @@ def test_artifact_record_full_path_timeline_normalized_to_basenames(make_clip):
         seg_idx=0,
     )
     assert record["sourceVideo"] == "video1.mp4"
-    assert [p["sourceVideo"] for p in record["parts"]] == ["video1.mp4", "video2.mp4"]
-
-
-# ---- Regenerate from manifest ----
-
-
-def test_regenerate_boundary_artifact_stitches_parts(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
-    (tmp_path / "video1.mp4").write_text("v1")
-    (tmp_path / "video2.mp4").write_text("v2")
-    run_ffmpeg = Mock(return_value=True)
-    concat = Mock(return_value=True)
-    names = iter(["t1.mp4", "t2.mp4"])
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
-    monkeypatch.setattr(pipeline.video, "concatenate_clips", concat)
-    monkeypatch.setattr(
-        pipeline.files, "get_unique_filename", lambda *a, **k: next(names)
-    )
-    monkeypatch.setattr(pipeline.Path, "unlink", lambda self, **k: None)
-
-    artifact = {
-        "type": "clip",
-        "file": "clip.mp4",
-        "sourceVideo": "video1.mp4",
-        "localStart": 60.0,
-        "localEnd": 80.0,
-        "parts": [
-            {"sourceVideo": "video1.mp4", "localStart": 60.0, "localEnd": 80.0},
-            {"sourceVideo": "video2.mp4", "localStart": 0.0, "localEnd": 10.0},
-        ],
-    }
-    assert pipeline._regenerate_single_artifact(artifact, set()) is True
-    assert run_ffmpeg.call_count == 2
-    concat_args, _ = concat.call_args
-    assert concat_args[0] == ["t1.mp4", "t2.mp4"]
-
-
-def test_regenerate_single_artifact_uses_local_times(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path), raising=False)
-    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path), raising=False)
-    (tmp_path / "video2.mp4").write_text("v2")
-    run_ffmpeg = Mock(return_value=True)
-    monkeypatch.setattr(pipeline.video, "run_ffmpeg", run_ffmpeg)
-
-    artifact = {
-        "type": "clip",
-        "file": "clip.mp4",
-        "sourceVideo": "video2.mp4",
-        "start": 124.0,
-        "end": 130.0,
-        "localStart": 44.0,
-        "localEnd": 50.0,
-    }
-    assert pipeline._regenerate_single_artifact(artifact, set()) is True
-    _, kwargs = run_ffmpeg.call_args
-    assert kwargs["input_file"] == str(tmp_path / "video2.mp4")
-    assert kwargs["start_pos"] == "0:00:44"  # local, not global
-    assert kwargs["end_pos"] == "0:00:50"
 
 
 # ---- Transcribe all parts (merged global timeline) ----

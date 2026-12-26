@@ -1001,7 +1001,7 @@ def _capture_stitch(monkeypatch):
     def fake_cut(timeline, base, start, end, out_path, *, reencode, cancel_flag):
         calls.append({"start": start, "end": end, "out_path": out_path})
         Path(out_path).write_bytes(b"stitched")
-        return {"sourceVideo": "study_P01-1.mp4", "localStart": start, "localEnd": 10.0}
+        return "study_P01-1.mp4"
 
     monkeypatch.setattr(composer_server.pipeline, "cut_global_range", fake_cut)
     return calls
