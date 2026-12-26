@@ -725,6 +725,20 @@
     return cells;
   }
 
+  // Newer screenshots and GIFs must not undo a clip's trim, so only clips count.
+  function trimOverrides(pid, artifacts) {
+    var entries = [];
+    ((state.sheetData && state.sheetData.rows) || []).forEach(function (row) {
+      var cell = row.cells[pid];
+      if (!cell || !cell.valid) return;
+      entries = entries.concat(window.ClipgenOverview.expandCellToSegments({
+        participant: pid, row: row.rowNum, timestamp: cell.value,
+      }));
+    });
+    keepTrims(entries, artifacts.filter(function (a) { return a.type === "clip"; }));
+    return buildCellOverrides(entries);
+  }
+
   function loadClips(pid, g) {
     apiGet("../studio/api/manifest")
       .then(function (data) {
@@ -763,25 +777,31 @@
     var failedCells = 0;
     var firstError = "";
     renderClips();
-    apiPostNDJSON(
-      "../studio/api/generate",
-      { cells: cells, format: "clip" },
-      {
-        signal: ctrl.signal,
-        onLine: function (line) {
-          // onLine hands over raw text; a failed cell arrives inside a 200 stream.
-          var data;
-          try { data = JSON.parse(line); } catch (_) { return; }
-          if (!data || data.cancelled) return;
-          if (data.cell && data.ok === false) {
-            failedCells++;
-            firstError = firstError || data.error || "";
-          }
-          rpState.clipsDone++;
-          renderClipsProgress();
-        },
-      }
-    )
+    // Reread both: Studio may have trimmed clips or refreshed the sheet since.
+    Promise.all([window.ClipgenOverview.refreshData(), apiGet("../studio/api/manifest")])
+      .then(function (loaded) {
+        takeSnapshot();
+        cells = sheetCellsFor(pid);
+        rpState.clipsTotal = cells.length;
+        var overrides = trimOverrides(pid, loaded[1].artifacts || []);
+        var body = { cells: cells, format: "clip" };
+        if (Object.keys(overrides).length) body.overrides = overrides;
+        return apiPostNDJSON("../studio/api/generate", body, {
+          signal: ctrl.signal,
+          onLine: function (line) {
+            // onLine hands over raw text; a failed cell arrives inside a 200 stream.
+            var data;
+            try { data = JSON.parse(line); } catch (_) { return; }
+            if (!data || data.cancelled) return;
+            if (data.cell && data.ok === false) {
+              failedCells++;
+              firstError = firstError || data.error || "";
+            }
+            rpState.clipsDone++;
+            renderClipsProgress();
+          },
+        });
+      })
       .then(function () {
         resetClipsGeneration();
         if (g !== rpState.gen || !rpState.active) return;

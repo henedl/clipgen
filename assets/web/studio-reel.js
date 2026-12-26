@@ -15,7 +15,6 @@
   var _paintReelElapsed = STUDIO._paintReelElapsed,
     _reelEtaTracker = STUDIO._reelEtaTracker,
     _studioEtaTicker = STUDIO._studioEtaTicker,
-    buildCellOverrides = STUDIO.buildCellOverrides,
     cellKey = STUDIO.cellKey,
     clearCardStatus = STUDIO.clearCardStatus,
     expandCellToSegments = STUDIO.expandCellToSegments,

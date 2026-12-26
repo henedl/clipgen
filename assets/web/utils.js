@@ -676,6 +676,25 @@ var createSheetXrefHelpers = function (getState) {
     return parseClipSegmentsForCell(raw, baselineSeconds, CLIPGEN_CONFIG.defaultDuration);
   }
 
+  function expandCellToSegments(info) {
+    var segments = parseClipTimestamps(info.timestamp, info.participant);
+    var entries = [];
+    for (var i = 0; i < segments.length; i++) {
+      entries.push({
+        participant: info.participant,
+        row: info.row,
+        desc: info.desc,
+        timestamp: info.timestamp,
+        severity: info.severity || "",
+        segIdx: i,
+        start: segments[i].startSeconds,
+        end: segments[i].startSeconds + segments[i].duration,
+        segTotal: segments.length,
+      });
+    }
+    return entries;
+  }
+
   var ROW_FUNCTIONS = {
     Count: function (row, participants) {
       var total = 0;
@@ -739,7 +758,56 @@ var createSheetXrefHelpers = function (getState) {
     parseClipTimestamps: parseClipTimestamps,
     ROW_FUNCTIONS: ROW_FUNCTIONS,
     findOverlappingData: findOverlappingData,
+    expandCellToSegments: expandCellToSegments,
   };
+};
+
+// Restore each segment's last generated times, unless its sheet times changed since.
+var keepTrims = function (entries, artifacts) {
+  entries.forEach(function (entry) {
+    var start = entry.start, end = entry.end;
+    artifacts.forEach(function (a) {
+      if (a.cellRow !== entry.row || a.participant !== entry.participant) return;
+      var from = a.trimmedFrom || [a.start, a.end];
+      if (from[0] !== start || from[1] !== end) return;
+      entry.start = a.start;
+      entry.end = a.end;
+      entry.edited = !!a.trimmedFrom;
+      entry.trimmedFrom = a.trimmedFrom;
+    });
+  });
+};
+
+// Edited cells send their full remaining time list; untouched cells stay cached.
+var buildCellOverrides = function (items) {
+  var byCell = {};
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var key = it.participant + "." + it.row;
+    if (!byCell[key]) byCell[key] = [];
+    byCell[key].push(it);
+  }
+  var overrides = {};
+  Object.keys(byCell).forEach(function (key) {
+    var segs = byCell[key];
+    var anyEdited = false;
+    for (var s = 0; s < segs.length; s++) {
+      if (segs[s].edited) {
+        anyEdited = true;
+        break;
+      }
+    }
+    var segTotal = segs[0].segTotal || segs.length;
+    var removed = segs.length < segTotal;
+    if (!anyEdited && !removed) return;
+    segs.sort(function (a, b) {
+      return (a.segIdx || 0) - (b.segIdx || 0);
+    });
+    overrides[key] = segs.map(function (seg) {
+      return [Math.round(seg.start), Math.round(seg.end), seg.trimmedFrom || null];
+    });
+  });
+  return overrides;
 };
 
 // Rounds rather than floors; use for durations (clip length, ruler ticks).
