@@ -5199,6 +5199,15 @@ def test_reel_direct_keeps_panel_order_and_fractions(client, monkeypatch, tmp_pa
     assert os.listdir(tmp_path / "out") == ["study intake reel.mp4"]
 
 
+def test_make_segment_reel_credits_its_maker(client, monkeypatch, tmp_path):
+    """An agent's reel is recorded under the agent's name."""
+    _reel_direct_env(monkeypatch, tmp_path, "study_P01.mp4")
+    span = {"participant": "P01", "start": 1.5, "end": 2, "desc": "quote"}
+    reel = server.make_segment_reel([span], False, "agent:helper")
+    assert reel["created_by"] == "agent:helper"
+    assert server._generated_reels == [reel]
+
+
 def test_reel_direct_can_be_regenerated(client, monkeypatch, tmp_path):
     """The record holds each part, so a regeneration repeats its cuts and cards."""
     joined = _reel_direct_env(

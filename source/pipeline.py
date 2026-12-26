@@ -438,8 +438,7 @@ def cut_global_range(
     Returns the source-reference fields for the artifact —
     ``{sourceVideo (basename), localStart, localEnd}`` plus ``parts`` for a
     stitched span — or ``None`` on failure (caller releases the reservation).
-    Used by the Studio intake (single clip + intake reel); mirrors the artifact
-    contract the main clip pipeline writes.
+    Shared by the clip pipeline and Studio's intake clips.
     """
     if timeline is None:
         ok = video.run_ffmpeg(

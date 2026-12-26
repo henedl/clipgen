@@ -97,7 +97,7 @@ class ClipRecord(TypedDict, total=False):
     Always present after _make_clip_record: cell, desc, study, participant, category.
     Added by prepare_clip: times, cell_annotations, segment_annotations.
     Optionally set before prepare_clip: selected_segment_indexes, timestamp_baseline,
-    source_filename.
+    source_filename, source_paths, card_text.
     """
 
     cell: Any  # gspread.Cell or ExcelSheetAdapter equivalent
