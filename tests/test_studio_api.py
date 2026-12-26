@@ -12,6 +12,7 @@ import config
 import open_sheet
 import server
 import server_utils
+import settings
 import titlecards
 import utils
 import itertools
@@ -480,7 +481,7 @@ def test_settings_put_accepts_system_prompt_verbatim(client, tmp_path, monkeypat
 
 def test_settings_reset_summaries_restores_prompt(client, tmp_path, monkeypatch):
     monkeypatch.setattr(server.config, "OUTPUT_DIR", str(tmp_path))
-    default = server._settings_defaults["LLM_SUMMARY_PROMPT"]
+    default = server.config.SETTING_DEFAULTS["LLM_SUMMARY_PROMPT"]
     monkeypatch.setattr(server.config, "LLM_SUMMARY_PROMPT", "Edited {text}")
     resp = client.put("/studio/api/settings", json={"reset": "tab:Summaries"})
     assert resp.status_code == 200
@@ -3130,7 +3131,6 @@ def test_api_settings_put_applies_values(client, monkeypatch):
     """PUT /api/settings applies values to config and returns applied dict."""
     import config
 
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     # Capture+auto-restore: the endpoint mutates config.REENCODING; monkeypatch
     # teardown restores the original even if an assertion below fails.
     monkeypatch.setattr(config, "REENCODING", config.REENCODING)
@@ -3150,7 +3150,6 @@ def test_api_settings_put_multi_select(client, monkeypatch):
     """A multi_select value keeps option order; an unknown option is refused."""
     import config
 
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     monkeypatch.setattr(config, "SCREENSPACE_HEATMAP_TOOLS", ["template"])
     resp = client.put(
         "/studio/api/settings",
@@ -3165,9 +3164,8 @@ def test_api_settings_put_multi_select(client, monkeypatch):
     assert config.SCREENSPACE_HEATMAP_TOOLS == ["flow", "change"]
 
 
-def test_api_settings_put_ignores_unknown(client, monkeypatch):
+def test_api_settings_put_ignores_unknown(client):
     """Unknown setting names are silently ignored."""
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
 
     resp = client.put(
         "/studio/api/settings",
@@ -3183,7 +3181,6 @@ def test_api_settings_put_type_coercion(client, monkeypatch):
     """Int and bool values are coerced correctly."""
     import config
 
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     # Capture+auto-restore (see test_api_settings_put_applies_values).
     monkeypatch.setattr(
         config,
@@ -3212,19 +3209,18 @@ def test_api_settings_put_invalid_payload(client):
     assert data["ok"] is False
 
 
-def test_api_settings_reset_tab(client, monkeypatch):
+def test_api_settings_reset_tab(client):
     """PUT {reset: 'tab:<Name>'} resets only that tab's settings to defaults."""
     import config
 
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     original_enabled = config.TRANSCRIBE_WORD_TIMESTAMPS
     original_reenc = config.REENCODING
 
     # Move two settings off their defaults: one in the target tab, one outside.
-    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server.config.SETTING_DEFAULTS[
         "TRANSCRIBE_WORD_TIMESTAMPS"
     ]
-    config.REENCODING = not server._settings_defaults["REENCODING"]
+    config.REENCODING = not server.config.SETTING_DEFAULTS["REENCODING"]
 
     try:
         resp = client.put(
@@ -3239,31 +3235,30 @@ def test_api_settings_reset_tab(client, monkeypatch):
         # Target-tab settings are back to defaults.
         assert (
             applied["TRANSCRIBE_WORD_TIMESTAMPS"]
-            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
+            == server.config.SETTING_DEFAULTS["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
         assert (
             config.TRANSCRIBE_WORD_TIMESTAMPS
-            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
+            == server.config.SETTING_DEFAULTS["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
 
         # Settings outside that tab are not in applied and not reset.
         assert "REENCODING" not in applied
-        assert config.REENCODING != server._settings_defaults["REENCODING"]
+        assert config.REENCODING != server.config.SETTING_DEFAULTS["REENCODING"]
     finally:
         config.TRANSCRIBE_WORD_TIMESTAMPS = original_enabled
         config.REENCODING = original_reenc
 
 
-def test_api_settings_reset_all(client, monkeypatch):
+def test_api_settings_reset_all(client):
     """PUT {reset: 'all'} resets all but the AI, vision, agent and sharing settings."""
     import config
 
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     original_reenc = config.REENCODING
     original_enabled = config.TRANSCRIBE_WORD_TIMESTAMPS
 
-    config.REENCODING = not server._settings_defaults["REENCODING"]
-    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+    config.REENCODING = not server.config.SETTING_DEFAULTS["REENCODING"]
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server.config.SETTING_DEFAULTS[
         "TRANSCRIBE_WORD_TIMESTAMPS"
     ]
 
@@ -3274,8 +3269,9 @@ def test_api_settings_reset_all(client, monkeypatch):
         assert data["ok"] is True
         applied = data["applied"]
 
-        for name, default in server._settings_defaults.items():
-            group = config.STUDIO_SETTINGS[name].get("group")
+        for name, meta in config.STUDIO_SETTINGS.items():
+            default = config.SETTING_DEFAULTS[name]
+            group = meta.get("group")
             if group in ("AI", "Vision", "Agents", "Sharing"):
                 assert name not in applied
                 continue
@@ -3286,9 +3282,8 @@ def test_api_settings_reset_all(client, monkeypatch):
         config.TRANSCRIBE_WORD_TIMESTAMPS = original_enabled
 
 
-def test_api_settings_reset_unknown_tab(client, monkeypatch):
+def test_api_settings_reset_unknown_tab(client):
     """Unknown tab resets nothing and returns ok with empty applied."""
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     resp = client.put("/studio/api/settings", json={"reset": "tab:Bogus"})
     assert resp.status_code == 200
     data = resp.get_json()
@@ -3296,8 +3291,8 @@ def test_api_settings_reset_unknown_tab(client, monkeypatch):
     assert data["applied"] == {}
 
 
-def test_load_studio_settings(monkeypatch, tmp_path):
-    """_load_studio_settings reads file and applies to config."""
+def test_load_settings(monkeypatch, tmp_path):
+    """load() reads the file and applies it to config."""
     import config
 
     monkeypatch.setattr(server.start_settings, "config_dir", lambda: tmp_path)
@@ -3307,7 +3302,7 @@ def test_load_studio_settings(monkeypatch, tmp_path):
     settings_file = tmp_path / config.STUDIO_SETTINGS_FILENAME
     settings_file.write_text(json.dumps({"REENCODING": True}))
 
-    applied = server._load_studio_settings()
+    applied = settings.load()
     assert applied["REENCODING"] is True
     assert config.REENCODING is True
 
@@ -3316,16 +3311,15 @@ def _pin_model_flag(monkeypatch, saved):
     """Fake `--set TRANSCRIBE_MODEL=small` over a saved settings file."""
     import config
 
-    monkeypatch.setattr(config, "CLI_PINNED", {"TRANSCRIBE_MODEL": "base"})
+    monkeypatch.setattr(config, "CLI_PINNED", {"TRANSCRIBE_MODEL"})
     monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "small")
     monkeypatch.setattr(config, "REENCODING", config.REENCODING)
-    monkeypatch.setattr(server, "_pinned_saved", {})
     server.start_settings.save_config_json(config.STUDIO_SETTINGS_FILENAME, saved)
-    server._load_studio_settings()
+    settings.load()
     return config
 
 
-def test_load_studio_settings_keeps_cli_flag(monkeypatch):
+def test_load_settings_keeps_cli_flag(monkeypatch):
     config = _pin_model_flag(monkeypatch, {"TRANSCRIBE_MODEL": "medium"})
     assert config.TRANSCRIBE_MODEL == "small"
 
@@ -3364,14 +3358,14 @@ def test_settings_put_change_releases_cli_flag(client, monkeypatch):
     assert saved["TRANSCRIBE_MODEL"] == "tiny"
 
 
-def test_load_studio_settings_missing_file(monkeypatch, tmp_path):
+def test_load_settings_missing_file(monkeypatch, tmp_path):
     """Missing settings file returns empty dict without error."""
     monkeypatch.setattr(server.start_settings, "config_dir", lambda: tmp_path)
-    applied = server._load_studio_settings()
+    applied = settings.load()
     assert applied == {}
 
 
-def test_load_studio_settings_skips_invalid_card_image(monkeypatch, tmp_path):
+def test_load_settings_skips_invalid_card_image(monkeypatch, tmp_path):
     """A persisted card image that PUT would reject is not applied on load."""
     monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
     monkeypatch.setattr(server.start_settings, "config_dir", lambda: tmp_path)
@@ -3392,7 +3386,7 @@ def test_load_studio_settings_skips_invalid_card_image(monkeypatch, tmp_path):
         )
     )
 
-    applied = server._load_studio_settings()
+    applied = settings.load()
     # The bad value is skipped (config stays at default); the good one applies.
     assert "TITLECARD_IMAGE" not in applied
     assert server.config.TITLECARD_IMAGE == ""
@@ -3400,7 +3394,7 @@ def test_load_studio_settings_skips_invalid_card_image(monkeypatch, tmp_path):
     assert server.config.ENDCARD_IMAGE == "good.png"
 
 
-def test_load_studio_settings_skips_invalid_prompt(monkeypatch, tmp_path):
+def test_load_settings_skips_invalid_prompt(monkeypatch, tmp_path):
     """A persisted prompt that PUT would reject is not applied on load.
 
     Regression: the load path shared its coercion ladder with the PUT path, but
@@ -3424,7 +3418,7 @@ def test_load_studio_settings_skips_invalid_prompt(monkeypatch, tmp_path):
         )
     )
 
-    applied = server._load_studio_settings()
+    applied = settings.load()
     assert "LLM_FRICTION_PROMPT" not in applied
     assert server.config.LLM_FRICTION_PROMPT == default_prompt
     assert applied["REENCODING"] is True
@@ -3448,7 +3442,6 @@ def test_settings_put_rejects_out_of_range(client, monkeypatch, name, value, fra
     """Bounds and options declared in STUDIO_SETTINGS hold on save; the reply names the key."""
     import config
 
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     monkeypatch.setattr(config, name, getattr(config, name))
     monkeypatch.setattr(config, "REENCODING", config.REENCODING)
     before = getattr(config, name)
@@ -3477,7 +3470,6 @@ def test_settings_put_rejects_out_of_range(client, monkeypatch, name, value, fra
 def test_settings_put_accepts_bounds(client, monkeypatch, name, value):
     import config
 
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     monkeypatch.setattr(config, name, getattr(config, name))
     resp = client.put("/studio/api/settings", json={"settings": {name: value}})
     assert resp.status_code == 200
@@ -3485,14 +3477,14 @@ def test_settings_put_accepts_bounds(client, monkeypatch, name, value):
     assert getattr(config, name) == expected
 
 
-def test_load_studio_settings_skips_out_of_range(monkeypatch, tmp_path):
+def test_load_settings_skips_out_of_range(monkeypatch, tmp_path):
     """A stored value outside its bounds keeps the default on load."""
     monkeypatch.setattr(server.start_settings, "config_dir", lambda: tmp_path)
     default = server.config.TRANSCRIBE_BEAM_SIZE
     monkeypatch.setattr(server.config, "TRANSCRIBE_BEAM_SIZE", default)
     settings_file = tmp_path / server.config.STUDIO_SETTINGS_FILENAME
     settings_file.write_text(json.dumps({"TRANSCRIBE_BEAM_SIZE": 0}))
-    applied = server._load_studio_settings()
+    applied = settings.load()
     assert "TRANSCRIBE_BEAM_SIZE" not in applied
     assert server.config.TRANSCRIBE_BEAM_SIZE == default
 
@@ -3528,9 +3520,8 @@ def test_settings_put_names_the_refused_ffmpeg_setting(client, monkeypatch):
     assert resp.get_json()["setting"] == "TITLECARD_IMAGE"
 
 
-def test_settings_reset_reports_what_it_kept(client, monkeypatch):
+def test_settings_reset_reports_what_it_kept(client):
     """Collaboration holds only sharing settings, which a reset never touches."""
-    monkeypatch.setattr(server, "_save_studio_settings", lambda o: None)
     data = client.put(
         "/studio/api/settings", json={"reset": "tab:Collaboration"}
     ).get_json()
@@ -3547,28 +3538,6 @@ def test_settings_reset_reports_what_it_kept(client, monkeypatch):
     )
     # Hidden settings have no row to name.
     assert "AI_CHOICE_MADE" not in everything["skipped"]
-
-
-def test_save_studio_settings_non_defaults_only(monkeypatch, tmp_path):
-    """Only non-default values are written; all-defaults deletes the file."""
-    import config
-
-    monkeypatch.setattr(server.start_settings, "config_dir", lambda: tmp_path)
-    settings_file = tmp_path / config.STUDIO_SETTINGS_FILENAME
-
-    # Save a non-default value
-    result = server._save_studio_settings({"REENCODING": True})
-    assert result is not None
-    assert settings_file.is_file()
-    data = json.loads(settings_file.read_text())
-    assert data["REENCODING"] is True
-
-    # Save all defaults — file should be removed
-    result = server._save_studio_settings(
-        {"REENCODING": server._settings_defaults["REENCODING"]}
-    )
-    assert result is None
-    assert not settings_file.is_file()
 
 
 def test_api_reel_cancel_endpoint(client):
@@ -5874,7 +5843,6 @@ def test_save_manifest_quiet_keeps_removals_when_save_fails(monkeypatch):
 
 def test_settings_put_invalid_key_applies_nothing(client, monkeypatch):
     """One bad value must not leave the valid keys before it applied."""
-    monkeypatch.setattr(server, "_save_studio_settings", lambda merged: None)
     monkeypatch.setattr(config, "TITLECARD_COLOR", "#000000")
     resp = client.put(
         "/studio/api/settings",

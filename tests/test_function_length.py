@@ -54,7 +54,7 @@ KNOWN_LONG: dict[str, int] = {
     "assets/web/transcripts-batch.js::createBatchJobModal": 166,
     "assets/web/transcripts.js::_confirmModelInstallNow": 153,
     "assets/web/video-controls.js::attachAudioPanel": 336,
-    "source/cli.py::main": 211,
+    "source/cli.py::main": 203,
     "source/cli_args.py::_add_screenspace_args": 215,
     "source/composer_server.py::_run_overlay_export": 155,
     "source/pipeline.py::_process_reel": 271,

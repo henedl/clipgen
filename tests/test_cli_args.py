@@ -142,7 +142,7 @@ def test_set_flag_pins_config(monkeypatch):
     cli._apply_config_overrides(args, cli_mode=True)
     assert config.AUDIO_NORMALIZE is False
     assert config.TRANSCRIBE_MODEL == "small"
-    assert config.CLI_PINNED == {"AUDIO_NORMALIZE": True, "TRANSCRIBE_MODEL": "base"}
+    assert config.CLI_PINNED == {"AUDIO_NORMALIZE", "TRANSCRIBE_MODEL"}
 
 
 @pytest.mark.parametrize(
@@ -1713,11 +1713,10 @@ def test_settings_grid_coerces_like_set(monkeypatch, name, typed, expected):
     monkeypatch.setattr(config, name, getattr(config, name))
     answers = iter([name, typed])
     monkeypatch.setattr(interactive.utils, "read_user_input", lambda _p: next(answers))
-    before = getattr(config, name)
     assert interactive.set_program_settings() is True
     assert getattr(config, name) == expected
     # Pinned like a flag: a saved value cannot replace it this run.
-    assert config.CLI_PINNED[name] == before
+    assert name in config.CLI_PINNED
 
 
 @pytest.mark.parametrize(

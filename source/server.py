@@ -51,7 +51,6 @@ Combined app-level routes (registered by start_combined_server, not under /studi
   POST /api/spreadsheets/google/auth, /api/spreadsheets/open – Google auth + open
 """
 
-import copy
 import hashlib
 import json
 import os
@@ -107,6 +106,7 @@ import manifest
 import native_dialogs
 import open_sheet
 import server_utils
+import settings
 import utils
 import video
 import viewer
@@ -221,52 +221,6 @@ _google_auth = _GoogleAuthState()
 
 # Why a `-s` boot loaded no sheet; /api/status surfaces it until a sheet opens.
 _startup_notice: dict[str, str] | None = None
-
-# Config defaults before any settings file or CLI flag; deep-copied so dicts aren't aliased.
-_settings_defaults: dict[str, Any] = {
-    name: copy.deepcopy(config.CLI_PINNED.get(name, getattr(config, name)))
-    for name in getattr(config, "STUDIO_SETTINGS", {})
-}
-# Saved values a CLI flag overrode this run; saves write these back, not the flag.
-_pinned_saved: dict[str, Any] = {}
-# Saved card uploads the open output folder lacks; saves keep them for their project.
-_unresolved_cards: dict[str, str] = {}
-# A saved "off" is already applied here; without this the next save drops it.
-_settings_defaults.update(config.AI_SWITCH_DEFAULTS)
-
-# Structural validation only; the action catalog lives in assets/web/hotkeys.js, unknown ids never dispatch.
-_HOTKEY_ID_RE = re.compile(r"^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)+$")
-_HOTKEY_COMBO_RE = re.compile(
-    r"^((Mod|Ctrl|Alt|Shift)\+)*([\x21-\x7E]|[A-Za-z][A-Za-z0-9]+)$"
-)
-_HOTKEY_RESERVED_KEYS = ("Escape", "Tab")
-
-
-def _coerce_hotkey_overrides(value: Any) -> dict[str, str] | None:
-    """Validate and normalize a hotkey-overrides payload.
-
-    Keys are dot-namespaced action ids; values are ``""`` (shortcut disabled)
-    or whitespace-separated combo tokens like ``Mod+Shift+Z``. Escape and Tab
-    are reserved for modal/focus semantics and rejected as final keys.
-    Returns the cleaned dict, or None if the payload is structurally invalid.
-    """
-    if not isinstance(value, dict):
-        return None
-    cleaned: dict[str, str] = {}
-    for raw_key, raw_combo in value.items():
-        if not isinstance(raw_key, str) or not _HOTKEY_ID_RE.match(raw_key):
-            return None
-        if not isinstance(raw_combo, str):
-            return None
-        combo = raw_combo.strip()
-        for token in combo.split():
-            if not _HOTKEY_COMBO_RE.match(token):
-                return None
-            if token.split("+")[-1] in _HOTKEY_RESERVED_KEYS:
-                return None
-        cleaned[raw_key] = combo
-    return cleaned
-
 
 _thumbnail_cache = MediaCache(_THUMBNAIL_CACHE_MAX)
 _sprite_cache = MediaCache(_SPRITE_CACHE_MAX)
@@ -1241,195 +1195,6 @@ def _load_artifact_stashes() -> list[dict[str, Any]]:
 
 def _save_artifact_stashes(stashes: list[dict[str, Any]]) -> Path | None:
     return _save_stash_list("artifacts", stashes)
-
-
-_MAX_SHARED_FOLDERS = 20
-
-
-def _coerce_folder_list(value: Any) -> list[str] | None:
-    """Clean a list of absolute folder paths; None when the shape is wrong."""
-    if not isinstance(value, list) or len(value) > _MAX_SHARED_FOLDERS:
-        return None
-    folders: list[str] = []
-    for item in value:
-        if not isinstance(item, str):
-            return None
-        text = item.strip()
-        if not text:
-            continue
-        path = Path(text).expanduser()
-        if not path.is_absolute():
-            return None
-        if str(path) not in folders:
-            folders.append(str(path))
-    return folders
-
-
-def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None]:
-    """Coerce/validate one studio setting against its STUDIO_SETTINGS meta.
-
-    The single source of truth for the settings type ladder, shared by the load
-    path (_load_studio_settings) and the PUT path (_apply_settings_payload) so a
-    new setting type is added once, not twice. Returns (ok, coerced, error):
-
-      - ok=True                     -> ``coerced`` is the value to setattr on config.
-      - ok=False, error is not None -> hard validation failure (bad mark_categories /
-                                       card_picker / prompt / color, out of range, not an
-                                       option, bad URL). The PUT path surfaces
-                                       ``error``; the load path skips the key (keeps the
-                                       default), so a stale/tampered studio_settings.json can
-                                       never apply a value the PUT path would reject.
-      - ok=False, error is None     -> soft coercion failure (bad int/float cast). Both skip.
-
-    Callers must have already confirmed ``name in config.STUDIO_SETTINGS``.
-    """
-    meta = config.STUDIO_SETTINGS[name]
-    default = _settings_defaults.get(name)
-    stype = meta.get("type")
-
-    if stype == "hotkeys":
-        cleaned_hotkeys = _coerce_hotkey_overrides(value)
-        if cleaned_hotkeys is None:
-            return False, None, f"Invalid {name} payload"
-        return True, cleaned_hotkeys, None
-    if stype == "card_picker":
-        cleaned = _coerce_card_image(value, str(meta.get("kind", "title")))
-        if cleaned is None:
-            return False, None, f"Invalid {name} payload"
-        return True, cleaned, None
-    if stype == "folder_list":
-        folders = _coerce_folder_list(value)
-        if folders is None:
-            return False, None, f"Invalid {name}: expected absolute folder paths"
-        return True, folders, None
-    return utils.coerce_setting(name, value, default, meta)
-
-
-def _load_studio_settings() -> dict[str, Any]:
-    """Load studio_settings.json and apply non-default values to config module.
-
-    The file lives in the per-user config dir beside ``start.json``, not in the
-    output dir: these are application preferences, so switching projects must
-    not switch them.
-    """
-    data = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
-
-    applied: dict[str, Any] = {}
-    with config.SETTINGS_LOCK:
-        for name, value in data.items():
-            if name not in config.STUDIO_SETTINGS:
-                continue
-            ok, coerced, _ = _coerce_studio_setting(name, value)
-            card = config.STUDIO_SETTINGS[name].get("type") == "card_picker"
-            if (
-                not ok
-                and card
-                and _is_card_name(value)
-                and name not in config.CLI_PINNED
-            ):
-                # Another project's upload: use the bundled card until it opens.
-                _unresolved_cards[name] = value
-                coerced, ok = "", True
-            if not ok:
-                continue
-            if name in config.CLI_PINNED:
-                _pinned_saved[name] = coerced
-                continue
-            setattr(config, name, coerced)
-            applied[name] = coerced
-    return applied
-
-
-def _is_card_name(value: Any) -> bool:
-    """A bare upload filename, whether or not this output folder holds it."""
-    if not isinstance(value, str) or Path(value).name != value:
-        return False
-    return Path(value).suffix.lower() in _ALLOWED_CARD_EXTS
-
-
-def _revalidate_cards() -> None:
-    """Re-check card picks against the open output folder's uploads."""
-    with config.SETTINGS_LOCK:
-        for name, meta in config.STUDIO_SETTINGS.items():
-            if meta.get("type") != "card_picker" or name in config.CLI_PINNED:
-                continue
-            wanted = _unresolved_cards.pop(name, getattr(config, name))
-            if _coerce_card_image(wanted, str(meta.get("kind", "title"))) is None:
-                _unresolved_cards[name] = wanted
-                wanted = ""
-            setattr(config, name, wanted)
-
-
-def _settings_snapshot() -> dict[str, Any]:
-    """Every setting's value to save; CLI-pinned names keep their saved value."""
-    snapshot = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
-    for name in config.CLI_PINNED:
-        if name in snapshot:
-            snapshot[name] = _pinned_saved.get(name, _settings_defaults.get(name))
-    snapshot.update(_unresolved_cards)
-    return snapshot
-
-
-def _release_pin(name: str) -> None:
-    """Let a settings change replace a CLI flag's value for the rest of the run."""
-    config.CLI_PINNED.pop(name, None)
-    _pinned_saved.pop(name, None)
-
-
-def _revert_unsupported_formats() -> None:
-    """Re-run the ffmpeg capability guards against the loaded studio settings.
-
-    ``cli.main`` validates webp/vp9/drawtext support before this module applies
-    ``studio_settings.json``, so a persisted format can name an encoder this
-    ffmpeg build lacks — or re-enable titlecards the CLI guard just disabled
-    for missing drawtext. By now the server is booting, so warn and revert to
-    the defaults instead of exiting. The ``video.check_*`` probes are cached,
-    so the repeat costs nothing when the CLI already ran them.
-    """
-    webp_names = [
-        name
-        for name in ("SCREENSHOT_FORMAT", "GIF_FORMAT")
-        if str(getattr(config, name)).lower() == ".webp"
-    ]
-    if webp_names and not video.check_webp_support():
-        with config.SETTINGS_LOCK:
-            for name in webp_names:
-                setattr(config, name, _settings_defaults[name])
-        utils.warning_print(
-            f"{', '.join(webp_names)} set to .webp but ffmpeg lacks libwebp; "
-            f"reverting to the default format."
-        )
-    if config.GIF_FORMAT.lower() == ".webm" and not video.check_vp9_support():
-        with config.SETTINGS_LOCK:
-            config.GIF_FORMAT = _settings_defaults["GIF_FORMAT"]
-        utils.warning_print(
-            "GIF_FORMAT set to .webm but ffmpeg lacks libvpx-vp9; "
-            "reverting to the default format."
-        )
-    if titlecards.cards_enabled() and not video.check_drawtext_support():
-        with config.SETTINGS_LOCK:
-            config.TITLECARD_IMAGE = config.CARD_IMAGE_NONE
-        utils.warning_print(
-            "Titlecards are enabled but ffmpeg lacks the drawtext filter; "
-            "disabling titlecards for this run."
-        )
-
-
-def _studio_settings_path() -> Path:
-    """Where the settings modal's values are persisted."""
-    return start_settings.config_json_path(config.STUDIO_SETTINGS_FILENAME)
-
-
-def _save_studio_settings(overrides: dict[str, Any]) -> Path | None:
-    """Write only non-default settings to the config dir's studio_settings.json."""
-    to_save = {}
-    for name, value in overrides.items():
-        if name in _settings_defaults and value != _settings_defaults[name]:
-            to_save[name] = value
-    if not to_save:
-        start_settings.remove_config_json(config.STUDIO_SETTINGS_FILENAME)
-        return None
-    return start_settings.save_config_json(config.STUDIO_SETTINGS_FILENAME, to_save)
 
 
 def _find_existing_artifacts(
@@ -2421,195 +2186,12 @@ def api_artifact_stashes_post() -> FlaskResponse:
     return _handle_stash_crud(_load_artifact_stashes, _save_artifact_stashes, "astash")
 
 
-def _settings_records() -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for name, meta in config.STUDIO_SETTINGS.items():
-        kind = meta.get("type", "str")
-        records.append(
-            {
-                "name": name,
-                "value": getattr(config, name),
-                "default": _settings_defaults.get(name),
-                "label": meta["label"],
-                "description": meta["description"],
-                "tab": meta.get("tab", "General"),
-                "group": meta.get("group", ""),
-                "advanced": bool(meta.get("advanced")),
-                "type": kind,
-                "options": meta.get("options"),
-                "optionLabels": meta.get("option_labels"),
-                "min": meta.get("min"),
-                "max": meta.get("max"),
-                "step": meta.get("step"),
-                "provider": meta.get("provider"),
-                "kind": meta.get("kind"),
-                # Which AI switch greys this row, if any.
-                "ai": meta.get("ai"),
-                "emptyLabel": meta.get("emptyLabel"),
-                "placeholders": meta.get("placeholders"),
-                # A guest browser sees these read-only.
-                "hostOnly": name not in config.GUEST_SETTINGS,
-            }
-        )
-    return records
-
-
-def _apply_settings_payload(
-    data: dict[str, Any],
-) -> tuple[dict[str, Any], str | None, dict[str, Any]]:
-    """Apply a settings PUT payload (direct values or a reset directive).
-
-    Returns (applied, error, extra). `error` is None on success; `extra` holds
-    response fields: `setting` names a refused key, `skipped` the keys a reset kept.
-    """
-    reset = data.get("reset")
-    if reset is not None:
-        if not server_utils.is_local_request():
-            message = "Only the host computer can reset settings."
-            return {}, message, {"reason": "host_only"}
-        if reset == "all":
-            target_names = list(config.STUDIO_SETTINGS.keys())
-        elif isinstance(reset, str) and reset.startswith("tab:"):
-            tab_name = reset[len("tab:") :]
-            target_names = [
-                name
-                for name, meta in config.STUDIO_SETTINGS.items()
-                if meta.get("tab", "General") == tab_name
-            ]
-        else:
-            return {}, f"Invalid reset directive: {reset!r}", {}
-        # A reset never flips the AI switches, vision, agent access or sharing back.
-        kept = ("AI", "Vision", "Agents", "Sharing")
-        skipped = [
-            name
-            for name in target_names
-            if config.STUDIO_SETTINGS[name].get("group") in kept
-            and config.STUDIO_SETTINGS[name].get("type") != "hidden"
-        ]
-        target_names = [
-            name
-            for name in target_names
-            if config.STUDIO_SETTINGS[name].get("group") not in kept
-        ]
-
-        applied: dict[str, Any] = {}
-        with config.SETTINGS_LOCK:
-            for name in target_names:
-                default = copy.deepcopy(_settings_defaults.get(name))
-                setattr(config, name, default)
-                applied[name] = default
-                _release_pin(name)
-                _unresolved_cards.pop(name, None)
-
-        # Snapshot every setting; _save_studio_settings drops defaults, keeping other
-        # overrides intact.
-        _save_studio_settings(_settings_snapshot())
-        return applied, None, {"skipped": skipped}
-
-    settings_data = data.get("settings")
-    if not isinstance(settings_data, dict):
-        return {}, "Invalid settings payload", {}
-
-    for format_name in ("SCREENSHOT_FORMAT", "GIF_FORMAT"):
-        if format_name not in settings_data:
-            continue
-        new_value = str(settings_data[format_name]).lower()
-        current_value = str(getattr(config, format_name, "")).lower()
-        # Validate only changed values; a stored value shouldn't block edits to other fields.
-        if new_value == current_value:
-            continue
-        if new_value == ".webp" and not video.check_webp_support():
-            return (
-                {},
-                (
-                    f"WebP not available: ffmpeg has no libwebp encoder. "
-                    f"Install an ffmpeg build with libwebp to set {format_name} to .webp."
-                ),
-                {"setting": format_name},
-            )
-        if new_value == ".webm" and not video.check_vp9_support():
-            return (
-                {},
-                (
-                    f"WebM not available: ffmpeg has no libvpx-vp9 encoder. "
-                    f"Install an ffmpeg build with libvpx to set {format_name} to .webm."
-                ),
-                {"setting": format_name},
-            )
-
-    if "TITLECARD_IMAGE" in settings_data:
-        new_enabled = settings_data["TITLECARD_IMAGE"] != config.CARD_IMAGE_NONE
-        if (
-            new_enabled
-            and not titlecards.cards_enabled()
-            and not video.check_drawtext_support()
-        ):
-            return (
-                {},
-                (
-                    "Titlecards not available: ffmpeg lacks the drawtext filter "
-                    "(requires libfreetype). Install an ffmpeg build with libfreetype to enable titlecards."
-                ),
-                {"setting": "TITLECARD_IMAGE"},
-            )
-
-    # Coerce every key before applying any, so one bad value changes nothing.
-    remote = not server_utils.is_local_request()
-    applied: dict[str, Any] = {}
-    for name, value in settings_data.items():
-        if name not in config.STUDIO_SETTINGS:
-            continue
-        ok, coerced, error = _coerce_studio_setting(name, value)
-        if not ok:
-            if error is not None:
-                return {}, error, {"setting": name}
-            continue
-        if remote and name not in config.GUEST_SETTINGS:
-            # The modal sends every key; only a real change is refused.
-            if coerced != getattr(config, name):
-                return (
-                    {},
-                    "Only the host computer can change this setting.",
-                    {"setting": name, "reason": "host_only"},
-                )
-            continue
-        applied[name] = coerced
-    was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
-    with config.SETTINGS_LOCK:
-        for name, coerced in applied.items():
-            # The modal sends every key; a real change replaces a flag or another project's card.
-            if coerced != getattr(config, name):
-                _release_pin(name)
-                _unresolved_cards.pop(name, None)
-            setattr(config, name, coerced)
-    # A switch that just turned off stops its live work.
-    for kind, before in was_blocked.items():
-        if utils.ai_blocked(kind) and not before:
-            import transcripts_server
-
-            transcripts_server.stop_ai_work(kind)
-
-    if "COLLAB_ENABLED" in applied and not collab.active():
-        collab.stop()
-
-    if "AGENT_ACCESS_ENABLED" in applied:
-        import agent_server
-
-        # Off forgets the token at once; on mints one into the record.
-        agent_server.sync_access()
-
-    # Snapshot every setting, not just submitted keys, so a partial PUT keeps other
-    # overrides.
-    _save_studio_settings(_settings_snapshot())
-    return applied, None, {}
-
-
 @studio_bp.route("/api/settings", methods=["GET"])
 def api_settings_get() -> FlaskResponse:
     return ok(
-        settings=_settings_records(),
+        settings=settings.records(),
         # The file path names the host's home folder; a guest gets none.
-        path=str(_studio_settings_path()) if server_utils.is_local_request() else "",
+        path=str(settings.path()) if server_utils.is_local_request() else "",
         # `desktop` gates the reveal button: a native window can't open the path itself.
         desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
     )
@@ -2618,61 +2200,44 @@ def api_settings_get() -> FlaskResponse:
 @studio_bp.route("/api/settings", methods=["PUT"])
 def api_settings_put() -> FlaskResponse:
     data = request.get_json(silent=True) or {}
-    applied, error, extra = _apply_settings_payload(data)
+    was_blocked = {kind: utils.ai_blocked(kind) for kind in config.AI_OFF_MESSAGES}
+    applied, error, extra = settings.apply(data, local=server_utils.is_local_request())
     if error is not None:
         return err(error, 403 if extra.get("reason") == "host_only" else 400, **extra)
+    # A switch that just turned off stops its live work.
+    for kind, before in was_blocked.items():
+        if utils.ai_blocked(kind) and not before:
+            import transcripts_server
+
+            transcripts_server.stop_ai_work(kind)
+    if "COLLAB_ENABLED" in applied and not collab.active():
+        collab.stop()
+    if "AGENT_ACCESS_ENABLED" in applied:
+        import agent_server
+
+        # Off forgets the token at once; on mints one into the record.
+        agent_server.sync_access()
     return ok(applied=applied, **extra)
 
 
 # ── Titlecard / endcard background picker ────────────────────────────────
-_ALLOWED_CARD_EXTS: set[str] = {".png", ".jpg", ".jpeg", ".webp"}
 _MAX_CARD_UPLOAD_BYTES: int = 10 * 1024 * 1024  # 10 MB
 # URL-reserved ASCII that sanitize_filename keeps; '#' would truncate
 # /api/titlecards/image/<name>. Replaced with '_' at upload.
 _URL_UNSAFE_CARD_CHARS: str = "#%&+=;@$,!*()[]{}^~` "
 
 
-def _titlecard_images_dir() -> Path:
-    """Directory holding user-uploaded card backgrounds (shared by both cards)."""
-    return Path(utils.get_effective_output_dir()) / config.TITLECARD_IMAGES_DIRNAME
-
-
 def _list_uploaded_titlecards() -> list[str]:
     """Return uploaded card filenames (sorted, case-insensitive)."""
-    images_dir = _titlecard_images_dir()
+    images_dir = settings.card_images_dir()
     if not images_dir.is_dir():
         return []
     names = [
         p.name
         for p in images_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in _ALLOWED_CARD_EXTS
+        if p.is_file() and p.suffix.lower() in settings.CARD_EXTS
     ]
     return sorted(names, key=str.lower)
-
-
-def _coerce_card_image(value: Any, kind: str) -> str | None:
-    """Validate a card-picker selection against the upload pool.
-
-    Returns the cleaned selection id, or None when the value is invalid. Accepts
-    the sentinel ids (empty = bundled default, CARD_IMAGE_COLOR = solid color,
-    and CARD_IMAGE_NONE) or the basename of an existing
-    uploaded image. Rejects path separators / traversal so a setting can never
-    point outside the titlecard_images pool (see titlecards.resolve_card_background).
-    """
-    if not isinstance(value, str):
-        return None
-    if value in ("", config.CARD_IMAGE_COLOR):
-        return value
-    if value == config.CARD_IMAGE_NONE:
-        return value
-    # Otherwise a bare basename with an allowed extension that exists in the pool.
-    if Path(value).name != value:
-        return None
-    if Path(value).suffix.lower() not in _ALLOWED_CARD_EXTS:
-        return None
-    if not (_titlecard_images_dir() / value).is_file():
-        return None
-    return value
 
 
 def _card_picker_payload(kind: str) -> dict[str, Any]:
@@ -2740,11 +2305,11 @@ def api_titlecard_default(kind: str) -> FlaskResponse:
 def api_titlecard_image(name: str) -> FlaskResponse:
     """Serve an uploaded card background by filename (used for previews)."""
     safe = Path(name).name
-    if safe != name or Path(safe).suffix.lower() not in _ALLOWED_CARD_EXTS:
+    if safe != name or Path(safe).suffix.lower() not in settings.CARD_EXTS:
         return err("Invalid filename")
-    if not (_titlecard_images_dir() / safe).is_file():
+    if not (settings.card_images_dir() / safe).is_file():
         return err("Not found", 404)
-    return send_from_directory(str(_titlecard_images_dir()), safe)
+    return send_from_directory(str(settings.card_images_dir()), safe)
 
 
 def api_titlecard_upload() -> FlaskResponse:
@@ -2754,7 +2319,7 @@ def api_titlecard_upload() -> FlaskResponse:
     if file is None or not filename:
         return err("No file provided")
     ext = Path(filename).suffix.lower()
-    if ext not in _ALLOWED_CARD_EXTS:
+    if ext not in settings.CARD_EXTS:
         return err(f"Unsupported file type '{ext}'. Use PNG, JPG, or WebP.")
     file.seek(0, os.SEEK_END)
     size = file.tell()
@@ -2768,7 +2333,7 @@ def api_titlecard_upload() -> FlaskResponse:
     for ch in _URL_UNSAFE_CARD_CHARS:
         stem = stem.replace(ch, "_")
     stem = stem.strip("_") or "titlecard"
-    images_dir = _titlecard_images_dir()
+    images_dir = settings.card_images_dir()
     images_dir.mkdir(parents=True, exist_ok=True)
     candidate = f"{stem}{ext}"
     counter = 2
@@ -2795,7 +2360,7 @@ def api_titlecard_delete(name: str) -> FlaskResponse:
     safe = Path(name).name
     if safe != name:
         return err("Invalid filename")
-    target = _titlecard_images_dir() / safe
+    target = settings.card_images_dir() / safe
     if not target.is_file():
         return err("Not found", 404)
     try:
@@ -2809,7 +2374,7 @@ def api_titlecard_delete(name: str) -> FlaskResponse:
                 setattr(config, setting, "")
                 reset[setting] = ""
     if reset:
-        _save_studio_settings(_settings_snapshot())
+        settings.save()
     return ok(reset=reset)
 
 
@@ -3110,8 +2675,8 @@ def _load_generated_output() -> None:
 
 def _init_studio_state() -> None:
     """Load the saved settings and generated clips; runs once, at launch."""
-    _load_studio_settings()
-    _revert_unsupported_formats()
+    settings.load()
+    settings.revert_unsupported()
     # The saved agent switch loads after the socket binds; catch the token up.
     import agent_server
 
@@ -3963,7 +3528,7 @@ def api_dirs_post() -> FlaskResponse:
             start_settings.record_recent_output(str(p))
             # Every tool holds the old folder's state; the next save would overwrite.
             if moving:
-                _revalidate_cards()
+                settings.revalidate_cards()
                 _load_generated_output()
                 screenspace_server._init_screenspace_state()
                 transcripts_server._init_transcripts_state()
@@ -4643,7 +4208,7 @@ def combined_settings_reveal() -> FlaskResponse:
     at its default the file does not exist, so the config dir is revealed
     instead (created first, or there would be nothing to open).
     """
-    path = _studio_settings_path()
+    path = settings.path()
     if not path.is_file():
         path = path.parent
         try:

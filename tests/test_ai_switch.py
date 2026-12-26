@@ -21,6 +21,7 @@ import screenspace
 import screenspace_ocr
 import server
 import server_utils
+import settings
 import speakers
 import start_settings
 import transcripts
@@ -269,26 +270,27 @@ def test_agents_never_start_with_ai_off(tr_client, ai_off, monkeypatch):
 def test_turning_a_switch_off_stops_its_work(monkeypatch):
     stopped: list[str] = []
     monkeypatch.setattr(transcripts_server, "stop_ai_work", stopped.append)
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "AI_ENABLED", True)
     monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", True)
+    app = Flask(__name__)
+    server._register_settings_routes(app)
+    client = app.test_client()
 
-    server._apply_settings_payload({"settings": {"AI_ENABLED": False}})
+    client.put("/api/settings", json={"settings": {"AI_ENABLED": False}})
     assert stopped == ["ai"]
     # Saving again while already off stops nothing twice.
-    server._apply_settings_payload({"settings": {"AI_ENABLED": False}})
+    client.put("/api/settings", json={"settings": {"AI_ENABLED": False}})
     assert stopped == ["ai"]
-    server._apply_settings_payload({"settings": {"AI_TRANSCRIPTION_ENABLED": False}})
+    client.put("/api/settings", json={"settings": {"AI_TRANSCRIPTION_ENABLED": False}})
     assert stopped == ["ai", "transcription"]
 
 
 def test_reset_never_turns_a_switch_back_on(monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "AI_ENABLED", False)
     monkeypatch.setattr(config, "AI_TRANSCRIPTION_ENABLED", False)
     monkeypatch.setattr(config, "AI_CHOICE_MADE", True)
     for directive in ("all", "tab:General"):
-        applied, error, _ = server._apply_settings_payload({"reset": directive})
+        applied, error, _ = settings.apply({"reset": directive}, local=True)
         assert error is None
         assert not any(name.startswith("AI_") for name in applied)
     assert config.AI_ENABLED is False
@@ -297,10 +299,9 @@ def test_reset_never_turns_a_switch_back_on(monkeypatch):
 
 
 def test_reset_never_turns_vision_back_on(monkeypatch):
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     monkeypatch.setattr(config, "LLM_VISION_ENABLED", False)
     for directive in ("all", "tab:Models"):
-        applied, error, _ = server._apply_settings_payload({"reset": directive})
+        applied, error, _ = settings.apply({"reset": directive}, local=True)
         assert error is None
         assert "LLM_VISION_ENABLED" not in applied
     assert config.LLM_VISION_ENABLED is False
@@ -317,7 +318,7 @@ def test_switches_lead_the_general_tab():
 
 
 def test_settings_records_carry_the_gate():
-    records = {r["name"]: r for r in server._settings_records()}
+    records = {r["name"]: r for r in settings.records()}
     assert records["LLM_SUMMARY_MODEL"]["ai"] == "ai"
     assert records["TRANSCRIBE_SPEAKERS"]["ai"] == "ai"
     assert records["TRANSCRIBE_MODEL"]["ai"] == "transcription"

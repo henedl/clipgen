@@ -13,9 +13,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import config
 import files
 import redact
+import settings
 import transcripts
 import utils
 import viewer
@@ -536,15 +536,6 @@ def _post_marks_to_running_server(
     return "rejected"
 
 
-def _saved_mark_categories() -> dict[str, dict[str, str]]:
-    """The mark categories saved in Settings, else the built-in ones."""
-    import start_settings
-
-    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
-    cleaned = utils.coerce_mark_categories(saved.get("MARK_CATEGORIES"))
-    return config.MARK_CATEGORIES if cleaned is None else cleaned
-
-
 def _run_transcript_mark(args: argparse.Namespace) -> None:
     """Batch-mark transcript segments whose text contains a search term.
 
@@ -560,7 +551,7 @@ def _run_transcript_mark(args: argparse.Namespace) -> None:
         return
 
     category = (args.transcript_mark_category or "").strip()
-    categories = _saved_mark_categories()
+    categories = settings.saved_values("MARK_CATEGORIES")["MARK_CATEGORIES"]
     if category not in categories:
         valid = ", ".join(sorted(categories.keys()))
         utils.error_print(

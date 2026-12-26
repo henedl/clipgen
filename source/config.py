@@ -18,6 +18,7 @@ Sections
   Settings Metadata    Descriptions and Studio UI metadata
 """
 
+import copy
 import os
 import threading
 from typing import Any
@@ -94,11 +95,6 @@ SETTINGS_LOCK = threading.RLock()
 AI_ENABLED: bool = True
 # Off blocks Whisper transcription and Whisper downloads.
 AI_TRANSCRIPTION_ENABLED: bool = True
-# Import-time values: the CLI loads the saved switches before server.py snapshots defaults.
-AI_SWITCH_DEFAULTS: dict[str, bool] = {
-    "AI_ENABLED": AI_ENABLED,
-    "AI_TRANSCRIPTION_ENABLED": AI_TRANSCRIPTION_ENABLED,
-}
 # Set once the Start overlay's first-run question is answered.
 AI_CHOICE_MADE: bool = False
 # On serves the /agent/ tool routes behind a bearer token (Settings → General).
@@ -111,8 +107,8 @@ REQUIRE_REDACTION_FOR_AGENTS: bool = True
 COLLAB_ENABLED: bool = False
 # A network --host turns collaboration on for one run; never saved.
 COLLAB_FORCED: bool = False
-# Settings an explicit CLI flag set for this run, mapped to the value it replaced.
-CLI_PINNED: dict[str, Any] = {}
+# Settings an explicit CLI flag set for this run.
+CLI_PINNED: set[str] = set()
 # Folders a remote browser may open; the host's own browser is unrestricted.
 COLLAB_SHARED_FOLDERS: list[str] = []
 # Extra hostnames the server answers to: custom DNS and VPN names.
@@ -1525,4 +1521,10 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "placeholders": [],
         "description": "Added to the Investigate instruction when the model can see frames.",
     },
+}
+
+# Recorded here, before any flag or saved file changes a value.
+SETTING_DEFAULTS: dict[str, Any] = {
+    name: copy.deepcopy(globals()[name])
+    for name in (*STUDIO_SETTINGS, *CLI_SETTING_DESCRIPTIONS)
 }

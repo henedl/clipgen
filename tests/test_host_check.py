@@ -18,7 +18,7 @@ import cli
 import collab
 import config
 import server
-import utils
+import settings
 
 EVIL = "rebind.example"
 KNOWN = "127.0.0.1:8089"
@@ -206,8 +206,7 @@ def test_a_known_host_still_refuses_another_origin(combined_app):
 
 
 def _coerce(value):
-    meta = config.STUDIO_SETTINGS["COLLAB_ALLOWED_NAMES"]
-    return utils.coerce_setting("COLLAB_ALLOWED_NAMES", value, [], meta)
+    return settings.check("COLLAB_ALLOWED_NAMES", value)
 
 
 @pytest.mark.parametrize(
@@ -236,7 +235,6 @@ def test_allowed_names_refuse_wildcards_and_junk(value):
 
 def test_allowing_a_name_takes_effect_at_once(combined_app, monkeypatch):
     monkeypatch.setattr(config, "COLLAB_ALLOWED_NAMES", [])
-    monkeypatch.setattr(server, "_save_studio_settings", lambda _o: None)
     assert not collab.host_allowed("studio.example")
     save = {"settings": {"COLLAB_ALLOWED_NAMES": ["Studio.Example"]}}
     reply = combined_app.test_client().put("/api/settings", json=save)
@@ -262,14 +260,14 @@ def test_set_beats_the_saved_names(monkeypatch):
     import start_settings
 
     monkeypatch.setattr(config, "COLLAB_ALLOWED_NAMES", [])
-    monkeypatch.setattr(config, "CLI_PINNED", {})
+    monkeypatch.setattr(config, "CLI_PINNED", set())
     monkeypatch.setattr(config, "BIND_HOST", "127.0.0.1")
     start_settings.save_config_json(
         config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ALLOWED_NAMES": ["lab.example"]}
     )
-    ok, names, _ = utils.parse_setting_text("COLLAB_ALLOWED_NAMES", "a.example")
+    ok, names, _ = settings.parse_text("COLLAB_ALLOWED_NAMES", "a.example")
     assert ok
-    utils.pin_setting("COLLAB_ALLOWED_NAMES", names)
+    settings.pin("COLLAB_ALLOWED_NAMES", names)
     cli._apply_share_settings(argparse.Namespace(host=None))
     assert config.COLLAB_ALLOWED_NAMES == ["a.example"]
 

@@ -14,6 +14,7 @@ the caller should re-prompt or abort).
 from collections.abc import Callable
 
 import config
+import settings
 import spreadsheet
 import utils
 from spreadsheet import SheetContext
@@ -454,12 +455,12 @@ def set_program_settings() -> bool:
     if not new_raw:
         return False
 
-    ok, converted, error = utils.parse_setting_text(setting_name, new_raw)
+    ok, converted, error = settings.parse_text(setting_name, new_raw)
     if not ok:
         utils.error_print(str(error))
         return False
 
     # Pinned like a flag, so a Studio launch this run keeps it over saved settings.
-    utils.pin_setting(setting_name, converted)
+    settings.pin(setting_name, converted)
     utils.info_print(f"  '{setting_name}' set to {converted!r}")
     return True

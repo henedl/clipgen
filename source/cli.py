@@ -22,6 +22,7 @@ import files
 import interactive
 import profiling
 import redact
+import settings
 import spreadsheet
 import transcripts
 import utils
@@ -1208,12 +1209,9 @@ def _apply_ai_switches(args: Any) -> None:
 
     CLI runs read only these and mark categories from that file; switches hold everywhere.
     """
-    import start_settings
-
-    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
-    for name in ("AI_ENABLED", "AI_TRANSCRIPTION_ENABLED"):
-        if name in saved and name not in config.CLI_PINNED:
-            setattr(config, name, utils.coerce_bool(saved[name]))
+    saved = settings.saved_values("AI_ENABLED", "AI_TRANSCRIPTION_ENABLED")
+    config.AI_ENABLED = saved["AI_ENABLED"]
+    config.AI_TRANSCRIPTION_ENABLED = saved["AI_TRANSCRIPTION_ENABLED"]
     for attr, kind, flag in _AI_GATED_FLAGS:
         if getattr(args, attr, None) and utils.ai_blocked(kind):
             utils.error_print(f"{flag}: {utils.ai_off_message(kind)}")
@@ -1240,30 +1238,18 @@ def _apply_share_settings(args: Any) -> None:
     ``studio_settings.json`` only after it is listening.
     """
     import collab
-    import start_settings
 
-    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
+    saved = settings.saved_values("COLLAB_ALLOWED_NAMES", "COLLAB_ENABLED")
     # The boot page answers before the server loads the other settings.
-    if "COLLAB_ALLOWED_NAMES" not in config.CLI_PINNED:
-        ok, names, _ = utils.coerce_setting(
-            "COLLAB_ALLOWED_NAMES",
-            saved.get("COLLAB_ALLOWED_NAMES", []),
-            [],
-            config.STUDIO_SETTINGS["COLLAB_ALLOWED_NAMES"],
-        )
-        if ok:
-            config.COLLAB_ALLOWED_NAMES = names
+    config.COLLAB_ALLOWED_NAMES = saved["COLLAB_ALLOWED_NAMES"]
     host = (getattr(args, "host", None) or "").strip()
     if host:
         config.BIND_HOST = host
         if not collab.is_loopback(host):
             config.COLLAB_FORCED = True
         return
-    if "COLLAB_ENABLED" in config.CLI_PINNED:
-        enabled = bool(config.COLLAB_ENABLED)
-    else:
-        enabled = utils.coerce_bool(saved.get("COLLAB_ENABLED", False))
-    if enabled:
+    # Read, never set: a command-line run stays free to open any source folder.
+    if saved["COLLAB_ENABLED"]:
         config.BIND_HOST = "0.0.0.0"
 
 
@@ -1272,7 +1258,7 @@ def _settable_names() -> list[str]:
     studio = [
         name
         for name, meta in config.STUDIO_SETTINGS.items()
-        if meta.get("type") not in (*utils.TEXT_REFUSED_TYPES, "hidden")
+        if meta.get("type") not in (*settings.TEXT_REFUSED_TYPES, "hidden")
     ]
     return studio + list(config.CLI_SETTING_DESCRIPTIONS)
 
@@ -1295,12 +1281,12 @@ def _apply_set_pair(pair: str) -> None:
     if not sep or not name:
         utils.error_print(f"--set needs KEY=VALUE, got {pair!r}.")
         sys.exit(2)
-    ok, value, error = utils.parse_setting_text(name, raw)
+    ok, value, error = settings.parse_text(name, raw)
     if not ok:
         hint = ["Try --set help."] if str(error).startswith("Unknown") else []
         utils.error_print(str(error), hint)
         sys.exit(2)
-    utils.pin_setting(name, value)
+    settings.pin(name, value)
 
 
 def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
@@ -1335,7 +1321,7 @@ def _apply_config_overrides(args: Any, cli_mode: bool) -> CliModeArgs:
     if getattr(args, "serve", False):
         config.AGENT_ACCESS_FORCED = True
     if getattr(args, "transcribe", None):
-        utils.pin_setting("TRANSCRIBE_FORMAT", args.transcribe)
+        settings.pin("TRANSCRIBE_FORMAT", args.transcribe)
     for pair in getattr(args, "set_pairs", None) or []:
         _apply_set_pair(pair)
 
@@ -1642,30 +1628,16 @@ def main() -> None:
     if not video.check_ffmpeg_tools_available():
         sys.exit(1)
 
-    webp_formats = [
-        name
-        for name, value in (
-            ("SCREENSHOT_FORMAT", config.SCREENSHOT_FORMAT),
-            ("GIF_FORMAT", config.GIF_FORMAT),
-        )
-        if value.lower() == ".webp"
-    ]
-    if webp_formats and not video.check_webp_support():
+    for name in video.FORMAT_SETTINGS:
+        missing = video.missing_encoder(getattr(config, name))
+        if missing is None:
+            continue
+        label, encoder, library = missing
         utils.fatal_startup_error(
-            "WebP output is configured but ffmpeg lacks libwebp support.",
+            f"{label} output is configured but ffmpeg lacks {encoder} support.",
             [
-                f"Affected config: {', '.join(webp_formats)}",
-                "Install an ffmpeg build with libwebp, or change the format(s) back to .png/.jpg/.gif in config.py.",
-            ],
-        )
-        sys.exit(1)
-
-    if config.GIF_FORMAT.lower() == ".webm" and not video.check_vp9_support():
-        utils.fatal_startup_error(
-            "WebM output is configured but ffmpeg lacks libvpx-vp9 support.",
-            [
-                "Affected config: GIF_FORMAT",
-                "Install an ffmpeg build with libvpx, or change GIF_FORMAT back to .gif/.webp in config.py.",
+                f"Affected setting: {name}",
+                f"Install an ffmpeg build with {library}, or pick another format.",
             ],
         )
         sys.exit(1)
