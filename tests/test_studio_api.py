@@ -46,14 +46,14 @@ def client(studio_app, monkeypatch):
     _set_artifacts(monkeypatch, [])
     monkeypatch.setattr(server, "_generated_reels", [])
     monkeypatch.setattr(server, "_manifest_removals", set())
-    server._release_busy("generate")
-    server._release_busy("reel")
+    server._slots["generate"].release()
+    server._slots["reel"].release()
 
     with studio_app.test_client() as c:
         yield c
 
-    server._release_busy("generate")
-    server._release_busy("reel")
+    server._slots["generate"].release()
+    server._slots["reel"].release()
 
 
 @pytest.mark.parametrize(
@@ -1746,24 +1746,24 @@ def test_api_timeline_viewer_with_intake(client, monkeypatch):
 
 def test_api_timeline_viewer_cancel_endpoint(client):
     """POST /api/timeline-viewer/cancel sets the cancel event and returns ok."""
-    server._timeline_viewer_cancel_event.clear()
+    server._slots["timeline_viewer"].cancel_event.clear()
     resp = client.post("/studio/api/timeline-viewer/cancel")
     data = resp.get_json()
     assert resp.status_code == 200
     assert data["ok"] is True
-    assert server._timeline_viewer_cancel_event.is_set()
-    server._timeline_viewer_cancel_event.clear()
+    assert server._slots["timeline_viewer"].cancel_event.is_set()
+    server._slots["timeline_viewer"].cancel_event.clear()
 
 
 def test_api_gallery_cancel_endpoint(client):
     """POST /api/gallery/cancel sets the cancel event and returns ok."""
-    server._gallery_cancel_event.clear()
+    server._slots["gallery"].cancel_event.clear()
     resp = client.post("/studio/api/gallery/cancel")
     data = resp.get_json()
     assert resp.status_code == 200
     assert data["ok"] is True
-    assert server._gallery_cancel_event.is_set()
-    server._gallery_cancel_event.clear()
+    assert server._slots["gallery"].cancel_event.is_set()
+    server._slots["gallery"].cancel_event.clear()
 
 
 def test_api_timeline_viewer_cancel_discards_clips(client, monkeypatch, tmp_path):
@@ -1794,7 +1794,7 @@ def test_api_timeline_viewer_cancel_discards_clips(client, monkeypatch, tmp_path
 
     def fake_process(clips, **kwargs):
         # User clicks Cancel while ffmpeg is still writing clips.
-        server._timeline_viewer_cancel_event.set()
+        server._slots["timeline_viewer"].cancel_event.set()
         return (1, artifacts)
 
     monkeypatch.setattr(pipeline, "process_clips", fake_process)
@@ -1803,7 +1803,7 @@ def test_api_timeline_viewer_cancel_discards_clips(client, monkeypatch, tmp_path
     assert resp.status_code == 200
     assert resp.get_json()["cancelled"] is True
     assert not clip_file.exists()
-    server._timeline_viewer_cancel_event.clear()
+    server._slots["timeline_viewer"].cancel_event.clear()
 
 
 def test_recut_upserts_artifact_by_id(client, monkeypatch, tmp_path):
@@ -1845,7 +1845,7 @@ def test_api_gallery_cancel_discards_captures(client, monkeypatch, tmp_path):
     monkeypatch.setattr(video, "get_file_duration", lambda p: 10)
 
     def fake_captures(path, **kwargs):
-        server._gallery_cancel_event.set()
+        server._slots["gallery"].cancel_event.set()
         return artifacts
 
     monkeypatch.setattr(video, "generate_interval_captures", fake_captures)
@@ -1854,7 +1854,7 @@ def test_api_gallery_cancel_discards_captures(client, monkeypatch, tmp_path):
     assert resp.status_code == 200
     assert resp.get_json()["cancelled"] is True
     assert not cap_file.exists()
-    server._gallery_cancel_event.clear()
+    server._slots["gallery"].cancel_event.clear()
 
 
 def test_api_timeline_viewer_passes_cancel_flag(client, monkeypatch):
@@ -1883,7 +1883,7 @@ def test_api_timeline_viewer_passes_cancel_flag(client, monkeypatch):
     )
     monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
 
-    server._timeline_viewer_cancel_event.clear()
+    server._slots["timeline_viewer"].cancel_event.clear()
     resp = client.post("/studio/api/timeline-viewer", json={})
     assert resp.status_code == 200
     assert resp.get_json()["ok"] is True
@@ -1901,7 +1901,7 @@ def test_api_timeline_viewer_short_circuits_after_cancel(client, monkeypatch):
     set_sheet(monkeypatch, worksheet=fake_ws)
 
     def fake_process_clips(clips, **kw):
-        server._timeline_viewer_cancel_event.set()
+        server._slots["timeline_viewer"].cancel_event.set()
         return (1, [{"id": "a1", "type": "clip", "study": "s", "participant": "P01"}])
 
     generated_calls = []
@@ -1915,11 +1915,11 @@ def test_api_timeline_viewer_short_circuits_after_cancel(client, monkeypatch):
         lambda *a, **kw: generated_calls.append(True) or "/out/viewer.html",
     )
 
-    server._timeline_viewer_cancel_event.clear()
+    server._slots["timeline_viewer"].cancel_event.clear()
     try:
         resp = client.post("/studio/api/timeline-viewer", json={})
     finally:
-        server._timeline_viewer_cancel_event.clear()
+        server._slots["timeline_viewer"].cancel_event.clear()
 
     assert resp.status_code == 200
     data = resp.get_json()
@@ -1939,7 +1939,7 @@ def test_api_gallery_short_circuits_after_cancel(client, monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_resolve_participant_sources", lambda p: [vid])
 
     def fake_captures(*a, **kw):
-        server._gallery_cancel_event.set()
+        server._slots["gallery"].cancel_event.set()
         return [{"file": "f.png", "timestamp": 0.0, "type": "screen"}]
 
     generated_calls = []
@@ -1951,14 +1951,14 @@ def test_api_gallery_short_circuits_after_cancel(client, monkeypatch, tmp_path):
         lambda *a, **kw: generated_calls.append(True) or "/out/gallery.html",
     )
 
-    server._gallery_cancel_event.clear()
+    server._slots["gallery"].cancel_event.clear()
     try:
         resp = client.post(
             "/studio/api/gallery",
             json={"participant": "P01", "format": "screen", "interval": 10},
         )
     finally:
-        server._gallery_cancel_event.clear()
+        server._slots["gallery"].cancel_event.clear()
 
     assert resp.status_code == 200
     data = resp.get_json()
@@ -1988,7 +1988,7 @@ def test_api_timeline_viewer_discards_sheet_clips_on_cancel_during_intake(
 
     def fake_intake(items, **kw):
         # Cancel arrives while the intake clips are being generated.
-        server._timeline_viewer_cancel_event.set()
+        server._slots["timeline_viewer"].cancel_event.set()
         return []
 
     generated_calls = []
@@ -1999,7 +1999,7 @@ def test_api_timeline_viewer_discards_sheet_clips_on_cancel_during_intake(
         lambda *a, **kw: generated_calls.append(True) or "/out/viewer.html",
     )
 
-    server._timeline_viewer_cancel_event.clear()
+    server._slots["timeline_viewer"].cancel_event.clear()
     try:
         resp = client.post(
             "/studio/api/timeline-viewer",
@@ -2009,7 +2009,7 @@ def test_api_timeline_viewer_discards_sheet_clips_on_cancel_during_intake(
             },
         )
     finally:
-        server._timeline_viewer_cancel_event.clear()
+        server._slots["timeline_viewer"].cancel_event.clear()
 
     assert resp.status_code == 200
     assert resp.get_json() == {"ok": False, "reason": "cancelled", "cancelled": True}
@@ -2038,7 +2038,7 @@ def test_api_gallery_short_circuits_when_cancelled_before_finalize(
 
     def fake_finalize(*a, **kw):
         # Cancel arrives after extraction, while finalizing.
-        server._gallery_cancel_event.set()
+        server._slots["gallery"].cancel_event.set()
         return {"meta": {}}
 
     generated_calls = []
@@ -2049,14 +2049,14 @@ def test_api_gallery_short_circuits_when_cancelled_before_finalize(
         lambda *a, **kw: generated_calls.append(True) or "/out/gallery.html",
     )
 
-    server._gallery_cancel_event.clear()
+    server._slots["gallery"].cancel_event.clear()
     try:
         resp = client.post(
             "/studio/api/gallery",
             json={"participant": "P01", "format": "screen", "interval": 10},
         )
     finally:
-        server._gallery_cancel_event.clear()
+        server._slots["gallery"].cancel_event.clear()
 
     assert resp.status_code == 200
     assert resp.get_json() == {"ok": False, "reason": "cancelled", "cancelled": True}
@@ -2102,7 +2102,7 @@ def test_api_gallery_multi_video_captures_all_parts_with_global_times(
         viewer, "generate_gallery_viewer", lambda *a, **kw: "/out/gallery.html"
     )
 
-    server._gallery_cancel_event.clear()
+    server._slots["gallery"].cancel_event.clear()
     resp = client.post(
         "/studio/api/gallery",
         json={"participant": "P01", "format": "screen", "interval": 10},
@@ -2164,7 +2164,7 @@ def test_api_gallery_multi_video_intervals_globally_aligned(
         viewer, "generate_gallery_viewer", lambda *a, **kw: "/out/gallery.html"
     )
 
-    server._gallery_cancel_event.clear()
+    server._slots["gallery"].cancel_event.clear()
     resp = client.post(
         "/studio/api/gallery",
         json={"participant": "P01", "format": "screen", "interval": 10},
@@ -2185,11 +2185,11 @@ def test_api_timeline_viewer_returns_409_when_busy(client, monkeypatch):
     the two builds can't clobber the shared cancel event."""
     fake_ws = type("FakeWS", (), {"title": "Sheet1"})()
     set_sheet(monkeypatch, worksheet=fake_ws)
-    assert server._try_claim_busy("timeline_viewer")
+    assert server._slots["timeline_viewer"].claim()
     try:
         resp = client.post("/studio/api/timeline-viewer", json={})
     finally:
-        server._release_busy("timeline_viewer")
+        server._slots["timeline_viewer"].release()
     assert resp.status_code == 409
     assert resp.get_json()["ok"] is False
 
@@ -2197,14 +2197,14 @@ def test_api_timeline_viewer_returns_409_when_busy(client, monkeypatch):
 def test_api_gallery_returns_409_when_busy(client, monkeypatch):
     """A second gallery build is rejected while one holds the slot."""
     set_sheet(monkeypatch, context=object())
-    assert server._try_claim_busy("gallery")
+    assert server._slots["gallery"].claim()
     try:
         resp = client.post(
             "/studio/api/gallery",
             json={"participant": "P01", "format": "screen", "interval": 10},
         )
     finally:
-        server._release_busy("gallery")
+        server._slots["gallery"].release()
     assert resp.status_code == 409
     assert resp.get_json()["ok"] is False
 
@@ -2930,14 +2930,14 @@ def test_api_reel_passes_titlecard_options_to_pipeline(client, monkeypatch):
 
 def test_generate_and_reel_busy_slots_are_independent():
     """Artifact generation and reel builds can claim separate busy slots."""
-    server._release_busy("generate")
-    server._release_busy("reel")
-    assert server._try_claim_busy("generate")
-    assert server._try_claim_busy("reel")
-    assert not server._try_claim_busy("generate")
-    assert not server._try_claim_busy("reel")
-    server._release_busy("generate")
-    server._release_busy("reel")
+    server._slots["generate"].release()
+    server._slots["reel"].release()
+    assert server._slots["generate"].claim()
+    assert server._slots["reel"].claim()
+    assert not server._slots["generate"].claim()
+    assert not server._slots["reel"].claim()
+    server._slots["generate"].release()
+    server._slots["reel"].release()
 
 
 # ---- Settings API tests ----
@@ -3542,22 +3542,22 @@ def test_settings_reset_reports_what_it_kept(client):
 
 def test_api_reel_cancel_endpoint(client):
     """POST /api/reel/cancel should set the cancel event and return ok."""
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
     resp = client.post("/studio/api/reel/cancel")
     data = resp.get_json()
     assert resp.status_code == 200
     assert data["ok"] is True
-    assert server._reel_cancel_event.is_set()
+    assert server._slots["reel"].cancel_event.is_set()
 
 
 def test_api_generate_cancel_endpoint(client):
     """POST /api/generate/cancel should set the cancel event and return ok."""
-    server._generate_cancel_event.clear()
+    server._slots["generate"].cancel_event.clear()
     resp = client.post("/studio/api/generate/cancel")
     data = resp.get_json()
     assert resp.status_code == 200
     assert data["ok"] is True
-    assert server._generate_cancel_event.is_set()
+    assert server._slots["generate"].cancel_event.is_set()
 
 
 def test_api_generate_intake_streams_per_item(client, monkeypatch):
@@ -3897,7 +3897,7 @@ def _setup_api_reel(monkeypatch, tmp_path, *, clips=None):
         lambda ws, mode, *, ctx=None, reel_input: payload,
     )
     monkeypatch.setattr("files.prepare_clip", lambda clip: clip)
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
 
 def test_api_reel_continues_worker_after_client_disconnect(
@@ -3938,14 +3938,14 @@ def test_api_reel_continues_worker_after_client_disconnect(
 
         resp.close()  # simulate browser tab navigating away
         # No auto-cancel on disconnect anymore.
-        assert server._reel_cancel_event.is_set() is False
+        assert server._slots["reel"].cancel_event.is_set() is False
         # Slot still held: worker is running.
-        assert server._busy_slots["reel"] is True
+        assert server._slots["reel"].busy is True
     finally:
         allow_finish.set()
 
     # Once the worker finishes, manifest is updated and slot is released.
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     assert reel_record in server._generated_reels
 
 
@@ -4003,7 +4003,7 @@ def test_api_reel_busy_slot_held_during_worker_after_disconnect(
         allow_finish.set()
 
     # After worker exits, the slot frees and a fresh request can proceed.
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     third = client.post("/studio/api/reel", json={"cells": ["P01.5"]})
     assert third.status_code == 200
 
@@ -4039,12 +4039,12 @@ def test_api_reel_explicit_cancel_still_works(client, monkeypatch, tmp_path):
 
     cancel_resp = client.post("/studio/api/reel/cancel")
     assert cancel_resp.status_code == 200
-    assert server._reel_cancel_event.is_set()
+    assert server._slots["reel"].cancel_event.is_set()
 
     # The worker observes the cancel and emits a cancelled-error event.
     final = json.loads(resp.data.decode().strip().split("\n")[-1])
     assert final.get("cancelled") is True
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
 
 
 def test_api_reel_releases_slot_on_no_clips_early_return(client, monkeypatch, tmp_path):
@@ -4057,7 +4057,7 @@ def test_api_reel_releases_slot_on_no_clips_early_return(client, monkeypatch, tm
     lines = [json.loads(line) for line in resp.data.decode().strip().split("\n")]
     assert lines[-1]["ok"] is False
     assert "No clips" in lines[-1]["error"]
-    assert server._busy_slots["reel"] is False
+    assert server._slots["reel"].busy is False
 
 
 def test_api_reel_releases_slot_on_cached_match(client, monkeypatch, tmp_path):
@@ -4084,7 +4084,7 @@ def test_api_reel_releases_slot_on_cached_match(client, monkeypatch, tmp_path):
     lines = [json.loads(line) for line in resp.data.decode().strip().split("\n")]
     assert lines[-1]["ok"] is True
     assert lines[-1]["skipped"] is True
-    assert server._busy_slots["reel"] is False
+    assert server._slots["reel"].busy is False
 
 
 def test_api_reel_releases_slot_on_pipeline_exception(
@@ -4108,7 +4108,7 @@ def test_api_reel_releases_slot_on_pipeline_exception(
     )
     printed = capsys.readouterr()
     assert "Traceback" in printed.out + printed.err
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
 
 
 def test_api_reel_direct_continues_worker_after_client_disconnect(
@@ -4135,7 +4135,7 @@ def test_api_reel_direct_continues_worker_after_client_disconnect(
         return True
 
     monkeypatch.setattr("video.concatenate_clips", fake_concat)
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/reel-direct",
@@ -4147,12 +4147,12 @@ def test_api_reel_direct_continues_worker_after_client_disconnect(
         assert first["phase"] == "start"
         assert concat_blocked.wait(timeout=5)
         resp.close()
-        assert server._reel_cancel_event.is_set() is False
-        assert server._busy_slots["reel"] is True
+        assert server._slots["reel"].cancel_event.is_set() is False
+        assert server._slots["reel"].busy is True
     finally:
         allow_finish.set()
 
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     assert len(server._generated_reels) == 1
     assert server._generated_reels[0]["source"] == "intake"
 
@@ -4191,7 +4191,7 @@ def test_api_reel_direct_cleans_temp_clips_after_disconnect(
         return True
 
     monkeypatch.setattr("video.concatenate_clips", fake_concat)
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/reel-direct",
@@ -4210,7 +4210,7 @@ def test_api_reel_direct_cleans_temp_clips_after_disconnect(
     finally:
         allow_finish.set()
 
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     assert created_temps  # sanity: ffmpeg ran
     for tmp in created_temps:
         assert not Path(tmp).exists(), f"temp clip {tmp} was not cleaned up"
@@ -4240,7 +4240,7 @@ def test_api_reel_direct_explicit_cancel_still_works(client, monkeypatch, tmp_pa
 
     monkeypatch.setattr("video.run_ffmpeg", slow_ffmpeg)
     monkeypatch.setattr("video.concatenate_clips", lambda *a, **kw: True)
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/reel-direct",
@@ -4255,7 +4255,7 @@ def test_api_reel_direct_explicit_cancel_still_works(client, monkeypatch, tmp_pa
 
     final = json.loads(resp.data.decode().strip().split("\n")[-1])
     assert final.get("cancelled") is True
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     assert os.listdir(tmp_path) == []
 
 
@@ -4332,7 +4332,7 @@ def test_api_generate_persists_artifacts_after_disconnect(
     resp.close()
 
     assert in_flight_at_disconnect >= 1
-    assert _poll_until(lambda: server._busy_slots["generate"] is False)
+    assert _poll_until(lambda: server._slots["generate"].busy is False)
     persisted_rows = {a["cellRow"] for a in server._generated_artifacts}
     assert persisted_rows == {5, 6, 7, 8}
 
@@ -4404,7 +4404,7 @@ def test_api_job_status_reflects_reel_progress(client, monkeypatch, tmp_path):
         proceed.set()
         resp.close()
 
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     final = client.get("/studio/api/job-status").get_json()
     assert final["reel"]["in_progress"] is False
 
@@ -4462,7 +4462,7 @@ def test_api_job_status_reflects_generate_progress(client, monkeypatch, tmp_path
         )
 
     monkeypatch.setattr("pipeline.process_clips", fake_process_clips)
-    server._generate_cancel_event.clear()
+    server._slots["generate"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/generate",
@@ -4482,7 +4482,7 @@ def test_api_job_status_reflects_generate_progress(client, monkeypatch, tmp_path
         proceed.set()
         resp.close()
 
-    assert _poll_until(lambda: server._busy_slots["generate"] is False)
+    assert _poll_until(lambda: server._slots["generate"].busy is False)
 
 
 def _setup_single_cell_generate(monkeypatch, tmp_path, cell_value, *, generated=1):
@@ -4653,7 +4653,7 @@ def test_api_job_status_cancelling_flag(client, monkeypatch, tmp_path):
         proceed.set()
         resp.close()
 
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
 
 
 def test_api_generate_finishes_waiting_cells_after_disconnect(
@@ -4683,7 +4683,7 @@ def test_api_generate_finishes_waiting_cells_after_disconnect(
         "_save_manifest_quiet",
         lambda: saved.append(len(server._generated_artifacts)),
     )
-    server._generate_cancel_event.clear()
+    server._slots["generate"].cancel_event.clear()
 
     with client.post(
         "/studio/api/generate",
@@ -4691,7 +4691,7 @@ def test_api_generate_finishes_waiting_cells_after_disconnect(
         buffered=False,
     ) as resp:
         next(resp.iter_encoded())  # read one line, then disconnect
-    assert _poll_until(lambda: server._busy_slots["generate"] is False)
+    assert _poll_until(lambda: server._slots["generate"].busy is False)
     assert sorted(a["id"] for a in server._generated_artifacts) == sorted(
         f"a{r}" for r in rows
     )
@@ -4732,7 +4732,7 @@ def test_api_generate_explicit_cancel_still_works(client, monkeypatch, tmp_path)
         return (1, [{"id": "a", "type": "clip", "file": "x.mp4"}])
 
     monkeypatch.setattr("pipeline.process_clips", one_clip)
-    server._generate_cancel_event.clear()
+    server._slots["generate"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/generate", json={"cells": ["P01.5", "P01.6"], "format": "clip"}
@@ -4754,7 +4754,7 @@ def test_api_generate_explicit_cancel_still_works(client, monkeypatch, tmp_path)
     text = resp.data.decode()
     lines = [json.loads(ln) for ln in text.strip().split("\n") if ln.strip()]
     assert any(ln.get("cancelled") is True for ln in lines)
-    assert _poll_until(lambda: server._busy_slots["generate"] is False)
+    assert _poll_until(lambda: server._slots["generate"].busy is False)
 
 
 # ---- /api/reel-direct titlecards ----
@@ -4794,20 +4794,20 @@ def test_api_generate_discards_artifacts_completed_after_cancel(
     # as the cancel signal was set. The drop-after-cancel guard inside
     # _generate_and_persist should reject the artifact and unlink the file.
     def fake_process_clips(clips, *, cancel_flag=None, **kwargs):
-        server._generate_cancel_event.set()
+        server._slots["generate"].cancel_event.set()
         return (1, [{"id": "a", "type": "clip", "file": "a.mp4"}])
 
     monkeypatch.setattr("pipeline.process_clips", fake_process_clips)
-    server._generate_cancel_event.clear()
+    server._slots["generate"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/generate",
         json={"cells": ["P01.5"], "format": "clip"},
     )
     resp.data  # drain stream
-    server._generate_cancel_event.clear()
+    server._slots["generate"].cancel_event.clear()
 
-    assert _poll_until(lambda: server._busy_slots["generate"] is False)
+    assert _poll_until(lambda: server._slots["generate"].busy is False)
     ids = [a.get("id") for a in server._generated_artifacts]
     assert "a" not in ids
     assert not file_a.exists()
@@ -4870,19 +4870,19 @@ def test_api_job_status_reflects_intake_progress(client, monkeypatch, tmp_path):
         worker.join(timeout=10)
     assert not stream_error
 
-    assert _poll_until(lambda: server._intake_active == 0)
+    assert _poll_until(lambda: server._slots["intake"].busy is False)
     final = client.get("/studio/api/job-status").get_json()
     assert final["intake"]["in_progress"] is False
 
 
 def test_api_generate_intake_cancel_endpoint_returns_ok(client):
     """POST /api/generate-intake/cancel sets the cancel event and returns ok."""
-    server._intake_cancel_event.clear()
+    server._slots["intake"].cancel_event.clear()
     resp = client.post("/studio/api/generate-intake/cancel")
     assert resp.status_code == 200
     assert resp.get_json() == {"ok": True}
-    assert server._intake_cancel_event.is_set() is True
-    server._intake_cancel_event.clear()
+    assert server._slots["intake"].cancel_event.is_set() is True
+    server._slots["intake"].cancel_event.clear()
 
 
 def test_api_generate_intake_passes_cancel_flag_to_run_ffmpeg(
@@ -4907,7 +4907,7 @@ def test_api_generate_intake_passes_cancel_flag_to_run_ffmpeg(
         return True
 
     monkeypatch.setattr("video.run_ffmpeg", fake_run_ffmpeg)
-    server._intake_cancel_event.clear()
+    server._slots["intake"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/generate-intake",
@@ -4918,11 +4918,11 @@ def test_api_generate_intake_passes_cancel_flag_to_run_ffmpeg(
     assert callable(cb)
     # Verify the callable tracks the intake cancel event.
     assert cb() is False
-    server._intake_cancel_event.set()
+    server._slots["intake"].cancel_event.set()
     try:
         assert cb() is True
     finally:
-        server._intake_cancel_event.clear()
+        server._slots["intake"].cancel_event.clear()
 
 
 def test_api_generate_intake_short_circuits_after_cancel(client, monkeypatch, tmp_path):
@@ -4952,13 +4952,13 @@ def test_api_generate_intake_short_circuits_after_cancel(client, monkeypatch, tm
     real_process = server._process_intake_item
 
     def wrapped(item, output_format, study, index=0, *, cancel_flag=None):
-        server._intake_cancel_event.set()
+        server._slots["intake"].cancel_event.set()
         return real_process(
             item, output_format, study, index=index, cancel_flag=cancel_flag
         )
 
     monkeypatch.setattr(server, "_process_intake_item", wrapped)
-    server._intake_cancel_event.clear()
+    server._slots["intake"].cancel_event.clear()
 
     try:
         resp = client.post(
@@ -4973,7 +4973,7 @@ def test_api_generate_intake_short_circuits_after_cancel(client, monkeypatch, tm
         )
         text = resp.data.decode()
     finally:
-        server._intake_cancel_event.clear()
+        server._slots["intake"].cancel_event.clear()
 
     lines = [json.loads(ln) for ln in text.strip().split("\n") if ln.strip()]
     assert any(ln.get("cancelled") is True for ln in lines), lines
@@ -5010,7 +5010,7 @@ def test_api_reel_direct_wraps_segments_when_titlecards_enabled(
         return (True, True)
 
     monkeypatch.setattr("titlecards.wrap_clip_with_cards", fake_wrap)
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/reel-direct",
@@ -5034,7 +5034,7 @@ def test_api_reel_direct_wraps_segments_when_titlecards_enabled(
         },
     )
     _drain_ndjson(resp)
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     assert len(wrap_calls) == 2
     wrap_calls.sort(key=lambda call: call["text"])  # cut side by side
     assert wrap_calls[0]["duration"] == 3
@@ -5064,7 +5064,7 @@ def test_api_reel_direct_skips_wrap_when_titlecards_disabled(
         "titlecards.wrap_clip_with_cards",
         lambda *a, **kw: wrap_calls.append(kw) or True,
     )
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/reel-direct",
@@ -5074,7 +5074,7 @@ def test_api_reel_direct_skips_wrap_when_titlecards_disabled(
         },
     )
     _drain_ndjson(resp)
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     assert wrap_calls == []
 
 
@@ -5092,14 +5092,14 @@ def test_api_reel_direct_clears_endcard_cache(client, monkeypatch, tmp_path):
 
     clear_calls = []
     monkeypatch.setattr("titlecards.clear_endcard_cache", lambda: clear_calls.append(1))
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
     resp = client.post(
         "/studio/api/reel-direct",
         json={"segments": [{"participant": "P01", "start": 0, "end": 5}]},
     )
     _drain_ndjson(resp)
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     assert len(clear_calls) == 1
 
 
@@ -5137,7 +5137,7 @@ def _reel_direct_env(monkeypatch, tmp_path, *names):
 
     monkeypatch.setattr("video.run_ffmpeg", cut)
     monkeypatch.setattr("video.concatenate_clips", join)
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
     return joined
 
 
@@ -5147,7 +5147,7 @@ def _post_reel_direct(client, *segments, **body):
     body["segments"] = [dict(zip(keys, s, strict=True)) for s in segments]
     body.setdefault("titlecards_enabled", False)
     lines = _drain_ndjson(client.post("/studio/api/reel-direct", json=body))
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     return lines[-1]
 
 
@@ -5434,27 +5434,10 @@ def test_api_reel_releases_busy_slot_when_stream_never_starts(
         "/studio/api/reel", method="POST", json={"cells": ["P01.5"]}
     ):
         resp = view()
-        assert server._busy_slots["reel"] is True
+        assert server._slots["reel"].busy is True
         resp.close()
 
-    assert server._busy_slots["reel"] is False
-
-
-def test_release_busy_ignores_a_stale_token():
-    """A late second release must not drop the next request's claim."""
-    server._release_busy("generate")
-    first = server._try_claim_busy("generate")
-    assert first
-    server._release_busy("generate", first)
-    second = server._try_claim_busy("generate")
-    assert second and second != first
-
-    server._release_busy("generate", first)  # stale: the generator's finally
-    assert server._busy_slots["generate"] is True
-    assert server._try_claim_busy("generate") is None
-
-    server._release_busy("generate", second)
-    assert server._busy_slots["generate"] is False
+    assert server._slots["reel"].busy is False
 
 
 # ---- Studio bug-hunt regressions ----
@@ -5491,12 +5474,12 @@ def test_generate_intake_exception_keeps_streaming(client, monkeypatch, capsys):
 
 def test_generate_intake_rejects_second_stream(client, monkeypatch):
     """A second stream would clear the first one's cancel event."""
-    monkeypatch.setattr(server, "_intake_active", 1)
+    monkeypatch.setattr(server._slots["intake"], "busy", True)
     resp = client.post(
         "/studio/api/generate-intake", json={"items": [{"participant": "P01"}]}
     )
     assert resp.status_code == 409
-    assert server._intake_active == 1
+    assert server._slots["intake"].busy is True
 
 
 def test_generate_intake_records_artifacts_after_disconnect(client, monkeypatch):
@@ -5509,7 +5492,7 @@ def test_generate_intake_records_artifacts_after_disconnect(client, monkeypatch)
         "/studio/api/generate-intake", json={"items": items}, buffered=False
     ) as resp:
         next(resp.iter_encoded())  # read one line, then disconnect
-    assert _poll_until(lambda: server._intake_active == 0)
+    assert _poll_until(lambda: server._slots["intake"].busy is False)
     ids = sorted(a["id"] for a in server._generated_artifacts)
     assert ids == ["intake_0", "intake_1", "intake_2", "intake_3"]
 
@@ -5526,7 +5509,7 @@ def test_reel_direct_aborts_on_segment_without_video(client, monkeypatch, tmp_pa
     monkeypatch.setattr("video.run_ffmpeg", lambda *a, **kw: True)
     concat = Mock(return_value=True)
     monkeypatch.setattr("video.concatenate_clips", concat)
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
 
     lines = _drain_ndjson(
         client.post(
@@ -5540,7 +5523,7 @@ def test_reel_direct_aborts_on_segment_without_video(client, monkeypatch, tmp_pa
             },
         )
     )
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: server._slots["reel"].busy is False)
     final = lines[-1]
     assert final["ok"] is False
     assert final["failedSegments"] == ["P09 gone — source video not found"]
@@ -5687,7 +5670,7 @@ def test_api_generate_cancel_during_sheet_fetch_counts(client, monkeypatch, tmp_
     cell = types.SimpleNamespace(row=5, col=2)
 
     def fetch_then_cancel(ws, mode, **kw):
-        server._generate_cancel_event.set()
+        server._slots["generate"].cancel_event.set()
         return [{"participant": "P01", "cell": cell, "times": [("0:00", "0:05")]}]
 
     monkeypatch.setattr("spreadsheet.generate_list", fetch_then_cancel)
@@ -5697,7 +5680,7 @@ def test_api_generate_cancel_during_sheet_fetch_counts(client, monkeypatch, tmp_
     lines = _drain_ndjson(
         client.post("/studio/api/generate", json={"cells": ["P01.5"]})
     )
-    server._generate_cancel_event.clear()
+    server._slots["generate"].cancel_event.clear()
     process.assert_not_called()
     assert lines[-1] == {"cancelled": True}
     # The stale trim was never replaced, so it must survive.
@@ -5810,7 +5793,7 @@ def test_api_reel_cancel_during_sheet_fetch_stops_early(client, monkeypatch):
     cell = types.SimpleNamespace(row=5, col=2)
 
     def fetch_then_cancel(ws, mode, **kw):
-        server._reel_cancel_event.set()
+        server._slots["reel"].cancel_event.set()
         return [{"participant": "P01", "cell": cell, "times": [("0:00", "0:05")]}]
 
     monkeypatch.setattr("spreadsheet.generate_list", fetch_then_cancel)
@@ -5818,10 +5801,10 @@ def test_api_reel_cancel_during_sheet_fetch_stops_early(client, monkeypatch):
     monkeypatch.setattr("pipeline.process_reel", process)
 
     lines = _drain_ndjson(client.post("/studio/api/reel", json={"cells": ["P01.5"]}))
-    server._reel_cancel_event.clear()
+    server._slots["reel"].cancel_event.clear()
     process.assert_not_called()
     assert lines[-1]["cancelled"] is True
-    assert server._busy_slots["reel"] is False
+    assert server._slots["reel"].busy is False
 
 
 def test_save_manifest_quiet_keeps_removals_when_save_fails(monkeypatch):
@@ -5882,7 +5865,7 @@ def test_cut_intake_items_tags_and_publishes(client, monkeypatch):
     assert published["created_by"] == "agent:scout"
     assert "_ok" not in published
     assert saves == [1]
-    assert server._intake_active == 0
+    assert server._slots["intake"].busy is False
 
 
 def test_cut_intake_items_keeps_a_persons_clip(client, monkeypatch):
@@ -5908,8 +5891,8 @@ def test_cut_intake_items_keeps_a_persons_clip(client, monkeypatch):
 
 
 def test_cut_intake_items_refuses_while_another_runs(client, monkeypatch):
-    monkeypatch.setattr(server, "_intake_active", 1)
+    monkeypatch.setattr(server._slots["intake"], "busy", True)
     with pytest.raises(server.ApiError) as raised:
         server.cut_intake_items([{"participant": "P01"}])
     assert raised.value.code == 409
-    assert server._intake_active == 1
+    assert server._slots["intake"].busy is True

@@ -218,7 +218,7 @@ def test_an_uncaught_error_replies_with_json(client, monkeypatch, capsys):
 
 def test_dirs_post_rejected_during_generation(client, monkeypatch, tmp_path):
     """A folder switch mid-build would send the build's output to the new folder."""
-    monkeypatch.setitem(server._busy_slots, "generate", True)
+    monkeypatch.setattr(server._slots["generate"], "busy", True)
     resp = client.post("/api/dirs", json={"output": str(tmp_path / "alt_out")})
     assert resp.status_code == 409
     assert config.OUTPUT_DIR == str(tmp_path / "out")
@@ -1507,7 +1507,7 @@ def test_no_internet_keeps_the_google_sign_in(client, monkeypatch, route):
 def test_spreadsheets_open_rejected_during_generation(client, monkeypatch):
     """Switching spreadsheets is rejected with 409 while a clip generation is
     in progress, so the generated lists are not rebound under an active stream."""
-    monkeypatch.setitem(server._busy_slots, "generate", True)
+    monkeypatch.setattr(server._slots["generate"], "busy", True)
     resp = client.post(
         "/api/spreadsheets/open",
         json={"type": "excel", "id_or_path": "/tmp/whatever.xlsx"},
@@ -1539,7 +1539,7 @@ def test_spreadsheets_open_unparseable_sheet_rolls_back(client, monkeypatch):
 
 def test_spreadsheets_open_rejected_during_intake(client, monkeypatch):
     """An in-flight intake stream also blocks a spreadsheet switch."""
-    monkeypatch.setattr(server, "_intake_active", 1)
+    monkeypatch.setattr(server._slots["intake"], "busy", True)
     resp = client.post(
         "/api/spreadsheets/open",
         json={"type": "excel", "id_or_path": "/tmp/whatever.xlsx"},
@@ -1552,7 +1552,7 @@ def test_spreadsheets_open_rejected_during_timeline_viewer(client, monkeypatch):
     """A timeline-viewer build blocks a spreadsheet switch: it appends into the
     shared generated list/manifest, so a swap mid-build would rebind those under
     it and mix old-sheet artifacts into the new sheet."""
-    monkeypatch.setitem(server._busy_slots, "timeline_viewer", True)
+    monkeypatch.setattr(server._slots["timeline_viewer"], "busy", True)
     resp = client.post(
         "/api/spreadsheets/open",
         json={"type": "excel", "id_or_path": "/tmp/whatever.xlsx"},
@@ -1563,7 +1563,7 @@ def test_spreadsheets_open_rejected_during_timeline_viewer(client, monkeypatch):
 
 def test_spreadsheets_open_rejected_during_gallery(client, monkeypatch):
     """A gallery build also blocks a spreadsheet switch."""
-    monkeypatch.setitem(server._busy_slots, "gallery", True)
+    monkeypatch.setattr(server._slots["gallery"], "busy", True)
     resp = client.post(
         "/api/spreadsheets/open",
         json={"type": "excel", "id_or_path": "/tmp/whatever.xlsx"},
@@ -1574,7 +1574,7 @@ def test_spreadsheets_open_rejected_during_gallery(client, monkeypatch):
 
 def test_spreadsheets_close_rejected_during_reel(client, monkeypatch):
     """Closing the spreadsheet is rejected with 409 while a reel build runs."""
-    monkeypatch.setitem(server._busy_slots, "reel", True)
+    monkeypatch.setattr(server._slots["reel"], "busy", True)
     resp = client.post("/api/spreadsheets/close")
     assert resp.status_code == 409
     assert resp.get_json()["ok"] is False
