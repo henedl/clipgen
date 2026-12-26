@@ -1,5 +1,7 @@
 import io
 import json
+import os
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -5146,6 +5148,74 @@ def test_api_reel_direct_clears_endcard_cache(client, monkeypatch, tmp_path):
     _drain_ndjson(resp)
     assert _poll_until(lambda: server._busy_slots["reel"] is False)
     assert len(clear_calls) == 1
+
+
+def _reel_direct_env(monkeypatch, tmp_path, *names):
+    """Fake cuts and joins for /api/reel-direct; returns the joined parts' spans.
+
+    Each fake part holds its source and span as text, so a join shows what was
+    cut and in which order.
+    """
+    inputs, out = tmp_path / "in", tmp_path / "out"
+    inputs.mkdir()
+    out.mkdir()
+    for name in names:
+        (inputs / name).write_bytes(b"x")
+    monkeypatch.setattr(config, "INPUT_DIR", str(inputs))
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(out))
+    monkeypatch.setattr(server, "_effective_study", lambda: "study")
+    monkeypatch.setattr(server, "_save_manifest_quiet", lambda: None)
+    monkeypatch.setattr(
+        server,
+        "_resolve_intake_video_paths",
+        lambda p: [str(inputs / n) for n in names if f"_{p}" in n],
+    )
+    joined: list[list[str]] = []
+
+    def cut(*, input_file, output_file, start_pos, end_pos, **_kw):
+        name = os.path.basename(input_file)
+        Path(output_file).write_text(f"{name} {start_pos} {end_pos}")
+        return True
+
+    def join(paths, output_file, **_kw):
+        joined.append([Path(p).read_text() for p in paths])
+        Path(output_file).write_bytes(b"reel")
+        return True
+
+    monkeypatch.setattr("video.run_ffmpeg", cut)
+    monkeypatch.setattr("video.concatenate_clips", join)
+    server._reel_cancel_event.clear()
+    return joined
+
+
+def _post_reel_direct(client, *segments, **body):
+    """Build a reel of ``(participant, start, end, desc)`` items; its last line."""
+    keys = ("participant", "start", "end", "desc")
+    body["segments"] = [dict(zip(keys, s, strict=True)) for s in segments]
+    body.setdefault("titlecards_enabled", False)
+    lines = _drain_ndjson(client.post("/studio/api/reel-direct", json=body))
+    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    return lines[-1]
+
+
+def test_reel_direct_keeps_panel_order_and_fractions(client, monkeypatch, tmp_path):
+    """Parts join in the order sent, cut to the millisecond."""
+    joined = _reel_direct_env(monkeypatch, tmp_path, "study_P01.mp4", "study_P02.mp4")
+    final = _post_reel_direct(
+        client,
+        ("P02", 83.45, 85.125, "from Composer"),
+        ("P01", 0.2, 0.4, "from the sheet"),
+        ("P02", 5, 9, "whole seconds"),
+    )
+    assert final["ok"] is True
+    assert joined == [
+        [
+            "study_P02.mp4 0:01:23.450 0:01:25.125",
+            "study_P01.mp4 0:00:00.200 0:00:00.400",
+            "study_P02.mp4 0:00:05 0:00:09",
+        ]
+    ]
+    assert os.listdir(tmp_path / "out") == ["study intake reel.mp4"]
 
 
 # ── Card scrubber media endpoints (opt-in hover scrub) ──────────────────────
