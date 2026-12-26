@@ -3,26 +3,18 @@
  * Carved out of studio.js (the hub) following the hub+satellite convention used
  * by studio-scrubber.js / studio-intake.js. Owns the queue-card duration badge
  * and its three-row trim pop-over (drag / ±30s / type-to-edit the clip in-out
- * points), plus buildCellOverrides() which serializes user edits into the
- * per-cell override payload the generate/reel routes send.
+ * points).
  *
- * Cross-file contract: the satellite reaches two hub helpers through the
- * window.ClipgenStudio (STUDIO) namespace — saveQueues (persist queues after an
- * edit) and isIntakeSource (filter intake items out of cell overrides); both are
- * destructured at load time, which is safe because this file loads after the hub
- * IIFE has published them. el / formatDuration / formatTime / parseTimestamp are
- * ambient utils.js globals reached via the scope chain. The hub calls back in via
- * same-named guarded delegators (appendDurationBadge, buildCellOverrides). Loaded
- * by studio.html after studio.js; order relative to the other satellites is free
- * (no cross-destructuring).
+ * Reaches the hub's saveQueues through window.ClipgenStudio (STUDIO) at load time,
+ * so it loads after studio.js. The hub calls back through a same-named guarded
+ * delegator (appendDurationBadge).
  */
 
 (function () {
   "use strict";
 
   var STUDIO = window.ClipgenStudio;
-  var saveQueues = STUDIO.saveQueues,
-    isIntakeSource = STUDIO.isIntakeSource;
+  var saveQueues = STUDIO.saveQueues;
 
   // ---- Duration-badge trim pop-over ----
   // The first edit saves the sheet's span in item.trimmedFrom.
@@ -328,39 +320,5 @@
     thumb.appendChild(badge);
   }
 
-  // Edited cells send their full remaining time list; untouched cells stay cached.
-  function buildCellOverrides(items) {
-    var byCell = {};
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      if (isIntakeSource(it.source)) continue;
-      var key = it.participant + "." + it.row;
-      if (!byCell[key]) byCell[key] = [];
-      byCell[key].push(it);
-    }
-    var overrides = {};
-    Object.keys(byCell).forEach(function (key) {
-      var segs = byCell[key];
-      var anyEdited = false;
-      for (var s = 0; s < segs.length; s++) {
-        if (segs[s].edited) {
-          anyEdited = true;
-          break;
-        }
-      }
-      var segTotal = segs[0].segTotal || segs.length;
-      var removed = segs.length < segTotal;
-      if (!anyEdited && !removed) return;
-      segs.sort(function (a, b) {
-        return (a.segIdx || 0) - (b.segIdx || 0);
-      });
-      overrides[key] = segs.map(function (seg) {
-        return [Math.round(seg.start), Math.round(seg.end), seg.trimmedFrom || null];
-      });
-    });
-    return overrides;
-  }
-
   STUDIO.appendDurationBadge = appendDurationBadge;
-  STUDIO.buildCellOverrides = buildCellOverrides;
 })();

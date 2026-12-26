@@ -11,13 +11,11 @@
  * revealStatusOverlay / updateGenerateProgress / stampLog likewise; the
  * _generateEtaTracker + _studioEtaTicker objects are shared elapsed-time
  * infrastructure (also driven by job-status polling and the reel/build flows);
- * buildCellOverrides lives in studio-trim.js (reached via STUDIO). isIntakeSource
- * is a hub helper. apiPost / qs / apiPostNDJSON / setButtonProgress /
+ * isIntakeSource is a hub helper. buildCellOverrides / apiPost / qs / apiPostNDJSON / setButtonProgress /
  * clipgenPluralUnit are ambient utils.js / primitives.js globals (scope chain).
  *
  * The hub keeps same-named onGenerate/onCancelGenerate delegators for the button
- * wiring. Loaded by studio.html after studio.js and studio-trim.js (whose
- * STUDIO.buildCellOverrides this file uses), before studio-intake.js.
+ * wiring. Loaded by studio.html after studio.js, before studio-intake.js.
  */
 
 (function () {
@@ -27,7 +25,7 @@
   var state = STUDIO.state;
   // primitives.js global, aliased as in the hub.
   var setButtonProgress = ClipgenPrimitives.setButtonProgress;
-  // Published by the hub (buildCellOverrides by studio-trim.js) before this file loads.
+  // Published by the hub before this file loads.
   var setArtifactGenerating = STUDIO.setArtifactGenerating,
     showResult = STUDIO.showResult,
     revealStatusOverlay = STUDIO.revealStatusOverlay,
@@ -37,7 +35,6 @@
     updateGenerateProgress = STUDIO.updateGenerateProgress,
     stampLog = STUDIO.stampLog,
     isIntakeSource = STUDIO.isIntakeSource,
-    buildCellOverrides = STUDIO.buildCellOverrides,
     readTitlecardControls = STUDIO.readTitlecardControls,
     _generateEtaTracker = STUDIO._generateEtaTracker,
     _studioEtaTicker = STUDIO._studioEtaTicker;

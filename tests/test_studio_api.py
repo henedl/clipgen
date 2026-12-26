@@ -5657,6 +5657,34 @@ def test_api_generate_reuses_a_trim_after_restart(client, monkeypatch, tmp_path)
     assert viewer.load_manifest_artifacts()[0]["trimmedFrom"] == [50, 90]
 
 
+def test_api_generate_reuses_a_cell_with_one_trim(client, monkeypatch, tmp_path):
+    """What a report sends for a cell with a trimmed and a whole segment."""
+    import types
+
+    set_sheet(monkeypatch, worksheet=object())
+    monkeypatch.setattr("config.OUTPUT_DIR", str(tmp_path))
+    base = {"type": "clip", "participant": "P01", "cellRow": 5, "cellCol": 2}
+    trim = {"id": "a5c2s0", "start": 70, "end": 80, "trimmedFrom": [60, 90]}
+    whole = {"id": "a5c2s1", "start": 200, "end": 210}
+    records = [base | trim | {"file": "0.mp4"}, base | whole | {"file": "1.mp4"}]
+    for record in records:
+        (tmp_path / str(record["file"])).write_bytes(b"video")
+    _set_artifacts(monkeypatch, records)
+    cell = types.SimpleNamespace(row=5, col=2, value="1:00-1:30, 3:20-3:30")
+    monkeypatch.setattr(
+        "spreadsheet.generate_list",
+        lambda ws, mode, **kw: [{"participant": "P01", "cell": cell}],
+    )
+    overrides = {"P01.5": [[70, 80, [60, 90]], [200, 210, None]]}
+    resp = client.post(
+        "/studio/api/generate", json={"cells": ["P01.5"], "overrides": overrides}
+    )
+    line = _drain_ndjson(resp)[0]
+    assert line["skipped"] is True
+    assert line["artifacts"] == records
+    assert (tmp_path / "0.mp4").exists()
+
+
 def test_save_manifest_puts_a_remade_clip_last(monkeypatch, tmp_path):
     """Studio reads a cell's trim from its newest record."""
     import viewer

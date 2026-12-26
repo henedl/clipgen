@@ -122,6 +122,7 @@
     return ensureData();
   }
 
+  OV.expandCellToSegments = _xref.expandCellToSegments;
   OV.ensureData = ensureData;
   OV.refreshData = refreshData;
 

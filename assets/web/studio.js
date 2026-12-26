@@ -111,7 +111,8 @@
   var _xref = createSheetXrefHelpers(function () { return state; });
   var parseClipTimestamps = _xref.parseClipTimestamps,
     ROW_FUNCTIONS = _xref.ROW_FUNCTIONS,
-    findOverlappingData = _xref.findOverlappingData;
+    findOverlappingData = _xref.findOverlappingData,
+    expandCellToSegments = _xref.expandCellToSegments;
 
   // ---- Helpers ----
 
@@ -227,25 +228,6 @@
         return;
       }
     }
-  }
-
-  function expandCellToSegments(info) {
-    var segments = parseClipTimestamps(info.timestamp, info.participant);
-    var entries = [];
-    for (var i = 0; i < segments.length; i++) {
-      entries.push({
-        participant: info.participant,
-        row: info.row,
-        desc: info.desc,
-        timestamp: info.timestamp,
-        severity: info.severity || "",
-        segIdx: i,
-        start: segments[i].startSeconds,
-        end: segments[i].startSeconds + segments[i].duration,
-        segTotal: segments.length,
-      });
-    }
-    return entries;
   }
 
   function clearGridHighlights() {
@@ -841,22 +823,6 @@
       if (k && seen[k]) return;
       if (k) seen[k] = true;
       target.push(stampLog(item));
-    });
-  }
-
-  // Restore each segment's last generated times, unless its sheet times changed since.
-  function keepTrims(entries, artifacts) {
-    entries.forEach(function (entry) {
-      var start = entry.start, end = entry.end;
-      artifacts.forEach(function (a) {
-        if (a.cellRow !== entry.row || a.participant !== entry.participant) return;
-        var from = a.trimmedFrom || [a.start, a.end];
-        if (from[0] !== start || from[1] !== end) return;
-        entry.start = a.start;
-        entry.end = a.end;
-        entry.edited = !!a.trimmedFrom;
-        entry.trimmedFrom = a.trimmedFrom;
-      });
     });
   }
 
@@ -2386,12 +2352,9 @@
   }
 
   // ---- Trim pop-over — studio-trim.js ----
-  // Guarded delegators; the satellite reaches saveQueues/isIntakeSource via STUDIO.
+  // Guarded delegator; the satellite reaches saveQueues via STUDIO.
   function appendDurationBadge() {
     return STUDIO.appendDurationBadge && STUDIO.appendDurationBadge.apply(null, arguments);
-  }
-  function buildCellOverrides() {
-    return STUDIO.buildCellOverrides && STUDIO.buildCellOverrides.apply(null, arguments);
   }
 
   // ---- Queue rendering ----
@@ -3701,7 +3664,6 @@
   STUDIO.state = state;
   STUDIO._paintReelElapsed = _paintReelElapsed;
   STUDIO._reelEtaTracker = _reelEtaTracker;
-  STUDIO.buildCellOverrides = buildCellOverrides;
   STUDIO.expandCellToSegments = expandCellToSegments;
   STUDIO.hideBuildStatus = hideBuildStatus;
   STUDIO.iconHTML = iconHTML;
