@@ -22,6 +22,7 @@ import files
 import interactive
 import profiling
 import redact
+import settings
 import spreadsheet
 import transcripts
 import utils
@@ -1217,12 +1218,9 @@ def _apply_ai_switches(args: Any) -> None:
 
     CLI runs read only these and mark categories from that file; switches hold everywhere.
     """
-    import start_settings
-
-    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
-    for name in ("AI_ENABLED", "AI_TRANSCRIPTION_ENABLED"):
-        if name in saved and name not in config.CLI_PINNED:
-            setattr(config, name, utils.coerce_bool(saved[name]))
+    saved = settings.saved_values("AI_ENABLED", "AI_TRANSCRIPTION_ENABLED")
+    config.AI_ENABLED = saved["AI_ENABLED"]
+    config.AI_TRANSCRIPTION_ENABLED = saved["AI_TRANSCRIPTION_ENABLED"]
     for attr, kind, flag in _AI_GATED_FLAGS:
         if getattr(args, attr, None) and utils.ai_blocked(kind):
             utils.error_print(f"{flag}: {utils.ai_off_message(kind)}")
@@ -1249,30 +1247,18 @@ def _apply_share_settings(args: Any) -> None:
     ``studio_settings.json`` only after it is listening.
     """
     import collab
-    import start_settings
 
-    saved = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
+    saved = settings.saved_values("COLLAB_ALLOWED_NAMES", "COLLAB_ENABLED")
     # The boot page answers before the server loads the other settings.
-    if "COLLAB_ALLOWED_NAMES" not in config.CLI_PINNED:
-        ok, names, _ = utils.coerce_setting(
-            "COLLAB_ALLOWED_NAMES",
-            saved.get("COLLAB_ALLOWED_NAMES", []),
-            [],
-            config.STUDIO_SETTINGS["COLLAB_ALLOWED_NAMES"],
-        )
-        if ok:
-            config.COLLAB_ALLOWED_NAMES = names
+    config.COLLAB_ALLOWED_NAMES = saved["COLLAB_ALLOWED_NAMES"]
     host = (getattr(args, "host", None) or "").strip()
     if host:
         config.BIND_HOST = host
         if not collab.is_loopback(host):
             config.COLLAB_FORCED = True
         return
-    if "COLLAB_ENABLED" in config.CLI_PINNED:
-        enabled = bool(config.COLLAB_ENABLED)
-    else:
-        enabled = utils.coerce_bool(saved.get("COLLAB_ENABLED", False))
-    if enabled:
+    # Read, never set: a command-line run stays free to open any source folder.
+    if saved["COLLAB_ENABLED"]:
         config.BIND_HOST = "0.0.0.0"
 
 

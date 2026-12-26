@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 import cli
-import cli_event_clips
 import config
 import settings
 import start_settings
@@ -51,7 +50,7 @@ def _read_by_cli() -> dict:
         "AI_TRANSCRIPTION_ENABLED": config.AI_TRANSCRIPTION_ENABLED,
         "COLLAB_ENABLED": config.BIND_HOST == "0.0.0.0",
         "COLLAB_ALLOWED_NAMES": config.COLLAB_ALLOWED_NAMES,
-        "MARK_CATEGORIES": cli_event_clips._saved_mark_categories(),
+        "MARK_CATEGORIES": settings.saved_values("MARK_CATEGORIES")["MARK_CATEGORIES"],
     }
 
 

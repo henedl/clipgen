@@ -131,6 +131,24 @@ def path() -> Path:
     return start_settings.config_json_path(config.STUDIO_SETTINGS_FILENAME)
 
 
+def saved_values(*names: str) -> dict[str, Any]:
+    """What each of *names* is this run: a flag's value, the saved one, or the default.
+
+    For the command line, which follows only a few saved settings.
+    """
+    data = start_settings.load_config_json(config.STUDIO_SETTINGS_FILENAME, default={})
+    values: dict[str, Any] = {}
+    for name in names:
+        values[name] = copy.deepcopy(config.SETTING_DEFAULTS[name])
+        if name in config.CLI_PINNED:
+            values[name] = getattr(config, name)
+        elif name in data:
+            ok, value, _ = check(name, data[name])
+            if ok:
+                values[name] = value
+    return values
+
+
 def load() -> dict[str, Any]:
     """Apply the saved settings to ``config``; return the ones applied.
 
