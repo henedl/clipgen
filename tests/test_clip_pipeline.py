@@ -1,4 +1,5 @@
 import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -411,7 +412,7 @@ def test_resolve_clip_workers(monkeypatch):
 
 
 def _stop_mid_run(monkeypatch, tmp_path):
-    """Two workers, real files: clip "one" ends first, the others after a Stop."""
+    """Two workers, real files: the first cut ends first, the rest after a Stop."""
     from _concurrency import WAIT
 
     input_dir = tmp_path / "in"
@@ -430,7 +431,7 @@ def _stop_mid_run(monkeypatch, tmp_path):
     def run_ffmpeg(*, output_file, **_kwargs):
         started.append(output_file)
         pipeline.Path(output_file).write_bytes(b"cut")
-        if " one." in output_file:
+        if output_file == started[0]:
             assert second_started.wait(WAIT), "no second clip started"
         else:
             second_started.set()
@@ -454,8 +455,7 @@ def test_stopped_process_clips_returns_every_file_it_cut(
 
     def stop_after_first(clip, *args, **kwargs):
         result = cut_one(clip, *args, **kwargs)
-        if clip["desc"] == "one":
-            stop.set()
+        stop.set()
         return result
 
     monkeypatch.setattr(pipeline, "_process_single_clip_segments", stop_after_first)
@@ -1688,6 +1688,20 @@ def test_process_reel_aborts_cleanly_when_a_clip_raises(monkeypatch, make_clip):
     concat.assert_not_called()
     failed = [e for e in events if e.get("phase") == "failed"]
     assert len(failed) == 1 and "disk full" in failed[0]["failures"][0]
+
+
+def test_reel_parts_carry_no_clip_text(monkeypatch, make_clip, tmp_path):
+    """A line break in a cell once broke the concat list, and with it the reel."""
+    monkeypatch.setattr(config, "INPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path))
+    (tmp_path / "study_P01.mp4").write_bytes(b"x")
+    monkeypatch.setattr(pipeline.video, "run_ffmpeg", lambda **_k: True)
+    concat = Mock(return_value=True)
+    monkeypatch.setattr(pipeline.video, "concatenate_clips", concat)
+    clip = make_clip(desc="first line\nsecond line")
+    assert pipeline.process_reel([clip], titlecards_enabled=False)[0] == 1
+    (part,) = concat.call_args.args[0]
+    assert Path(part).name == f"{config.TEMP_ARTIFACT_PREFIX}.mp4"
 
 
 def test_process_reel_marks_parts_whose_cards_soft_failed(monkeypatch, make_clip):

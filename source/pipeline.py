@@ -581,7 +581,7 @@ def _process_single_clip_segments(
     Args:
         clip: Prepared clip dict with 'times', 'category', 'study', 'participant', 'desc'
         base_video: Path to source video file
-        filename_prefix: Prefix for output filename (the temp prefix for reel parts)
+        filename_prefix: Names the output by itself, for temporary reel parts
         collect_paths: If True, return list of (output_path, time_index) pairs; otherwise return empty list
         enforce_size: If True (default), compress each final clip to config.MAX_FILESIZE_MB
             after the titlecard wrap. Pass False for intermediate cuts (e.g. reel parts)
@@ -617,7 +617,11 @@ def _process_single_clip_segments(
     severity_tag = (
         f"[{clip['severity']}]" if include_severity and clip.get("severity") else ""
     )
-    template = f"{filename_prefix}[{clip['category']}]{severity_tag} {clip['study']} {clip['participant']} {clip['desc']}{file_extension}"
+    # Parts carry no text: a line break in a name breaks ffmpeg's concat list.
+    template = (
+        filename_prefix
+        or f"[{clip['category']}]{severity_tag} {clip['study']} {clip['participant']} {clip['desc']}"
+    ) + file_extension
 
     cards_enabled, card_duration = _resolve_titlecard_options(
         titlecards_enabled, titlecard_duration_seconds
