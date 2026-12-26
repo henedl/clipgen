@@ -1677,8 +1677,8 @@ def api_reel() -> FlaskResponse:
 
     Reel panel order and per-segment card removals are ignored: unique cell
     refs are re-resolved from the sheet and sorted by row then column, and
-    every timestamp in those cells is included. Intake or mixed queues go
-    through ``/api/reel-direct`` instead.
+    every timestamp in those cells is included. Queues with an intake clip or a
+    clip from a finished reel go through ``/api/reel-direct`` instead.
     """
     sheet = open_sheet.current()
     if sheet.worksheet is None:
@@ -2472,6 +2472,9 @@ def build_segment_reel(
     for seg in segments:
         participant = seg.get("participant", "")
         text = (seg.get("event_type") or seg.get("desc") or "").strip()
+        link = {k: seg[k] for k in ("source", "event_ids", "mark_ids") if seg.get(k)}
+        if seg.get("row"):
+            link["cellRow"] = seg["row"]
         clips.append(
             {
                 "study": study,
@@ -2480,18 +2483,21 @@ def build_segment_reel(
                 "card_text": text,
                 "times": [(float(seg.get("start", 0)), float(seg.get("end", 0)))],
                 "source_paths": _resolve_intake_video_paths(participant),
+                "severity": seg.get("severity") or "",
+                "reel_link": link,
             }
         )
+    kind = "reel" if all(seg.get("row") for seg in segments) else "intake reel"
     output_file = files.get_unique_filename(
-        f"{study} intake reel{config.FILEFORMAT}"
+        f"{study} {kind}{config.FILEFORMAT}"
         if study
-        else f"intake_reel{config.FILEFORMAT}"
+        else f"{kind.replace(' ', '_')}{config.FILEFORMAT}"
     )
     # compute_reel_id needs sheet cells, so the file name makes the id here.
     fields = {
         "id": f"reel_intake_{hashlib.md5(output_file.encode()).hexdigest()[:8]}",
         "source": "intake",
-        "description": f"Intake reel ({len(clips)} segments)",
+        "description": f"{kind.capitalize()} ({len(clips)} segments)",
     }
     if created_by:
         fields["created_by"] = created_by
@@ -2542,11 +2548,14 @@ def make_segment_reel(
 
 @studio_bp.route("/api/reel-direct", methods=["POST"])
 def api_reel_direct() -> FlaskResponse:
-    """Build a reel from time spans in panel order (for intake / mixed queues).
+    """Build a reel from time spans in panel order.
 
-    Titlecards take each segment's ``desc``; highlights are not applied on this
-    path. Spreadsheet-only queues use ``/api/reel``, which resolves cells from
-    the sheet instead. Both build through ``pipeline.process_reel``.
+    For queues with an intake clip or a clip from a finished reel. Titlecards
+    take each segment's ``desc``; highlights are not applied on this path. A
+    segment's ``row``, ``source``, ``event_ids`` and ``mark_ids`` are saved on
+    its part, so Studio can put the reel's clips back in the queue.
+    Spreadsheet-only queues use ``/api/reel``, which resolves cells from the
+    sheet instead. Both build through ``pipeline.process_reel``.
     """
     data = request.get_json(silent=True) or {}
     segments = data.get("segments", [])

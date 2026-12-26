@@ -103,9 +103,10 @@
     sidebarParticipants: {},
   };
 
+  // "unlinked" is a clip from a reel that saved no origin.
   function isIntakeSource(source) {
     return source === "screenspace" || source === "transcript" ||
-      source === "composer" || source === "mindnode";
+      source === "composer" || source === "mindnode" || source === "unlinked";
   }
 
   var _xref = createSheetXrefHelpers(function () { return state; });
@@ -701,6 +702,10 @@
           updateArtifactFormatLabels();
           state.sheetData = data;
           renderHeader();
+          // Not loadManifestState: its render would save the queues before a restore.
+          apiGet("api/manifest")
+            .then(function (m) { appendUnique(state.generatedReels, m.reels || []); })
+            .catch(function () {});
           return;
         }
         state.sheetData = data;
@@ -2215,6 +2220,7 @@
       edited: item.edited,
       trimmedFrom: item.trimmedFrom,
       segTotal: item.segTotal,
+      fromReel: item.fromReel,
       source: source,
     };
   }
@@ -2461,7 +2467,7 @@
       editItem: item,
       renderFn: ctx.render,
     });
-    if (isIntake) thumb.appendChild(buildSourceBadge(item.source));
+    if (isIntake && item.source !== "unlinked") thumb.appendChild(buildSourceBadge(item.source));
 
     var trimKey = queueItemTrimKey(item);
     if (trimKey) thumb.appendChild(buildTrimBadge(trimKey));
@@ -2623,6 +2629,7 @@
   function stashCurrentReel() { return STUDIO.stashCurrentReel && STUDIO.stashCurrentReel.apply(null, arguments); }
   function stashCurrentArtifacts() { return STUDIO.stashCurrentArtifacts && STUDIO.stashCurrentArtifacts.apply(null, arguments); }
   function revealEmptyStashAreas() { return STUDIO.revealEmptyStashAreas && STUDIO.revealEmptyStashAreas.apply(null, arguments); }
+  function requeueReel() { return STUDIO.requeueReel && STUDIO.requeueReel.apply(null, arguments); }
   function hideEmptyStashAreas() { return STUDIO.hideEmptyStashAreas && STUDIO.hideEmptyStashAreas.apply(null, arguments); }
 
   // ---- Buttons ----
@@ -3115,7 +3122,7 @@
 
   var _confirmCleanup = null;
 
-  function showConfirm(title, message, onYes, onNo) {
+  function showConfirm(title, message, onYes, onNo, yesLabel, noLabel) {
     if (_confirmCleanup) _confirmCleanup();
     qs("#confirmTitle").textContent = title;
     qs("#confirmMessage").textContent = message;
@@ -3124,6 +3131,8 @@
 
     var yesBtn = qs("#confirmYes");
     var noBtn = qs("#confirmNo");
+    yesBtn.textContent = yesLabel;
+    noBtn.textContent = noLabel;
 
     // Unwind synchronously so onYes() can open another overlay; only the hide trails.
     function cleanup() {
@@ -3179,6 +3188,19 @@
     return btn;
   }
 
+  function buildRequeueButton(reel) {
+    var btn = el("button", "btn btn-small", "Back to queue");
+    btn.type = "button";
+    btn.disabled = isReelQueueLocked();
+    btn.setAttribute("data-tooltip", "Put this reel's clips back in the reel queue");
+    btn.addEventListener("click", function () {
+      closeLog();
+      ensureBottomOpen();
+      requeueReel(reel);
+    });
+    return btn;
+  }
+
   function renderLog() {
     var container = qs("#logContent");
     var countEl = qs("#logCount");
@@ -3224,6 +3246,7 @@
       if (meta.length > 0) {
         row.appendChild(el("span", "log-entry-meta", meta.join(" \u00B7 ")));
       }
+      if (a.components && a.components.length) row.appendChild(buildRequeueButton(a));
       if (state.desktop && a.file) row.appendChild(buildRevealButton(a.file));
 
       frag.appendChild(row);

@@ -152,8 +152,10 @@ def build_reel_component(
     share the artifact record's per-segment metadata shape but omit the
     file/id/type fields (the rendered output is the reel itself, not the
     component). Stored in the ``components`` list of a reel manifest entry.
+    ``reel_link`` adds the origin Studio needs to put the part back in its queue.
     """
-    return _clip_metadata_fields(clip, base_video, start_str, end_str)
+    fields = _clip_metadata_fields(clip, base_video, start_str, end_str)
+    return fields | clip.get("reel_link", {})
 
 
 def build_artifact_records_for_clip(
