@@ -262,7 +262,7 @@ def test_set_beats_the_saved_names(monkeypatch):
     import start_settings
 
     monkeypatch.setattr(config, "COLLAB_ALLOWED_NAMES", [])
-    monkeypatch.setattr(config, "CLI_PINNED", {})
+    monkeypatch.setattr(config, "CLI_PINNED", set())
     monkeypatch.setattr(config, "BIND_HOST", "127.0.0.1")
     start_settings.save_config_json(
         config.STUDIO_SETTINGS_FILENAME, {"COLLAB_ALLOWED_NAMES": ["lab.example"]}

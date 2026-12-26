@@ -292,7 +292,7 @@ def _reset_cli_pins():
     try:
         yield
     finally:
-        config.CLI_PINNED = {}
+        config.CLI_PINNED = set()
         server = sys.modules.get("server")
         if server is not None:
             vars(server)["_pinned_saved"].clear()

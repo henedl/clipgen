@@ -222,17 +222,10 @@ _google_auth = _GoogleAuthState()
 # Why a `-s` boot loaded no sheet; /api/status surfaces it until a sheet opens.
 _startup_notice: dict[str, str] | None = None
 
-# Config defaults before any settings file or CLI flag; deep-copied so dicts aren't aliased.
-_settings_defaults: dict[str, Any] = {
-    name: copy.deepcopy(config.CLI_PINNED.get(name, getattr(config, name)))
-    for name in getattr(config, "STUDIO_SETTINGS", {})
-}
 # Saved values a CLI flag overrode this run; saves write these back, not the flag.
 _pinned_saved: dict[str, Any] = {}
 # Saved card uploads the open output folder lacks; saves keep them for their project.
 _unresolved_cards: dict[str, str] = {}
-# A saved "off" is already applied here; without this the next save drops it.
-_settings_defaults.update(config.AI_SWITCH_DEFAULTS)
 
 # Structural validation only; the action catalog lives in assets/web/hotkeys.js, unknown ids never dispatch.
 _HOTKEY_ID_RE = re.compile(r"^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)+$")
@@ -1285,7 +1278,7 @@ def _coerce_studio_setting(name: str, value: Any) -> tuple[bool, Any, str | None
     Callers must have already confirmed ``name in config.STUDIO_SETTINGS``.
     """
     meta = config.STUDIO_SETTINGS[name]
-    default = _settings_defaults.get(name)
+    default = config.SETTING_DEFAULTS.get(name)
     stype = meta.get("type")
 
     if stype == "hotkeys":
@@ -1366,14 +1359,14 @@ def _settings_snapshot() -> dict[str, Any]:
     snapshot = {name: getattr(config, name) for name in config.STUDIO_SETTINGS}
     for name in config.CLI_PINNED:
         if name in snapshot:
-            snapshot[name] = _pinned_saved.get(name, _settings_defaults.get(name))
+            snapshot[name] = _pinned_saved.get(name, config.SETTING_DEFAULTS.get(name))
     snapshot.update(_unresolved_cards)
     return snapshot
 
 
 def _release_pin(name: str) -> None:
     """Let a settings change replace a CLI flag's value for the rest of the run."""
-    config.CLI_PINNED.pop(name, None)
+    config.CLI_PINNED.discard(name)
     _pinned_saved.pop(name, None)
 
 
@@ -1395,14 +1388,14 @@ def _revert_unsupported_formats() -> None:
     if webp_names and not video.check_webp_support():
         with config.SETTINGS_LOCK:
             for name in webp_names:
-                setattr(config, name, _settings_defaults[name])
+                setattr(config, name, config.SETTING_DEFAULTS[name])
         utils.warning_print(
             f"{', '.join(webp_names)} set to .webp but ffmpeg lacks libwebp; "
             f"reverting to the default format."
         )
     if config.GIF_FORMAT.lower() == ".webm" and not video.check_vp9_support():
         with config.SETTINGS_LOCK:
-            config.GIF_FORMAT = _settings_defaults["GIF_FORMAT"]
+            config.GIF_FORMAT = config.SETTING_DEFAULTS["GIF_FORMAT"]
         utils.warning_print(
             "GIF_FORMAT set to .webm but ffmpeg lacks libvpx-vp9; "
             "reverting to the default format."
@@ -1425,7 +1418,7 @@ def _save_studio_settings(overrides: dict[str, Any]) -> Path | None:
     """Write only non-default settings to the config dir's studio_settings.json."""
     to_save = {}
     for name, value in overrides.items():
-        if name in _settings_defaults and value != _settings_defaults[name]:
+        if name in config.SETTING_DEFAULTS and value != config.SETTING_DEFAULTS[name]:
             to_save[name] = value
     if not to_save:
         start_settings.remove_config_json(config.STUDIO_SETTINGS_FILENAME)
@@ -2430,7 +2423,7 @@ def _settings_records() -> list[dict[str, Any]]:
             {
                 "name": name,
                 "value": getattr(config, name),
-                "default": _settings_defaults.get(name),
+                "default": config.SETTING_DEFAULTS.get(name),
                 "label": meta["label"],
                 "description": meta["description"],
                 "tab": meta.get("tab", "General"),
@@ -2496,7 +2489,7 @@ def _apply_settings_payload(
         applied: dict[str, Any] = {}
         with config.SETTINGS_LOCK:
             for name in target_names:
-                default = copy.deepcopy(_settings_defaults.get(name))
+                default = copy.deepcopy(config.SETTING_DEFAULTS.get(name))
                 setattr(config, name, default)
                 applied[name] = default
                 _release_pin(name)

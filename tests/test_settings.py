@@ -59,3 +59,12 @@ def test_cli_and_app_agree_on_a_bad_saved_value(bad):
     by_cli = _read_by_cli()
     server._load_studio_settings()
     assert by_cli == {name: getattr(config, name) for name in _READ_BY_BOTH}
+
+
+def test_allowed_names_survive_a_save_after_the_cli_read_them():
+    """The command line sets them first; they must not become the default."""
+    _save(COLLAB_ALLOWED_NAMES=["lab.example"])
+    _read_by_cli()
+    server._load_studio_settings()
+    server._save_studio_settings(server._settings_snapshot())
+    assert _saved() == {"COLLAB_ALLOWED_NAMES": ["lab.example"]}

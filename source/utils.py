@@ -2162,7 +2162,7 @@ TEXT_REFUSED_TYPES = ("hotkeys", "folder_list", "mark_categories")
 
 def pin_setting(name: str, value: Any) -> None:
     """Set a setting for this run; saved settings cannot replace it."""
-    config.CLI_PINNED.setdefault(name, getattr(config, name))
+    config.CLI_PINNED.add(name)
     setattr(config, name, value)
 
 

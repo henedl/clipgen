@@ -481,7 +481,7 @@ def test_settings_put_accepts_system_prompt_verbatim(client, tmp_path, monkeypat
 
 def test_settings_reset_summaries_restores_prompt(client, tmp_path, monkeypatch):
     monkeypatch.setattr(server.config, "OUTPUT_DIR", str(tmp_path))
-    default = server._settings_defaults["LLM_SUMMARY_PROMPT"]
+    default = server.config.SETTING_DEFAULTS["LLM_SUMMARY_PROMPT"]
     monkeypatch.setattr(server.config, "LLM_SUMMARY_PROMPT", "Edited {text}")
     resp = client.put("/studio/api/settings", json={"reset": "tab:Summaries"})
     assert resp.status_code == 200
@@ -3222,10 +3222,10 @@ def test_api_settings_reset_tab(client, monkeypatch):
     original_reenc = config.REENCODING
 
     # Move two settings off their defaults: one in the target tab, one outside.
-    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server.config.SETTING_DEFAULTS[
         "TRANSCRIBE_WORD_TIMESTAMPS"
     ]
-    config.REENCODING = not server._settings_defaults["REENCODING"]
+    config.REENCODING = not server.config.SETTING_DEFAULTS["REENCODING"]
 
     try:
         resp = client.put(
@@ -3240,16 +3240,16 @@ def test_api_settings_reset_tab(client, monkeypatch):
         # Target-tab settings are back to defaults.
         assert (
             applied["TRANSCRIBE_WORD_TIMESTAMPS"]
-            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
+            == server.config.SETTING_DEFAULTS["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
         assert (
             config.TRANSCRIBE_WORD_TIMESTAMPS
-            == server._settings_defaults["TRANSCRIBE_WORD_TIMESTAMPS"]
+            == server.config.SETTING_DEFAULTS["TRANSCRIBE_WORD_TIMESTAMPS"]
         )
 
         # Settings outside that tab are not in applied and not reset.
         assert "REENCODING" not in applied
-        assert config.REENCODING != server._settings_defaults["REENCODING"]
+        assert config.REENCODING != server.config.SETTING_DEFAULTS["REENCODING"]
     finally:
         config.TRANSCRIBE_WORD_TIMESTAMPS = original_enabled
         config.REENCODING = original_reenc
@@ -3263,8 +3263,8 @@ def test_api_settings_reset_all(client, monkeypatch):
     original_reenc = config.REENCODING
     original_enabled = config.TRANSCRIBE_WORD_TIMESTAMPS
 
-    config.REENCODING = not server._settings_defaults["REENCODING"]
-    config.TRANSCRIBE_WORD_TIMESTAMPS = not server._settings_defaults[
+    config.REENCODING = not server.config.SETTING_DEFAULTS["REENCODING"]
+    config.TRANSCRIBE_WORD_TIMESTAMPS = not server.config.SETTING_DEFAULTS[
         "TRANSCRIBE_WORD_TIMESTAMPS"
     ]
 
@@ -3275,8 +3275,9 @@ def test_api_settings_reset_all(client, monkeypatch):
         assert data["ok"] is True
         applied = data["applied"]
 
-        for name, default in server._settings_defaults.items():
-            group = config.STUDIO_SETTINGS[name].get("group")
+        for name, meta in config.STUDIO_SETTINGS.items():
+            default = config.SETTING_DEFAULTS[name]
+            group = meta.get("group")
             if group in ("AI", "Vision", "Agents", "Sharing"):
                 assert name not in applied
                 continue
@@ -3317,7 +3318,7 @@ def _pin_model_flag(monkeypatch, saved):
     """Fake `--set TRANSCRIBE_MODEL=small` over a saved settings file."""
     import config
 
-    monkeypatch.setattr(config, "CLI_PINNED", {"TRANSCRIBE_MODEL": "base"})
+    monkeypatch.setattr(config, "CLI_PINNED", {"TRANSCRIBE_MODEL"})
     monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "small")
     monkeypatch.setattr(config, "REENCODING", config.REENCODING)
     monkeypatch.setattr(server, "_pinned_saved", {})
@@ -3566,7 +3567,7 @@ def test_save_studio_settings_non_defaults_only(monkeypatch, tmp_path):
 
     # Save all defaults — file should be removed
     result = server._save_studio_settings(
-        {"REENCODING": server._settings_defaults["REENCODING"]}
+        {"REENCODING": server.config.SETTING_DEFAULTS["REENCODING"]}
     )
     assert result is None
     assert not settings_file.is_file()
