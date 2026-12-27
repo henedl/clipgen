@@ -32,7 +32,7 @@ false}``) when disarmed, else ``{"type": <t>, "enabled": true}`` for one of
 new-video pipeline can chain into a transcript-complete one; the watcher daemon
 in ``workflows_server`` fires the match once per arriving participant, bound via
 ``bind_participant``. No feedback loop is possible: the ``transcribe`` node calls
-``transcripts.transcribe_video`` directly and never writes the transcripts
+``transcripts.transcribe_source`` directly and never writes the transcripts
 manifest, so a transcript-complete graph containing a Transcribe node cannot
 re-fire itself.
 """
