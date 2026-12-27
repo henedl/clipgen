@@ -1939,7 +1939,7 @@ body {
   height: 56px;
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--border);
-  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  background: var(--bar-bg);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
   backdrop-filter: blur(14px) saturate(1.4);
   /* Floating-nav scroll-under: pinned to viewport, completing the
@@ -2730,4 +2730,8 @@ body {
   background: rgba(239, 68, 68, 0.1);
 }
 
+/* ---- High contrast ---- */
 
+html[data-contrast="more"] .friction-hist-label {
+  background: var(--bg);
+}

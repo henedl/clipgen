@@ -1384,7 +1384,9 @@ html[data-theme="light"] .settings-sidebar {
 .settings-row--ai-off .settings-control {
   opacity: 0.5;
 }
-.settings-ai-note {
+.settings-ai-note,
+.settings-page-note {
+  margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-dim);
   padding-bottom: var(--space-2);
@@ -1460,5 +1462,11 @@ html[data-theme="light"] .settings-sidebar {
 .settings-confirm-yes--go {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* ---- High contrast ---- */
+
+html[data-contrast="more"] :is(.settings-tab-reset, .settings-reset-all):active {
   color: var(--accent-fg);
 }

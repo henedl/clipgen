@@ -2154,7 +2154,7 @@
   top: 1px;
   width: 5px;
   height: 9px;
-  border: solid #fff;
+  border: solid var(--accent-fg);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -2476,4 +2476,27 @@ html[data-theme="light"] .start-overlay .rail__shimmer::before {
   margin: 0;
   color: var(--severity-critical);
   font-size: var(--text-sm);
+}
+
+/* ---- High contrast ---- */
+
+html[data-contrast="more"] .start-overlay {
+  --so-field-bg: var(--bg-input);
+  --so-field-bg-focus: var(--bg-input);
+}
+html[data-contrast="more"] .start-overlay :is(.path-input, .sheet-card, .rail-recent):is(.is-loaded, .is-current) {
+  border-color: var(--success);
+}
+html[data-contrast="more"] .start-overlay .rail-recent.is-current::before {
+  background: var(--success);
+}
+html[data-contrast="more"] .start-overlay :is(.path-input, .sheet-card).is-dirty {
+  border-color: var(--accent);
+}
+html[data-contrast="more"] .start-overlay :is(.path-input, .sheet-card).is-error {
+  border-color: var(--danger);
+}
+/* The tool dots keep their hue; light needs them darker. */
+html[data-contrast="more"][data-theme="light"] .start-overlay :is(.changelog__tag-dot, .tool-tile__dot) {
+  filter: brightness(0.55);
 }

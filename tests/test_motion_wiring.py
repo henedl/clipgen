@@ -158,9 +158,9 @@ def test_shimmer_is_parameterized_and_opts_out_of_reduced_motion():
     tokens = (_WEB / "tokens.css").read_text(encoding="utf-8")
     assert "var(--shimmer-base)" in tokens and "var(--shimmer-peak)" in tokens
     for block in ("  --shimmer-base:", "  --shimmer-peak:"):
-        assert tokens.count(block) == 2, (
-            f"{block.strip()} must be declared in both the dark :root and the "
-            'html[data-theme="light"] block'
+        assert tokens.count(block) == 4, (
+            f"{block.strip()} must be declared for dark and light, each with a "
+            "high contrast value"
         )
     reduced = re.search(
         r"@media \(prefers-reduced-motion: reduce\) \{\s*\n"

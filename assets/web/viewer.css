@@ -1302,3 +1302,15 @@ html[data-theme="dark"] .artifact-marker.selected {
 .attachment-doc:hover {
   text-decoration: underline;
 }
+
+/* ---- High contrast ---- */
+
+html[data-contrast="more"] .artifact-marker.filmstrip-thumb {
+  border-color: var(--border);
+}
+html[data-contrast="more"] :is(.badge-clip, .badge-screen, .badge-gif, .badge-transcript) {
+  color: var(--fg);
+}
+html[data-contrast="more"] :is(.badge-severity, .detail-badge).sev-low {
+  color: var(--accent-fg);
+}

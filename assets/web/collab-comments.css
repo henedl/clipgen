@@ -412,7 +412,7 @@ html[data-collab-commenting] .collab-comment-hover {
 
 .collab-comment-marker {
   --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
-  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  --collab-ink: oklch(var(--collab-ink-l) 0.03 var(--collab-hue, 250));
   position: absolute;
   display: inline-flex;
   align-items: center;

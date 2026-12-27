@@ -559,3 +559,17 @@ html[data-theme="light"] .cv-offset-void {
     transition: none;
   }
 }
+
+/* ---- High contrast ---- */
+
+/* !important: overview-convergence.js colors these inline. */
+html[data-contrast="more"] .cv-callout {
+  background: var(--bg-elevated) !important;
+  border-color: var(--border-strong) !important;
+}
+html[data-contrast="more"] .cg-swim-cluster-band {
+  --cg-cluster-border-a: 0.9;
+}
+html[data-contrast="more"] .cg-swim-cluster-connector {
+  background: var(--border-strong);
+}

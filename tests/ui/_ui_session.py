@@ -84,6 +84,7 @@ def new_context(
     *,
     viewport: dict[str, int] | None = None,
     theme: str = "dark",
+    contrast: str = "no-preference",
     dismiss_start: bool = True,
 ) -> Any:
     """Build the one Chromium context shape every UI tool should use.
@@ -100,6 +101,7 @@ def new_context(
         locale="en-US",
         timezone_id="UTC",
         color_scheme="light" if theme == "light" else "dark",
+        contrast=contrast,
     )
     context.add_init_script(build_init_script(theme, dismiss_start=dismiss_start))
     return context
@@ -165,6 +167,7 @@ def ui_session(
     *,
     viewport: dict[str, int] | None = None,
     theme: str = "dark",
+    contrast: str = "no-preference",
     full_chromium: bool = False,
     input_dir: Path | None = None,
     output_dir: Path | None = None,
@@ -218,7 +221,9 @@ def ui_session(
             headless=True,
             args=_ui_browser.LAUNCH_ARGS,
         )
-        context = new_context(browser, viewport=viewport, theme=theme)
+        context = new_context(
+            browser, viewport=viewport, theme=theme, contrast=contrast
+        )
         yield Session(context=context, origin=live.origin)
     finally:
         if context is not None:

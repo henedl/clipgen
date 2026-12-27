@@ -16,7 +16,7 @@
   height: var(--topnav-height);
   padding: 0 var(--topnav-pad-x);
   border-bottom: 1px solid var(--border);
-  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  background: var(--bar-bg);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
   backdrop-filter: blur(14px) saturate(1.4);
   font-family: var(--font-sans);

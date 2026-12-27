@@ -4429,3 +4429,22 @@ body.panel-dragging #bottomPanel {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
+
+/* ---- High contrast ---- */
+
+html[data-contrast="more"] .task-filter-btn.active {
+  background: var(--bg-active);
+}
+html[data-contrast="more"] .ss-cat-chip.active[data-active-type] {
+  --cat-ink: var(--accent-fg);
+}
+/* Light task colors go darker under the white ink. */
+html[data-contrast="more"][data-theme="light"] .ss-cat-chip.active .ss-cat-trigger {
+  background: color-mix(in srgb, var(--tool-hue, var(--accent)) 70%, var(--fg));
+}
+html[data-contrast="more"] #frameEmpty {
+  color: var(--on-media);
+}
+html[data-contrast="more"] .task-card-dismiss:hover {
+  color: var(--danger);
+}

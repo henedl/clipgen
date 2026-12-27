@@ -279,6 +279,15 @@
   /* In-progress / working pulse */
   --color-pulse: #a855f7;
 
+  /* Glass fill of the fixed top bars */
+  --bar-bg: color-mix(in oklab, var(--bg) 72%, transparent);
+  /* Text over video, thumbnails and their dark badges */
+  --on-media: #ffffff;
+  /* Fill strength of timeline marker bars (canvas) */
+  --mark-alpha: 0.55;
+  /* Lightness of label-hashed category dots (categoryColor in utils.js) */
+  --category-l: 0.7;
+
   /* Transitions */
   --duration-instant: 120ms;
   --duration-fast: 150ms;
@@ -442,6 +451,206 @@ html[data-theme="light"] {
   --region-color-8: #14b8a6;
 
   --color-pulse: #a855f7;
+}
+
+/* ---- High contrast ----
+ * New colors need a value here; tests/test_high_contrast.py checks the ratios. */
+
+html[data-contrast="more"]:not([data-theme="light"]) {
+  --bg:               #000000;
+  --bg-elevated:      #101114;
+  --bg-input:         #000000;
+  --bg-hover:         #1c1e22;
+  --bg-active:        #26292e;
+
+  --fg-muted:         #dfe1e5;
+  --fg-faint:         #c9ccd2;
+  --fg-dim:           #bcbfc6;
+  --fg-disabled:      #9aa0a9;
+  --shimmer-base:     #c9ccd2;
+  --shimmer-peak:     #ffffff;
+
+  --accent:           #8fb4ff;
+  --accent-hover:     #b6ceff;
+  --accent-fg:        #000000;
+  --accent-progress-fill: #b6ceff;
+
+  --success:          #5ee08d;
+  --success-strong:   #5ee08d;
+  --danger:           #ff9c9c;
+
+  --border:           #7c818a;
+  --border-strong:    #a9aeb7;
+  --hairline:         #7c818a;
+  --outline-media:    #7c818a;
+  --scrollbar-thumb:  #7c818a;
+  --scrollbar-thumb-hover: #a9aeb7;
+  --select-caret: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M4.22 6.22L8 8.94L10.72 6.22'/></svg>");
+
+  --cell-data:        #0d3a45;
+  --cell-data-fg:     #b5ecf5;
+
+  --severity-positive:      #7ff0a8;
+  --severity-very-positive: #4ee58a;
+  --severity-medium:        #ffd666;
+  --severity-high:          #ffbfa8;
+  --severity-critical:      #ffa8a8;
+  --severity-na:            #dfe1e5;
+
+  --color-selected:         #1d2433;
+  --color-accent-hover:     #171d29;
+  --color-accent-highlight: #202839;
+  --color-panel-bg:         #101114;
+
+  --stream-mindnode:  #a454ed;
+  --cat-quote:        #3f76ed;
+  --cat-task:         #8d5ff6;
+  --region-color-5:   #8d5ff6;
+  --category-l:       0.78;
+  --mark-alpha:       0.8;
+}
+
+html[data-contrast="more"][data-theme="light"] {
+  --bg:               #ffffff;
+  --bg-elevated:      #ffffff;
+  --bg-input:         #ffffff;
+
+  --fg:               #000000;
+  --fg-muted:         #26282e;
+  --fg-faint:         #34363d;
+  --fg-dim:           #3d4047;
+  --fg-disabled:      #55595f;
+  --shimmer-base:     #34363d;
+  --shimmer-peak:     #000000;
+
+  --accent:           #0b3aa8;
+  --accent-hover:     #082c82;
+  --accent-progress-fill: #082c82;
+
+  --success:          #0a4420;
+  --success-strong:   #0a4420;
+  --danger:           #7a0e0e;
+
+  --border:           #6f737b;
+  --border-strong:    #3d4047;
+  --hairline:         #6f737b;
+  --outline-media:    #6f737b;
+  --scrollbar-thumb:  #6f737b;
+  --scrollbar-thumb-hover: #3d4047;
+  --select-caret: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M4.22 6.22L8 8.94L10.72 6.22'/></svg>");
+
+  --cell-data:        #d7f1f6;
+  --cell-data-fg:     #06343e;
+  --cell-data-positive-bg:       color-mix(in srgb, var(--severity-positive) 18%, transparent);
+  --cell-data-positive-bg-solid: color-mix(in srgb, var(--severity-positive) 18%, var(--bg));
+  --cell-data-positive-fg:       var(--severity-positive);
+
+  --severity-positive:      #0b4a23;
+  --severity-very-positive: #093f1d;
+  --severity-medium:        #5a3900;
+  --severity-high:          #782607;
+  --severity-critical:      #7a0e0e;
+  --severity-na:            #26282e;
+
+  --color-selected:         #dbe2f2;
+  --color-accent-hover:     #e7ecf6;
+  --color-accent-highlight: #d6deef;
+  --color-panel-bg:         #ffffff;
+  --color-panel-border:     #6f737b;
+
+  --color-screen:     #0a75a5;
+  --color-gif:        #b74e04;
+  --color-task-color:      #7a51d8;
+  --color-task-change:     #b74e04;
+  --color-task-similarity: #0a75a5;
+  --color-task-text:       #0b7d57;
+  --color-task-numbers:    #8a6904;
+  --color-task-timelapse:  #bd3a7a;
+  --color-task-template:   #c8344d;
+  --color-task-flow:       #5b5ede;
+  --color-task-scene:      #0d786c;
+  --color-task-attention:  #4b790a;
+  --stream-sheet:       #8a6904;
+  --stream-screenspace: #2670a2;
+  --stream-transcript:  #0c7c38;
+  --cat-insight:      #b74e04;
+  --cat-task:         #7a51d8;
+  --cat-bookmark:     #077792;
+  --region-color-1:   #306bca;
+  --region-color-2:   #c43838;
+  --region-color-3:   #157b3b;
+  --region-color-4:   #986206;
+  --region-color-5:   #7a51d8;
+  --region-color-6:   #047589;
+  --region-color-7:   #bd3a7a;
+  --region-color-8:   #0d786c;
+  --color-pulse:      #9049d4;
+  --category-l:       0.45;
+  --mark-alpha:       0.8;
+}
+
+/* !important: these beat every page rule, whatever its specificity. */
+html[data-contrast="more"] {
+  --shadow-focus: 0 0 0 3px var(--fg);
+  --bar-bg: var(--bg);
+}
+html[data-contrast="more"] *,
+html[data-contrast="more"] *::before,
+html[data-contrast="more"] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+/* Not the containers that scripts focus when a window opens. */
+html[data-contrast="more"] :focus-visible:not(.settings-tab-panels, .start-panel, .hk-panel, [role="dialog"]) {
+  outline: 3px solid var(--fg) !important;
+}
+html[data-contrast="more"] ::placeholder {
+  color: var(--fg-faint) !important;
+  opacity: 1 !important;
+}
+html[data-contrast="more"] :disabled,
+html[data-contrast="more"] :is(.is-disabled, .disabled) {
+  opacity: 1 !important;
+  color: var(--fg-disabled) !important;
+}
+html[data-contrast="more"] :is(.btn-primary, .cg-btn-solid):disabled {
+  background: var(--bg-active) !important;
+  border-color: var(--fg-disabled) !important;
+}
+
+/* Labels in their own category color switch to plain text; the tint stays. */
+html[data-contrast="more"] :is(.segment-anno-badge, .segment-speaker, .segment-pii, .friction-ev-cell.is-on, .cg-cov-heat, .cg-wip-badge, .rp-tab-crumb, .rp-tab-crumb *, .queue-card-type, .co-cut-index, .log-type-badge) {
+  color: var(--fg) !important;
+}
+html[data-contrast="more"] .log-type-badge {
+  background: var(--bg-active) !important;
+}
+/* Dimmed icons and separators at full strength. */
+html[data-contrast="more"] :is(.ai-agent-badge, .task-filter-btn, .wf-node-help, .wf-node-mute, .friction-ev-cell.is-empty, .rp-tab-sep, .rail__copyright-sep) {
+  opacity: 1 !important;
+}
+/* Pale bars and bands get an edge that reads on its own. */
+html[data-contrast="more"] :is(.density-timeline-bar, .cg-swim-event, .spark-bars > span, .conf-hist-bar-fill) {
+  outline: 1px solid var(--fg-faint);
+}
+
+html[data-contrast="more"] .modal-content {
+  border: 1px solid var(--border);
+}
+html[data-contrast="more"] .cmdp-item.is-selected {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Selected tabs: fill plus a thick accent line, clear of the border below. */
+html[data-contrast="more"] :is(.topnav-tab, .preview-tab, .panel-tab, .rp-tab, .co-panel-tab, .start-tab, .sheet-card__tab):is(.active, .is-active) {
+  background: var(--bg-active);
+  border-bottom-color: transparent;
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+/* Room for the fill; the margin keeps the tabs where they were. */
+html[data-contrast="more"] :is(.topnav-tab, .preview-tab) {
+  padding-inline: var(--space-2-5);
+  margin-inline: calc(var(--space-2) * -1);
 }
 
 /* ---- Shared utilities ---- */
@@ -951,7 +1160,7 @@ html[data-transcription-off] [data-ai="transcription"] :disabled {
   gap: var(--space-1-5);
   min-width: 12rem;
   padding: var(--space-2) var(--space-3);
-  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  background: var(--bar-bg);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
   backdrop-filter: blur(14px) saturate(1.4);
   border: 1px solid var(--border);
@@ -1494,7 +1703,7 @@ select:not([multiple]):not([size]):not(.cg-select-nocaret) {
   height: var(--subheader-height);
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--border);
-  background: color-mix(in oklab, var(--bg) 72%, transparent);
+  background: var(--bar-bg);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
   backdrop-filter: blur(14px) saturate(1.4);
   font-size: var(--subheader-font-size);

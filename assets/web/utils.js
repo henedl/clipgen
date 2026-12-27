@@ -1311,6 +1311,7 @@ var getCanvasThemeColors = function () {
     heatmap:    v("--color-heatmap",     "#3b82f6"),
     positive:   v("--cell-data-positive-fg", "#16a34a"),
     fontMono:   v("--font-mono",         "monospace"),
+    markAlpha:  parseFloat(v("--mark-alpha", "0.55")),
   };
   return _canvasThemeColorsCache;
 };
@@ -2361,9 +2362,9 @@ function categoryHue(label) {
 function categoryColor(label, alpha) {
   var hue = categoryHue(label);
   if (alpha == null || alpha >= 1) {
-    return "oklch(0.7 0.16 " + hue + ")";
+    return "oklch(var(--category-l) 0.16 " + hue + ")";
   }
-  return "oklch(0.7 0.16 " + hue + " / " + alpha + ")";
+  return "oklch(var(--category-l) 0.16 " + hue + " / " + alpha + ")";
 }
 
 // ---- Shared settings (localStorage) ----
@@ -2401,8 +2402,35 @@ var toggleThemePreference = function () {
   try { window.localStorage.setItem(THEME_STORAGE_KEY, next); } catch (_) {}
   updateThemeToggleButton(next);
   syncDesktopAppearance(next);
-  refreshDetectorColors();
+  repaintTheme();
 };
+
+// The page's canvas repaint, set by initThemeToggle.
+var _themeRepaint = null;
+
+// Every color change (theme or contrast) refreshes caches and canvases here.
+var repaintTheme = function () {
+  refreshDetectorColors();
+  invalidateCanvasThemeColors();
+  if (_themeRepaint) _themeRepaint();
+};
+
+// "on" or "off"; no key follows the system. _head.html and boot.html apply it before paint.
+var CONTRAST_STORAGE_KEY = "clipgen-contrast";
+var _contrastQuery = window.matchMedia("(prefers-contrast: more)");
+
+var applyContrast = function () {
+  var stored = null;
+  try { stored = window.localStorage.getItem(CONTRAST_STORAGE_KEY); } catch (_) {}
+  var on = stored === "on" || (stored !== "off" && _contrastQuery.matches);
+  var root = document.documentElement;
+  if (on === (root.getAttribute("data-contrast") === "more")) return;
+  if (on) root.setAttribute("data-contrast", "more");
+  else root.removeAttribute("data-contrast");
+  repaintTheme();
+};
+applyContrast();
+_contrastQuery.addEventListener("change", applyContrast);
 
 var updateThemeToggleButton = function (explicitTheme) {
   var btn = qs("#themeToggle");
@@ -2416,15 +2444,12 @@ var updateThemeToggleButton = function (explicitTheme) {
 var _themeSwitchSeq = 0;
 
 var initThemeToggle = function (onToggle) {
+  _themeRepaint = onToggle || null;
   applyStoredThemePreference();
   var btn = qs("#themeToggle");
   if (!btn) return;
   btn.addEventListener("click", function () {
-    var flip = function () {
-      toggleThemePreference();
-      invalidateCanvasThemeColors();
-      if (onToggle) onToggle();
-    };
+    var flip = toggleThemePreference;
     var reduced = window.ClipgenMotion
       ? ClipgenMotion.isReduced()
       : window.matchMedia("(prefers-reduced-motion: reduce)").matches;

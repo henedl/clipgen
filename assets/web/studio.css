@@ -1358,7 +1358,7 @@ body.dragging #sheetMain {
   bottom: 3px;
   right: 3px;
   background: rgba(0, 0, 0, 0.7);
-  color: var(--accent-fg);
+  color: var(--on-media);
   font-size: var(--text-xs);
   font-family: var(--font-mono);
   padding: 1px var(--space-1);
@@ -1391,7 +1391,7 @@ body.dragging #sheetMain {
   background: rgba(0, 0, 0, 0.84);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  color: var(--accent-fg);
+  color: var(--on-media);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
@@ -1459,7 +1459,7 @@ body.dragging #sheetMain {
 .trim-add-btn {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--accent-fg);
+  color: var(--on-media);
   background: rgba(255, 255, 255, 0.12);
   border: none;
   border-radius: var(--radius-sm);
@@ -1493,7 +1493,7 @@ body.dragging #sheetMain {
   top: 2px;
   right: 2px;
   background: rgba(0, 0, 0, 0.5);
-  color: var(--accent-fg);
+  color: var(--on-media);
   border: none;
   border-radius: var(--radius-full);
   width: 18px;
@@ -2744,3 +2744,27 @@ html[data-theme="light"] .queue-card[data-severity="very-positive"] .queue-card-
   height: 10px;
 }
 
+/* ---- High contrast ---- */
+
+html[data-contrast="more"] .ts-cell.selected {
+  background-color: var(--color-selected);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+html[data-contrast="more"] .ts-cell.selected .ts-chip {
+  background: var(--bg);
+}
+html[data-contrast="more"] .titlecard-group:has(input[type="checkbox"]:not(:checked)) .titlecard-duration-input {
+  opacity: 1;
+  color: var(--fg-disabled);
+}
+html[data-contrast="more"] .trim-popover {
+  background: rgba(0, 0, 0, 1);
+  border: 1px solid var(--border);
+}
+html[data-contrast="more"] .trim-add-btn:hover {
+  color: var(--accent-fg);
+}
+html[data-contrast="more"] :is(.trim-row-label, .trim-inout-sep, .trim-btn-group-label) {
+  color: var(--on-media);
+}
