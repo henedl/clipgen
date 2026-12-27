@@ -1245,13 +1245,13 @@ def test_make_segment_reel_holds_the_reel_slot(monkeypatch):
     monkeypatch.setattr(
         server, "build_segment_reel", lambda *_a: pytest.fail("no build while busy")
     )
-    token = server._try_claim_busy("reel")
+    token = server._slots["reel"].claim()
     try:
         with pytest.raises(ApiError) as busy:
             server.make_segment_reel([{"participant": "P01", "start": 0, "end": 1}])
         assert busy.value.code == 409
     finally:
-        server._release_busy("reel", token)
+        server._slots["reel"].release(token)
 
     def failing_build(segments, emit_event, cards, duration, created_by):
         emit_event({"ok": False, "error": "Reel aborted", "failedSegments": ["s1"]})
@@ -1264,8 +1264,8 @@ def test_make_segment_reel_holds_the_reel_slot(monkeypatch):
         {"failed_segments": ["s1"]},
     )
     # The slot is free again after a failure.
-    assert server._try_claim_busy("reel") is not None
-    server._release_busy("reel")
+    assert server._slots["reel"].claim() is not None
+    server._slots["reel"].release()
 
 
 def test_make_clips_rejects_bad_requests(project, monkeypatch):

@@ -117,6 +117,7 @@ from server_utils import (
     clip_media_response,
     err,
     find_by_id,
+    JobSlot,
     json_endpoint,
     mtime_or_zero,
     ndjson_response,
@@ -155,28 +156,11 @@ _THUMBNAIL_CACHE_MAX = 256
 # Card-scrubber assets. Audio segments are ~1 MB PCM WAV, so cap far lower.
 _SPRITE_CACHE_MAX = 256
 _AUDIO_CACHE_MAX = 32
-# Shared cancel events; a concurrent second call gets 409 instead of clobbering them.
-_reel_cancel_event = threading.Event()
-_generate_cancel_event = threading.Event()
-# Separate event: sheet and intake streams run concurrently, so Cancel posts to both.
-_intake_cancel_event = threading.Event()
-# Viewer builds run in the request thread; threaded Flask lets /cancel set these mid-build.
-_timeline_viewer_cancel_event = threading.Event()
-_gallery_cancel_event = threading.Event()
-_busy_lock = threading.Lock()
-# One cancel event per build, so a second concurrent build (another tab) is rejected.
-_busy_slots: dict[str, bool] = {
-    "generate": False,
-    "reel": False,
-    "timeline_viewer": False,
-    "gallery": False,
+# One job per slot; sheet and intake clips may run together.
+_slots = {
+    name: JobSlot()
+    for name in ("generate", "intake", "reel", "timeline_viewer", "gallery")
 }
-# Who started the job in each slot, for the refusal another person sees.
-_busy_users: dict[str, str] = {}
-# Claim token per slot; a stale release must not drop a successor's claim.
-_busy_owners: dict[str, str | None] = dict.fromkeys(_busy_slots)
-# Intake runs alongside generate, so it has its own claim, not a busy slot.
-_intake_active = 0
 # Serializes stash load → mutate → save across concurrent CRUD requests.
 _stash_lock = threading.Lock()
 # Serializes mutations to in-memory generated lists and quiet manifest saves.
@@ -227,27 +211,14 @@ _sprite_cache = MediaCache(_SPRITE_CACHE_MAX)
 _audio_cache = MediaCache(_AUDIO_CACHE_MAX)
 
 
-def _try_claim_busy(slot: str) -> str | None:
-    """Atomically reserve the single-job slot for *slot*.
-
-    Valid slots: the ``_busy_slots`` keys. Returns the claim token on success
-    (pass it to ``_release_busy`` when done) or None if another request is
-    already holding the slot (or the slot name is unknown).
-    """
-    with _busy_lock:
-        if slot not in _busy_slots or _busy_slots[slot]:
-            return None
-        _busy_slots[slot] = True
-        token = uuid.uuid4().hex
-        _busy_owners[slot] = token
-        _busy_users[slot] = (collab.actor() or {}).get("name", "")
-        return token
-
-
-def _busy_message(slot: str, message: str) -> str:
-    """*message*, naming the collaborator who holds *slot* when one does."""
-    name = _busy_users.get(slot, "")
-    return f"{message} (started by {name})" if name else message
+def _claim_slot(name: str, message: str) -> str:
+    """Claim a job slot, or raise a 409 naming the collaborator who holds it."""
+    slot = _slots[name]
+    token = slot.claim()
+    if token is None:
+        by = f" (started by {slot.user})" if slot.user else ""
+        raise ApiError(message + by, 409)
+    return token
 
 
 def _positive_int(raw: Any) -> int | None:
@@ -327,17 +298,6 @@ def _extend_generated_reels(reels: list[dict[str, Any]]) -> None:
     _discard_artifact_files([r for r in superseded if r.get("file") not in new_files])
 
 
-def _release_busy(slot: str, token: str | None = None) -> None:
-    """Release *slot* if *token* still owns it; ``None`` releases unconditionally."""
-    with _busy_lock:
-        if slot not in _busy_slots:
-            return
-        if token is not None and _busy_owners[slot] != token:
-            return
-        _busy_slots[slot] = False
-        _busy_owners[slot] = None
-
-
 def _reset_reel_job_state(endpoint: str) -> None:
     """Clear the reel progress snapshot at the start of a new build."""
     with _job_state_lock:
@@ -390,13 +350,6 @@ def _bump_job_done(state: dict[str, Any], n: int = 1) -> None:
         state["done"] += n
 
 
-def _mark_intake_active(active: bool) -> None:
-    """Increment/decrement the in-flight intake-stream counter."""
-    global _intake_active
-    with _busy_lock:
-        _intake_active += 1 if active else -1
-
-
 def _generation_busy() -> bool:
     """Return True while any clip, reel, timeline-viewer, gallery, or intake
     generation is in flight.
@@ -405,8 +358,7 @@ def _generation_busy() -> bool:
     under an active build (e.g. a timeline-viewer build would otherwise append
     old-sheet artifacts into the new sheet's freshly-rebound list/manifest).
     """
-    with _busy_lock:
-        return any(_busy_slots.values()) or _intake_active > 0
+    return any(slot.busy for slot in _slots.values())
 
 
 _TOOL_BUSY_MESSAGE = (
@@ -1102,11 +1054,9 @@ def cut_intake_items(
     Returns one result per item, each with ``_ok`` / ``_error``. Raises
     ``ApiError`` (409) while another intake generation runs.
     """
-    global _intake_active
-    with _busy_lock:
-        if _intake_active > 0:
-            raise ApiError("An intake generation is already in progress", 409)
-        _intake_active += 1
+    token = _slots["intake"].claim()
+    if token is None:
+        raise ApiError("An intake generation is already in progress", 409)
     try:
         results = _generate_intake_clips(items, output_format, _effective_study())
         made = [r for r in results if r.get("_ok")]
@@ -1123,7 +1073,7 @@ def cut_intake_items(
         )
         _save_manifest_quiet()
     finally:
-        _mark_intake_active(False)
+        _slots["intake"].release(token)
     return results
 
 
@@ -1237,10 +1187,7 @@ def _ndjson_line(obj: Any) -> str:
 
 def _stream_reel_job(
     work: Callable[[Callable[[dict[str, Any]], None]], Any],
-    *,
-    slot: str = "reel",
-    token: str | None = None,
-    on_cleanup: Callable[[], None] | None = None,
+    token: str,
 ) -> Iterator[str]:
     """Run a reel build on a worker thread and stream its events as NDJSON.
 
@@ -1253,9 +1200,7 @@ def _stream_reel_job(
     The worker thread owns busy-slot release (in its ``finally``), so a client
     disconnect (e.g. browser navigation) does not abort the encode or orphan
     the reel from the manifest. The generator can die at any point; the worker
-    keeps running until ffmpeg completes, then runs *on_cleanup* (if given) and
-    frees the slot. *on_cleanup* is for per-request teardown such as purging
-    temp files or a titlecard cache.
+    keeps running until ffmpeg completes, then frees the slot.
     """
     event_queue: queue.Queue[dict[str, Any]] = queue.Queue()
     sentinel: dict[str, Any] = {"__sentinel__": True}
@@ -1268,18 +1213,17 @@ def _stream_reel_job(
         try:
             work(emit_event)
         except Exception as exc:
+            _log_error(exc)
             emit_event({"ok": False, "error": str(exc)})
         finally:
-            if on_cleanup is not None:
-                on_cleanup()
             event_queue.put(sentinel)
-            _release_busy(slot, token)
+            _slots["reel"].release(token)
 
     try:
         threading.Thread(target=worker, daemon=True).start()
     except BaseException:
         # Worker never ran, so its finally won't release the slot.
-        _release_busy(slot, token)
+        _slots["reel"].release(token)
         raise
 
     while True:
@@ -1303,6 +1247,7 @@ def _build_reel(
     Emits progress and a final ``{"ok": ...}`` event. *fields* replace those
     ``process_reel`` put on the record. The caller holds the reel slot.
     """
+    cancelled = _slots["reel"].cancel_event.is_set
     failures: list[str] = []
 
     def on_progress(event: dict[str, Any]) -> None:
@@ -1314,12 +1259,12 @@ def _build_reel(
     generated, reel_records = pipeline.process_reel(
         clips,
         output_file=output_file,
-        cancel_flag=_reel_cancel_event.is_set,
+        cancel_flag=cancelled,
         progress_cb=on_progress,
         titlecards_enabled=titlecards_enabled,
         titlecard_duration_seconds=titlecard_duration_seconds,
     )
-    if _reel_cancel_event.is_set():
+    if cancelled():
         _discard_artifact_files(reel_records)
         emit_event(
             {"ok": False, "cancelled": True, "error": "Reel generation cancelled"}
@@ -1423,6 +1368,7 @@ def _titlecards_match(
 
 
 @studio_bp.route("/api/generate", methods=["POST"])
+@json_endpoint
 def api_generate() -> FlaskResponse:
     sheet = open_sheet.current()
     if sheet.worksheet is None:
@@ -1440,19 +1386,14 @@ def api_generate() -> FlaskResponse:
     if output_format not in ("clip", "screen", "gif"):
         return err(f"Invalid format: {output_format}")
 
-    token = _try_claim_busy("generate")
-    if token is None:
-        return err(
-            _busy_message("generate", "A clip generation is already in progress"), 409
-        )
-    # Clear before the sheet fetch, so a Cancel during it still counts.
-    _generate_cancel_event.clear()
+    # Claim before the sheet fetch, so a Cancel during it still counts.
+    token = _claim_slot("generate", "A clip generation is already in progress")
 
     try:
         cell_input = ", ".join(cell_strings)
         cell_specs = spreadsheet.parse_cell_specifications(cell_input)
         if not cell_specs:
-            _release_busy("generate", token)
+            _slots["generate"].release(token)
             return err("Could not parse cell specifications")
 
         clips = spreadsheet.generate_list(
@@ -1462,9 +1403,9 @@ def api_generate() -> FlaskResponse:
             cell_specs=cell_specs,
         )
         _apply_time_overrides(clips, overrides)
-    except Exception as e:
-        _release_busy("generate", token)
-        return err(str(e), 500)
+    except Exception:
+        _slots["generate"].release(token)
+        raise
 
     # Count progress per segment, not per cell; the pipeline's later prepare_clip
     # is then a no-op.
@@ -1478,7 +1419,7 @@ def api_generate() -> FlaskResponse:
     def stream() -> Any:
         # Fall back to the cell count so the readout still shows a denominator.
         _reset_job_state(_generate_job_state, total_artifacts or len(cell_strings))
-        cancel_flag = _generate_cancel_event.is_set
+        cancel_flag = _slots["generate"].cancel_event.is_set
         clip_cells: set[str] = set()
         req_cards, req_dur = pipeline._resolve_titlecard_options(
             titlecards_enabled, titlecard_duration_seconds
@@ -1598,6 +1539,7 @@ def api_generate() -> FlaskResponse:
             clip, cell_str, _stale = to_generate[index]
             _bump_job_done(_generate_job_state, len(clip.get("times") or []))
             if error:
+                _log_error(error)
                 yield _ndjson_line({"cell": cell_str, "ok": False, "error": str(error)})
             else:
                 yield _cell_result(clip, cell_str, *result)
@@ -1618,7 +1560,7 @@ def api_generate() -> FlaskResponse:
             # process_clips skipped the purge.
             titlecards.clear_endcard_cache()
             _save_manifest_quiet()
-            _release_busy("generate", token)
+            _slots["generate"].release(token)
 
     response = ndjson_response(
         profiling.op_stream(
@@ -1628,7 +1570,7 @@ def api_generate() -> FlaskResponse:
         )
     )
     # Covers an unstarted generator; the token makes the double release safe.
-    response.call_on_close(lambda: _release_busy("generate", token))
+    response.call_on_close(lambda: _slots["generate"].release(token))
     return response
 
 
@@ -1672,6 +1614,7 @@ def api_highlights_preview() -> FlaskResponse:
 
 
 @studio_bp.route("/api/reel", methods=["POST"])
+@json_endpoint
 def api_reel() -> FlaskResponse:
     """Build a reel from spreadsheet cell refs (spreadsheet-only queues).
 
@@ -1697,11 +1640,8 @@ def api_reel() -> FlaskResponse:
     if highlights_duration:
         highlights_overrides["HIGHLIGHTS_REEL_DURATION_SECONDS"] = highlights_duration
 
-    token = _try_claim_busy("reel")
-    if token is None:
-        return err(_busy_message("reel", "A reel build is already in progress"), 409)
-    # Clear before the sheet fetch, so a Cancel during it still counts.
-    _reel_cancel_event.clear()
+    # Claim before the sheet fetch, so a Cancel during it still counts.
+    token = _claim_slot("reel", "A reel build is already in progress")
 
     # The worker owns the busy slot once started; until then every exit path
     # releases it.
@@ -1721,7 +1661,7 @@ def api_reel() -> FlaskResponse:
                 _apply_time_overrides(clips, reel_overrides)
 
                 # Cancelled during the sheet fetch: stop before cutting.
-                if _reel_cancel_event.is_set():
+                if _slots["reel"].cancel_event.is_set():
                     yield _ndjson_line(
                         {
                             "ok": False,
@@ -1784,18 +1724,19 @@ def api_reel() -> FlaskResponse:
                         titlecards_enabled=titlecards_enabled,
                         titlecard_duration_seconds=titlecard_duration_seconds,
                     ),
-                    token=token,
+                    token,
                 )
-        except Exception as e:
-            yield _ndjson_line({"ok": False, "error": str(e)})
+        except Exception as exc:
+            _log_error(exc)
+            yield _ndjson_line({"ok": False, "error": str(exc)})
         finally:
             if not started["worker"]:
-                _release_busy("reel", token)
+                _slots["reel"].release(token)
 
     response = ndjson_response(stream())
     # An unstarted generator never runs its finally; a running worker keeps the slot.
     response.call_on_close(
-        lambda: None if started["worker"] else _release_busy("reel", token)
+        lambda: None if started["worker"] else _slots["reel"].release(token)
     )
     return response
 
@@ -1807,42 +1748,34 @@ def api_viewer() -> FlaskResponse:
     if not artifacts:
         return err("No artifacts to build viewer from. Generate artifacts first.")
 
-    try:
-        study = artifacts[0].get("study", "")
-        participant = artifacts[0].get("participant", "")
-        ss_events = viewer.load_screenspace_events_for_viewer()
-        data = viewer.finalize_timeline_data(
-            artifacts,
-            study=study,
-            participant=participant,
-            mode="studio",
-            screenspace_events=ss_events or None,
-        )
-        viewer_path = viewer.generate_timeline_viewer(data)
-        if viewer_path:
-            return ok(file=str(viewer_path))
-        return err("Failed to generate viewer", 500)
-
-    except Exception as e:
-        return err(str(e), 500)
+    study = artifacts[0].get("study", "")
+    participant = artifacts[0].get("participant", "")
+    ss_events = viewer.load_screenspace_events_for_viewer()
+    data = viewer.finalize_timeline_data(
+        artifacts,
+        study=study,
+        participant=participant,
+        mode="studio",
+        screenspace_events=ss_events or None,
+    )
+    viewer_path = viewer.generate_timeline_viewer(data)
+    if viewer_path:
+        return ok(file=str(viewer_path))
+    return err("Failed to generate viewer", 500)
 
 
 @studio_bp.route("/api/timeline-viewer", methods=["POST"])
+@json_endpoint
 def api_timeline_viewer() -> FlaskResponse:
     sheet = open_sheet.current()
     if sheet.worksheet is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
 
-    if not _try_claim_busy("timeline_viewer"):
-        return err(
-            _busy_message(
-                "timeline_viewer", "A timeline viewer build is already in progress"
-            ),
-            409,
-        )
-
+    token = _claim_slot(
+        "timeline_viewer", "A timeline viewer build is already in progress"
+    )
+    cancel_flag = _slots["timeline_viewer"].cancel_event.is_set
     try:
-        _timeline_viewer_cancel_event.clear()
         req = request.get_json(silent=True) or {}
         include_intake = req.get("include_intake", False)
         intake_items = req.get("intake_items", [])
@@ -1874,12 +1807,12 @@ def api_timeline_viewer() -> FlaskResponse:
             pipeline.process_clips(
                 to_cut,
                 output_format="clip",
-                cancel_flag=_timeline_viewer_cancel_event.is_set,
+                cancel_flag=cancel_flag,
             )
             if to_cut
             else (0, [])
         )
-        if _timeline_viewer_cancel_event.is_set():
+        if cancel_flag():
             _discard_artifact_files(artifacts)
             return refused("cancelled", cancelled=True)
         if not artifacts and not reused:
@@ -1892,7 +1825,7 @@ def api_timeline_viewer() -> FlaskResponse:
             raw = _generate_intake_clips(
                 intake_items,
                 study=_effective_study(),
-                cancel_flag=_timeline_viewer_cancel_event.is_set,
+                cancel_flag=cancel_flag,
             )
             for r in raw:
                 if r.pop("_ok", False):
@@ -1902,7 +1835,7 @@ def api_timeline_viewer() -> FlaskResponse:
 
         # Cancel gate before publish: nothing is in _generated_artifacts yet, so
         # discard the files.
-        if _timeline_viewer_cancel_event.is_set():
+        if cancel_flag():
             _discard_artifact_files(artifacts)
             return refused("cancelled", cancelled=True)
 
@@ -1931,14 +1864,12 @@ def api_timeline_viewer() -> FlaskResponse:
                 generated=generated + len(intake_artifacts),
             )
         return err("Failed to generate timeline viewer", 500)
-
-    except Exception as e:
-        return err(str(e), 500)
     finally:
-        _release_busy("timeline_viewer")
+        _slots["timeline_viewer"].release(token)
 
 
 @studio_bp.route("/api/gallery", methods=["POST"])
+@json_endpoint
 def api_gallery() -> FlaskResponse:
     if open_sheet.current().context is None:
         return err("No spreadsheet loaded — pick one from the Start panel.")
@@ -1955,11 +1886,8 @@ def api_gallery() -> FlaskResponse:
     if output_format not in ("screen", "gif"):
         return err(f"Invalid format: {output_format}")
 
-    if not _try_claim_busy("gallery"):
-        return err(
-            _busy_message("gallery", "A gallery build is already in progress"), 409
-        )
-
+    token = _claim_slot("gallery", "A gallery build is already in progress")
+    cancel_flag = _slots["gallery"].cancel_event.is_set
     try:
         interval = _positive_int(interval) or config.GALLERY_INTERVAL_SECONDS
 
@@ -1967,7 +1895,6 @@ def api_gallery() -> FlaskResponse:
         if not sources or not sources[0].is_file():
             return err(f"Source video not found for {participant}", 404)
 
-        _gallery_cancel_event.clear()
         # Multi-video: capture each part and shift its timestamps to the global timeline.
         timeline = video.timeline_or_none([str(p) for p in sources])
         if timeline is None:
@@ -1976,14 +1903,14 @@ def api_gallery() -> FlaskResponse:
                 interval_seconds=interval,
                 output_format=output_format,
                 gif_duration_seconds=config.GALLERY_GIF_DURATION_SECONDS,
-                cancel_flag=_gallery_cancel_event.is_set,
+                cancel_flag=cancel_flag,
             )
             duration = video.get_file_duration(str(sources[0])) or 0
             source_name = sources[0].name
         else:
             artifacts = []
             for part_path, dur, cumulative in timeline:
-                if _gallery_cancel_event.is_set():
+                if cancel_flag():
                     break
                 # Align each part's grid to the global interval so spacing stays even
                 # across boundaries.
@@ -1995,7 +1922,7 @@ def api_gallery() -> FlaskResponse:
                     output_format=output_format,
                     gif_duration_seconds=config.GALLERY_GIF_DURATION_SECONDS,
                     timestamps=local_ts,
-                    cancel_flag=_gallery_cancel_event.is_set,
+                    cancel_flag=cancel_flag,
                 )
                 for a in part_artifacts:
                     a["timestamp"] = a["timestamp"] + cumulative
@@ -2006,7 +1933,7 @@ def api_gallery() -> FlaskResponse:
             duration = timeline[-1][1] + timeline[-1][2]
             source_name = " + ".join(Path(p).name for p, _d, _c in timeline)
 
-        if _gallery_cancel_event.is_set():
+        if cancel_flag():
             _discard_artifact_files(artifacts)
             return refused("cancelled", cancelled=True)
         if not artifacts:
@@ -2021,18 +1948,15 @@ def api_gallery() -> FlaskResponse:
             bundle=bundle,
         )
         # Last cancel gate: Cancel may land during the duration probe / finalize.
-        if _gallery_cancel_event.is_set():
+        if cancel_flag():
             _discard_artifact_files(artifacts)
             return refused("cancelled", cancelled=True)
         gallery_path = viewer.generate_gallery_viewer(gallery_data)
         if gallery_path:
             return ok(file=str(gallery_path))
         return err("Failed to generate gallery viewer", 500)
-
-    except Exception as e:
-        return err(str(e), 500)
     finally:
-        _release_busy("gallery")
+        _slots["gallery"].release(token)
 
 
 @studio_bp.route("/api/open-viewer", methods=["POST"])
@@ -2399,15 +2323,11 @@ def api_generate_intake() -> FlaskResponse:
         return err(f"Invalid format: {output_format}")
     study = _effective_study()
 
-    # One intake stream at a time: a second would clear the shared cancel event.
-    global _intake_active
-    with _busy_lock:
-        if _intake_active > 0:
-            return err("An intake generation is already in progress", 409)
-        _intake_active += 1
-    started = {"stream": False}
-    _intake_cancel_event.clear()
-    cancel_flag = _intake_cancel_event.is_set
+    slot = _slots["intake"]
+    token = slot.claim()
+    if token is None:
+        return err("An intake generation is already in progress", 409)
+    cancel_flag = slot.cancel_event.is_set
 
     def _run_item(idx: int) -> str:
         # Record in the worker, so a client disconnect never discards finished work.
@@ -2431,13 +2351,13 @@ def api_generate_intake() -> FlaskResponse:
         return _ndjson_line({"index": idx, "ok": False, "error": error})
 
     def stream() -> Iterator[str]:
-        started["stream"] = True
         _reset_job_state(_intake_job_state, len(items))
         try:
             for idx, line, error in pipeline.cut_each(
                 range(len(items)), _run_item, cancel_flag=cancel_flag
             ):
                 if error:
+                    _log_error(error)
                     line = _ndjson_line(
                         {"index": idx, "ok": False, "error": str(error)}
                     )
@@ -2447,15 +2367,13 @@ def api_generate_intake() -> FlaskResponse:
         finally:
             # Persist whatever completed even if the client disconnects mid-stream.
             _save_manifest_quiet()
-            _mark_intake_active(False)
+            slot.release(token)
 
     response = ndjson_response(
         profiling.op_stream(stream(), kind="intake", work=len(items))
     )
-    # An unstarted generator never runs its finally, so release the claim here.
-    response.call_on_close(
-        lambda: None if started["stream"] else _mark_intake_active(False)
-    )
+    # Covers an unstarted generator; the token makes the double release safe.
+    response.call_on_close(lambda: slot.release(token))
     return response
 
 
@@ -2511,12 +2429,7 @@ def make_segment_reel(
     created_by: str = "",
 ) -> dict[str, Any]:
     """Build a reel outside a request stream; ``ApiError`` when it fails."""
-    token = _try_claim_busy("reel")
-    if token is None:
-        raise ApiError(
-            _busy_message("reel", "A reel build is already in progress"), 409
-        )
-    _reel_cancel_event.clear()
+    token = _claim_slot("reel", "A reel build is already in progress")
     _reset_reel_job_state("reel-direct")
     final: dict[str, Any] = {}
 
@@ -2530,7 +2443,7 @@ def make_segment_reel(
             segments, emit_event, titlecards_enabled, None, created_by
         )
     finally:
-        _release_busy("reel", token)
+        _slots["reel"].release(token)
     if reel is None:
         raise ApiError(
             final.get("error") or "No reel was generated",
@@ -2541,6 +2454,7 @@ def make_segment_reel(
 
 
 @studio_bp.route("/api/reel-direct", methods=["POST"])
+@json_endpoint
 def api_reel_direct() -> FlaskResponse:
     """Build a reel from time spans in panel order (for intake / mixed queues).
 
@@ -2553,11 +2467,7 @@ def api_reel_direct() -> FlaskResponse:
     if not segments:
         return err("No segments specified")
 
-    token = _try_claim_busy("reel")
-    if token is None:
-        return err(_busy_message("reel", "A reel build is already in progress"), 409)
-
-    _reel_cancel_event.clear()
+    token = _claim_slot("reel", "A reel build is already in progress")
     _reset_reel_job_state("reel-direct")
 
     titlecards_enabled, titlecard_duration_seconds = _parse_titlecard_request(data)
@@ -2571,12 +2481,12 @@ def api_reel_direct() -> FlaskResponse:
             lambda emit_event: build_segment_reel(
                 segments, emit_event, titlecards_enabled, titlecard_duration_seconds
             ),
-            token=token,
+            token,
         )
 
     response = ndjson_response(stream())
     response.call_on_close(
-        lambda: None if started["stream"] else _release_busy("reel", token)
+        lambda: None if started["stream"] else _slots["reel"].release(token)
     )
     return response
 
@@ -2592,44 +2502,34 @@ def api_job_status() -> FlaskResponse:
     and /api/generate/cancel just set their shared cancel events, which the
     workers continue to honor.
     """
-    with _busy_lock:
-        reel_busy = _busy_slots["reel"]
-        generate_busy = _busy_slots["generate"]
-        intake_busy = _intake_active > 0
+    jobs: dict[str, Any] = {}
     with _job_state_lock:
-        reel_snapshot = dict(_reel_job_state)
-        generate_snapshot = dict(_generate_job_state)
-        intake_snapshot = dict(_intake_job_state)
-    return ok(
-        reel={
-            "in_progress": reel_busy,
-            "cancelling": reel_busy and _reel_cancel_event.is_set(),
-            **reel_snapshot,
-        },
-        generate={
-            "in_progress": generate_busy,
-            "cancelling": generate_busy and _generate_cancel_event.is_set(),
-            **generate_snapshot,
-        },
-        intake={
-            "in_progress": intake_busy,
-            "cancelling": intake_busy and _intake_cancel_event.is_set(),
-            **intake_snapshot,
-        },
-    )
+        for name, state in (
+            ("reel", _reel_job_state),
+            ("generate", _generate_job_state),
+            ("intake", _intake_job_state),
+        ):
+            slot = _slots[name]
+            busy = slot.busy
+            jobs[name] = {
+                "in_progress": busy,
+                "cancelling": busy and slot.cancel_event.is_set(),
+                **state,
+            }
+    return ok(**jobs)
 
 
 @studio_bp.route("/api/reel/cancel", methods=["POST"])
 def api_reel_cancel() -> FlaskResponse:
     """Signal cancellation for the in-progress reel build."""
-    _reel_cancel_event.set()
+    _slots["reel"].cancel_event.set()
     return ok()
 
 
 @studio_bp.route("/api/generate/cancel", methods=["POST"])
 def api_generate_cancel() -> FlaskResponse:
     """Signal cancellation for the in-progress clip generation."""
-    _generate_cancel_event.set()
+    _slots["generate"].cancel_event.set()
     return ok()
 
 
@@ -2641,21 +2541,21 @@ def api_generate_intake_cancel() -> FlaskResponse:
     click and have independent streams, so the Cancel button must hit both
     endpoints to stop the full set of in-flight ffmpeg subprocesses.
     """
-    _intake_cancel_event.set()
+    _slots["intake"].cancel_event.set()
     return ok()
 
 
 @studio_bp.route("/api/timeline-viewer/cancel", methods=["POST"])
 def api_timeline_viewer_cancel() -> FlaskResponse:
     """Signal cancellation for the in-progress timeline-viewer build."""
-    _timeline_viewer_cancel_event.set()
+    _slots["timeline_viewer"].cancel_event.set()
     return ok()
 
 
 @studio_bp.route("/api/gallery/cancel", methods=["POST"])
 def api_gallery_cancel() -> FlaskResponse:
     """Signal cancellation for the in-progress gallery build."""
-    _gallery_cancel_event.set()
+    _slots["gallery"].cancel_event.set()
     return ok()
 
 
@@ -3117,6 +3017,18 @@ def _forget_actor(_exc: BaseException | None = None) -> None:
     collab.set_actor(None)
 
 
+def _log_error(exc: BaseException) -> None:
+    """Print *exc* with its traceback; the browser only gets the message."""
+    details = "".join(traceback.format_exception(exc)).splitlines()
+    utils.error_print(f"Request failed: {exc}", details)
+
+
+def _json_error(exc: Exception) -> FlaskResponse:
+    """App-level handler for uncaught errors; HTTP errors go to ``http_error``."""
+    _log_error(exc)
+    return err(str(exc), 500)
+
+
 def _announce_change(response):
     """after_request hook: tell other browsers which topic a write changed.
 
@@ -3440,10 +3352,7 @@ def api_export() -> FlaskResponse:
     screenspace_server._flush_pending_persist()
     transcripts_server._flush_pending_persist()
     output_dir = Path(utils.get_effective_output_dir())
-    try:
-        written = data_export.write_export_bundle()
-    except Exception as exc:
-        return err(str(exc), 500)
+    written = data_export.write_export_bundle()
     if not written:
         return err(
             f"Nothing to export: no Screenspace or Transcript manifest in {output_dir}. "
@@ -4608,8 +4517,9 @@ def build_combined_app(
     combined.register_blueprint(overview.overview_bp, url_prefix="/overview")
     combined.register_blueprint(agent_server.agent_bp, url_prefix="/agent")
     combined.register_blueprint(collab_server.collab_bp, url_prefix="/collab")
-    # Agents parse JSON; give them JSON for 404/405/500 too.
+    # Agents parse JSON; give them JSON for 404/405 too.
     combined.register_error_handler(HTTPException, agent_server.http_error)
+    combined.register_error_handler(Exception, _json_error)
 
     combined.after_request(_set_cache_headers)
     combined.after_request(_announce_change)

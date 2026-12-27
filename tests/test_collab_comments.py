@@ -689,22 +689,17 @@ def test_owner_refusal_names_only_another_person():
     assert collab.owner_refusal({}) == ""
 
 
-def test_a_busy_slot_names_who_started_the_job(monkeypatch):
-    monkeypatch.setitem(server._busy_slots, "reel", False)
-    collab.set_actor(BEN)
-    token = server._try_claim_busy("reel")
+@pytest.mark.parametrize("user,by", [(BEN, " (started by Ben)"), (None, "")])
+def test_a_busy_slot_names_who_started_the_job(user, by):
+    collab.set_actor(user)
+    token = server._claim_slot("reel", "Busy")
     try:
-        assert server._busy_message("reel", "A reel build is already in progress") == (
-            "A reel build is already in progress (started by Ben)"
-        )
+        with pytest.raises(ApiError) as refused:
+            server._claim_slot("reel", "Busy")
+        assert (refused.value.message, refused.value.code) == (f"Busy{by}", 409)
     finally:
-        server._release_busy("reel", token)
-    collab.set_actor(None)
-    token = server._try_claim_busy("reel")
-    try:
-        assert server._busy_message("reel", "Busy") == "Busy"
-    finally:
-        server._release_busy("reel", token)
+        server._slots["reel"].release(token)
+        collab.set_actor(None)
 
 
 def test_creation_sites_stamp_the_author():

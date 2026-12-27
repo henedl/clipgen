@@ -381,6 +381,7 @@ class JobSlot:
         self._lock = threading.Lock()
         self.busy = False
         self.owner: str | None = None
+        self.user = ""  # the collaborator who started it, else ""
         self.cancel_event = threading.Event()
 
     def claim(self) -> str | None:
@@ -389,6 +390,7 @@ class JobSlot:
                 return None
             self.busy = True
             self.owner = uuid.uuid4().hex
+            self.user = (collab.actor() or {}).get("name", "")
             self.cancel_event.clear()
             return self.owner
 
