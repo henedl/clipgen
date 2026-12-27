@@ -702,7 +702,7 @@
           updateArtifactFormatLabels();
           state.sheetData = data;
           renderHeader();
-          // Not loadManifestState: its render would save the queues before a restore.
+          // Not loadManifestState: it matches clips to sheet rows.
           apiGet("api/manifest")
             .then(function (m) { appendUnique(state.generatedReels, m.reels || []); })
             .catch(function () {});
@@ -748,10 +748,9 @@
         if (tcGroup && qs("#artifactFormat").value === "clip") {
           tcGroup.classList.remove("hidden");
         }
-        // Seed queues once per page: on Refresh the live queues are the truth.
+        // Re-queue generated clips once per page: on Refresh the live queues are the truth.
         var firstLoad = !state.queuesSeeded;
         state.queuesSeeded = true;
-        if (firstLoad) restoreQueues();
         if (state.artifactQueue.length > 0 || state.reelQueue.length > 0) {
           renderArtifactQueue();
           renderReelQueue();
@@ -3644,6 +3643,8 @@
     loadStoredBottomHeight();
     initBottomPanelDivider();
     populateSheetSkeleton();
+    // Before any request: every queue render saves.
+    restoreQueues();
     loadSheetData();
     loadStashes();
     loadArtifactStashes();
