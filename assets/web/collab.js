@@ -608,7 +608,7 @@
     document.body.appendChild(dialogEl);
     openPopModal(dialogEl, card, {});
     // No escape hatch: the server needs a name before it accepts the socket.
-    openBlockingModal(dialogEl, { trapFocus: true });
+    openBlockingModal(dialogEl);
     card.querySelector("input").focus();
   }
 

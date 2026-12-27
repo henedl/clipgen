@@ -233,6 +233,7 @@
       var input = document.getElementById("redactForeverInput");
       input.value = "";
       input.placeholder = "Type " + data.confirm + " to confirm";
+      input.setAttribute("aria-label", input.placeholder);
       document.getElementById("redactForeverNote").classList.remove("hidden");
       document.getElementById("redactForeverForm").classList.remove("hidden");
       document.getElementById("redactForeverUnfixed").classList.add("hidden");

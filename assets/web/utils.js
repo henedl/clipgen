@@ -472,6 +472,30 @@ var applyIconMasksIn = function (scope, opts) {
   }
 };
 
+// ---- Tabs and field names ----
+
+// Shows one tab of a row as selected.
+var markActiveTab = function (tabs, active) {
+  for (var i = 0; i < tabs.length; i++) {
+    tabs[i].classList.toggle("active", tabs[i] === active);
+    tabs[i].setAttribute("aria-selected", tabs[i] === active ? "true" : "false");
+  }
+};
+
+// Names a row's lone field after its label; any other row becomes a named group.
+var labelFields = function (row, text) {
+  var fields = Array.prototype.filter.call(
+    row.querySelectorAll("input, select, textarea"),
+    function (f) { return f.type !== "hidden" && f.type !== "file" && !f.closest("label"); }
+  );
+  if (fields.length === 1) {
+    if (!fields[0].hasAttribute("aria-label")) fields[0].setAttribute("aria-label", text);
+    return;
+  }
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", text);
+};
+
 // ---- Segmented capsule track ----
 // --seg-index moves the thumb in CSS; safe to build detached.
 var createSegTrack = function (opts) {
@@ -490,11 +514,9 @@ var createSegTrack = function (opts) {
     btn.type = "button";
     btn.setAttribute("data-value", spec.value);
     if (spec.desc) btn.setAttribute("data-desc", spec.desc);
+    if (spec.title) btn.setAttribute("data-tooltip", spec.title);
     // data-tooltip carries no accessible name; icon-only segments need aria-label.
-    if (spec.title) {
-      btn.setAttribute("data-tooltip", spec.title);
-      if (!spec.label) btn.setAttribute("aria-label", spec.title);
-    }
+    if (!spec.label) btn.setAttribute("aria-label", spec.title || spec.desc || spec.value);
     if (spec.hotkey) btn.setAttribute("data-hotkey", spec.hotkey);
     if (spec.icon) {
       btn.appendChild(iconMaskSpan(spec.icon, { className: "cg-segtrack-icon", basePath: opts.basePath }));
@@ -1299,12 +1321,28 @@ var invalidateCanvasThemeColors = function () {
 
 var SHOW_TOAST_DEFAULT_MS = 3000;
 
+// Screen readers skip text that was display:none, so toasts also go here.
+var _toastSpeech = null;
+
+var speakToast = function (msg) {
+  if (!_toastSpeech) {
+    _toastSpeech = el("div", "sr-only");
+    _toastSpeech.setAttribute("role", "status");
+    document.body.appendChild(_toastSpeech);
+  }
+  // Clearing first makes a repeated message speak again.
+  _toastSpeech.textContent = "";
+  clearTimeout(_toastSpeech._timer);
+  _toastSpeech._timer = setTimeout(function () { _toastSpeech.textContent = msg; }, 100);
+};
+
 var showToast = function (msg, opts) {
   var durationMs = SHOW_TOAST_DEFAULT_MS;
   if (opts != null && opts.durationMs != null) durationMs = opts.durationMs;
   var toastEl = qs("#toast");
   if (!toastEl) return;
   toastEl.textContent = msg;
+  speakToast(msg);
   toastEl.classList.remove("hidden");
   // Reused element: a stale fade-out must not hide a fresh toast.
   var gen = (toastEl._toastGen = (toastEl._toastGen || 0) + 1);
@@ -1897,39 +1935,57 @@ var createSeekCoalescer = function (getVideo, onDeferred, applySeek) {
   };
 };
 
-// ---- Blocking modal lifecycle (Escape / backdrop / focus trap) ----
-// Singleton; release() is idempotent.
+// ---- Blocking modal lifecycle ----
+// Dialogs stack; only the top one handles keys.
 var _TRAP_FOCUSABLE =
   'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-var _activeBlockingModal = null;
+var _modalStack = [];
 
-// hotkeys.js scopes Alt-hold hints to this root. Self-managed modals (settings-modal.js) set it explicitly.
-var _activeModalRoot = null;
-var setActiveModalRoot = function (el) { _activeModalRoot = el || null; };
-var getActiveModalRoot = function () { return _activeModalRoot; };
+var _topModal = function () { return _modalStack[_modalStack.length - 1] || null; };
+
+// hotkeys.js scopes Alt-hold hints to this root.
+var getActiveModalRoot = function () {
+  var top = _topModal();
+  return top && top.el;
+};
+
+// Markup may carry its own dialog role; the rest take their heading as name.
+var _nameDialog = function (overlayEl) {
+  if (overlayEl.hasAttribute("aria-labelledby") || overlayEl.querySelector('[role="dialog"]')) return;
+  var title = overlayEl.querySelector("h2, h3, .wf-dialog-title");
+  overlayEl.setAttribute("role", "dialog");
+  overlayEl.setAttribute("aria-modal", "true");
+  if (title) overlayEl.setAttribute("aria-label", title.textContent);
+};
 
 var openBlockingModal = function (overlayEl, opts) {
   opts = opts || {};
   if (!overlayEl) return null;
-  if (_activeBlockingModal && _activeBlockingModal.el === overlayEl) {
-    _activeBlockingModal.opts = opts;
-    return _activeBlockingModal;
+  _nameDialog(overlayEl);
+  var top = _topModal();
+  if (top && top.el === overlayEl) {
+    top.opts = opts;
+    return top;
   }
-  if (_activeBlockingModal) _activeBlockingModal.release();
-  var prevFocus = opts.restoreFocus ? document.activeElement : null;
+  closeBlockingModal(overlayEl);
 
   function visibleFocusable() {
+    // An open color picker (outside the overlay) or inner confirm holds focus first.
+    var box = document.querySelector(".cgcp-popover") ||
+      overlayEl.querySelector('[role="alertdialog"]') || overlayEl;
     return Array.prototype.slice
-      .call(overlayEl.querySelectorAll(_TRAP_FOCUSABLE))
+      .call(box.querySelectorAll(_TRAP_FOCUSABLE))
       .filter(function (n) { return !n.disabled && n.offsetParent !== null; });
   }
   function onKey(ev) {
+    if (_topModal() !== trap) return;
     if (ev.key === "Escape") {
       ev.preventDefault();
       if (trap.opts.onEscape) trap.opts.onEscape();
       return;
     }
-    if (!trap.opts.trapFocus || ev.key !== "Tab") return;
+    // Settings moves between rows on Tab before this runs.
+    if (ev.key !== "Tab" || ev.defaultPrevented) return;
     // Re-query each Tab: button visibility changes between overlay phases.
     var f = visibleFocusable();
     if (f.length === 0) { ev.preventDefault(); return; }
@@ -1953,36 +2009,34 @@ var openBlockingModal = function (overlayEl, opts) {
     }
   }
   function release() {
-    if (_activeBlockingModal !== trap) return;
+    var at = _modalStack.indexOf(trap);
+    if (at === -1) return;
     document.removeEventListener("keydown", onKey, true);
     overlayEl.removeEventListener("click", onClick);
-    _activeBlockingModal = null;
-    if (_activeModalRoot === overlayEl) _activeModalRoot = null;
-    if (prevFocus && prevFocus.focus) prevFocus.focus();
+    _modalStack.splice(at, 1);
+    // Closed underneath another dialog: that one returns focus instead.
+    if (_modalStack[at]) _modalStack[at].prevFocus = trap.prevFocus;
+    else if (trap.prevFocus && trap.prevFocus.focus) trap.prevFocus.focus();
   }
 
-  var trap = { el: overlayEl, opts: opts, release: release };
+  var trap = { el: overlayEl, opts: opts, prevFocus: document.activeElement, release: release };
   document.addEventListener("keydown", onKey, true);
   if (opts.onBackdropClick) overlayEl.addEventListener("click", onClick);
-  if (opts.trapFocus) {
-    var initial = visibleFocusable();
-    var target = opts.initialFocus || initial[0];
-    if (target && target.focus) target.focus();
-  }
-  _activeBlockingModal = trap;
-  _activeModalRoot = overlayEl;
+  var target = opts.initialFocus || visibleFocusable()[0];
+  if (target && target.focus) target.focus();
+  _modalStack.push(trap);
   return trap;
 };
 
 var closeBlockingModal = function (overlayEl) {
-  if (_activeBlockingModal && _activeBlockingModal.el === overlayEl) {
-    _activeBlockingModal.release();
-  }
+  _modalStack.slice().forEach(function (trap) {
+    if (trap.el === overlayEl) trap.release();
+  });
 };
 
 // hotkeys.js mutes page hotkeys on this; the palette refuses to steal an open modal's trap.
 var isBlockingModalOpen = function () {
-  return _activeBlockingModal !== null;
+  return _modalStack.length > 0;
 };
 
 // ---- Modal reveal / dismiss ----
@@ -2042,11 +2096,7 @@ var openPopModal = function (overlayEl, cardEl, opts) {
   popModalIn(overlayEl, cardEl);
   if (opts.modalOpen) document.body.classList.add("modal-open");
   if (opts.onEscape) {
-    openBlockingModal(overlayEl, {
-      onEscape: opts.onEscape,
-      trapFocus: true,
-      restoreFocus: true,
-    });
+    openBlockingModal(overlayEl, { onEscape: opts.onEscape });
   }
 };
 

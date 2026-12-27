@@ -96,6 +96,10 @@
     var st = _active;
     _active = null;
     st.cleanup();
+    // In a dialog, focus goes back to what opened the picker.
+    if (isBlockingModalOpen() && st.opts.anchor && st.root.contains(document.activeElement)) {
+      st.opts.anchor.focus();
+    }
     if (st.root.parentNode) st.root.parentNode.removeChild(st.root);
     var hex = _currentHex(st);
     // Commit on close so consumers relying only on onChange get the final value.
@@ -138,6 +142,7 @@
     hexInput.autocomplete = "off";
     hexInput.spellcheck = false;
     hexInput.maxLength = 7;
+    hexInput.setAttribute("aria-label", "Hex color");
     row.appendChild(preview);
     row.appendChild(hexInput);
     root.appendChild(row);
@@ -196,7 +201,8 @@
       if (opts.onChange) opts.onChange(_currentHex(st));
     });
     hexInput.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") close();
+      // preventDefault: Enter would press the anchor that close() focuses.
+      if (ev.key === "Enter") { ev.preventDefault(); close(); }
     });
 
     for (var i = 0; i < swatches.length; i++) {

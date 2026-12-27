@@ -803,6 +803,7 @@
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "scan-toggle-btn";
+    btn.setAttribute("aria-label", "Fast scan");
 
     var icon = iconMaskSpan("chevron-double-right", { className: "scan-toggle-icon" });
     btn.appendChild(icon);
@@ -810,6 +811,7 @@
     function updateState() {
       var isFast = state.scanMode === "fast";
       btn.classList.toggle("active", isFast);
+      btn.setAttribute("aria-pressed", isFast ? "true" : "false");
     }
     updateState();
     btn._updateScanState = updateState;
@@ -1660,7 +1662,6 @@
   function initRegionDrawing() { return SS.initRegionDrawing && SS.initRegionDrawing.apply(null, arguments); }
   function renderRegionChips() { return SS.renderRegionChips && SS.renderRegionChips.apply(null, arguments); }
   function updateRegionButtons() { return SS.updateRegionButtons && SS.updateRegionButtons.apply(null, arguments); }
-  function hideRegionNameModal() { return SS.hideRegionNameModal && SS.hideRegionNameModal.apply(null, arguments); }
   function invalidateOverlayRect() { return SS.invalidateOverlayRect && SS.invalidateOverlayRect.apply(null, arguments); }
   function cancelWandDrag() { return SS.cancelWandDrag && SS.cancelWandDrag.apply(null, arguments); }
   function cancelShapeDraw() { return SS.cancelShapeDraw && SS.cancelShapeDraw.apply(null, arguments); }
@@ -1783,8 +1784,7 @@
         hideToolInfoTooltip(true);
         state.activeWorkflow = tab.dataset.type;
         setStoredUIStateField("screenspace", "activeWorkflow", state.activeWorkflow);
-        qsa(".wf-tab").forEach(function (t) { t.classList.remove("active"); });
-        tab.classList.add("active");
+        markActiveTab(qsa(".wf-tab"), tab);
         renderWorkflowParams();
         updateRunButton();
         // Every selection path funnels through here; keep the category nav in sync.
@@ -2022,6 +2022,7 @@
       var glyph = chip.querySelector(".ss-cat-glyph");
       var text = chip.querySelector(".ss-cat-text");
       chip.classList.toggle("active", isActive);
+      chip.querySelector(".ss-cat-trigger").setAttribute("aria-current", isActive ? "true" : "false");
       // Glyph: active tool's icon, else the tool's on alwaysIcon chips, else the
       // category's.
       var glyphType = isActive ? active : (alwaysIcon ? tools[0] : null);
@@ -2040,7 +2041,9 @@
         if (text) text.textContent = cat;
       }
       chip.querySelectorAll(".ss-cat-item").forEach(function (item) {
-        item.classList.toggle("active", isActive && item.getAttribute("data-type") === active);
+        var isCurrent = isActive && item.getAttribute("data-type") === active;
+        item.classList.toggle("active", isCurrent);
+        item.setAttribute("aria-current", isCurrent ? "true" : "false");
       });
     });
   }
@@ -2094,6 +2097,7 @@
     var ctrl = el("div", "param-control");
     ctrl.appendChild(numberInput(inputId, min, max, def, step));
     slot.appendChild(ctrl);
+    labelFields(slot, "Interval (seconds)");
   }
 
   // ---- Single-tool parameter panels (impl in screenspace-params.js) ----
@@ -2692,12 +2696,6 @@
         updateRunButton();
       } else {
         consumed = false;
-      }
-      // The region-name modal never survives Escape, whatever else was cancelled.
-      var modal = qs("#regionNameModal");
-      if (modal && !modal.classList.contains("hidden")) {
-        hideRegionNameModal();
-        consumed = true;
       }
       // Stray tabbed focus falls to hotkeys.js's shared Escape fallback when nothing
       // claims it.

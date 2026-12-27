@@ -1134,6 +1134,9 @@
     overlay.id = "settingsOverlay";
 
     var panel = el("div", "settings-panel");
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-label", "Settings");
     overlay.appendChild(panel);
 
     // Left: the page list. Right: the active page under its own title.
@@ -1222,9 +1225,10 @@
     // Start in mouse mode; focus the list so arrow keys reach the nav listener.
     _navVisible = false;
     _navRow = null;
+    // No onEscape: fields, the recorder and confirms each claim Escape below.
+    openBlockingModal(_root);
+    // Already open means no trap restart, so focus the list here.
     if (_panelsEl) _panelsEl.focus();
-    // Set the active-modal root ourselves: this modal bypasses openBlockingModal (own Escape/focus).
-    setActiveModalRoot(_root);
 
     // Next frame: build in the backdrop blur and slide/scale the panel.
     requestAnimationFrame(function () {
@@ -1237,7 +1241,7 @@
     if (!_root || _root.classList.contains("hidden")) return;
     _closeConfirm();
     // Release the root now; showHints() keeps hints suppressed through the fade-out.
-    setActiveModalRoot(null);
+    closeBlockingModal(_root);
     // A hotkey recording capture-listener must never outlive the modal.
     _hkStopRecording();
     // The color popover lives on document.body and would outlive the modal.
@@ -2098,6 +2102,7 @@
         labelInput.autocomplete = "off";
         labelInput.value = entry.label || "";
         labelInput.placeholder = "Label";
+        labelInput.setAttribute("aria-label", "Label for " + key);
         labelInput.addEventListener("change", function () {
           var s = _findSetting(settingName);
           if (!s || !s.value || !s.value[key]) return;
@@ -2141,6 +2146,7 @@
     addLabel.className = "mark-cat-label";
     addLabel.autocomplete = "off";
     addLabel.placeholder = "New category label";
+    addLabel.setAttribute("aria-label", "New category label");
     addRow.appendChild(addLabel);
 
     var addColorValue = "#888888";
@@ -2462,10 +2468,8 @@
         tabBtn.setAttribute("data-hotkey", "settings.tab");
         tabBtn.setAttribute("data-hotkey-combo", String(j));
       }
-      if (name === _activeTab) {
-        tabBtn.classList.add("is-active");
-        tabBtn.setAttribute("aria-selected", "true");
-      }
+      if (name === _activeTab) tabBtn.classList.add("is-active");
+      tabBtn.setAttribute("aria-selected", name === _activeTab ? "true" : "false");
       tabBtn.addEventListener("click", _makeTabClickHandler(name));
       _tabsEl.appendChild(tabBtn);
 
@@ -2504,6 +2508,18 @@
     _resetNavCursor(true);
   }
 
+  // Arrow keys focus the row itself, so it carries the name and description too.
+  function _nameRow(row, s) {
+    var label = s.label || s.name;
+    labelFields(row, label);
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", label);
+    var desc = row.querySelector(".settings-label-desc");
+    if (!desc) return;
+    desc.id = "settingsDesc-" + s.name;
+    row.setAttribute("aria-describedby", desc.id);
+  }
+
   // Rows under group sub-headings, in order, with one note per graying switch.
   function _appendGroups(parent, items) {
     var groups = {};
@@ -2530,11 +2546,14 @@
       }
       for (var gii = 0; gii < gitems.length; gii++) {
         var gitem = gitems[gii];
-        if (gitem.type === "ai_switch") parent.appendChild(_buildAiSwitchRow(gitem));
-        else if (gitem.type === "agent_switch") parent.appendChild(_buildAgentSwitchRow(gitem));
-        else if (gitem.type === "collab_switch") parent.appendChild(_buildCollabSwitchRow(gitem));
-        else if (LIST_ROWS[gitem.type]) parent.appendChild(_buildListRow(gitem));
-        else parent.appendChild(_buildRow(gitem));
+        var row;
+        if (gitem.type === "ai_switch") row = _buildAiSwitchRow(gitem);
+        else if (gitem.type === "agent_switch") row = _buildAgentSwitchRow(gitem);
+        else if (gitem.type === "collab_switch") row = _buildCollabSwitchRow(gitem);
+        else if (LIST_ROWS[gitem.type]) row = _buildListRow(gitem);
+        else row = _buildRow(gitem);
+        _nameRow(row, gitem);
+        parent.appendChild(row);
       }
     }
   }
@@ -2595,7 +2614,7 @@
         b.setAttribute("aria-selected", "true");
       } else {
         b.classList.remove("is-active");
-        b.removeAttribute("aria-selected");
+        b.setAttribute("aria-selected", "false");
       }
     }
     var panels = _panelsEl.querySelectorAll(".settings-tab-panel");
@@ -2780,6 +2799,8 @@
     if (e.key !== "Escape") return;
     if (!_root || _root.classList.contains("hidden")) return;
     if (window.ClipgenColorPicker.isOpen()) return;
+    // A dialog opened over Settings closes first.
+    if (isBlockingModalOpen() && getActiveModalRoot() !== _root) return;
     e.preventDefault();
     // An open confirm closes first; the modal stays.
     if (_confirmEl) {

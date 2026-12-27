@@ -267,8 +267,6 @@
 
     overlay.classList.remove("hidden");
     openBlockingModal(overlay, {
-      trapFocus: true,
-      restoreFocus: true,
       onEscape: close,
       onBackdropClick: close,
     });

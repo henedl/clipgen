@@ -2783,8 +2783,8 @@
       cancelBtn.addEventListener("click", onCancel);
       confirmBtn.addEventListener("click", onConfirm);
       modal.classList.remove("hidden");
-      // Escape and backdrop click both cancel; no focus trap.
-      openBlockingModal(modal, { onEscape: onCancel, onBackdropClick: onCancel });
+      // Not the license link, which comes first when the model has one.
+      openBlockingModal(modal, { onEscape: onCancel, onBackdropClick: onCancel, initialFocus: cancelBtn });
     });
   }
 

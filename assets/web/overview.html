@@ -32,12 +32,12 @@
       <span id="ovStudyMeta"></span>
     </div>
     <nav class="subheader-tabs" role="tablist" aria-label="Overview tabs">
-      <button class="preview-tab active" type="button" role="tab" data-tab="metadata" data-hotkey="overview.tabMetadata">Metadata</button>
-      <button class="preview-tab" type="button" role="tab" data-tab="convergence" data-hotkey="overview.tabConvergence">Convergence</button>
-      <button class="preview-tab" type="button" role="tab" data-tab="reports" data-hotkey="overview.tabReports">Reports
+      <button class="preview-tab active" type="button" role="tab" aria-selected="true" data-tab="metadata" data-hotkey="overview.tabMetadata">Metadata</button>
+      <button class="preview-tab" type="button" role="tab" aria-selected="false" data-tab="convergence" data-hotkey="overview.tabConvergence">Convergence</button>
+      <button class="preview-tab" type="button" role="tab" aria-selected="false" data-tab="reports" data-hotkey="overview.tabReports">Reports
         <span class="cg-wip-badge" data-tooltip="The mini-report is a work in progress">WIP</span>
       </button>
-      <button class="preview-tab" type="button" role="tab" data-tab="investigate" data-hotkey="overview.tabInvestigate">Investigate</button>
+      <button class="preview-tab" type="button" role="tab" aria-selected="false" data-tab="investigate" data-hotkey="overview.tabInvestigate">Investigate</button>
     </nav>
     <div class="subheader-actions">
       <button id="ovRefresh" class="cg-btn cg-btn-bare cg-btn-sm" type="button" data-hotkey="global.refresh"
@@ -51,6 +51,7 @@
     </div>
   </header>
 
+  <main class="cg-contents">
   <!-- Convergence tab (overview-convergence.js renders into these) -->
   <div id="convergencePanel" class="hidden">
     <div id="convergenceControls" class="area-controls"></div>
@@ -67,6 +68,8 @@
 
   <!-- Investigate tab (overview-investigate.js renders into it wholesale) -->
   <div id="investigatePanel" class="hidden"></div>
+
+  </main>
 
   <div id="toast" class="toast hidden"></div>
 

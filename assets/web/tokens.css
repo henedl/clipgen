@@ -789,6 +789,11 @@ html.theme-switching::view-transition-new(root) {
 
 /* ---- Components ---- */
 
+/* Semantic wrapper (main, tablist) that adds no box of its own. */
+.cg-contents {
+  display: contents;
+}
+
 /* Visually-hidden text (keeps content in the a11y tree) */
 .sr-only {
   position: absolute;

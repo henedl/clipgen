@@ -188,9 +188,7 @@
         if (target === state.activeTab) return;
         state.activeTab = target;
         setStoredUIStateField("overview", "activeTab", target);
-        var allTabs = qsa(".preview-tab");
-        for (var j = 0; j < allTabs.length; j++) allTabs[j].classList.remove("active");
-        this.classList.add("active");
+        markActiveTab(qsa(".preview-tab"), this);
         syncTab(true);
       });
     }
@@ -206,8 +204,7 @@
     for (var i = 0; i < tabs.length; i++) {
       if (tabs[i].dataset.tab === stored) {
         state.activeTab = stored;
-        for (var k = 0; k < tabs.length; k++) tabs[k].classList.remove("active");
-        tabs[i].classList.add("active");
+        markActiveTab(tabs, tabs[i]);
         return;
       }
     }

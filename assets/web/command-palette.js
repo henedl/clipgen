@@ -46,9 +46,8 @@
  * true }), and the cross-page participant jumps from setParticipants.
  *
  * The overlay lifecycle rides openBlockingModal (utils.js): Escape, Tab trap,
- * backdrop click, restore-focus. Because openBlockingModal is a singleton,
- * open() bails while another overlay is up (body.modal-open for the settings
- * modal, isBlockingModalOpen() for everything that holds the shared trap).
+ * backdrop click, restore-focus. The palette acts on the page, so open() bails
+ * while a dialog is up (isBlockingModalOpen(), or body.modal-open mid-fade).
  */
 
 (function () {
@@ -580,7 +579,7 @@
 
   function open() {
     if (isOpen) return;
-    // Never steal an existing trap. Settings sets body.modal-open only; Studio/Transcripts dialogs use openBlockingModal only.
+    // Never steal an open dialog's focus trap.
     if (document.body.classList.contains("modal-open")) return;
     if (isBlockingModalOpen()) return;
     if (!els) buildDom();
@@ -591,8 +590,6 @@
     els.overlay.classList.remove("hidden");
     render();
     openBlockingModal(els.overlay, {
-      trapFocus: true,
-      restoreFocus: true,
       onEscape: close,
       onBackdropClick: close,
     });

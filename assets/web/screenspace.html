@@ -56,7 +56,7 @@
           </div>
           <div class="ss-info-block">
             <div class="ss-info-label">Notes</div>
-            <textarea id="ssInfoNotes" class="ss-info-notes" rows="4" spellcheck="false" autocomplete="off" placeholder="Notes for this participant&hellip;"></textarea>
+            <textarea id="ssInfoNotes" aria-label="Notes for this participant" class="ss-info-notes" rows="4" spellcheck="false" autocomplete="off" placeholder="Notes for this participant&hellip;"></textarea>
           </div>
           <section id="ssInfoIssuesBlock" class="ss-info-section hidden" data-section="issues">
             <button class="ss-info-section-header" type="button" aria-expanded="true">
@@ -145,7 +145,7 @@
           <canvas id="playheadCanvas"></canvas>
         </div>
         <div id="timelineSeek">
-          <input id="timestampInput" type="text" placeholder="0:00" spellcheck="false" autocomplete="off">
+          <input id="timestampInput" aria-label="Time" type="text" placeholder="0:00" spellcheck="false" autocomplete="off">
           <div id="timelineStepBtns">
             <button id="framePrev" class="btn btn-small btn-icon" data-hotkey="transport.seekBack" title="Step back 5s — hold Shift for 1s"></button>
             <button id="frameNext" class="btn btn-small btn-icon" data-hotkey="transport.seekFwd" title="Step forward 5s — hold Shift for 1s"></button>
@@ -153,8 +153,8 @@
         </div>
       </div>
       <div id="timelineControls">
-        <button id="zoomInBtn" class="btn btn-small btn-icon"></button>
-        <button id="zoomOutBtn" class="btn btn-small btn-icon"></button>
+        <button id="zoomInBtn" aria-label="Zoom in" class="btn btn-small btn-icon"></button>
+        <button id="zoomOutBtn" aria-label="Zoom out" class="btn btn-small btn-icon"></button>
         <button id="amplitudeGraphBtn" class="btn btn-small btn-icon" title="Toggle amplitude graph" aria-label="Toggle amplitude graph"><span class="amplitude-btn-icon"></span></button>
         <span class="timeline-sep"></span>
         <button id="setInBtn" class="btn btn-small" data-hotkey="screenspace.setIn" title="Set in marker">Set In</button>
@@ -176,60 +176,60 @@
   <div id="bottomPanel">
   <!-- Bottom: workflow, run row, preview + task queue + results -->
     <section id="workflowSection">
-      <div id="workflowTabs">
-        <button class="wf-tab" data-type="multitool">
+      <div id="workflowTabs" role="tablist" aria-label="Tools">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="multitool">
           <span class="ss-task-icon ss-task-icon--multitool"></span>
           Multitool
         </button>
-        <button class="wf-tab active" data-type="color">
+        <button class="wf-tab active" role="tab" aria-selected="true" data-type="color">
           <span class="ss-task-icon ss-task-icon--color"></span>
           Color
         </button>
-        <button class="wf-tab" data-type="change">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="change">
           <span class="ss-task-icon ss-task-icon--change"></span>
           Change
         </button>
-        <button class="wf-tab" data-type="similarity">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="similarity">
           <span class="ss-task-icon ss-task-icon--similarity"></span>
           Similarity
         </button>
-        <button class="wf-tab" data-type="text">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="text">
           <span class="ss-task-icon ss-task-icon--text"></span>
           Text
         </button>
-        <button class="wf-tab" data-type="numbers">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="numbers">
           <span class="ss-task-icon ss-task-icon--numbers"></span>
           Numbers
         </button>
-        <button class="wf-tab" data-type="timelapse">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="timelapse">
           <span class="ss-task-icon ss-task-icon--timelapse"></span>
           Timelapse
         </button>
-        <button class="wf-tab" data-type="template">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="template">
           <span class="ss-task-icon ss-task-icon--template"></span>
           Template
         </button>
-        <button class="wf-tab" data-type="shape">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="shape">
           <span class="ss-task-icon ss-task-icon--shape"></span>
           Shape
         </button>
-        <button class="wf-tab" data-type="flow">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="flow">
           <span class="ss-task-icon ss-task-icon--flow"></span>
           Motion
         </button>
-        <button class="wf-tab" data-type="scene">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="scene">
           <span class="ss-task-icon ss-task-icon--scene"></span>
           Scene
         </button>
-        <button class="wf-tab" data-type="inactivity">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="inactivity">
           <span class="ss-task-icon ss-task-icon--inactivity"></span>
           Inactivity
         </button>
-        <button class="wf-tab" data-type="boundary">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="boundary">
           <span class="ss-task-icon ss-task-icon--boundary"></span>
           Screen changes
         </button>
-        <button class="wf-tab" data-type="attention">
+        <button class="wf-tab" role="tab" aria-selected="false" data-type="attention">
           <span class="ss-task-icon ss-task-icon--attention"></span>
           Attention
         </button>
@@ -239,7 +239,7 @@
            when #workflowSection has .ss-grouped-tools. -->
       <div id="workflowCategories" class="ss-cat-nav" aria-hidden="true"></div>
       <div id="workflowActionRow">
-        <button id="toolInfoBtn" class="tool-info-btn"><span class="ss-task-icon ss-task-icon--info"></span></button>
+        <button id="toolInfoBtn" aria-label="About this tool" class="tool-info-btn"><span class="ss-task-icon ss-task-icon--info"></span></button>
         <div id="runParticipantPicker" class="run-picker-wrap"></div>
         <div id="workflowIntervalSlot" data-param="interval"></div>
         <div id="runRegionPicker" class="run-picker-wrap"></div>
@@ -255,24 +255,26 @@
     </section>
     <div id="rightPane">
       <div id="rightPaneTabs">
-        <button class="rp-tab active" data-tab="preview" type="button">
+        <div class="cg-contents" role="tablist" aria-label="Side panel">
+        <button class="rp-tab active" role="tab" aria-selected="true" data-tab="preview" type="button">
           <span class="rp-tab-icon rp-tab-icon-preview"></span>
           <span class="rp-tab-label">Preview</span>
         </button>
         <span class="rp-tab-sep">/</span>
-        <button class="rp-tab" data-tab="queue" type="button">
+        <button class="rp-tab" role="tab" aria-selected="false" data-tab="queue" type="button">
           <span class="rp-tab-icon rp-tab-icon-queue"></span>
           <span class="rp-tab-label">Task Queue</span>
           <span class="rp-tab-count" id="taskCount">(0)</span>
         </button>
         <span class="rp-tab-sep">/</span>
-        <button class="rp-tab" data-tab="results" type="button">
+        <button class="rp-tab" role="tab" aria-selected="false" data-tab="results" type="button">
           <span class="rp-tab-icon rp-tab-icon-results"></span>
           <span class="rp-tab-label">Results</span>
           <span class="rp-tab-count" id="resultCount"></span>
           <span class="rp-tab-crumb" id="resultsTabCrumb"></span>
           <span class="rp-tab-chevron"></span>
         </button>
+        </div>
         <div class="rp-tab-actions hidden" data-for="queue">
           <button id="taskFilterDoneBtn" class="panel-header-btn task-filter-btn" title="Show completed" data-filter="completed"></button>
           <button id="taskFilterFailedBtn" class="panel-header-btn task-filter-btn" title="Show failed" data-filter="failed"></button>
@@ -280,7 +282,7 @@
         </div>
         <div class="rp-tab-actions hidden" data-for="results" id="resultsActions">
           <div id="certaintyCutoffWrap" class="rp-certainty-wrap hidden">
-            <input type="range" id="certaintyCutoff" min="0" max="100" value="0" step="1" class="rp-certainty-slider">
+            <input type="range" id="certaintyCutoff" aria-label="Minimum certainty" min="0" max="100" value="0" step="1" class="rp-certainty-slider">
           </div>
           <button id="showExcludedBtn" class="rp-icon-btn active" type="button" aria-label="Show excluded">
             <span class="rp-icon-btn-icon rp-icon-eye"></span>

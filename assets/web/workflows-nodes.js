@@ -137,6 +137,7 @@
       if (WF.refreshValidation) WF.refreshValidation();
     });
     row.appendChild(sel);
+    labelFields(row, "Detector");
     wrap.appendChild(row);
     wrap.appendChild(body);
     renderBody();
@@ -293,6 +294,7 @@
         var next = buildParamControl(node, spec, store);
         row.replaceChild(next, control);
         control = next;
+        labelFields(row, spec.label || spec.name);
         WF.scheduleSave();
         if (WF.refreshValidation) WF.refreshValidation();
         syncReset();
@@ -303,6 +305,7 @@
     }
     row.appendChild(head);
     row.appendChild(control);
+    labelFields(row, spec.label || spec.name);
     syncReset();
     return {
       row: row,
@@ -520,6 +523,7 @@
       WF.scheduleSave();
       rerender(); // body fields differ per type
     });
+    typeSel.setAttribute("aria-label", "Step type");
     head.appendChild(typeSel);
 
     // Steps after the first carry a chain logic (AND / NOT).
@@ -530,6 +534,7 @@
         step.logic = logicSel.value;
         WF.scheduleSave();
       });
+      logicSel.setAttribute("aria-label", "Step logic");
       head.appendChild(logicSel);
     }
 
@@ -705,6 +710,7 @@
       node.disabled ? "Un-mute (run this node)" : "Mute (skip this node + downstream)",
     );
     mute.setAttribute("role", "button");
+    mute.setAttribute("aria-label", mute.getAttribute("data-tooltip"));
     // Stop the mousedown reaching the canvas's delegated drag/select handler.
     mute.addEventListener("mousedown", function (e) {
       e.stopPropagation();
