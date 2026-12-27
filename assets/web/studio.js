@@ -521,9 +521,7 @@
         if (_kbRegion) kbClearCursor();
         state.activePreviewTab = target;
         setStoredUIStateField("studio", "activeTab", target);
-        var allTabs = qsa(".preview-tab");
-        for (var j = 0; j < allTabs.length; j++) allTabs[j].classList.remove("active");
-        this.classList.add("active");
+        markActiveTab(qsa(".preview-tab"), this);
         syncPreviewTab(true);
       });
     }
@@ -547,8 +545,7 @@
     _previewTabRestored = true;
     if (stored === state.activePreviewTab) return;
     state.activePreviewTab = stored;
-    for (var k = 0; k < tabs.length; k++) tabs[k].classList.remove("active");
-    match.classList.add("active");
+    markActiveTab(tabs, match);
     syncPreviewTab(false);
   }
 
@@ -3149,7 +3146,7 @@
     noBtn.addEventListener("click", handleNo);
     _confirmCleanup = cleanup;
     // Escape cancels (same as No / backdrop click).
-    openBlockingModal(confirmEl, { onEscape: handleNo, trapFocus: true, restoreFocus: true });
+    openBlockingModal(confirmEl, { onEscape: handleNo });
   }
 
   function hideConfirm() {

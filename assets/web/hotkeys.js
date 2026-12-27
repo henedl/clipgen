@@ -742,6 +742,7 @@
   function buildSheet() {
     var overlay = el("div", "hk-overlay hidden");
     var panel = el("div", "hk-panel");
+    panel.tabIndex = -1;
     var header = el("div", "hk-header");
     header.appendChild(el("h2", "", "Keyboard shortcuts"));
     var close = el("button", "hk-close", "×");
@@ -818,7 +819,8 @@
     openBlockingModal(_sheetEl, {
       onEscape: closeCheatsheet,
       onBackdropClick: closeCheatsheet,
-      restoreFocus: true
+      // Not the close button: a key opened this, so it would draw a ring.
+      initialFocus: _sheetEl.querySelector(".hk-panel")
     });
   }
 

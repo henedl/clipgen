@@ -661,6 +661,7 @@
       input = document.createElement("input");
       input.type = "text";
       input.className = "wf-dialog-input";
+      input.setAttribute("aria-label", opts.title || "Name");
       input.autocomplete = "off";
       input.value = opts.initial || "";
       form.appendChild(input);
@@ -691,8 +692,6 @@
     }
     overlay.classList.remove("hidden");
     openBlockingModal(overlay, {
-      trapFocus: true, // the input (when present) is first, so it gets focus
-      restoreFocus: true,
       onEscape: close,
       onBackdropClick: close,
     });

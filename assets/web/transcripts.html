@@ -26,7 +26,7 @@
     <div id="trSubheader">
       <div class="subheader-left">
         <div id="headerSearch">
-          <input id="searchInput" type="text" placeholder="Search across all transcripts..." autocomplete="off" data-hotkey="global.search">
+          <input id="searchInput" aria-label="Search across all transcripts" type="text" placeholder="Search across all transcripts..." autocomplete="off" data-hotkey="global.search">
           <!-- Match count and Mark All live in the dropdown's own header, not
                beside the input: in the subheader row they squeezed the input as
                soon as you typed and overlapped the Corrections button. Keeping
@@ -288,9 +288,9 @@
         <h4>Corrections</h4>
         <p class="dict-hint">Rewrites text in transcripts you already have.</p>
         <div id="addCorrectionForm" class="correction-form">
-          <input id="correctionFrom" type="text" placeholder="Original text" autocomplete="off">
+          <input id="correctionFrom" aria-label="Original text" type="text" placeholder="Original text" autocomplete="off">
           <span class="correction-arrow">&rarr;</span>
-          <input id="correctionTo" type="text" placeholder="Corrected text" autocomplete="off">
+          <input id="correctionTo" aria-label="Corrected text" type="text" placeholder="Corrected text" autocomplete="off">
           <button id="addCorrectionBtn" class="btn btn-small">Add</button>
         </div>
         <div id="correctionsList"></div>
@@ -299,7 +299,7 @@
         <h4>Known terms</h4>
         <p class="dict-hint">Study vocabulary sent to the transcriber. Applies on the next run.</p>
         <div class="term-form">
-          <input id="termInput" type="text" placeholder="Product or feature name" autocomplete="off">
+          <input id="termInput" aria-label="Known term" type="text" placeholder="Product or feature name" autocomplete="off">
           <button id="addTermBtn" class="btn btn-small">Add</button>
         </div>
         <div id="termsList" class="term-chips"></div>
@@ -308,7 +308,7 @@
         <h4>Redaction terms</h4>
         <p class="dict-hint">Hidden wherever Redact is on. Kept out of the CSV and the global dictionary.</p>
         <div class="term-form">
-          <input id="redactTermInput" type="text" placeholder="Name or word to hide" autocomplete="off">
+          <input id="redactTermInput" aria-label="Redaction term" type="text" placeholder="Name or word to hide" autocomplete="off">
           <button id="addRedactTermBtn" class="btn btn-small">Add</button>
         </div>
         <div id="redactTermsList" class="term-chips"></div>
@@ -358,7 +358,7 @@
       <p id="redactForeverMessage" class="model-install-message"></p>
       <p id="redactForeverNote" class="model-install-message">Stored transcripts, summaries, clips and exports are rewritten. This cannot be undone. Audio and video keep the spoken words.</p>
       <div id="redactForeverForm" class="term-form">
-        <input id="redactForeverInput" type="text" autocomplete="off">
+        <input id="redactForeverInput" aria-label="Confirmation text" type="text" autocomplete="off">
       </div>
       <ul id="redactForeverUnfixed" class="redact-forever-unfixed hidden"></ul>
       <div class="model-install-actions">
@@ -472,7 +472,7 @@
   <!-- Mark popover (shared, repositioned per use) -->
   <div id="markPopover" class="mark-popover cg-menu hidden">
     <div class="mark-popover-categories"></div>
-    <input class="mark-popover-label" type="text" placeholder="Label (optional)" autocomplete="off">
+    <input class="mark-popover-label" type="text" aria-label="Mark label" placeholder="Label (optional)" autocomplete="off">
     <select class="mark-popover-severity" aria-label="Severity"></select>
     <button class="mark-popover-remove btn btn-small">Remove</button>
   </div>

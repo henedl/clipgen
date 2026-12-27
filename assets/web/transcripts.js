@@ -2783,7 +2783,7 @@
       cancelBtn.addEventListener("click", onCancel);
       confirmBtn.addEventListener("click", onConfirm);
       modal.classList.remove("hidden");
-      // Escape and backdrop click both cancel; no focus trap.
+      // Escape and backdrop click both cancel.
       openBlockingModal(modal, { onEscape: onCancel, onBackdropClick: onCancel });
     });
   }

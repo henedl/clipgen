@@ -101,7 +101,7 @@
       var modal = el("Modal");
       if (!modal) return;
       modal.classList.remove("hidden");
-      openBlockingModal(modal, { onEscape: close, onBackdropClick: close });
+      openBlockingModal(modal, { onEscape: close, onBackdropClick: close, initialFocus: el("Cancel") });
       renderProgress();
       // A run in flight owns the dialog's copy; only refresh the pickers when idle.
       if (run) return;

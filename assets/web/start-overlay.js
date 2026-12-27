@@ -2605,9 +2605,7 @@
         }
         close();
       },
-      trapFocus: true,
-      initialFocus: els.panel,
-      restoreFocus: true
+      initialFocus: els.panel
     });
     // Default to the form; the desktop Help menu's "What's New…" passes "updates".
     setStartTab(tab || "open");

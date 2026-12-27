@@ -243,6 +243,7 @@
     hexInput.id = "paramColorHex";
     hexInput.className = "color-hex-input";
     hexInput.placeholder = "#000000";
+    hexInput.setAttribute("aria-label", paramLabel("color", "target_color"));
     hexInput.maxLength = 7;
     inputRow.appendChild(hexInput);
 
@@ -457,6 +458,8 @@
     var minInp = numberInput("paramNumMin", -999999, 999999, 0, 1);
     var maxInp = numberInput("paramNumMax", -999999, 999999, 100, 1);
     minInp.className = maxInp.className = "param-input-wide";
+    minInp.setAttribute("aria-label", "Range minimum");
+    maxInp.setAttribute("aria-label", "Range maximum");
     rangeCtrl.appendChild(minInp);
     rangeCtrl.appendChild(el("span", "param-value", "\u2013"));
     var maxWrap = tagRow(el("span"), "numbers", "range_max");
@@ -749,6 +752,7 @@
       threshSlider.max = "1.00";
       threshSlider.step = "0.01";
       threshSlider.className = "scene-ref-thresh";
+      threshSlider.setAttribute("aria-label", "Threshold for " + ref.name);
       asPercent(threshSlider);
       var threshVal = el("span", "param-value", formatSliderValue(threshSlider, ref.threshold));
       rangeReadoutEdit(threshSlider, threshVal);
@@ -891,6 +895,11 @@
       _restoreColorTarget();
     }
     updateParamResetButtons();
+    // Not <label for>: a label click would then change the value.
+    qsa("#workflowParams .param-row").forEach(function (row) {
+      var label = row.querySelector(".param-label");
+      if (label) labelFields(row, label.firstChild.textContent);
+    });
   }
 
   // ---- Reset-to-default ----

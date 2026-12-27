@@ -66,9 +66,7 @@
   function setRightPaneTab(tab) {
     state.rightPaneTab = tab;
     setStoredUIStateField("screenspace", "rightPaneTab", tab);
-    qsa("#rightPaneTabs .rp-tab").forEach(function (b) {
-      b.classList.toggle("active", b.dataset.tab === tab);
-    });
+    markActiveTab(qsa("#rightPaneTabs .rp-tab"), qs('.rp-tab[data-tab="' + tab + '"]'));
     qsa("#rightPaneBody .rp-tab-panel").forEach(function (p) {
       p.classList.toggle("hidden", p.dataset.tab !== tab);
     });
@@ -529,9 +527,7 @@
   function restoreTaskToWorkflow(task) {
     // Switch workflow tab
     state.activeWorkflow = task.type;
-    qsa(".wf-tab").forEach(function (t) { t.classList.remove("active"); });
-    var targetTab = qs('.wf-tab[data-type="' + task.type + '"]');
-    if (targetTab) targetTab.classList.add("active");
+    markActiveTab(qsa(".wf-tab"), qs('.wf-tab[data-type="' + task.type + '"]'));
     // No .click() here, so mirror the tab into the category nav (late-bound).
     if (SS.syncToolCategoryNav) SS.syncToolCategoryNav();
 

@@ -356,6 +356,7 @@
         threshSlider.type = "range";
         threshSlider.min = "0.50"; threshSlider.max = "1.00"; threshSlider.step = "0.01";
         threshSlider.className = "scene-ref-thresh";
+        threshSlider.setAttribute("aria-label", "Threshold for " + ref.name);
         asPercent(threshSlider);
         var threshVal = el("span", "param-value", formatSliderValue(threshSlider, ref.threshold));
         rangeReadoutEdit(threshSlider, threshVal);
@@ -795,6 +796,7 @@
     var addRow = el("div", "multitool-add-row");
     var sel = document.createElement("select");
     sel.id = "mtAddTypeSelect";
+    sel.setAttribute("aria-label", "Step type");
     MULTITOOL_ALLOWED_TYPES.forEach(function (t) {
       var opt = document.createElement("option");
       opt.value = t; opt.textContent = toolLabel(t);

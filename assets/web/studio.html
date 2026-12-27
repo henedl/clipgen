@@ -26,12 +26,12 @@
       <span id="studyName"></span>
       <span id="versionInfo"></span>
     </div>
-    <div class="subheader-tabs" role="tablist">
-      <button class="preview-tab active" data-tab="sheet" data-hotkey="studio.selectTab" data-hotkey-combo="0">Sheet</button>
-      <button class="preview-tab hidden" data-tab="intake" data-hotkey="studio.selectTab" data-hotkey-combo="1"><span id="intakeTabDot" class="tab-status-dot hidden" aria-hidden="true"></span>Screenspace Intake <span id="intakeTabBadge" class="intake-tab-badge hidden">0</span></button>
-      <button class="preview-tab hidden" data-tab="transcript-intake" data-hotkey="studio.selectTab" data-hotkey-combo="2"><span id="trIntakeTabDot" class="tab-status-dot hidden" aria-hidden="true"></span>Transcript Intake <span id="trIntakeTabBadge" class="intake-tab-badge hidden">0</span></button>
-      <button class="preview-tab hidden" data-tab="composer-intake" data-hotkey="studio.selectTab" data-hotkey-combo="3">Composer Intake <span id="coIntakeTabBadge" class="intake-tab-badge hidden">0</span></button>
-      <button class="preview-tab hidden" data-tab="mindnode-intake" data-hotkey="studio.selectTab" data-hotkey-combo="4">MindNode Intake <span id="mnIntakeTabBadge" class="intake-tab-badge hidden">0</span></button>
+    <div class="subheader-tabs" role="tablist" aria-label="Studio tabs">
+      <button class="preview-tab active" role="tab" aria-selected="true" data-tab="sheet" data-hotkey="studio.selectTab" data-hotkey-combo="0">Sheet</button>
+      <button class="preview-tab hidden" role="tab" aria-selected="false" data-tab="intake" data-hotkey="studio.selectTab" data-hotkey-combo="1"><span id="intakeTabDot" class="tab-status-dot hidden" aria-hidden="true"></span>Screenspace Intake <span id="intakeTabBadge" class="intake-tab-badge hidden">0</span></button>
+      <button class="preview-tab hidden" role="tab" aria-selected="false" data-tab="transcript-intake" data-hotkey="studio.selectTab" data-hotkey-combo="2"><span id="trIntakeTabDot" class="tab-status-dot hidden" aria-hidden="true"></span>Transcript Intake <span id="trIntakeTabBadge" class="intake-tab-badge hidden">0</span></button>
+      <button class="preview-tab hidden" role="tab" aria-selected="false" data-tab="composer-intake" data-hotkey="studio.selectTab" data-hotkey-combo="3">Composer Intake <span id="coIntakeTabBadge" class="intake-tab-badge hidden">0</span></button>
+      <button class="preview-tab hidden" role="tab" aria-selected="false" data-tab="mindnode-intake" data-hotkey="studio.selectTab" data-hotkey-combo="4">MindNode Intake <span id="mnIntakeTabBadge" class="intake-tab-badge hidden">0</span></button>
     </div>
     <div class="subheader-actions">
       <!-- Tab-aware: syncPreviewTab() swaps the title, refreshActiveTab() the action. -->
@@ -45,6 +45,7 @@
     </div>
   </div>
 
+  <main class="cg-contents">
   <section id="sheetPreview">
   <!-- Sheet + preview tabs (screenspace/transcript/composer intake) -->
 
@@ -88,7 +89,7 @@
         <button id="intakeReelAllBtn" class="cg-btn cg-btn-solid cg-btn-sm" disabled data-tooltip="Add every listed event to the reel"><span>Add all to Reel</span></button>
       </div>
       <div class="intake-filters">
-        <input id="intakeFilterSearch" type="text" placeholder="Search events&#x2026;" class="intake-filter-search" autocomplete="off">
+        <input id="intakeFilterSearch" aria-label="Search events" type="text" placeholder="Search events&#x2026;" class="intake-filter-search" autocomplete="off">
         <div id="intakeDetectorPills" class="intake-chip-row"></div>
         <div id="intakeFilterParticipants" class="intake-chip-row"></div>
       </div>
@@ -105,7 +106,7 @@
         <button id="trIntakeReelAllBtn" class="cg-btn cg-btn-solid cg-btn-sm" disabled data-tooltip="Add every listed mark to the reel"><span>Add all to Reel</span></button>
       </div>
       <div class="intake-filters">
-        <input id="trIntakeFilterSearch" type="text" placeholder="Search transcript&#x2026;" class="intake-filter-search" autocomplete="off">
+        <input id="trIntakeFilterSearch" aria-label="Search transcript" type="text" placeholder="Search transcript&#x2026;" class="intake-filter-search" autocomplete="off">
         <div id="trIntakeCategoryPills" class="intake-chip-row"></div>
         <div id="trIntakeSeverityPills" class="intake-chip-row"></div>
         <div id="trIntakeFilterParticipants" class="intake-chip-row"></div>
@@ -121,7 +122,7 @@
         <button id="coIntakeReelAllBtn" class="cg-btn cg-btn-solid cg-btn-sm" disabled data-tooltip="Add every listed cut to the reel"><span>Add all to Reel</span></button>
       </div>
       <div class="intake-filters">
-        <input id="coIntakeFilterSearch" type="text" placeholder="Search cuts&#x2026;" class="intake-filter-search" autocomplete="off">
+        <input id="coIntakeFilterSearch" aria-label="Search cuts" type="text" placeholder="Search cuts&#x2026;" class="intake-filter-search" autocomplete="off">
         <div id="coIntakeTypePills" class="intake-chip-row"></div>
         <div id="coIntakeFilterParticipants" class="intake-chip-row"></div>
       </div>
@@ -136,7 +137,7 @@
         <button id="mnIntakeReelAllBtn" class="cg-btn cg-btn-solid cg-btn-sm" disabled data-tooltip="Add every listed note to the reel"><span>Add all to Reel</span></button>
       </div>
       <div class="intake-filters">
-        <input id="mnIntakeFilterSearch" type="text" placeholder="Search notes&#x2026;" class="intake-filter-search" autocomplete="off">
+        <input id="mnIntakeFilterSearch" aria-label="Search notes" type="text" placeholder="Search notes&#x2026;" class="intake-filter-search" autocomplete="off">
         <div id="mnIntakeCategoryPills" class="intake-chip-row"></div>
         <div id="mnIntakeFilterParticipants" class="intake-chip-row"></div>
       </div>
@@ -166,7 +167,7 @@
         <!-- Intentional inline SVG (icon convention exception): animated loading spinner (animateTransform), not an icon. -->
         <svg id="artifactsSpinner" class="title-spinner bs-spinner" width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" opacity="0.25"/><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="20 15" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 7 7" to="360 7 7" dur="0.7s" repeatCount="indefinite"/></circle></svg>
         <span id="generateProgress" class="generate-progress hidden cg-mono" aria-live="polite"></span>
-        <select id="artifactFormat" class="bs-select" data-tooltip="Output format: video clip, screenshot, or animated GIF">
+        <select id="artifactFormat" aria-label="Output format" class="bs-select" data-tooltip="Output format: video clip, screenshot, or animated GIF">
           <option value="clip">Clip (.mp4)</option>
           <option value="screen">Screenshot (.png)</option>
           <option value="gif">GIF (.gif)</option>
@@ -174,7 +175,7 @@
         <label id="titlecardGroup" class="titlecard-group" data-tooltip="Prepend a title card (study, participant, description) to each clip">
           <input id="titlecardEnabled" type="checkbox">
           <span class="titlecard-label-text">Titlecards</span>
-          <input id="titlecardDuration" type="number" min="1" step="1" value="2"
+          <input id="titlecardDuration" aria-label="Title card duration (seconds)" type="number" min="1" step="1" value="2"
                  class="titlecard-duration-input bs-input" data-tooltip="Title card duration (seconds)">
           <span class="titlecard-label-unit">s</span>
         </label>
@@ -240,6 +241,8 @@
   </div>
 
   </div>
+
+  </main>
 
   <div id="logOverlay" class="cg-modal-overlay cg-modal-veil hidden">
     <div class="log-panel" role="dialog" aria-modal="true" aria-labelledby="logTitle">

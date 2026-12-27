@@ -23,7 +23,7 @@
  * screenspace-timeline.js (SS.invalidateOverlayRect) and screenspace-tasks.js
  * (SS.renderRegionChips / SS.updateRegionButtons). The hub keeps same-named
  * delegators for initRegionDrawing / renderRegionChips / updateRegionButtons /
- * hideRegionNameModal / invalidateOverlayRect.
+ * invalidateOverlayRect.
  */
 
 (function () {
@@ -1042,11 +1042,6 @@
 
     qs("#regionNameInput").addEventListener("keydown", function (e) {
       if (e.key === "Enter") qs("#regionNameSave").click();
-      if (e.key === "Escape") {
-        // Stop the page Escape cascade, else cancelling the prompt also discards the pending region.
-        e.stopPropagation();
-        hideRegionNameModal();
-      }
     });
 
     var chipsEl = qs("#regionChips");
@@ -1054,11 +1049,8 @@
     chipsEl.addEventListener("scroll", updateRegionChipsOverflow);
   }
 
-  var _regionNameModalPrevFocus = null;
-
   function showRegionNameModal() {
     var r = state.pendingRegion;
-    _regionNameModalPrevFocus = document.activeElement;
     qs("#regionNameInput").value = "";
     qs("#regionDescInput").value = "";
     var coordsText = r ? (r.x + ", " + r.y + " \u2014 " + r.w + "\u00d7" + r.h + " px") : "";
@@ -1066,16 +1058,14 @@
       coordsText += " \u00b7 " + contoursTotalPoints(r.points) + " pts (" + (r.shape || "lasso") + ")";
     }
     qs("#regionCoords").textContent = coordsText;
-    qs("#regionNameModal").classList.remove("hidden");
-    qs("#regionNameInput").focus();
+    var modal = qs("#regionNameModal");
+    modal.classList.remove("hidden");
+    openBlockingModal(modal, { onEscape: hideRegionNameModal });
   }
 
   function hideRegionNameModal() {
     qs("#regionNameModal").classList.add("hidden");
-    if (_regionNameModalPrevFocus && typeof _regionNameModalPrevFocus.focus === "function") {
-      try { _regionNameModalPrevFocus.focus(); } catch (_) {}
-    }
-    _regionNameModalPrevFocus = null;
+    closeBlockingModal(qs("#regionNameModal"));
   }
 
   // Shift-clicked merge set; the active region is the target. renderRegionChips prunes stale names.
@@ -1233,5 +1223,4 @@
   SS.refreshRegionUi = refreshRegionUi;
   SS.computeLabelRect = computeLabelRect;
   SS.invalidateOverlayRect = invalidateOverlayRect;
-  SS.hideRegionNameModal = hideRegionNameModal;
 })();
