@@ -5876,6 +5876,20 @@ def test_api_timeline_viewer_follows_changed_sheet_times(client, monkeypatch, tm
     ]
 
 
+def test_api_timeline_viewer_drops_a_removed_time(client, monkeypatch, tmp_path):
+    """A time deleted from the sheet takes its old clip out of the log for good."""
+    times = [{"start": 60, "end": 90}, {"start": 200, "end": 210}]
+    cuts, _ = _build_viewer_over_trims(
+        client, monkeypatch, tmp_path, "3:20-3:30", times, {}
+    )
+    assert len(cuts) == 1
+    assert [(a["start"], a["end"]) for a in server._generated_artifacts] == [(200, 210)]
+    assert not (tmp_path / "trim0.mp4").exists()
+    assert not (tmp_path / "trim1.mp4").exists()
+    assert client.post("/studio/api/timeline-viewer", json={}).get_json()["ok"]
+    assert len(cuts) == 1
+
+
 def test_save_manifest_puts_a_remade_clip_last(monkeypatch, tmp_path):
     """Studio reads a cell's trim from its newest record."""
     import viewer

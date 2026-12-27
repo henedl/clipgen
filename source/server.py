@@ -1787,7 +1787,7 @@ def api_timeline_viewer() -> FlaskResponse:
 
         # Reuse clips whose spans already exist; re-cutting would unlink files the Log shows.
         reused: list[dict[str, Any]] = []
-        to_cut: list[Any] = []
+        to_cut: list[tuple[Any, list[dict[str, Any]]]] = []
         for clip in clips_list:
             files.prepare_clip(clip)
         _apply_time_overrides(clips_list, req.get("overrides") or {})
@@ -1802,11 +1802,11 @@ def api_timeline_viewer() -> FlaskResponse:
             if existing and Counter((a["start"], a["end"]) for a in existing) == wanted:
                 reused.extend(existing)
             else:
-                to_cut.append(clip)
+                to_cut.append((clip, existing))
 
         generated, artifacts = (
             pipeline.process_clips(
-                to_cut,
+                [clip for clip, _ in to_cut],
                 output_format="clip",
                 cancel_flag=cancel_flag,
             )
@@ -1840,7 +1840,15 @@ def api_timeline_viewer() -> FlaskResponse:
             _discard_artifact_files(artifacts)
             return refused("cancelled", cancelled=True)
 
-        _extend_generated_artifacts(artifacts)
+        # A cell with a failed segment keeps its old clips.
+        cut = Counter((a.get("cellRow"), a.get("cellCol")) for a in artifacts)
+        stale = [
+            a
+            for clip, existing in to_cut
+            if cut[clip["cell"].row, clip["cell"].col] == len(clip.get("times") or [])
+            for a in existing
+        ]
+        _extend_generated_artifacts(artifacts, stale)
         artifacts = reused + artifacts
 
         study = artifacts[0].get("study", "")
