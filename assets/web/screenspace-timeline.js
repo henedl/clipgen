@@ -789,7 +789,7 @@
     } else if (hit.task.type === "numbers" && r.number_found !== undefined) {
       details.appendChild(el("span", "", "Found: " + r.number_found));
       if (r.confidence !== undefined) details.appendChild(el("span", "", "Confidence: " + (r.confidence * 100).toFixed(0) + "%"));
-    } else if (hit.task.type === "template" && r.best_score !== undefined) {
+    } else if ((hit.task.type === "template" || hit.task.type === "shape") && r.best_score !== undefined) {
       details.appendChild(el("span", "", "Score: " + (r.best_score * 100).toFixed(1) + "%"));
       if (r.match_count !== undefined) details.appendChild(el("span", "", "Matches: " + r.match_count));
     } else if (hit.task.type === "flow" && r.magnitude !== undefined) {
