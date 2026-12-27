@@ -20,6 +20,8 @@
   "use strict";
 
   var QUEUE_STORAGE_KEY = "clipgen-studio-queues";
+  // Output folder and spreadsheet, hashed by the server.
+  var QUEUE_PROJECT = document.documentElement.dataset.project;
 
   // Clustering lives in intake-cluster.js so Overview can share it.
   var clusterIntakeEvents = window.ClipgenIntakeCluster.clusterIntakeEvents;
@@ -610,6 +612,7 @@
   function saveQueues() {
     try {
       sessionStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify({
+        project: QUEUE_PROJECT,
         artifactQueue: state.artifactQueue,
         reelQueue: state.reelQueue,
       }));
@@ -655,6 +658,8 @@
       var raw = sessionStorage.getItem(QUEUE_STORAGE_KEY);
       if (!raw) return;
       var saved = JSON.parse(raw);
+      // Its rows would cut other clips in this project's sheet.
+      if (saved.project !== QUEUE_PROJECT) return;
       if (saved.artifactQueue) state.artifactQueue = saved.artifactQueue;
       if (saved.reelQueue) state.reelQueue = saved.reelQueue;
     } catch (_) { /* ignore parse errors */ }
@@ -702,7 +707,7 @@
           updateArtifactFormatLabels();
           state.sheetData = data;
           renderHeader();
-          // Not loadManifestState: its render would save the queues before a restore.
+          // Not loadManifestState: it matches clips to sheet rows.
           apiGet("api/manifest")
             .then(function (m) { appendUnique(state.generatedReels, m.reels || []); })
             .catch(function () {});
@@ -748,10 +753,9 @@
         if (tcGroup && qs("#artifactFormat").value === "clip") {
           tcGroup.classList.remove("hidden");
         }
-        // Seed queues once per page: on Refresh the live queues are the truth.
+        // Re-queue generated clips once per page: on Refresh the live queues are the truth.
         var firstLoad = !state.queuesSeeded;
         state.queuesSeeded = true;
-        if (firstLoad) restoreQueues();
         if (state.artifactQueue.length > 0 || state.reelQueue.length > 0) {
           renderArtifactQueue();
           renderReelQueue();
@@ -3644,6 +3648,8 @@
     loadStoredBottomHeight();
     initBottomPanelDivider();
     populateSheetSkeleton();
+    // Before any request: every queue render saves.
+    restoreQueues();
     loadSheetData();
     loadStashes();
     loadArtifactStashes();

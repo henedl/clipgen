@@ -1,7 +1,11 @@
 """Static regression checks for Studio frontend sources."""
 
+import json
+
+import pytest
+
+from _frontend_source import NODE, concat_js, node_eval, read, slice_between
 from _frontend_source import WEB as _WEB
-from _frontend_source import concat_js
 
 STUDIO_CSS = _WEB / "studio.css"
 STUDIO_HTML = _WEB / "studio.html"
@@ -386,3 +390,49 @@ def test_queue_cards_do_not_bind_per_card_listeners() -> None:
     bind = src[bind_start : src.index("\n  function ", bind_start + 1)]
     assert "queue-card-remove" in bind
     assert "dragstart" in bind
+
+
+_BOOT_STUBS = """
+var noop = function () {}, boot;
+var saved = JSON.stringify({project: "a", artifactQueue: [{row: 6}], reelQueue: [{row: 7}, {row: 8}]});
+var page = {
+  JSON: JSON, QUEUE_STORAGE_KEY: "q", QUEUE_PROJECT: PROJECT, state: {artifactQueue: [], reelQueue: []},
+  sessionStorage: {getItem: function () { return saved; }, setItem: function (k, v) { saved = v; }},
+  document: {addEventListener: function (type, fn) { if (type === "DOMContentLoaded") boot = fn; }},
+  window: {ClipgenStartOverlay: {launchLoad: {then: function (fn) { fn(); }}}},
+  createPoller: function (poll) { return {start: poll}; },
+};
+// Every other name the page uses does nothing, so the sheet never answers.
+var scope = new Proxy(page, {
+  has: function () { return true; },
+  get: function (t, k) { return k === Symbol.unscopables ? undefined : k in t ? t[k] : noop; },
+});
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+@pytest.mark.parametrize(("project", "kept"), [("a", [1, 2]), ("b", [0, 0])])
+def test_reload_keeps_saved_queues(project: str, kept: list[int]) -> None:
+    """An early redraw must not empty them; another project must not get them."""
+    hub = read("studio.js")
+    page = "\n".join(
+        [
+            slice_between(hub, "  function saveQueues()", "  // Artifact-queue cells"),
+            slice_between(
+                hub, "  function restoreQueues()", "  function populateSheet"
+            ),
+            "function pollComposerIntake() { saveQueues(); }",
+            slice_between(
+                hub,
+                '  document.addEventListener("DOMContentLoaded"',
+                "  // Hub → studio-",
+            ),
+        ]
+    )
+    out = node_eval(
+        f"with (scope) {{ {page} }}",
+        "boot(); console.log(saved);",
+        f"var PROJECT = {json.dumps(project)};" + _BOOT_STUBS,
+    )
+    queues = json.loads(out[0])
+    assert [len(queues["artifactQueue"]), len(queues["reelQueue"])] == kept
