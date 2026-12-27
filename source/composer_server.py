@@ -69,6 +69,7 @@ import server_utils
 import utils
 import video
 from server_utils import (
+    JobSlot,
     MediaCache,
     clip_media_response,
     err,
@@ -593,10 +594,8 @@ def api_annotation_delete(ann_id: str) -> Any:
 
 # ---- Exports (annotated screenshot / burned video / GIF) ----
 
-# One export at a time. _export_busy keeps a second export's clear() from
-# un-cancelling the first.
-_export_cancel = threading.Event()
-_export_busy = threading.Lock()
+# One video or GIF export at a time.
+_export_slot = JobSlot()
 
 # Bound on the ffmpeg filter graph: one overlay input per visibility window.
 MAX_OVERLAY_WINDOWS = 20
@@ -863,7 +862,7 @@ def _save_export_artifact(artifact: dict[str, Any], participant: str) -> None:
 
 @composer_bp.route("/api/export/cancel", methods=["POST"])
 def api_export_cancel() -> Any:
-    _export_cancel.set()
+    _export_slot.cancel_event.set()
     return ok()
 
 
@@ -944,7 +943,6 @@ def _run_overlay_export(data: dict[str, Any], *, gif: bool) -> Any:
     import tempfile
 
     out_dir = str(utils.get_effective_output_dir())
-    _export_cancel.clear()
 
     # Within-part spans seek the part directly; straddling spans are stitched first
     # (t=0 = span start).
@@ -972,12 +970,14 @@ def _run_overlay_export(data: dict[str, Any], *, gif: bool) -> Any:
             end,
             stitch_tmp,
             reencode=config.REENCODING,
-            cancel_flag=_export_cancel.is_set,
+            cancel_flag=_export_slot.cancel_event.is_set,
         )
         if source_video_name is None:
             _unlink_quiet(stitch_tmp)
             return err(
-                "Export cancelled" if _export_cancel.is_set() else "ffmpeg failed"
+                "Export cancelled"
+                if _export_slot.cancel_event.is_set()
+                else "ffmpeg failed"
             )
         overlay_input = stitch_tmp
         overlay_local_start = 0.0
@@ -1040,7 +1040,7 @@ def _run_overlay_export(data: dict[str, Any], *, gif: bool) -> Any:
             output_file=out_path,
             os_error_message="Annotated export failed.",
             kind="burn",
-            cancel_flag=_export_cancel.is_set,
+            cancel_flag=_export_slot.cancel_event.is_set,
         )
     except Exception:
         # Release the get_unique_filename placeholder; the ffmpeg failure paths below
@@ -1053,7 +1053,11 @@ def _run_overlay_export(data: dict[str, Any], *, gif: bool) -> Any:
         _unlink_quiet(stitch_tmp)
     if result is None:
         files.release_reservation(out_path)
-        return err("Export cancelled" if _export_cancel.is_set() else "ffmpeg failed")
+        return err(
+            "Export cancelled"
+            if _export_slot.cancel_event.is_set()
+            else "ffmpeg failed"
+        )
     if result.returncode != 0:
         files.release_reservation(out_path)
         return err("ffmpeg failed: " + (result.stderr or "")[-400:], 500)
@@ -1075,24 +1079,26 @@ def _run_overlay_export(data: dict[str, Any], *, gif: bool) -> Any:
 @json_endpoint
 def api_export_burn() -> Any:
     """Burn annotations into a video span (seek-first; span-only encode)."""
-    if not _export_busy.acquire(blocking=False):
+    token = _export_slot.claim()
+    if token is None:
         return err("An export is already running", 409)
     try:
         return _run_overlay_export(request.get_json(silent=True) or {}, gif=False)
     finally:
-        _export_busy.release()
+        _export_slot.release(token)
 
 
 @composer_bp.route("/api/export/gif", methods=["POST"])
 @json_endpoint
 def api_export_gif() -> Any:
     """Burn annotations into an animated GIF of the span."""
-    if not _export_busy.acquire(blocking=False):
+    token = _export_slot.claim()
+    if token is None:
         return err("An export is already running", 409)
     try:
         return _run_overlay_export(request.get_json(silent=True) or {}, gif=True)
     finally:
-        _export_busy.release()
+        _export_slot.release(token)
 
 
 # ---- State init ----

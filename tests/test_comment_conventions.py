@@ -231,7 +231,7 @@ _TEST_BASELINE: dict[str, int] = {
     "tests/test_cli_event_clip_args.py": 2,
     "tests/test_cli_screenspace_args.py": 2,
     "tests/test_clip_pipeline.py": 6,
-    "tests/test_composer_server.py": 3,
+    "tests/test_composer_server.py": 2,
     "tests/test_container_seekability.py": 5,
     "tests/test_css_custom_properties.py": 1,
     "tests/test_css_token_discipline.py": 1,
