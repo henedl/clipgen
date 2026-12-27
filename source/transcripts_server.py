@@ -280,10 +280,12 @@ def _active_tasks(kind: str, pid: str | None = None) -> list[dict[str, Any]]:
 
 
 def work_active() -> bool:
-    """True while any transcript task or thinking agent is live."""
+    """True while a transcript task, thinking agent or video batch is live."""
     live = (transcripts.TASK_STATUS_QUEUED, transcripts.TASK_STATUS_RUNNING)
     tasks = _worker.get_all_tasks(include_partials=False) if _worker else []
     if any(t["status"] in live for t in tasks):
+        return True
+    if _embed_slot.busy or _normalize_slot.busy:
         return True
     return _orchestrator.any_generating()
 
