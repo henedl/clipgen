@@ -2230,6 +2230,25 @@ def test_gallery_batches_when_keyframes_are_sparse(monkeypatch, tmp_path, gap):
     assert used == ["batch"]
 
 
+def test_gallery_stop_skips_waiting_captures(monkeypatch, tmp_path):
+    _gallery_harness(monkeypatch, tmp_path, gap=1.0)
+    monkeypatch.setattr(config, "GALLERY_PARALLEL_WORKERS", 1)
+    started: list[str] = []
+    monkeypatch.setattr(
+        video,
+        "extract_screenshot",
+        lambda _src, _out, ts, **_k: started.append(ts) or False,
+    )
+    artifacts = video.generate_interval_captures(
+        str(tmp_path / "in.mp4"),
+        interval_seconds=10,
+        cancel_flag=lambda: bool(started),
+    )
+    assert artifacts == []
+    assert started == ["0:00"]
+    assert [p.name for p in tmp_path.iterdir()] == ["in.mp4"]
+
+
 def test_run_ffmpeg_rejects_a_zero_length_range(monkeypatch):
     """ffmpeg -t 0 writes a stub file; a same-start-and-end range is skipped."""
     captured: list = []
