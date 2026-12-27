@@ -362,13 +362,14 @@ def _generation_busy() -> bool:
 
 
 _TOOL_BUSY_MESSAGE = (
-    "Wait for scans, transcripts, workflows and investigations to finish."
+    "Wait for scans, transcripts, workflows, investigations and exports to finish."
 )
 
 
 def _tool_work_busy() -> bool:
-    """True while scans, transcript work, workflow runs or an investigation are live."""
+    """True while scans, transcripts, workflows, investigations or exports are live."""
     import agent_loop
+    import composer_server
     import screenspace_server
     import transcripts_server
     import workflows_server
@@ -378,6 +379,7 @@ def _tool_work_busy() -> bool:
         or transcripts_server.work_active()
         or workflows_server.run_active()
         or bool(agent_loop.running_id())
+        or composer_server._export_slot.busy
     )
 
 
@@ -1787,7 +1789,7 @@ def api_timeline_viewer() -> FlaskResponse:
 
         # Reuse clips whose spans already exist; re-cutting would unlink files the Log shows.
         reused: list[dict[str, Any]] = []
-        to_cut: list[Any] = []
+        to_cut: list[tuple[Any, list[dict[str, Any]]]] = []
         for clip in clips_list:
             files.prepare_clip(clip)
         _apply_time_overrides(clips_list, req.get("overrides") or {})
@@ -1802,11 +1804,11 @@ def api_timeline_viewer() -> FlaskResponse:
             if existing and Counter((a["start"], a["end"]) for a in existing) == wanted:
                 reused.extend(existing)
             else:
-                to_cut.append(clip)
+                to_cut.append((clip, existing))
 
         generated, artifacts = (
             pipeline.process_clips(
-                to_cut,
+                [clip for clip, _ in to_cut],
                 output_format="clip",
                 cancel_flag=cancel_flag,
             )
@@ -1840,7 +1842,15 @@ def api_timeline_viewer() -> FlaskResponse:
             _discard_artifact_files(artifacts)
             return refused("cancelled", cancelled=True)
 
-        _extend_generated_artifacts(artifacts)
+        # A cell with a failed segment keeps its old clips.
+        cut = Counter((a.get("cellRow"), a.get("cellCol")) for a in artifacts)
+        stale = [
+            a
+            for clip, existing in to_cut
+            if cut[clip["cell"].row, clip["cell"].col] == len(clip.get("times") or [])
+            for a in existing
+        ]
+        _extend_generated_artifacts(artifacts, stale)
         artifacts = reused + artifacts
 
         study = artifacts[0].get("study", "")

@@ -3763,12 +3763,12 @@ def _parallel_extract(
     duration: int,
     *,
     cancel_flag: Callable[[], bool] | None = None,
-) -> list[dict[str, Any]] | None:
+) -> list[dict[str, Any]]:
     """Extract gallery GIFs or screenshots using parallel ffmpeg processes.
 
     Each capture is its own fast input-seek, so the cost is O(captures × GOP)
-    rather than a decode of the whole file. Returns the artifact list on
-    success, or None to signal fallback.
+    rather than a decode of the whole file. Returns the captures that worked,
+    in time order.
     """
     gif = output_format != "screen"
     ext = config.GIF_FORMAT if gif else config.SCREENSHOT_FORMAT
@@ -3782,47 +3782,42 @@ def _parallel_extract(
         tasks.append((input_file, output_path, ts_str, gif_dur, float(ts)))
 
     def capture(task: tuple[str, str, str, int | None, float]) -> bool:
+        if cancel_flag and cancel_flag():
+            return False
         src, out, ts_str, gif_dur, _ts = task
         if gif_dur is None:
             return extract_screenshot(src, out, ts_str, cancel_flag=cancel_flag)
         return extract_gif(src, out, ts_str, gif_dur, cancel_flag=cancel_flag)
 
-    if not tasks:
-        return None
-
     total = len(tasks)
     artifacts: list[dict[str, Any]] = []
     completed = 0
 
-    try:
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=config.GALLERY_PARALLEL_WORKERS,
-        ) as pool:
-            future_to_task = {pool.submit(capture, t): t for t in tasks}
-            for future in concurrent.futures.as_completed(future_to_task):
-                task = future_to_task[future]
-                _, output_path, ts_str, gif_dur, ts_float = task
-                completed += 1
-                try:
-                    ok = future.result()
-                except (OSError, RuntimeError) as exc:
-                    utils.debug_print(f"Gallery capture task failed: {exc}")
-                    ok = False
-                if ok:
-                    artifacts.append(
-                        _gallery_artifact(
-                            output_path, ts_float, ts_str, output_format, gif_dur
-                        )
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=config.GALLERY_PARALLEL_WORKERS,
+    ) as pool:
+        future_to_task = {pool.submit(capture, t): t for t in tasks}
+        for future in concurrent.futures.as_completed(future_to_task):
+            task = future_to_task[future]
+            _, output_path, ts_str, gif_dur, ts_float = task
+            completed += 1
+            try:
+                ok = future.result()
+            except (OSError, RuntimeError) as exc:
+                utils.debug_print(f"Gallery capture task failed: {exc}")
+                ok = False
+            if ok:
+                artifacts.append(
+                    _gallery_artifact(
+                        output_path, ts_float, ts_str, output_format, gif_dur
                     )
-                else:
-                    files.release_reservation(output_path)
-                utils.standard_print(f"  Captured {completed}/{total} at {ts_str}")
-    except (OSError, RuntimeError) as exc:
-        utils.debug_print(f"Parallel gallery extraction failed: {exc}")
-        return None
+                )
+            else:
+                files.release_reservation(output_path)
+            utils.standard_print(f"  Captured {completed}/{total} at {ts_str}")
 
     artifacts.sort(key=lambda a: a["timestamp"])
-    return artifacts if artifacts else None
+    return artifacts
 
 
 def generate_interval_captures(
@@ -3869,48 +3864,34 @@ def generate_interval_captures(
         utils.error_print("Interval must be a positive number of seconds.")
         return []
 
-    ext = config.SCREENSHOT_FORMAT if output_format == "screen" else config.GIF_FORMAT
     if timestamps is None:
         timestamps = list(range(0, duration, interval_seconds))
     total = len(timestamps)
-    artifacts: list[dict[str, Any]] = []
 
     utils.standard_print(
         f"Generating {total} {output_format}{'s' if total != 1 else ''} "
         f"at {interval_seconds}s intervals from '{Path(input_file).name}'."
     )
 
+    artifacts: list[dict[str, Any]] = []
     if output_format == "screen" and not config.DEBUGGING and total > 1:
         # Seeking costs ~half a GOP per shot; one batch pass decodes every frame.
         gap = probe_max_keyframe_gap(input_file)
-        if gap is not None and gap <= 2 * interval_seconds:
-            seek_artifacts = _parallel_extract(
-                input_file,
-                timestamps,
-                output_format,
-                gif_duration_seconds,
-                duration,
-                cancel_flag=cancel_flag,
-            )
-            if seek_artifacts is not None:
-                utils.info_print(
-                    f"Gallery complete: {len(seek_artifacts)} of {total} captures succeeded."
+        if gap is None or gap > 2 * interval_seconds:
+            artifacts = (
+                _batch_extract_screenshots(
+                    input_file, timestamps, interval_seconds, cancel_flag=cancel_flag
                 )
-                return seek_artifacts
-        batch_artifacts = _batch_extract_screenshots(
-            input_file, timestamps, interval_seconds, cancel_flag=cancel_flag
-        )
-        if batch_artifacts:
-            utils.standard_print(
-                f"  Captured {len(batch_artifacts)}/{total} screenshots (batch)"
+                or []
             )
-            utils.info_print(
-                f"Gallery complete: {len(batch_artifacts)} of {total} captures succeeded."
-            )
-            return batch_artifacts
+            if artifacts:
+                utils.standard_print(
+                    f"  Captured {len(artifacts)}/{total} screenshots (batch)"
+                )
 
-    if output_format != "screen" and not config.DEBUGGING and total > 1:
-        parallel_artifacts = _parallel_extract(
+    # One decode error fails a whole batch pass; separate seeks can still work.
+    if not artifacts:
+        artifacts = _parallel_extract(
             input_file,
             timestamps,
             output_format,
@@ -3918,40 +3899,6 @@ def generate_interval_captures(
             duration,
             cancel_flag=cancel_flag,
         )
-        if parallel_artifacts is not None:
-            utils.info_print(
-                f"Gallery complete: {len(parallel_artifacts)} of {total} captures succeeded."
-            )
-            return parallel_artifacts
-
-    for i, ts in enumerate(timestamps):
-        if cancel_flag and cancel_flag():
-            break
-        ts_str, filename = _gallery_name(ts, ext)
-
-        if output_format == "screen":
-            output_path = files.get_unique_filename(filename, file_format=ext)
-            ok = extract_screenshot(
-                input_file, output_path, ts_str, cancel_flag=cancel_flag
-            )
-            gif_dur = None
-        else:
-            gif_dur = min(gif_duration_seconds, duration - ts)
-            if gif_dur <= 0:
-                break
-            # Reserve only once the GIF is known to have length.
-            output_path = files.get_unique_filename(filename, file_format=ext)
-            ok = extract_gif(
-                input_file, output_path, ts_str, gif_dur, cancel_flag=cancel_flag
-            )
-
-        if ok:
-            artifacts.append(
-                _gallery_artifact(output_path, ts, ts_str, output_format, gif_dur)
-            )
-        else:
-            files.release_reservation(output_path)
-        utils.standard_print(f"  Captured {i + 1}/{total} at {ts_str}")
 
     utils.info_print(
         f"Gallery complete: {len(artifacts)} of {total} captures succeeded."

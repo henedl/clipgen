@@ -350,49 +350,19 @@ def _generate_viewer_html(
     """Build a self-contained HTML viewer by inlining JS/CSS and injecting data.
 
     Shared implementation for timeline and gallery viewer generation.
-    Returns the path to the generated HTML, or None on failure.
+    Returns the path to the generated HTML, or None when it can't be written.
     """
-    assets_base = utils.get_bundled_assets_root()
-    assets_dir = assets_base / "assets" / "web"
-    template_path = assets_dir / template_name
-    js_path = assets_dir / js_name
-    css_path = assets_dir / css_name
+    assets_dir = utils.get_bundled_assets_root() / "assets" / "web"
 
-    for required in (template_path, js_path, css_path):
-        if not required.is_file():
-            utils.warning_print(
-                f"{viewer_label} asset not found: {required}",
-                [f"{viewer_label} HTML will not be generated."],
-            )
-            return None
+    def read(name: str) -> str:
+        return _read_bundled_asset(str(assets_dir / name))
 
-    try:
-        template_html = _read_bundled_asset(str(template_path))
-    except OSError as e:
-        utils.warning_print(f"Could not read {viewer_label.lower()} template: {e}")
-        return None
-
-    try:
-        css_text = _read_bundled_asset(str(css_path))
-        js_text = _read_bundled_asset(str(js_path))
-    except OSError as e:
-        utils.warning_print(f"Could not read {viewer_label.lower()} assets: {e}")
-        return None
-
-    def _optional_asset(name: str) -> str | None:
-        path = assets_dir / name
-        if not path.is_file():
-            return None
-        try:
-            return _read_bundled_asset(str(path))
-        except OSError:
-            return None
-
-    # Prepend tokens, then the shared export shell, ahead of page CSS.
-    for name in ("export-chrome.css", "tokens.css"):
-        text = _optional_asset(name)
-        if text is not None:
-            css_text = text + "\n" + css_text
+    template_html = read(template_name)
+    # Tokens come first, then the shared export shell, then page CSS.
+    css_text = "\n".join(
+        read(name) for name in ("tokens.css", "export-chrome.css", css_name)
+    )
+    js_text = read(js_name)
 
     # Prepend order keeps JS as utils -> card-scrubber -> motion -> hotkeys -> page.
     for name in (
@@ -410,25 +380,20 @@ def _generate_viewer_html(
         )
         if tag not in template_html:
             continue
-        text = _optional_asset(name)
-        if text is not None and is_css:
-            css_text = css_text + "\n" + text
-        elif text is not None:
-            js_text = text + "\n" + js_text
+        if is_css:
+            css_text = css_text + "\n" + read(name)
+        else:
+            js_text = read(name) + "\n" + js_text
         template_html = template_html.replace(tag, "")
 
     # Prepend shared utilities so standalone viewers have them
-    utils_js = _optional_asset("utils.js")
-    if utils_js is not None:
-        js_text = utils_js + "\n" + js_text
+    js_text = read("utils.js") + "\n" + js_text
 
     # Inline CSS
     css_link_tag = f'<link rel="stylesheet" href="{css_name}">'
-    inline_css_block = f"<style>\n{css_text}\n</style>"
-    if css_link_tag in template_html:
-        template_html = template_html.replace(css_link_tag, inline_css_block)
-    elif "</head>" in template_html:
-        template_html = template_html.replace("</head>", f"{inline_css_block}\n</head>")
+    template_html = template_html.replace(
+        css_link_tag, f"<style>\n{css_text}\n</style>"
+    )
 
     # Remove utils.js script tag (content already prepended to main JS)
     utils_js_tag = '<script src="utils.js" defer></script>\n  '
@@ -444,11 +409,9 @@ def _generate_viewer_html(
 
     # Inline JS
     js_script_tag = f'<script src="{js_name}" defer></script>'
-    inline_js_block = f"<script defer>\n{js_text}\n</script>"
-    if js_script_tag in template_html:
-        template_html = template_html.replace(js_script_tag, inline_js_block)
-    elif "</body>" in template_html:
-        template_html = template_html.replace("</body>", f"{inline_js_block}\n</body>")
+    template_html = template_html.replace(
+        js_script_tag, f"<script defer>\n{js_text}\n</script>"
+    )
 
     data_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     # Escape </script>, <!--, and U+2028/U+2029 as \uXXXX; JSON.parse still round-trips.
@@ -461,10 +424,7 @@ def _generate_viewer_html(
     )
     script_block = f"<script>window.CLIPGEN_DATA={data_json};</script>"
 
-    if _CLIPGEN_DATA_PLACEHOLDER in template_html:
-        output_html = template_html.replace(_CLIPGEN_DATA_PLACEHOLDER, script_block)
-    else:
-        output_html = template_html.replace("</body>", f"{script_block}\n</body>")
+    output_html = template_html.replace(_CLIPGEN_DATA_PLACEHOLDER, script_block)
 
     out_name = files.get_unique_filename(output_basename, file_format=".html")
     out_path = Path(out_name)
