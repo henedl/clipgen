@@ -2799,6 +2799,8 @@
     if (e.key !== "Escape") return;
     if (!_root || _root.classList.contains("hidden")) return;
     if (window.ClipgenColorPicker.isOpen()) return;
+    // A dialog opened over Settings closes first.
+    if (isBlockingModalOpen() && getActiveModalRoot() !== _root) return;
     e.preventDefault();
     // An open confirm closes first; the modal stays.
     if (_confirmEl) {

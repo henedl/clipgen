@@ -1935,15 +1935,19 @@ var createSeekCoalescer = function (getVideo, onDeferred, applySeek) {
   };
 };
 
-// ---- Blocking modal lifecycle (Escape / backdrop / focus trap) ----
-// Singleton; release() is idempotent.
+// ---- Blocking modal lifecycle ----
+// Dialogs stack; only the top one handles keys.
 var _TRAP_FOCUSABLE =
   'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-var _activeBlockingModal = null;
+var _modalStack = [];
+
+var _topModal = function () { return _modalStack[_modalStack.length - 1] || null; };
 
 // hotkeys.js scopes Alt-hold hints to this root.
-var _activeModalRoot = null;
-var getActiveModalRoot = function () { return _activeModalRoot; };
+var getActiveModalRoot = function () {
+  var top = _topModal();
+  return top && top.el;
+};
 
 // Markup may carry its own dialog role; the rest take their heading as name.
 var _nameDialog = function (overlayEl) {
@@ -1958,21 +1962,23 @@ var openBlockingModal = function (overlayEl, opts) {
   opts = opts || {};
   if (!overlayEl) return null;
   _nameDialog(overlayEl);
-  if (_activeBlockingModal && _activeBlockingModal.el === overlayEl) {
-    _activeBlockingModal.opts = opts;
-    return _activeBlockingModal;
+  var top = _topModal();
+  if (top && top.el === overlayEl) {
+    top.opts = opts;
+    return top;
   }
-  if (_activeBlockingModal) _activeBlockingModal.release();
-  var prevFocus = document.activeElement;
+  closeBlockingModal(overlayEl);
 
   function visibleFocusable() {
-    // A confirm inside the dialog holds focus first.
-    var box = overlayEl.querySelector('[role="alertdialog"]') || overlayEl;
+    // An open color picker (outside the overlay) or inner confirm holds focus first.
+    var box = document.querySelector(".cgcp-popover") ||
+      overlayEl.querySelector('[role="alertdialog"]') || overlayEl;
     return Array.prototype.slice
       .call(box.querySelectorAll(_TRAP_FOCUSABLE))
       .filter(function (n) { return !n.disabled && n.offsetParent !== null; });
   }
   function onKey(ev) {
+    if (_topModal() !== trap) return;
     if (ev.key === "Escape") {
       ev.preventDefault();
       if (trap.opts.onEscape) trap.opts.onEscape();
@@ -2003,33 +2009,34 @@ var openBlockingModal = function (overlayEl, opts) {
     }
   }
   function release() {
-    if (_activeBlockingModal !== trap) return;
+    var at = _modalStack.indexOf(trap);
+    if (at === -1) return;
     document.removeEventListener("keydown", onKey, true);
     overlayEl.removeEventListener("click", onClick);
-    _activeBlockingModal = null;
-    if (_activeModalRoot === overlayEl) _activeModalRoot = null;
-    if (prevFocus && prevFocus.focus) prevFocus.focus();
+    _modalStack.splice(at, 1);
+    // Closed underneath another dialog: that one returns focus instead.
+    if (_modalStack[at]) _modalStack[at].prevFocus = trap.prevFocus;
+    else if (trap.prevFocus && trap.prevFocus.focus) trap.prevFocus.focus();
   }
 
-  var trap = { el: overlayEl, opts: opts, release: release };
+  var trap = { el: overlayEl, opts: opts, prevFocus: document.activeElement, release: release };
   document.addEventListener("keydown", onKey, true);
   if (opts.onBackdropClick) overlayEl.addEventListener("click", onClick);
   var target = opts.initialFocus || visibleFocusable()[0];
   if (target && target.focus) target.focus();
-  _activeBlockingModal = trap;
-  _activeModalRoot = overlayEl;
+  _modalStack.push(trap);
   return trap;
 };
 
 var closeBlockingModal = function (overlayEl) {
-  if (_activeBlockingModal && _activeBlockingModal.el === overlayEl) {
-    _activeBlockingModal.release();
-  }
+  _modalStack.slice().forEach(function (trap) {
+    if (trap.el === overlayEl) trap.release();
+  });
 };
 
 // hotkeys.js mutes page hotkeys on this; the palette refuses to steal an open modal's trap.
 var isBlockingModalOpen = function () {
-  return _activeBlockingModal !== null;
+  return _modalStack.length > 0;
 };
 
 // ---- Modal reveal / dismiss ----
