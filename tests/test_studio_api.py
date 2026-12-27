@@ -5275,7 +5275,7 @@ def _rebuild(client, sent):
     """Post the page's own request; the new reel's parts."""
     assert sent["url"] == "api/reel-direct"
     lines = _drain_ndjson(client.post("/studio/api/reel-direct", json=sent["body"]))
-    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    assert _poll_until(lambda: not server._slots["reel"].busy)
     return lines[-1]["reels"][0]
 
 
