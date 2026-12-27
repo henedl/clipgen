@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from _frontend_source import NODE, node_eval, read, slice_between
 from _open_sheet import set_sheet
 
 Flask = pytest.importorskip("flask").Flask
@@ -5218,6 +5219,162 @@ def test_reel_direct_records_each_part(client, monkeypatch, tmp_path):
     parts = joined[-1]
     assert "study_P02-1.mp4 0:00:04.250 0:00:06 + study_P02-2.mp4" in parts[0]
     assert os.listdir(tmp_path / "out") == [reel["file"]]
+
+
+# ---- A finished reel's clips back in the queue ----
+
+_REQUEUE_STUBS = """
+var no = function () {}, _reelEtaTracker = {reset: no, start: no}, _studioEtaTicker = {ensure: no};
+var _paintReelElapsed = no, setReelGenerating = no, renderReelQueue = no, updateCellClasses = no;
+var isReelQueueLocked = no, isArtifactQueueLocked = no, renderArtifactQueue = no;
+var readTitlecardControls = function () { return {titlecards_enabled: false}; };
+var qs = function () { return {classList: {remove: no}, querySelectorAll: function () { return []; }}; };
+var cellKey = function (p, r) { return p + "." + r; };
+var asked = null, sent = null;
+var showConfirm = function (title, message, yes, keep) { asked = message; if (ANSWER) yes(); else keep(); };
+var apiPostNDJSON = function (url, body) { sent = {url: url, body: body}; return new Promise(no); };
+"""
+
+
+def _requeue(components, queue=(), replace=True):
+    """Put a reel's clips back and build; returns the queue, question and request."""
+    stash, reel, hub = (read(f"studio{part}.js") for part in ("-stash", "-reel", ""))
+    page = "\n".join(
+        [
+            slice_between(read("utils.js"), "var clipgenPluralUnit = ", "\n\n"),
+            slice_between(
+                read("utils.js"), "var buildCellOverrides = ", "// Rounds rather than"
+            ),
+            slice_between(hub, "  function isIntakeSource(", "  var _xref"),
+            slice_between(stash, "  var REEL_STASH = ", "  var ARTIFACT_STASH"),
+            slice_between(
+                stash, "  function recallStashItem(", "  function deleteStash("
+            ),
+            slice_between(reel, "  function onBuildReel(", "  function onBuildViewer("),
+        ]
+    )
+    data = (
+        f"var ANSWER = {json.dumps(replace)};"
+        f" var state = {{reelQueue: {json.dumps(list(queue))}}};"
+    )
+    out = node_eval(
+        page,
+        f"requeueReel({json.dumps({'components': components})}); onBuildReel();"
+        "console.log(JSON.stringify([state.reelQueue, asked, sent]));",
+        _REQUEUE_STUBS + data,
+    )
+    return json.loads(out[0])
+
+
+def _parts(components, *keys):
+    keys = ("participant", "start", "end", "description", *keys)
+    return [[c.get(k) for k in keys] for c in components]
+
+
+def _rebuild(client, sent):
+    """Post the page's own request; the new reel's parts."""
+    assert sent["url"] == "api/reel-direct"
+    lines = _drain_ndjson(client.post("/studio/api/reel-direct", json=sent["body"]))
+    assert _poll_until(lambda: server._busy_slots["reel"] is False)
+    return lines[-1]["reels"][0]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_sheet_reel_survives_requeue(client, monkeypatch, tmp_path):
+    """Order, a trim, card text and cells hold, and the sheet is never reread."""
+    _reel_direct_env(monkeypatch, tmp_path, "study_P01.mp4", "study_P02.mp4")
+    base = {"cellCol": 3, "severity": "Very Positive", "annotations": []}
+    saved = [
+        base
+        | dict(
+            zip(
+                ("participant", "cellRow", "start", "end", "description"),
+                c,
+                strict=True,
+            )
+        )
+        for c in (
+            ("P02", 9, 40.0, 50.0, "Later row first"),
+            ("P01", 5, 70.0, 80.0, "Trimmed [P01]"),
+            ("P01", 5, 200.0, 210.0, "Trimmed [P01]"),
+        )
+    ]
+    queue, asked, sent = _requeue(saved)
+    assert asked is None
+    assert [(q["row"], q["segIdx"], q["segTotal"]) for q in queue] == [
+        (9, 0, 1),
+        (5, 0, 2),
+        (5, 1, 2),
+    ]
+    reel = _rebuild(client, sent)
+    assert _parts(reel["components"], "cellRow") == _parts(saved, "cellRow")
+    assert {c["severity"] for c in reel["components"]} == {"very-positive"}
+    assert (reel["file"], reel["description"]) == (
+        "study reel.mp4",
+        "Reel (3 segments)",
+    )
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_mixed_reel_survives_requeue(client, monkeypatch, tmp_path):
+    """Each part keeps its kind and ids through build, requeue and rebuild."""
+    _reel_direct_env(monkeypatch, tmp_path, "study_P01.mp4")
+    spans = [
+        {"source": "transcript", "mark_ids": ["m1", "m2"]},
+        {"row": 7, "severity": "low"},
+        {"source": "screenspace", "event_ids": ["e1"]},
+        {"source": "composer", "event_ids": ["c1"]},
+        {"source": "mindnode", "event_ids": ["n1"]},
+    ]
+    segments = [
+        {"participant": "P01", "start": 50.25 - i, "end": 60.5, "desc": f"card {i}"} | s
+        for i, s in enumerate(spans)
+    ]
+    first = _rebuild(
+        client,
+        {
+            "url": "api/reel-direct",
+            "body": {"segments": segments, "titlecards_enabled": False},
+        },
+    )
+    queue, _, sent = _requeue(first["components"])
+    assert [q.get("source") for q in queue] == [s.get("source") for s in spans]
+    second = _rebuild(client, sent)
+    assert second["components"] == first["components"]
+    assert [c.get("cellRow") for c in second["components"]] == [
+        None,
+        7,
+        None,
+        None,
+        None,
+    ]
+    assert second["components"][0]["mark_ids"] == ["m1", "m2"]
+    # A second reel, not a replacement.
+    assert second["file"] != first["file"]
+    assert server._generated_reels == [first, second]
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_older_mixed_reel_requeues_unlinked(client, monkeypatch, tmp_path):
+    _reel_direct_env(monkeypatch, tmp_path, "study_P01.mp4")
+    saved = [
+        {"participant": "P01", "start": s, "end": s + 4.5, "description": d}
+        | {"cellRow": None, "cellCol": None, "severity": ""}
+        for s, d in ((30.25, "second"), (3.0, "first"))
+    ]
+    queue, _, sent = _requeue(saved)
+    assert [q["source"] for q in queue] == ["unlinked", "unlinked"]
+    assert _parts(_rebuild(client, sent)["components"]) == _parts(saved)
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+@pytest.mark.parametrize("replace", [True, False])
+def test_requeue_asks_before_replacing(replace):
+    part = {"participant": "P01", "start": 1, "end": 2, "description": "new"}
+    kept = {"participant": "P02", "row": 4, "start": 5, "end": 9, "desc": "old"}
+    queue, asked, _ = _requeue([part, part], [kept], replace)
+    assert asked == "Replace 1 queued clip with this reel's 2 clips?"
+    assert [q["desc"] for q in queue] == (["new", "new"] if replace else ["old"])
 
 
 # ── Card scrubber media endpoints (opt-in hover scrub) ──────────────────────

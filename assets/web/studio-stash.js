@@ -16,7 +16,7 @@
  * ambient utils.js globals reached via the scope chain. The hub calls back in
  * via same-named guarded delegators (loadStashes, loadArtifactStashes,
  * stashCurrentReel, stashCurrentArtifacts, revealEmptyStashAreas,
- * hideEmptyStashAreas) plus the late-bound drop handlers (stashDropReel,
+ * hideEmptyStashAreas, requeueReel) plus the late-bound drop handlers (stashDropReel,
  * stashDropArtifacts). Loaded by studio.html after studio.js; order relative to
  * the other satellites is free (no cross-destructuring).
  */
@@ -33,7 +33,8 @@
     cellKey = STUDIO.cellKey,
     updateSingleCellClass = STUDIO.updateSingleCellClass,
     updateCellClasses = STUDIO.updateCellClasses,
-    ssEnqueueThumbCustom = STUDIO.ssEnqueueThumbCustom;
+    ssEnqueueThumbCustom = STUDIO.ssEnqueueThumbCustom,
+    showConfirm = STUDIO.showConfirm;
 
   // ---- Stashed reels ----
 
@@ -233,6 +234,62 @@
     updateCellClasses();
   }
 
+  // ---- Finished reels back to the queue ----
+
+  // A reel's saved parts as queue items; a part with no saved origin is "unlinked".
+  function reelToItems(reel) {
+    var perCell = {};
+    var items = reel.components.map(function (c) {
+      var item = {
+        participant: c.participant,
+        start: c.start,
+        end: c.end,
+        desc: c.description,
+        fromReel: true,
+      };
+      // Workflows and CLI clips without a sheet have negative rows.
+      if (c.cellRow > 0) {
+        var key = cellKey(c.participant, c.cellRow);
+        item.row = c.cellRow;
+        // "Very Positive" from the sheet, "very-positive" from a queue card.
+        item.severity = (c.severity || "").toLowerCase().replace(/\W+/g, "-");
+        item.segIdx = perCell[key] || 0;
+        // Keeps these times when the card moves to the artifact queue.
+        item.edited = true;
+        perCell[key] = item.segIdx + 1;
+      } else {
+        item.source = c.source || "unlinked";
+        item.event_type = c.description;
+        item.event_ids = c.event_ids;
+        item.mark_ids = c.mark_ids;
+      }
+      return item;
+    });
+    items.forEach(function (item) {
+      if (item.row) item.segTotal = perCell[cellKey(item.participant, item.row)];
+    });
+    return items;
+  }
+
+  function requeueReel(reel) {
+    var items = reelToItems(reel);
+    var fill = function () { recallStashItem(REEL_STASH, { items: items }); };
+    var queued = state.reelQueue.length;
+    if (!queued) {
+      fill();
+      return;
+    }
+    showConfirm(
+      "Replace the reel queue?",
+      "Replace " + clipgenPluralUnit(queued, "queued clip", "queued clips") +
+        " with this reel's " + clipgenPluralUnit(items.length, "clip", "clips") + "?",
+      fill,
+      function () {},
+      "Replace",
+      "Keep queue"
+    );
+  }
+
   function deleteStash(stashId, endpoint, stateArray, renderFn) {
     apiPost(endpoint, { action: "delete", id: stashId })
       .then(function (data) {
@@ -350,5 +407,6 @@
   STUDIO.revealEmptyStashAreas = revealEmptyStashAreas;
   STUDIO.hideEmptyStashAreas = hideEmptyStashAreas;
   STUDIO.stashDropReel = stashDropReel;
+  STUDIO.requeueReel = requeueReel;
   STUDIO.stashDropArtifacts = stashDropArtifacts;
 })();

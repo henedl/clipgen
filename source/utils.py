@@ -115,6 +115,8 @@ class ClipRecord(TypedDict, total=False):
     times: list[tuple[Any, Any]]
     # Per entry in times: the sheet's [start, end] in seconds if Studio trimmed it.
     trimmed_from: list[list[float] | None]
+    # Saved on the reel part: cellRow, or source with event_ids / mark_ids.
+    reel_link: dict[str, Any]
     cell_annotations: list[str]
     segment_annotations: dict[str, list[int]]
     selected_segment_indexes: list[int]

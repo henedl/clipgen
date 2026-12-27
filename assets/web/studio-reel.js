@@ -49,26 +49,31 @@
     _studioEtaTicker.ensure();
     _paintReelElapsed();
 
-    // Determine if we have intake items — use direct endpoint for mixed/intake reels
-    var hasIntake = false;
-    for (var ci = 0; ci < state.reelQueue.length; ci++) {
-      if (isIntakeSource(state.reelQueue[ci].source)) { hasIntake = true; break; }
-    }
+    // api/reel rereads the sheet; intake clips and a reel's saved clips must not.
+    var direct = state.reelQueue.some(function (q) {
+      return isIntakeSource(q.source) || q.fromReel;
+    });
 
     var reelBody;
     var endpoint;
 
-    if (hasIntake) {
+    if (direct) {
       var segments = [];
       for (var si = 0; si < state.reelQueue.length; si++) {
         var item = state.reelQueue[si];
+        var intake = isIntakeSource(item.source);
         segments.push({
           participant: item.participant,
           start: item.start,
           end: item.end,
-          source: item.source || "screenspace",
           // Titlecard text; the server draws a blank card without it.
           desc: item.label || item.desc || item.event_type || "",
+          // Where the clip came from, saved so the reel can go back to the queue.
+          row: intake ? undefined : item.row,
+          severity: item.severity,
+          source: intake ? item.source : undefined,
+          event_ids: item.event_ids,
+          mark_ids: item.mark_ids,
         });
       }
       reelBody = { segments: segments };
@@ -248,7 +253,9 @@
       "Include Intake Events?",
       msg,
       function () { startTimelineViewerBuild(true); },
-      function () { startTimelineViewerBuild(false); }
+      function () { startTimelineViewerBuild(false); },
+      "Include Intake",
+      "Sheet Only"
     );
   }
 
