@@ -18,6 +18,9 @@ Key functions:
     → TranscriptResult; context_keywords are appended to the initial prompt and
       known_terms are passed as Whisper hotwords;
       model_name overrides config.TRANSCRIBE_MODEL for one call
+  transcribe_source(paths, manifest, *, timeline, **options)
+    → TranscriptResult for one video or several parts, with the study's vocabulary;
+      the app, the CLI, Workflows and clips all start here
   filter_segments(result, start_sec, end_sec, *, offset_to_zero)
     → TranscriptResult for a clip's time range; offset_to_zero=True shifts to clip-relative times
   write_transcript(result, output_path, *, fmt)
@@ -1826,6 +1829,32 @@ def transcribe_timeline(
     }
 
 
+def transcribe_source(
+    paths: list[str],
+    manifest: dict[str, Any],
+    *,
+    timeline: list[tuple[str, int, int]] | None = None,
+    **options: Any,
+) -> TranscriptResult | None:
+    """Transcribe one recording, held in one video or several parts.
+
+    *options* go to :func:`transcribe_video` or :func:`transcribe_timeline`.
+    None when a part cannot be read.
+    """
+    import video as video_mod
+
+    options["context_keywords"] = (
+        get_corrections_keywords(manifest.get("corrections", [])) or None
+    )
+    options["known_terms"] = get_known_terms(manifest) or None
+    timeline = timeline or video_mod.timeline_or_none(paths)
+    if timeline:
+        return transcribe_timeline(timeline, **options)
+    if len(paths) >= 2:
+        return None
+    return transcribe_video(paths[0], **options)
+
+
 def label_speakers(
     video_paths: list[str],
     segments: list[Any],
@@ -2941,11 +2970,7 @@ class TranscriptWorker:
             return
         window_len = win_end - win_start if win_end is not None else 0.0
 
-        # Load corrections for context keywords, plus the study glossary.
         manifest = load_transcripts_manifest()
-        corrections = manifest.get("corrections", [])
-        context_kw = get_corrections_keywords(corrections) or None
-        known_terms = get_known_terms(manifest) or None
 
         if not self._load_task_model(task):
             return
@@ -2974,32 +2999,18 @@ class TranscriptWorker:
             dispatch_end = win_end
             if win_end is not None and duration > 0 and win_end >= duration:
                 dispatch_end = None
-            if timeline is not None:
-                result = transcribe_timeline(
-                    timeline,
-                    model_name=task.get("model"),
-                    language=task.get("language"),
-                    audio_index=audio_index,
-                    context_keywords=context_kw,
-                    known_terms=known_terms,
-                    on_segment=_on_seg,
-                    cancel_flag=lambda: bool(task.get("_cancelled")),
-                    start_seconds=dispatch_start,
-                    end_seconds=dispatch_end,
-                )
-            else:
-                result = transcribe_video(
-                    video_paths[0],
-                    model_name=task.get("model"),
-                    language=task.get("language"),
-                    audio_index=audio_index,
-                    context_keywords=context_kw,
-                    known_terms=known_terms,
-                    on_segment=_on_seg,
-                    cancel_flag=lambda: bool(task.get("_cancelled")),
-                    start_seconds=dispatch_start,
-                    end_seconds=dispatch_end,
-                )
+            result = transcribe_source(
+                video_paths,
+                manifest,
+                timeline=timeline,
+                model_name=task.get("model"),
+                language=task.get("language"),
+                audio_index=audio_index,
+                on_segment=_on_seg,
+                cancel_flag=lambda: bool(task.get("_cancelled")),
+                start_seconds=dispatch_start,
+                end_seconds=dispatch_end,
+            )
             if result is None:
                 self._fail(task, "Transcription returned None")
                 return

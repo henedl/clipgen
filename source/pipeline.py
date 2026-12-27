@@ -865,37 +865,21 @@ def _transcribe_segments(
         participant = clip.get("participant", "")
         manifest = transcripts_manifest or transcripts.load_transcripts_manifest()
         source_transcripts = manifest.get("source_transcripts", {})
-        corrections = manifest.get("corrections", [])
 
         if _has_manifest_transcript(source_transcripts, participant):
             transcript_cache[base_video] = _manifest_transcript(
                 manifest, participant, str(base_video)
             )
         else:
-            context_keywords = transcripts.get_corrections_keywords(corrections) or None
-            known_terms = transcripts.get_known_terms(manifest) or None
             timeline = clip.get("source_timeline")
-            if timeline:
-                # Multi-video: one global timeline so segment times match the clips.
-                transcript_cache[base_video] = transcripts.transcribe_timeline(
-                    timeline,
-                    context_keywords=context_keywords,
-                    known_terms=known_terms,
-                )
-            else:
-                resolved = str(utils.resolve_input_path(base_video))
-                transcript_cache[base_video] = transcripts.transcribe_video(
-                    resolved,
-                    context_keywords=context_keywords,
-                    known_terms=known_terms,
-                )
-            fresh = transcript_cache[base_video]
+            paths = (
+                [p for p, _d, _c in timeline]
+                if timeline
+                else [str(utils.resolve_input_path(base_video))]
+            )
+            fresh = transcripts.transcribe_source(paths, manifest, timeline=timeline)
+            transcript_cache[base_video] = fresh
             if config.TRANSCRIBE_SPEAKERS and fresh and fresh["segments"]:
-                paths = (
-                    [p for p, _d, _c in timeline]
-                    if timeline
-                    else [str(utils.resolve_input_path(base_video))]
-                )
                 transcripts.label_speakers(paths, fresh["segments"], None)
     full_transcript = transcript_cache[base_video]
     if not full_transcript:

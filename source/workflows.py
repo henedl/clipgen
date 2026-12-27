@@ -286,7 +286,6 @@ def _exec_transcribe(
     ctx: NodeContext, inputs: dict[str, Any], params: dict[str, Any]
 ) -> dict[str, Any]:
     import transcripts
-    import video
 
     src = inputs.get("video") or {}
     paths = list(src.get("video_paths") or [])
@@ -296,14 +295,6 @@ def _exec_transcribe(
     # No audio_index param: stream order differs per recorder. Prefer a name hint
     # if ever needed.
 
-    # Study vocabulary and correction keywords, same as every other entry point.
-    manifest = transcripts.load_transcripts_manifest()
-    context_keywords = (
-        transcripts.get_corrections_keywords(manifest.get("corrections", [])) or None
-    )
-    known_terms = transcripts.get_known_terms(manifest) or None
-
-    result: Any = None
     if not paths:
         return {
             "transcript": {
@@ -318,27 +309,13 @@ def _exec_transcribe(
         }
     if error := transcripts.missing_model_error(model_name):
         raise transcripts.WhisperModelError(error)
-    if len(paths) >= 2:
-        timeline = video.build_source_timeline(paths)
-        if timeline is not None:
-            result = transcripts.transcribe_timeline(
-                timeline,
-                model_name=model_name,
-                language=lang,
-                context_keywords=context_keywords,
-                known_terms=known_terms,
-                cancel_flag=ctx.cancel_flag,
-            )
-    else:
-        result = transcripts.transcribe_video(
-            paths[0],
-            model_name=model_name,
-            language=lang,
-            context_keywords=context_keywords,
-            known_terms=known_terms,
-            cancel_flag=ctx.cancel_flag,
-        )
-
+    result = transcripts.transcribe_source(
+        paths,
+        transcripts.load_transcripts_manifest(),
+        model_name=model_name,
+        language=lang,
+        cancel_flag=ctx.cancel_flag,
+    )
     if result is None:
         # A None result is a decode/model failure, not an empty transcript.
         raise RuntimeError("Could not transcribe the wired video")

@@ -593,9 +593,8 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
 
     manifest = transcripts.load_transcripts_manifest()
     source_transcripts = manifest["source_transcripts"]
-    corrections = manifest["corrections"]
-    context_keywords = transcripts.get_corrections_keywords(corrections) or None
-    known_terms = transcripts.get_known_terms(manifest) or None
+    # Every participant in a run gets the same vocabulary.
+    vocabulary = manifest
 
     skipped = 0
     transcribed = 0
@@ -620,26 +619,9 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
 
         names = ", ".join(p.name for p in source_paths)
         utils.info_print(f"Transcribing {pid}: {names}...")
-        if len(source_paths) == 1:
-            # Single-video fast path: transcribe directly, no duration probe.
-            result = transcripts.transcribe_video(
-                str(source_paths[0]),
-                context_keywords=context_keywords,
-                known_terms=known_terms,
-            )
-        else:
-            # Multi-video: shift each part's times by its cumulative start onto the
-            # global timeline.
-            timeline = video.build_source_timeline([str(p) for p in source_paths])
-            result = (
-                None
-                if timeline is None
-                else transcripts.transcribe_timeline(
-                    timeline,
-                    context_keywords=context_keywords,
-                    known_terms=known_terms,
-                )
-            )
+        result = transcripts.transcribe_source(
+            [str(p) for p in source_paths], vocabulary
+        )
         if result is None:
             utils.error_print(f"Transcription failed for {pid}.")
             continue
