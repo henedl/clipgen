@@ -388,12 +388,26 @@ def _live_investigation(monkeypatch):
     monkeypatch.setattr(agent_loop, "_live", {"record": {"id": "inv_1"}})
 
 
+def _live_embed(monkeypatch):
+    import transcripts_server
+
+    monkeypatch.setattr(transcripts_server._embed_slot, "busy", True)
+
+
+def _live_normalize(monkeypatch):
+    import transcripts_server
+
+    monkeypatch.setattr(transcripts_server._normalize_slot, "busy", True)
+
+
 _LIVE_WORK = [
     _live_batch,
     _live_agent,
     _live_transcription,
     _live_scan,
     _live_investigation,
+    _live_embed,
+    _live_normalize,
 ]
 
 

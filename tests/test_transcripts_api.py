@@ -257,7 +257,7 @@ def test_completion_side_effects_survive_debounced_merge_race(tr_client, monkeyp
     transcripts_server._on_task_complete()
 
     entry = transcripts_server._manifest["source_transcripts"]["P01"]
-    assert entry["segments"] == new_segments
+    assert [s["text"] for s in entry["segments"]] == ["new words"]
     assert "summary" not in entry  # stale output cleared
     assert chained == ["P01"]  # chain still kicked off
 
@@ -898,9 +898,8 @@ def test_agents_read_corrected_segments(_agent_state_clean, monkeypatch):
 
     apply_corrections is a read-time transform, so the stored segments stay
     raw forever. Nothing re-applies them on the agent path, which left every
-    summary quoting text the UI had already fixed. Ids must survive the
-    round-trip too: apply_corrections returns fresh segments without one, and
-    friction moments key on it.
+    summary quoting text the UI had already fixed. Ids must survive too:
+    friction moments key on them.
     """
     orch = transcripts_server._orchestrator
     pid = "P01"
@@ -3786,6 +3785,34 @@ def test_merge_completed_results_does_not_clobber_edited_segments(monkeypatch):
     assert src[pid]["segments"][0]["text"] == "edited"
 
 
+def test_corrected_lines_have_ids_before_the_save(monkeypatch):
+    """The first agent reads a new transcript before the save; its lines are cached."""
+    task = {
+        "id": "tr_new",
+        "participant": "P01",
+        "status": transcripts.TASK_STATUS_COMPLETED,
+        "result": {"segments": [{"start": 0.0, "end": 1.0, "text": "teh end"}]},
+    }
+    corrections = [{"id": "c1", "from": "teh", "to": "the"}]
+    monkeypatch.setattr(
+        transcripts_server,
+        "_manifest",
+        {"source_transcripts": {}, "corrections": corrections},
+    )
+    monkeypatch.setattr(
+        transcripts_server,
+        "_worker",
+        cast("transcripts.TranscriptWorker", _CompletedTasksWorker([task])),
+    )
+    transcripts_server._merged_task_ids.clear()
+
+    transcripts_server._merge_completed_results_locked()
+
+    raw = transcripts_server._manifest["source_transcripts"]["P01"]["segments"]
+    shown = transcripts_server._corrected_segments("P01", raw, corrections)
+    assert [(s["id"], s["text"]) for s in shown] == [("P01:0", "the end")]
+
+
 def test_merge_completed_results_new_task_wins(monkeypatch):
     """Re-transcription mints a new task id, so its fresh segments merge once
     and overwrite the previous result."""
@@ -5700,7 +5727,7 @@ def test_agent_snapshot_reads_placeholders(tr_client, monkeypatch, tmp_path):
     _seed_speakers(monkeypatch, tmp_path, entry)
     monkeypatch.setattr(transcripts_server, "_corrected_cache", {})
     with transcripts_server._manifest_lock:
-        segs = transcripts_server._corrected_segments_with_ids(
+        segs = transcripts_server._corrected_segments(
             "P01", list(entry["segments"]), []
         )
         view = transcripts_server._redacted_view(entry["segments"], segs, entry, [])

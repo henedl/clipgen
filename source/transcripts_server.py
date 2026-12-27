@@ -280,10 +280,12 @@ def _active_tasks(kind: str, pid: str | None = None) -> list[dict[str, Any]]:
 
 
 def work_active() -> bool:
-    """True while any transcript task or thinking agent is live."""
+    """True while a transcript task, thinking agent or video batch is live."""
     live = (transcripts.TASK_STATUS_QUEUED, transcripts.TASK_STATUS_RUNNING)
     tasks = _worker.get_all_tasks(include_partials=False) if _worker else []
     if any(t["status"] in live for t in tasks):
+        return True
+    if _embed_slot.busy or _normalize_slot.busy:
         return True
     return _orchestrator.any_generating()
 
@@ -390,7 +392,7 @@ def _enqueue_redact_task(pid: str, entry: dict[str, Any]) -> dict[str, Any] | No
     if not _worker or not entry.get("segments"):
         return None
     transcripts.assign_segment_ids(pid, entry["segments"])
-    snapshot = _corrected_segments_with_ids(
+    snapshot = _corrected_segments(
         pid, list(entry["segments"]), list(_manifest.get("corrections", []))
     )
     task = transcripts.create_redact_task(pid, snapshot)
@@ -736,33 +738,6 @@ def _corrected_segments(
     return corrected
 
 
-def _corrected_segments_with_ids(
-    participant: str,
-    raw_segments: list[Any],
-    corrections: list[Any],
-    version: int | None = None,
-) -> list[Any]:
-    """Corrected segments that keep their ids, for the thinking agents.
-
-    apply_corrections() returns fresh TranscriptSegments carrying no ``id`` —
-    read routes recover it by zipping against the raw list. Agents need the same
-    treatment for a second reason: friction moments and their UI jump targets
-    are keyed on the id, and an id-less segment silently falls back to its
-    positional index.
-    """
-    corrected = _corrected_segments(
-        participant, raw_segments, corrections, version=version
-    )
-    out: list[Any] = []
-    for raw, cor in zip(raw_segments, corrected, strict=True):
-        seg = dict(cor)
-        seg_id = raw.get("id")
-        if seg_id:
-            seg["id"] = seg_id
-        out.append(seg)
-    return out
-
-
 def comment_segments(participant: str) -> dict[str, dict[str, Any]]:
     """Every line a comment can anchor to, by id, as displayed, with the stamp.
 
@@ -784,7 +759,7 @@ def comment_segments(participant: str) -> dict[str, dict[str, Any]]:
             "text": seg.get("text", ""),
             "transcribed_at": stamp,
         }
-        for seg in _corrected_segments_with_ids(participant, raw, corrections, version)
+        for seg in _corrected_segments(participant, raw, corrections, version)
         if seg.get("id")
     }
 
@@ -1606,7 +1581,7 @@ def _deterministic_friction(
         cached = _friction_cache.get(participant)
         if cached is not None and cached[0] == version:
             return cached[1]
-    segments = _corrected_segments_with_ids(
+    segments = _corrected_segments(
         participant, raw_segments, corrections, version=version
     )
     scored = friction.score_segments(segments)
@@ -1958,7 +1933,7 @@ def save_analysis(
         entry = check(_manifest.get("source_transcripts", {}).get(participant))
         snapshot = dict(entry)
         snapshot["participant"] = participant
-        snapshot["segments"] = _corrected_segments_with_ids(
+        snapshot["segments"] = _corrected_segments(
             participant,
             list(entry["segments"]),
             list(_manifest.get("corrections", [])),
@@ -3695,6 +3670,8 @@ def _merge_completed_results_locked() -> list[str]:
             else:
                 _agent_transcribed.discard(pid)
             existing.update(task["result"])
+            # Agents can read, and cache, these lines before the save.
+            transcripts.assign_segment_ids(pid, existing.get("segments") or [])
             src[pid] = existing
             _merged_task_ids.add(task["id"])
             merged_pids.append(pid)
@@ -4243,7 +4220,7 @@ class AgentOrchestrator:
                     snapshot["participant"] = participant
                     # Agents read corrected text like the UI. self._lock is
                     # _manifest_lock, so no version is needed.
-                    snapshot["segments"] = _corrected_segments_with_ids(
+                    snapshot["segments"] = _corrected_segments(
                         participant,
                         list(entry["segments"]),
                         list(_manifest.get("corrections", [])),
