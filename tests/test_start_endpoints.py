@@ -403,11 +403,26 @@ def test_dirs_post_rejected_during_tool_work(client, monkeypatch, tmp_path, make
     make_live(monkeypatch)
     resp = client.post("/api/dirs", json={"output": str(tmp_path / "alt_out")})
     assert resp.status_code == 409
-    assert (
-        resp.get_json()["error"]
-        == "Wait for scans, transcripts, workflows and investigations to finish."
-    )
+    assert resp.get_json()["error"] == server._TOOL_BUSY_MESSAGE
     assert config.OUTPUT_DIR == str(tmp_path / "out")
+
+
+def test_dirs_post_rejected_during_composer_export(client, monkeypatch, tmp_path):
+    """An export's file and its record must land in the same folder."""
+    import composer_server
+
+    before = config.OUTPUT_DIR
+    replies = []
+
+    def fake_export(data, *, gif):
+        replies.append(client.post("/api/dirs", json={"output": str(tmp_path / "new")}))
+        return composer_server.ok()
+
+    monkeypatch.setattr(composer_server, "_run_overlay_export", fake_export)
+    for route in ("burn", "gif"):
+        assert client.post(f"/composer/api/export/{route}", json={}).status_code == 200
+    assert [r.status_code for r in replies] == [409, 409]
+    assert before == config.OUTPUT_DIR
 
 
 def test_dirs_post_same_output_ignores_tool_work(client, monkeypatch, tmp_path):

@@ -2592,13 +2592,15 @@ def api_dictionary_global_load() -> FlaskResponse:
 
 def _resolve_mark(
     mark: dict[str, Any],
-    partial_lookup: dict[str, list] | None = None,
+    partial_lookup: dict[str, list],
+    pii_views: dict[str, Any],
 ) -> dict[str, Any]:
     """Enrich a mark with its segment's data (participant, start, end, text, valid).
 
     *partial_lookup* maps participant IDs to ``partial_segments`` lists from
     running transcription tasks, allowing marks made during streaming to
-    resolve before the transcript is persisted.
+    resolve before the transcript is persisted. *pii_views* keeps each
+    participant's redaction spans for the caller's other marks.
     """
 
     def _view(
@@ -2632,7 +2634,9 @@ def _resolve_mark(
         corrected = _corrected_segments(pid, segments, corrections)
         seg = corrected[idx]
         text = seg["text"]
-        pii_view = _redacted_view(segments, corrected, entry, _redact_terms())
+        if pid not in pii_views:
+            pii_views[pid] = _redacted_view(segments, corrected, entry, _redact_terms())
+        pii_view = pii_views[pid]
         if pii_view is not None:
             text = redact.render_text(text, pii_view[idx])
         return _view(True, pid, seg, text)
@@ -2668,8 +2672,12 @@ def _resolved_marks() -> list[dict[str, Any]]:
     """Every mark resolved; the partial lookup runs outside _manifest_lock."""
     # get_all_tasks takes the worker lock, so never nest it inside ours.
     partial_lookup = _build_partial_lookup()
+    pii_views: dict[str, Any] = {}
     with _manifest_lock:
-        return [_resolve_mark(m, partial_lookup) for m in _manifest.get("marks", [])]
+        return [
+            _resolve_mark(m, partial_lookup, pii_views)
+            for m in _manifest.get("marks", [])
+        ]
 
 
 def marks_for_participant(pid: str) -> list[dict[str, Any]]:

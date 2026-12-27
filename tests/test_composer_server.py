@@ -1077,7 +1077,7 @@ def test_overlay_exports_return_400_on_bad_span(co_client, route):
     )
     assert resp.status_code == 400
     assert resp.get_json() == {"ok": False, "error": "start must be a number"}
-    assert not composer_server._export_busy.locked()
+    assert not composer_server._export_slot.busy
 
 
 def test_annotated_burn_rejects_a_span_that_only_grazes_an_annotation(
@@ -1129,11 +1129,9 @@ def test_annotated_export_rejects_out_of_range_span(co_client, monkeypatch):
 
 
 def test_ffmpeg_exports_rejected_while_another_export_runs(co_client):
-    # _export_cancel is a single shared Event; the busy lock enforces the
-    # one-export-at-a-time assumption it relies on. Without it a second
-    # export's clear() would un-cancel the first, and one cancel POST would
-    # abort both in-flight encodes.
-    assert composer_server._export_busy.acquire(blocking=False)
+    # A second claim would clear the first export's cancel.
+    token = composer_server._export_slot.claim()
+    assert token
     try:
         for route in ("burn", "gif"):
             resp = co_client.post(
@@ -1143,15 +1141,15 @@ def test_ffmpeg_exports_rejected_while_another_export_runs(co_client):
             assert resp.status_code == 409
             assert resp.get_json()["ok"] is False
     finally:
-        composer_server._export_busy.release()
+        composer_server._export_slot.release(token)
 
 
 def test_export_cancel_sets_the_shared_event(co_client):
-    composer_server._export_cancel.clear()
+    composer_server._export_slot.cancel_event.clear()
     resp = co_client.post("/composer/api/export/cancel").get_json()
     assert resp["ok"] is True
-    assert composer_server._export_cancel.is_set()
-    composer_server._export_cancel.clear()
+    assert composer_server._export_slot.cancel_event.is_set()
+    composer_server._export_slot.cancel_event.clear()
 
 
 def test_remux_routes_registered_on_composer(co_app):

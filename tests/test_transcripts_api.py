@@ -5421,6 +5421,56 @@ def test_vtt_search_and_marks_emit_placeholders(tr_client, monkeypatch, tmp_path
     assert marks and marks[0]["text"] == "Hi [GIVEN_NAME_1], mail [EMAIL_1]"
 
 
+def test_marks_redact_each_transcript_once(tr_client, monkeypatch):
+    """Many marks share one redaction pass, and hide what single reads hide."""
+    marks = [
+        {"id": f"m{pid}{i}", "segment_id": f"{pid}:{i}"}
+        for pid in ("P01", "P02")
+        for i in range(3)
+    ]
+    manifest = {
+        "source_transcripts": {
+            pid: {
+                "segments": [
+                    {"id": f"{pid}:{i}", "start": i, "end": i + 1, "text": text}
+                    for i, text in enumerate((f"Acme {pid}", "none", "acme again"))
+                ],
+                "redaction": {"enabled": pid == "P01"},
+            }
+            for pid in ("P01", "P02")
+        },
+        "corrections": [],
+        "redact_terms": ["acme"],
+        "marks": marks,
+    }
+    monkeypatch.setattr(transcripts_server, "_manifest", manifest)
+    transcripts_server._bump_corrections_version()
+    alone = []
+    for mark in marks:
+        manifest["marks"] = [mark]
+        alone += transcripts_server._resolved_marks()
+    manifest["marks"] = marks
+    redacted = []
+    real = transcripts_server._redacted_view
+
+    def counted(raw, *args):
+        redacted.append(raw[0]["id"])
+        return real(raw, *args)
+
+    monkeypatch.setattr(transcripts_server, "_redacted_view", counted)
+    shown = tr_client.get("/transcripts/api/marks").get_json()["marks"]
+    assert redacted == ["P01:0", "P02:0"]
+    assert shown == alone
+    assert [m["text"] for m in shown] == [
+        "[REDACTED_1] P01",
+        "none",
+        "[REDACTED_1] again",
+        "Acme P02",
+        "none",
+        "acme again",
+    ]
+
+
 def test_merge_redact_task_copies_spans_by_id(monkeypatch):
     entry: dict[str, Any] = {
         "segments": [
