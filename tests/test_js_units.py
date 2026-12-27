@@ -808,7 +808,7 @@ var no = function () {}, clearNotice = no, renderClips = no, takeSnapshot = no;
 var renderClipsProgress = no, showNotice = no, renderReportArea = no;
 var rpState = {selected: "P01", gen: 1, active: true, clips: []};
 var window = {ClipgenOverview: {
-  expandCellToSegments: createSheetXrefHelpers(function () { return state; }).expandCellToSegments,
+  trimOverrides: createSheetXrefHelpers(function () { return state; }).trimOverrides,
   refreshData: function () { state.sheetData = fresh; return Promise.resolve(state); },
 }};
 var apiGet = function () { return Promise.resolve({ok: true, artifacts: artifacts}); };
@@ -865,3 +865,71 @@ def test_report_ignores_other_formats():
     gif = {"type": "gif", "start": 60, "end": 90}
     body = _report_body("1:00-1:30", [_TRIM, gif])
     assert body["overrides"] == {"P01.5": [[70, 80, [60, 90]]]}
+
+
+# ---- Studio: trims survive a timeline viewer build ----
+
+_VIEWER_BUILD = "\n".join(
+    [
+        slice_between(_UTILS, "var parseTimestamp = ", "// ---- Math ----"),
+        _XREF,
+        slice_between(
+            read("studio-reel.js"),
+            "  function runOverlayBuild(",
+            "  function onBuildTimelineViewer(",
+        ),
+        slice_between(
+            read("studio-reel.js"),
+            "  function addSavedTrims(",
+            "  var _highlightsBtnOrigHTML",
+        ),
+    ]
+)
+_VIEWER_STUBS = """
+var CLIPGEN_CONFIG = {annotationKeyphrases: ["!key"], ignoredTimestampTokens: ["x"], defaultDuration: 60};
+var no = function () {}, showBuildStatus = no, showBuildResult = no, hideBuildStatus = no;
+var showToast = no, pathBasename = no, stampLog = no, toastError = no;
+var state = {generatedViewers: []}, posts = [];
+var apiGet = function (url) { return Promise.resolve(replies[url]); };
+var apiPost = function (url, body) { posts.push([url, body]); return Promise.resolve({ok: true}); };
+var settled = function () { return new Promise(function (r) { setTimeout(function () { r(posts); }, 20); }); };
+"""
+
+
+def _viewer_posts(cell: str, artifacts: list[dict], then: str = "") -> list:
+    """What Studio posts for a timeline viewer build of one cell."""
+    cells = {"P01": {"value": cell, "valid": True}}
+    records = [
+        {"participant": "P01", "cellRow": 5, "type": "clip"} | a for a in artifacts
+    ]
+    replies = {
+        "api/sheet": {"participants": ["P01"], "rows": [{"rowNum": 5, "cells": cells}]},
+        "api/sheet/baseline": {"baselines": {}},
+        "api/manifest": {"artifacts": records},
+    }
+    return node_eval_async(
+        _VIEWER_BUILD + _VIEWER_STUBS + f"var replies = {json.dumps(replies)};",
+        f"(startTimelineViewerBuild(false), {then} settled())",
+    )
+
+
+def test_viewer_build_sends_saved_trims():
+    [[url, body]] = _viewer_posts("1:00-1:30, 3:20-3:30", [_TRIM, _WHOLE])
+    assert url == "api/timeline-viewer"
+    assert body["overrides"] == {"P01.5": [[70, 80, [60, 90]], [200, 210, None]]}
+
+
+def test_viewer_build_prefers_changed_sheet_times():
+    other = {"start": 202, "end": 205, "trimmedFrom": [200, 210]}
+    [[_, body]] = _viewer_posts("1:05-1:30, 3:20-3:30", [_TRIM, other])
+    assert body["overrides"] == {"P01.5": [[65, 90, None], [202, 205, [200, 210]]]}
+
+
+def test_viewer_build_without_a_recorded_source_uses_the_sheet():
+    [[_, body]] = _viewer_posts("1:00-1:30", [{"start": 70, "end": 80}])
+    assert body["overrides"] == {}
+
+
+def test_viewer_build_cancelled_while_reading_sends_no_build():
+    posts = _viewer_posts("1:00-1:30", [_TRIM], then="onCancelTimelineViewer(),")
+    assert [url for url, _ in posts] == ["api/timeline-viewer/cancel"]

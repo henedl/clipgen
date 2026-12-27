@@ -1301,9 +1301,8 @@ def _apply_time_overrides(clips: list[Any], overrides: dict[str, Any]) -> None:
     fast path and skip the cell re-parse, so the edited durations win over the
     spreadsheet values.
 
-    Must run *before* the caller prepares the clips (``/api/generate`` and
-    ``/api/reel`` both prepare in the route so they can count segments), or the
-    sheet parse would land first and the overrides would be ignored.
+    Run it before the clips are cut. On prepared clips it replaces the parsed
+    times and keeps the cell's annotations.
     """
     if not overrides:
         return
@@ -1791,6 +1790,8 @@ def api_timeline_viewer() -> FlaskResponse:
         to_cut: list[Any] = []
         for clip in clips_list:
             files.prepare_clip(clip)
+        _apply_time_overrides(clips_list, req.get("overrides") or {})
+        for clip in clips_list:
             existing = _find_existing_artifacts(
                 clip["cell"].row, clip["cell"].col, "clip"
             )

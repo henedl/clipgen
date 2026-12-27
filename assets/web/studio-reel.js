@@ -200,7 +200,11 @@
       showToast("Build cancelled");
       return true;
     }
-    apiPost(opts.url, opts.body)
+    Promise.resolve(opts.body)
+      .then(function (body) {
+        // The route forgets a cancel sent before the build request.
+        return state[opts.cancelKey] ? { cancelled: true } : apiPost(opts.url, body);
+      })
       .then(function (data) {
         state.overlayJobRunning = false;
         if (wasCancelled(data)) return;
@@ -248,6 +252,21 @@
     );
   }
 
+  // Add every saved trim to body, from a fresh sheet: this page's may be old.
+  function addSavedTrims(body) {
+    return Promise.all([
+      apiGet("api/sheet"), apiGet("api/sheet/baseline"), apiGet("api/manifest"),
+    ]).then(function (loaded) {
+      var sheet = { sheetData: loaded[0], convergenceBaselines: loaded[1].baselines };
+      var xref = createSheetXrefHelpers(function () { return sheet; });
+      body.overrides = {};
+      loaded[0].participants.forEach(function (pid) {
+        Object.assign(body.overrides, xref.trimOverrides(pid, loaded[2].artifacts || []));
+      });
+      return body;
+    });
+  }
+
   function startTimelineViewerBuild(includeIntake) {
     state.overlayJobRunning = true;
     state.timelineViewerCancelledByUser = false;
@@ -292,7 +311,7 @@
 
     runOverlayBuild({
       url: "api/timeline-viewer",
-      body: body,
+      body: addSavedTrims(body),
       cancelKey: "timelineViewerCancelledByUser",
       subtype: "timeline-viewer",
       description: "Timeline viewer (full sheet)",
