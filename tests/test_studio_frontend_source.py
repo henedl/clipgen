@@ -394,9 +394,9 @@ def test_queue_cards_do_not_bind_per_card_listeners() -> None:
 
 _BOOT_STUBS = """
 var noop = function () {}, boot;
-var saved = JSON.stringify({artifactQueue: [{row: 6}], reelQueue: [{row: 7}, {row: 8}]});
+var saved = JSON.stringify({project: "a", artifactQueue: [{row: 6}], reelQueue: [{row: 7}, {row: 8}]});
 var page = {
-  JSON: JSON, QUEUE_STORAGE_KEY: "q", state: {artifactQueue: [], reelQueue: []},
+  JSON: JSON, QUEUE_STORAGE_KEY: "q", QUEUE_PROJECT: PROJECT, state: {artifactQueue: [], reelQueue: []},
   sessionStorage: {getItem: function () { return saved; }, setItem: function (k, v) { saved = v; }},
   document: {addEventListener: function (type, fn) { if (type === "DOMContentLoaded") boot = fn; }},
   window: {ClipgenStartOverlay: {launchLoad: {then: function (fn) { fn(); }}}},
@@ -411,8 +411,9 @@ var scope = new Proxy(page, {
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
-def test_reload_keeps_saved_queues() -> None:
-    """An intake check that redraws before the sheet loads must not empty them."""
+@pytest.mark.parametrize(("project", "kept"), [("a", [1, 2]), ("b", [0, 0])])
+def test_reload_keeps_saved_queues(project: str, kept: list[int]) -> None:
+    """An early redraw must not empty them; another project must not get them."""
     hub = read("studio.js")
     page = "\n".join(
         [
@@ -429,7 +430,9 @@ def test_reload_keeps_saved_queues() -> None:
         ]
     )
     out = node_eval(
-        f"with (scope) {{ {page} }}", "boot(); console.log(saved);", _BOOT_STUBS
+        f"with (scope) {{ {page} }}",
+        "boot(); console.log(saved);",
+        f"var PROJECT = {json.dumps(project)};" + _BOOT_STUBS,
     )
     queues = json.loads(out[0])
-    assert [len(queues["artifactQueue"]), len(queues["reelQueue"])] == [1, 2]
+    assert [len(queues["artifactQueue"]), len(queues["reelQueue"])] == kept

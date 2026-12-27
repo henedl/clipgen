@@ -31,6 +31,7 @@ Flask helpers live here because ``utils`` stays Flask-free for non-server module
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import queue
@@ -826,6 +827,18 @@ def _ai_switch_head() -> str:
     )
 
 
+def _project_head() -> str:
+    """Inline ``<script>`` naming the open project, so Studio drops another's queues."""
+    import files
+    import open_sheet
+
+    meta = files.derive_sheet_meta(open_sheet.current().worksheet)
+    project = json.dumps([str(utils.get_effective_output_dir().resolve()), meta])
+    # Hashed: a guest's page must not show host paths.
+    key = hashlib.sha256(project.encode()).hexdigest()[:16]
+    return f'\n  <script>document.documentElement.dataset.project = "{key}";</script>'
+
+
 def _collab_scripts() -> str:
     """Script tags for the collaboration modules; empty while the switch is off."""
     if not collab.active():
@@ -844,10 +857,10 @@ def render_index_html(assets_dir: Path, index_html: str) -> str:
     """
     index_path = assets_dir / index_html
     head_path = assets_dir / "_head.html"
-    ai_head = _ai_switch_head()
+    ai_head = _ai_switch_head() + _project_head()
     # Native window chrome belongs to the host's own window, never a remote browser.
     desktop_chrome = utils.DESKTOP_CHROME if is_local_request() else None
-    # One cache slot per chrome and switch state.
+    # One cache slot per chrome, switch state and project.
     chrome = f"{desktop_chrome or ''}|{ai_head}"
     try:
         index_mtime: int | None = index_path.stat().st_mtime_ns

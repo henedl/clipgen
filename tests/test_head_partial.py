@@ -11,6 +11,8 @@ intended typefaces instead of blocking on a CDN. The no-remote-reference check
 below is what keeps that from regressing.
 """
 
+from types import SimpleNamespace
+
 import server_utils
 import utils
 
@@ -93,6 +95,24 @@ def test_desktop_chrome_script_is_desktop_only():
     # browser render would be served into a desktop window and vice versa.
     utils.DESKTOP_CHROME = None
     assert "desktopChrome" not in server_utils.render_index_html(WEB, "studio.html")
+
+
+def test_project_key_follows_folder_and_sheet(monkeypatch, tmp_path):
+    """Studio keeps saved queues only while this key stays the same."""
+    import config
+    import open_sheet
+
+    def key(folder, title=None):
+        sheet = SimpleNamespace(title="Data", spreadsheet=SimpleNamespace(title=title))
+        opened = open_sheet.OpenSheet(sheet if title else None)
+        monkeypatch.setattr(open_sheet, "_current", opened)
+        monkeypatch.setattr(config, "OUTPUT_DIR", str(tmp_path / folder))
+        page = server_utils.render_index_html(WEB, "studio.html")
+        assert str(tmp_path) not in page
+        return page.split('dataset.project = "')[1].split('"')[0]
+
+    assert key("out", "A") == key("out", "A")
+    assert len({key("out", "A"), key("out", "B"), key("out"), key("new", "A")}) == 4
 
 
 def test_render_index_passthrough_without_marker():
