@@ -164,6 +164,8 @@
   100% { background-color: transparent; }
 }
 .md-row-flash { animation: md-row-flash 1.6s ease-out; }
+/* A steady highlight until flashRow removes the class. */
+html[data-motion="reduce"] .md-row-flash { background-color: var(--color-accent-highlight); }
 
 /* ---- Banners ---- */
 

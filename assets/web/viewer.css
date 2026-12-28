@@ -114,6 +114,14 @@
   border-style: solid;
 }
 
+.artifact-marker > .cg-loop-still {
+  object-position: left center;
+  border-radius: inherit;
+  pointer-events: none;
+}
+html:not([data-motion="reduce"]) .artifact-marker > .cg-loop-still { display: none; }
+html[data-motion="reduce"] .artifact-marker.gif { background-image: none !important; }
+
 .artifact-marker.filmstrip-thumb.filmstrip-sev-border {
   border-bottom-width: 3px;
 }

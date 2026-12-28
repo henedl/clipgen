@@ -439,6 +439,12 @@
 
       if (a.type === "screen" || a.type === "gif") {
         m.style.backgroundImage = "url(" + encodeURI(a.file) + ")";
+        if (a.type === "gif") {
+          // Replaces the looping background while motion is reduced.
+          var gif = new Image();
+          m.appendChild(stillCanvas(gif));
+          gif.src = a.file;
+        }
         m.classList.add("filmstrip-thumb");
         if (hasSev) m.classList.add("filmstrip-sev-border");
       } else if (a.type === "clip") {
@@ -604,6 +610,7 @@
     qsa(".artifact-marker.filmstrip-thumb, .artifact-marker.filmstrip-loading").forEach(function (m) {
       m.classList.remove("filmstrip-thumb", "filmstrip-sev-border", "filmstrip-loading");
       m.style.backgroundImage = "";
+      m.textContent = "";
     });
   }
 

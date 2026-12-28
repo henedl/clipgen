@@ -349,6 +349,18 @@ var isVideoLoop = function (filename) {
   return /\.webm$/i.test(filename || "");
 };
 
+// Scripts can't pause an animated image, so a canvas holds its first frame.
+var stillCanvas = function (img) {
+  var still = el("canvas", "cg-loop-still");
+  still.setAttribute("aria-hidden", "true");
+  img.addEventListener("load", function () {
+    still.width = img.naturalWidth;
+    still.height = img.naturalHeight;
+    still.getContext("2d").drawImage(img, 0, 0);
+  });
+  return still;
+};
+
 // Wraps a looping <img> or <video>; reduced motion shows a still and a Play button.
 var loopPreview = function (media) {
   var wrap = el("span", "cg-loop");
@@ -364,15 +376,7 @@ var loopPreview = function (media) {
   btn.type = "button";
   wrap.appendChild(media);
   if (!isVideo) {
-    // Scripts can't pause an animated image, so a canvas holds its first frame.
-    var still = el("canvas", "cg-loop-still");
-    still.setAttribute("aria-hidden", "true");
-    media.addEventListener("load", function () {
-      still.width = media.naturalWidth;
-      still.height = media.naturalHeight;
-      still.getContext("2d").drawImage(media, 0, 0);
-    });
-    wrap.appendChild(still);
+    wrap.appendChild(stillCanvas(media));
   }
   wrap.appendChild(btn);
   wrap.setPlaying = function (on) {
