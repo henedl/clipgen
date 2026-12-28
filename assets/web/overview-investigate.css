@@ -216,6 +216,9 @@
   outline: 1px solid var(--outline-media);
   outline-offset: -1px;
 }
+/* The tile is a link, so its still has no button. */
+.iv-media-tile .cg-loop { width: 100%; }
+.iv-media-tile .cg-loop-btn { display: none; }
 .iv-media-tile.is-noposter .iv-media-thumb { visibility: hidden; }
 
 /* Videos carry a play glyph before their kind. */

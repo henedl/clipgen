@@ -66,10 +66,6 @@
   50% { opacity: 0.3; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .rp-pill-dot.is-running { animation: none; }
-}
-
 /* ---- Main column ---- */
 
 .rp-main {
@@ -125,10 +121,6 @@
 .rp-source-dot.is-busy {
   background: var(--accent);
   animation: rp-dot-pulse 1.2s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rp-source-dot.is-busy { animation: none; }
 }
 
 .rp-source-label {

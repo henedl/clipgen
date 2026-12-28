@@ -59,9 +59,3 @@
   background: var(--color-warning);
   transition: width var(--duration-fast) linear;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .media-banner-progress-fill {
-    transition: none;
-  }
-}

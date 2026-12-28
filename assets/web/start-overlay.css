@@ -1904,7 +1904,6 @@
   gap: 12px;
 }
 
-
 .start-overlay .about__row {
   display: grid;
   grid-template-columns: 96px 1fr;
@@ -2240,52 +2239,6 @@ html[data-theme="light"] .start-overlay .rail__shimmer::before {
     rgba(45, 107, 255, 0.04) 52%,
     transparent 58%
   );
-}
-
-/* ---- Reduced motion ------------------------------------------------- */
-
-@media (prefers-reduced-motion: reduce) {
-  /* The backdrop's own transition is disabled by tokens.css's .cg-veil-layer
-   * reduced-motion rule. */
-  .start-overlay .start-panel,
-  .start-overlay .cascade-in {
-    transition: none;
-  }
-  .start-overlay .rail__wordmark {
-    animation: none;
-    opacity: 1;
-  }
-  .start-overlay .rail__grid::before,
-  .start-overlay .rail__shimmer::before,
-  .start-overlay .start-tabpanel.is-entering .start-tabpanel__scroll {
-    animation: none;
-  }
-  .start-overlay .start-panel .rail__recents-scrim,
-  .start-overlay .rail__recents-overflow,
-  .start-overlay .sheet-picker__menu,
-  .start-overlay .recent-pop,
-  .start-overlay .rail-recents-more__chev {
-    transition: none;
-  }
-  .start-overlay .art-studio__playhead,
-  .start-overlay .art-studio__clip,
-  .start-overlay .art-screenspace__box,
-  .start-overlay .art-screenspace__solid,
-  .start-overlay .art-transcripts__cursor,
-  .start-overlay .art-transcripts__line-fill,
-  .start-overlay .tool-tile:hover .art-studio__playhead,
-  .start-overlay .tool-tile:hover .art-studio__clip,
-  .start-overlay .tool-tile:hover .art-screenspace__box,
-  .start-overlay .tool-tile:hover .art-screenspace__solid,
-  .start-overlay .tool-tile:hover .art-screenspace__drawn,
-  .start-overlay .tool-tile:hover .art-screenspace__cursor,
-  .start-overlay .tool-tile:hover .art-transcripts__cursor,
-  .start-overlay .tool-tile:hover .art-transcripts__line-fill {
-    animation: none;
-  }
-  .start-overlay .so-spinner {
-    animation-duration: 1.6s;
-  }
 }
 
 /* First-run AI choice, heading the Open tab until answered. */

@@ -33,6 +33,14 @@
       optionLabels: { system: "Follow system", on: "On", off: "Off" },
       default: "system",
     },
+    {
+      name: "REDUCE_MOTION", key: MOTION_STORAGE_KEY, apply: applyMotion,
+      tab: BROWSER_PAGE, group: "Motion", type: "select", label: "Reduce motion",
+      description: "Stops animations, page fades and looping previews.",
+      options: ["system", "on"],
+      optionLabels: { system: "Follow system", on: "On" },
+      default: "system",
+    },
   ];
   // A tab the list above does not know still gets a page.
   var OTHER_SECTION = "More";

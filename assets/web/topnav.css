@@ -397,17 +397,6 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   font-weight: 500;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .topnav-tab,
-  .topnav-icon-btn,
-  .topnav-qa-trigger,
-  .topnav-qa-caret,
-  .topnav-qa-panel,
-  .topnav-right #themeToggle {
-    transition: none;
-  }
-}
-
 /* ---- Toast ----
  * Shared transient notification, lives here (loaded on every page) rather than
  * in primitives.css so Screenspace/Transcripts no longer need primitives.css. */
@@ -428,4 +417,3 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   transition: opacity var(--duration-fast);
   text-wrap: balance;
 }
-

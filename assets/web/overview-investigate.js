@@ -371,6 +371,8 @@
       tile.target = "_blank";
       tile.rel = "noopener";
       thumb = mediaImg(src, tile);
+      // Opening the link plays it.
+      if (ref.type === "gif") thumb = loopPreview(thumb);
     } else {
       tile.type = "button";
       // A reel has no participant; its first moment posters it.

@@ -1257,21 +1257,6 @@ def test_the_press_squish_survives_the_running_spin():
     )
 
 
-def test_reduced_motion_opt_outs_come_after_the_animations_they_cancel():
-    """Regression test for a bug that already shipped: the spin opt-out sat above
-    the spin rule with an identical selector and identical specificity, so source
-    order handed the win to the animation and the icon spun anyway."""
-    for selector, animation in (
-        (".pill-trigger--running .pill-trigger-icon--rest", "animation: spin"),
-        (".pill-trigger--cancelling", "animation: cg-pulse"),
-    ):
-        anim_at = _CSS.index(animation)
-        opt_out = _CSS.index(selector + " { animation: none")
-        assert opt_out > anim_at, (
-            f"{selector}'s reduced-motion opt-out must follow its animation"
-        )
-
-
 def test_the_cancelling_trigger_cannot_fire_a_second_delete():
     """Two ways a click on an in-flight cancel goes wrong: a repeat DELETE the
     server rejects, or — worse — falling through the action table's trailing

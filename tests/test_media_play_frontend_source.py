@@ -17,14 +17,14 @@ import re
 
 from _frontend_source import WEB, read
 
-# Files that may call play() bare on their own line, and why. Both attach a
+# Files that may call play() bare on their own line, and why. Each attaches a
 # handler within two lines, which the assertion below verifies rather than
 # trusts — an allowlist entry buys a *local* handler, not an exemption.
 #
-# gallery.js and viewer.js are inlined into exported standalone viewers, which
+# utils.js and viewer.js are inlined into exported standalone viewers, which
 # ship without video-controls.js, so they cannot reach safePlay().
 INLINE_HANDLER_ALLOWLIST = {
-    "gallery.js",
+    "utils.js",
     "viewer.js",
     "video-controls.js",  # defines safePlay(); its own mix path needs both arms
 }

@@ -163,15 +163,13 @@ def test_shimmer_is_parameterized_and_opts_out_of_reduced_motion():
             "high contrast value"
         )
     reduced = re.search(
-        r"@media \(prefers-reduced-motion: reduce\) \{\s*\n"
-        r"(?:\s*/\*.*?\*/\s*\n)?"
-        r"\s*\.cg-shimmer \{(.*?)\}",
+        r'html\[data-motion="reduce"\] \.cg-shimmer \{(.*?)\}',
         tokens,
         re.DOTALL,
     )
-    assert reduced, "tokens.css needs a prefers-reduced-motion opt-out for .cg-shimmer"
+    assert reduced, "tokens.css needs a reduced motion look for .cg-shimmer"
     body = reduced.group(1)
-    assert "animation: none" in body
+    assert "background-image: none" in body
     assert "-webkit-text-fill-color:" in body, (
         "the opt-out must restore a visible fill, not just stop the animation"
     )
