@@ -213,6 +213,8 @@
   --shadow-md:    0 4px 12px var(--color-panel-shadow), 0 1px 3px var(--color-panel-shadow-contact);
   --shadow-lg:    0 8px 24px var(--color-panel-shadow), 0 2px 6px var(--color-panel-shadow-contact);
   --shadow-xl:    0 24px 60px var(--color-panel-shadow), 0 4px 12px var(--color-panel-shadow-contact);
+  /* Under a bar that content scrolls beneath; see .scroll-shadow. */
+  --shadow-scroll: 0 6px 14px -4px rgba(0, 0, 0, 0.7), 0 2px 4px -1px rgba(0, 0, 0, 0.45);
   /* Resting cards: dark surfaces cannot show a drop shadow. */
   --shadow-card:  none;
   /* Hairline over thumbnails and video so bright frames keep an edge. */
@@ -418,6 +420,7 @@ html[data-theme="light"] {
   --color-panel-border:     rgba(148, 163, 184, 0.22);
   --color-panel-shadow:     rgba(15, 23, 42, 0.12);
   --color-panel-shadow-contact: rgba(15, 23, 42, 0.08);
+  --shadow-scroll: 0 6px 14px -4px rgba(15, 23, 42, 0.18), 0 2px 4px -1px rgba(15, 23, 42, 0.10);
   --shadow-card: 0 1px 2px -1px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.05);
   --outline-media: rgba(0, 0, 0, 0.1);
 
@@ -467,6 +470,12 @@ html[data-theme="light"] {
 html[data-text-size="large"]   { font-size: max(18px, 112.5%); }
 html[data-text-size="larger"]  { font-size: max(20px, 125%); }
 html[data-text-size="largest"] { font-size: max(24px, 150%); }
+
+/* No specificity, so styled checkboxes and switches keep their own size. */
+:where(html[data-text-size]) :where(input[type="checkbox"], input[type="radio"]) {
+  width: 0.8125rem;
+  height: 0.8125rem;
+}
 
 /* ---- High contrast ----
  * New colors need a value here; tests/test_high_contrast.py checks the ratios. */
@@ -694,6 +703,7 @@ html[data-cvd="on"][data-contrast="more"][data-theme="light"] {
 /* !important: these beat every page rule, whatever its specificity. */
 html[data-contrast="more"] {
   --shadow-focus: 0 0 0 3px var(--fg);
+  --shadow-scroll: 0 2px 0 var(--border-strong);
   --bar-bg: var(--bg);
 }
 html[data-contrast="more"] *,
@@ -1399,6 +1409,16 @@ audio.cg-audiotrack { display: none; }
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
+/* A bar above a scroller. The page sets .is-scrolled once content is underneath. */
+.scroll-shadow {
+  position: relative;
+  z-index: 1;
+  transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+.scroll-shadow.is-scrolled {
+  box-shadow: var(--shadow-scroll);
+}
+
 /* Binds --sev per severity class; components paint from var(--sev, fallback). */
 .sev-critical      { --sev: var(--sev-critical); }
 .sev-high          { --sev: var(--sev-high); }
@@ -1923,6 +1943,31 @@ body.dragging #coToolbar {
   height: 100%;
   flex: 1 1 auto;
   margin-left: 50px;
+}
+/* Larger text wraps these packed toolbars, so they take space above the shell. */
+html[data-text-size] body:is([data-frontend="workflows"], [data-frontend="composer"]) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100vh;
+  padding-top: var(--topnav-height);
+}
+html[data-text-size] :is(#wfToolbar, #coToolbar) {
+  position: relative;
+  top: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  height: auto;
+  min-height: var(--subheader-height);
+  padding-block: var(--space-1);
+}
+html[data-text-size] :is(#wfToolbar, #coToolbar) .btn { white-space: nowrap; }
+html[data-text-size] :is(#wfShell, #coShell) {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  padding-top: 0;
 }
 html[data-text-size] .subheader-tabs {
   gap: var(--space-3);

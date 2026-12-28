@@ -375,7 +375,8 @@
     flyout.appendChild(commentsBtn);
     wrap.appendChild(toggleBtn);
     wrap.appendChild(flyout);
-    theme.parentNode.insertBefore(wrap, theme);
+    // The button sits in its menu's wrapper.
+    theme.parentNode.parentNode.insertBefore(wrap, theme.parentNode);
     applyGhosts();
   }
 

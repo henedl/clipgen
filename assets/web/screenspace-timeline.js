@@ -350,7 +350,7 @@
 
     if (dur <= 0) {
       ctx.fillStyle = tc.textDim;
-      ctx.font = "12px -apple-system, sans-serif";
+      ctx.font = 12 * canvasTextScale() + "px -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText("No video loaded", w / 2, h / 2 + 4);
       ctx.textAlign = "start";
@@ -369,7 +369,7 @@
     drawTimelineRuler(ctx, {
       visStart: visStart,
       visEnd: visEnd,
-      interval: niceTimeInterval(visLen, { maxTicks: 20 }),
+      interval: niceTimeInterval(visLen, { maxTicks: 20 / canvasTextScale() }),
       timeToX: timeToX,
       colors: { border: tc.border, textDim: tc.textDim, fontMono: tc.fontMono },
       tickHeight: 8,
@@ -405,7 +405,8 @@
     var ampOn = state.amplitudeGraphEnabled;
     var AMP_BAND_H = 22;
     var AMP_BAND_GAP = 2;
-    var resultY = ampOn ? 24 + AMP_BAND_H + AMP_BAND_GAP : 24;
+    var rulerH = 24 * canvasTextScale();
+    var resultY = ampOn ? rulerH + AMP_BAND_H + AMP_BAND_GAP : rulerH;
     var resultH = h - resultY - 6;
     var focused = SS.focusedTaskId();
     _timelineHitRects = [];
@@ -434,7 +435,7 @@
       var dimKey = focusedTask ? focusedTask.type : null;
       drawAmplitudeBands(ctx, {
         x: 0,
-        y: 24,
+        y: rulerH,
         w: w,
         h: AMP_BAND_H,
         visStart: visStart,

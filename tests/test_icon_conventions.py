@@ -13,12 +13,12 @@ from _frontend_source import WEB, strip_comments
 
 # Files allowed to contain "<svg" (comment-stripped), with counts.
 # Reasons: animations needing SVG children, self-contained exported
-# pages (no /icons/ route offline), brand glyphs, tile artworks.
+# pages (no /icons/ route offline), brand glyphs.
 _INLINE_SVG = {
     "boot.html": 1,  # brand mark; the boot dispatcher serves no /logos/ route
     "gallery.html": 1,  # favicon data-URI (self-contained export)
     "hotkeys.css": 1,  # cheatsheet icon; hotkeys.css inlined into exports
-    "start-overlay.html": 5,  # brand tab glyphs + tool-tile artworks
+    "start-overlay.html": 2,  # brand tab glyphs
     "studio.html": 2,  # title-spinner rings, rotated by CSS
     "studio.js": 1,  # createPulserOverlay animation
     "timeline-viewer.html": 5,  # self-contained export

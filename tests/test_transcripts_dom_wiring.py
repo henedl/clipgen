@@ -1528,7 +1528,7 @@ def test_columns_scroll_under_the_glass_chrome():
 def test_pill_pickers_share_one_width():
     block = _CSS[_CSS.index(".pill-options select {") :]
     block = block[: block.index("}")]
-    assert "width: 132px" in block and "text-overflow: ellipsis" in block
+    assert "width: 8.25rem" in block and "text-overflow: ellipsis" in block
     assert "min-width: 110px" not in block
 
 

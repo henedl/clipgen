@@ -863,6 +863,24 @@ def _effective_study() -> str:
     return str((_current_mindnode_doc() or {}).get("study") or "")
 
 
+def _withheld_note(items: list[dict[str, Any]]) -> str:
+    """Whose quoted transcript lines these intake items must leave out."""
+    return pipeline.withheld_text_note(
+        str(i.get("participant") or "")
+        for i in items
+        if i.get("source") == "transcript"
+        or (i.get("event_type") and not _shown_title(i, i["event_type"]))
+    )
+
+
+def _shown_title(item: dict[str, Any], title: str) -> str:
+    """The item's title; empty when it quotes a line redaction has not checked."""
+    import transcripts
+
+    read = transcripts.title_reader(transcripts.load_transcripts_manifest())
+    return read(title, str(item.get("participant") or ""))
+
+
 def _process_intake_item(
     item: dict[str, Any],
     output_format: str,
@@ -884,9 +902,12 @@ def _process_intake_item(
     participant = item.get("participant", "")
     start = float(item.get("start", 0))
     end = float(item.get("end", 0))
-    event_type = item.get("event_type", "")
     event_ids = item.get("event_ids", [])
     source = item.get("source", "screenspace")
+    event_type = item.get("event_type", "")
+    if event_type:
+        # A Composer cut can be named after a transcript line.
+        event_type = _shown_title(item, event_type) or source
     mark_ids = item.get("mark_ids", [])
     # A MindNode document may hold several trees, so an item can name its own study.
     study = str(item.get("study") or "") or study
@@ -966,7 +987,9 @@ def _process_intake_item(
         "transcript": "Transcript intake",
         "mindnode": "MindNode intake",
     }.get(source, "Screenspace intake")
-    item_text = str(item.get("text") or "").strip()
+    # The page quotes the line as its own screen shows it, checked or not.
+    withheld = bool(_withheld_note([item]))
+    item_text = "" if withheld else str(item.get("text") or "").strip()
     item_label = str(item.get("label") or "").strip()
     description = event_type or default_desc
     if source == "transcript":
@@ -1287,7 +1310,8 @@ def _build_reel(
     reel = reel_records[0] | (fields or {})
     _extend_generated_reels([reel])
     _save_manifest_quiet()
-    emit_event({"ok": True, "generated": generated, "reels": [reel]})
+    note = pipeline.withheld_text_note(c.get("participant", "") for c in clips)
+    emit_event({"ok": True, "generated": generated, "reels": [reel], "notice": note})
     return reel
 
 
@@ -1420,6 +1444,10 @@ def api_generate() -> FlaskResponse:
     def stream() -> Any:
         # Fall back to the cell count so the readout still shows a denominator.
         _reset_job_state(_generate_job_state, total_artifacts or len(cell_strings))
+        if note := pipeline.withheld_text_note(
+            (c["participant"] for c in clips), config.TRANSCRIBE_FORMAT != "off"
+        ):
+            yield _ndjson_line({"notice": note})
         cancel_flag = _slots["generate"].cancel_event.is_set
         clip_cells: set[str] = set()
         req_cards, req_dur = pipeline._resolve_titlecard_options(
@@ -1742,6 +1770,11 @@ def api_reel() -> FlaskResponse:
     return response
 
 
+def _viewer_note(artifacts: list[dict[str, Any]]) -> str:
+    """Whose transcript text the viewer just built leaves out."""
+    return pipeline.withheld_text_note(a.get("participant", "") for a in artifacts)
+
+
 @studio_bp.route("/api/viewer", methods=["POST"])
 def api_viewer() -> FlaskResponse:
     with _generated_output_lock:
@@ -1761,7 +1794,7 @@ def api_viewer() -> FlaskResponse:
     )
     viewer_path = viewer.generate_timeline_viewer(data)
     if viewer_path:
-        return ok(file=str(viewer_path))
+        return ok(file=str(viewer_path), notice=_viewer_note(artifacts))
     return err("Failed to generate viewer", 500)
 
 
@@ -1873,6 +1906,7 @@ def api_timeline_viewer() -> FlaskResponse:
             return ok(
                 file=str(viewer_path),
                 generated=generated + len(intake_artifacts),
+                notice=_viewer_note(artifacts),
             )
         return err("Failed to generate timeline viewer", 500)
     finally:
@@ -2364,6 +2398,8 @@ def api_generate_intake() -> FlaskResponse:
     def stream() -> Iterator[str]:
         _reset_job_state(_intake_job_state, len(items))
         try:
+            if note := _withheld_note(items):
+                yield _ndjson_line({"notice": note})
             for idx, line, error in pipeline.cut_each(
                 range(len(items)), _run_item, cancel_flag=cancel_flag
             ):
@@ -2401,6 +2437,8 @@ def build_segment_reel(
     for seg in segments:
         participant = seg.get("participant", "")
         text = (seg.get("event_type") or seg.get("desc") or "").strip()
+        if text and not seg.get("row"):
+            text = _shown_title(seg, text) or seg.get("source") or "transcript"
         link = {k: seg[k] for k in ("source", "event_ids", "mark_ids") if seg.get(k)}
         if seg.get("row"):
             link["cellRow"] = seg["row"]
@@ -3340,9 +3378,6 @@ def status() -> Response:
         version=utils.get_version(),
         # Native window: pages may offer "show on disk" actions.
         desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
-        author=config.AUTHOR,
-        license=config.LICENSE,
-        repo_url=config.REPO_URL,
     )
 
 
@@ -3373,15 +3408,18 @@ def api_export() -> FlaskResponse:
     transcripts_server._flush_pending_persist()
     output_dir = Path(utils.get_effective_output_dir())
     written = data_export.write_export_bundle()
+    note = data_export.withheld_note()
     if not written:
         return err(
-            f"Nothing to export: no Screenspace or Transcript manifest in {output_dir}. "
+            note
+            or f"Nothing to export: no Screenspace or Transcript manifest in {output_dir}. "
             "Run a Screenspace scan or transcribe a video first.",
             404,
         )
     return ok(
         written=[p.name for p in written],
         output_dir=str(output_dir),
+        notice=note,
     )
 
 
@@ -3999,7 +4037,47 @@ def api_licenses() -> Response:
     # SUMMARY table only; `--licenses` prints the whole ~100 KB notice.
     import licenses
 
-    return ok(components=licenses.load_components())
+    components = licenses.load_components()
+    return ok(components=components, models=_default_models(components))
+
+
+def _default_models(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The model each AI feature starts with, bundled ones first."""
+    import llm_client
+    import transcripts
+
+    # The shipped defaults, whatever the user has picked since.
+    whisper = config.SETTING_DEFAULTS["TRANSCRIBE_MODEL"]
+    llm = config.SETTING_DEFAULTS["LLM_SUMMARY_MODEL"]
+    licenses = {row["component"]: row["license"] for row in components}
+    entry = next(m for m in transcripts.WHISPER_MODELS if m["name"] == whisper)
+
+    def bundled(use: str, model: str, component: str) -> dict[str, Any]:
+        license = licenses.get(component, "")
+        return {"use": use, "model": model, "license": license, "bundled": True}
+
+    def optional(use: str, model: str, license: str, license_url: str) -> dict:
+        row = {"use": use, "model": model, "license": license, "bundled": False}
+        return {**row, "license_url": license_url}
+
+    return [
+        bundled("Speaker labels", "WeSpeaker CAM++", "WeSpeaker CAM++ (bundled)"),
+        bundled("Text detection", "PP-OCR", "PP-OCR models (bundled)"),
+        optional(
+            "Transcription",
+            f"Whisper {whisper}",
+            entry["license"],
+            entry["license_url"],
+        ),
+        optional(
+            "Summaries, reports and Investigate",
+            llm_client.model_label(llm),
+            **llm_client.model_license(llm),
+        ),
+        optional(
+            "Personal-data detection", "Redact", redact.LICENSE_NAME, redact.LICENSE_URL
+        ),
+    ]
 
 
 def api_start_settings_get() -> Response:

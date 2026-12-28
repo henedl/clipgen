@@ -206,7 +206,7 @@
         keywords: "dark light mode appearance",
         section: "Global",
         visible: function () { return !!document.getElementById("themeToggle"); },
-        run: function () { document.getElementById("themeToggle").click(); },
+        run: function () { toggleThemePreference(); },
       },
       {
         id: "global:start",

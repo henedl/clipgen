@@ -150,14 +150,7 @@
     // Settings button — keeps existing #settingsBtn id.
     right.appendChild(makeIconButton("settingsBtn", "Settings", "cog-6-tooth"));
 
-    // Theme toggle. Keeps #themeToggle and .theme-toggle-icon for initThemeToggle() in utils.js.
-    var themeBtn = document.createElement("button");
-    themeBtn.type = "button";
-    themeBtn.id = "themeToggle";
-    themeBtn.setAttribute("aria-label", "Toggle dark mode");
-    themeBtn.setAttribute("aria-pressed", "false");
-    themeBtn.innerHTML = '<span class="theme-toggle-icon theme-icon-sun"></span><span class="theme-toggle-icon theme-icon-moon"></span>';
-    right.appendChild(themeBtn);
+    right.appendChild(buildThemeMenu());
 
     return right;
   }
@@ -174,6 +167,78 @@
     span.style.cssText = iconMaskStyle(icon);
     btn.appendChild(span);
     return btn;
+  }
+
+  // ---- Theme menu ----
+
+  var themeMenu = { open: false, wrap: null, btn: null, panel: null };
+
+  // Keeps #themeToggle and .theme-toggle-icon for updateThemeToggleButton() in utils.js.
+  function buildThemeMenu() {
+    var wrap = el("div", "topnav-qa");
+    var btn = el("button");
+    btn.type = "button";
+    btn.id = "themeToggle";
+    btn.setAttribute("aria-label", "Theme");
+    btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("aria-expanded", "false");
+    btn.innerHTML = '<span class="theme-toggle-icon theme-icon-sun"></span><span class="theme-toggle-icon theme-icon-moon"></span>';
+    var panel = el("div", "topnav-qa-panel topnav-theme-panel cg-menu");
+    panel.setAttribute("role", "menu");
+    panel.setAttribute("aria-label", "Theme");
+    panel.appendChild(buildQuickActionItem({ header: "Theme" }));
+    addThemeItem(panel, "light", "Light", "sun");
+    addThemeItem(panel, "dark", "Dark", "moon");
+    addThemeItem(panel, "system", "Follow system", "computer-desktop");
+    btn.addEventListener("click", function () { setThemeMenuOpen(!themeMenu.open); });
+    panel.addEventListener("keydown", moveInThemeMenu);
+    wrap.appendChild(btn);
+    wrap.appendChild(panel);
+    themeMenu.wrap = wrap;
+    themeMenu.btn = btn;
+    themeMenu.panel = panel;
+    return wrap;
+  }
+
+  function addThemeItem(panel, choice, label, icon) {
+    var item = buildQuickActionItem({
+      icon: icon,
+      label: label,
+      action: function () {
+        setThemeMenuOpen(false);
+        themeMenu.btn.focus();
+        setTheme(choice);
+      },
+    });
+    item.setAttribute("role", "menuitemradio");
+    item.setAttribute("data-theme-choice", choice);
+    var check = el("span", "topnav-icon topnav-theme-check");
+    check.style.cssText = iconMaskStyle("check");
+    item.appendChild(check);
+    panel.appendChild(item);
+  }
+
+  function setThemeMenuOpen(open) {
+    themeMenu.open = open;
+    themeMenu.btn.setAttribute("aria-expanded", open ? "true" : "false");
+    themeMenu.panel.classList.toggle("is-open", open);
+    if (!open) return;
+    var current = storedTheme();
+    themeMenu.panel.querySelectorAll("button").forEach(function (item) {
+      var on = item.getAttribute("data-theme-choice") === current;
+      item.setAttribute("aria-checked", on ? "true" : "false");
+      if (on) item.focus();
+    });
+  }
+
+  function moveInThemeMenu(e) {
+    // Page hotkeys such as play/pause would cancel the button's own click.
+    if (e.key === " " || e.key === "Enter") e.stopPropagation();
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    var items = Array.prototype.slice.call(themeMenu.panel.querySelectorAll("button"));
+    var step = e.key === "ArrowDown" ? 1 : -1;
+    items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
   }
 
   // ---- Agent activity chip ----
@@ -303,7 +368,16 @@
       if (e.key !== "Escape") return;
       if (state.quickActionsOpen) closeQuickActions();
       if (agent.open) setAgentPanelOpen(false);
+      if (themeMenu.open) {
+        setThemeMenuOpen(false);
+        themeMenu.btn.focus();
+      }
     });
+
+    // Capture: the other top bar buttons stop their clicks.
+    document.addEventListener("click", function (e) {
+      if (themeMenu.open && !themeMenu.wrap.contains(e.target)) setThemeMenuOpen(false);
+    }, true);
   }
 
   function toggleQuickActions() {

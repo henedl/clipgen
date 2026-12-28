@@ -483,11 +483,11 @@ def _add_filmstrips(data: dict[str, Any], marker_height: int) -> dict[str, Any]:
     Browsers can't read frames from a video on disk, so the page carries them.
     The records are copied because the caller saves its own to the manifest.
     """
-    seconds = data["timeline"]["duration"]
 
     def fill(artifact: dict[str, Any]) -> dict[str, Any]:
         if artifact.get("type") != "clip":
             return artifact
+        seconds = data["timeline"]["duration"]
         return artifact | {
             "thumbnail": _clip_filmstrip(artifact, seconds, marker_height)
         }
@@ -503,6 +503,16 @@ def generate_timeline_viewer(
     template_name: str = "viewer.html",
 ) -> Path | None:
     """Create a per-run timeline viewer HTML file with inlined JS/CSS."""
+    import transcripts  # a layer above this module
+
+    data = {
+        **data,
+        **{
+            key: transcripts.redact_saved_records(data[key])
+            for key in ("artifacts", "reels")
+            if data.get(key)
+        },
+    }
     return _generate_viewer_html(
         _add_filmstrips(data, _MARKER_HEIGHTS[template_name]),
         template_name=template_name,

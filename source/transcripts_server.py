@@ -1260,6 +1260,11 @@ def _embed_subtitle_for_participant(
             "ok": False,
             "error": "No transcript for participant",
         }
+    with _manifest_lock:
+        entry = _manifest["source_transcripts"].get(participant) or {}
+        error = transcripts.redaction_error(entry, participant)
+    if error:
+        return {"participant": participant, "ok": False, "error": error}
 
     video_paths = _video_paths_for_participant(participant)
     if not video_paths or not Path(video_paths[0]).is_file():
@@ -2625,7 +2630,10 @@ def _resolve_mark(
             partial_idx = -1
         if 0 <= partial_idx < len(partial_segs):
             seg = partial_segs[partial_idx]
-            return _view(True, pid, seg, seg["text"])
+            # Redact has not seen these lines yet, so they are not quoted.
+            return _view(
+                True, pid, seg, "" if redact.entry_wanted(entry) else seg["text"]
+            )
 
     return _view(False, pid)
 
@@ -2674,6 +2682,8 @@ def intake_transcript(pid: str, mark_ids: list[str]) -> tuple[str, str]:
     mark_set = set(mark_ids)
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(pid, {})
+        if transcripts.redaction_error(entry, pid):
+            return entry.get("transcribed_at", ""), ""
         wanted = {
             m.get("segment_id")
             for m in _manifest.get("marks", []) or []
@@ -2927,8 +2937,9 @@ def transcript_states() -> dict[str, dict[str, Any]]:
 
     ``redacted``: placeholders stand in for something in the strict view.
     ``screened``: the Redact pass has checked it; study terms alone do not
-    count. ``redacting``: a Redact pass is queued or running. ``analyses``:
-    who supplied each stored analysis, ``"app"`` for the local model or a person.
+    count. ``wanted``: redaction is on for this participant. ``redacting``: a
+    Redact pass is queued or running. ``analyses``: who supplied each stored
+    analysis, ``"app"`` for the local model or a person.
     """
     redacting = {t["participant"] for t in _active_tasks("redact")}
     with _manifest_lock:
@@ -2945,6 +2956,7 @@ def transcript_states() -> dict[str, dict[str, Any]]:
                 "segments": len(segments),
                 "redacted": redact.entry_applied(_strict_entry(entry), segments, terms),
                 "screened": redact.is_checked(segments),
+                "wanted": redact.entry_wanted(entry),
                 "redacting": pid in redacting,
                 "analyses": {
                     agent["key"]: _agent_made(entry, agent["manifest_field"]).get(
@@ -3468,6 +3480,9 @@ def queue_transcription(
             if error := transcripts.missing_folder_error(effective_model):
                 raise ApiError(error)
             entry = src.get(pid) or {}
+            switch = {"redaction": entry.get("redaction")}
+            if error := transcripts.redaction_error(switch, pid):
+                raise ApiError(error, 409, reason="redaction")
             diarize = _diarize_wanted(entry) and not utils.ai_blocked()
             if diarize and not _speaker_model_ready():
                 if "enabled" in (entry.get("speakers") or {}):

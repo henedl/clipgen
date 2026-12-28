@@ -79,9 +79,13 @@
     });
   }
 
+  function rulerHeight() {
+    return RULER_H * canvasTextScale();
+  }
+
   // Ruler → cuts → annotations (when any) → visible source lanes; strip height follows (updateTimelineHeight).
   function layout() {
-    var cutY = RULER_H + STEP_TRACK_H + 2;
+    var cutY = rulerHeight() + STEP_TRACK_H + 2;
     var y = cutY + THUMB_ROW_H + 4;
     var spans = annotationSpans();
     var annRows = !spans.length
@@ -227,13 +231,13 @@
       ctx.fillStyle = chrome.grid;
       for (var t = Math.ceil(vis.start / minorInt) * minorInt;
            t <= vis.end + 1e-6; t += minorInt) {
-        ctx.fillRect(Math.round(tx(t)), RULER_H, 1, 3);
+        ctx.fillRect(Math.round(tx(t)), rulerHeight(), 1, 3);
       }
     }
     ctx.fillStyle = tc.textDim;
     for (var T = Math.ceil(vis.start / interval) * interval;
          T <= vis.end + 1e-6; T += interval) {
-      ctx.fillRect(Math.round(tx(T)), RULER_H, 1, 7);
+      ctx.fillRect(Math.round(tx(T)), rulerHeight(), 1, 7);
     }
   }
 
@@ -257,7 +261,7 @@
 
     if (!state.duration) {
       ctx.fillStyle = tc.textDim;
-      ctx.font = "12px " + tc.fontMono;
+      ctx.font = 12 * canvasTextScale() + "px " + tc.fontMono;
       ctx.textAlign = "center";
       ctx.fillText("Select a participant to load the timeline", w / 2, h / 2 + 4);
       ctx.textAlign = "start";
@@ -268,7 +272,7 @@
     var vis = visWindow();
     function tx(t) { return timeToX(t, w); }
     var L = layout();
-    var interval = niceTimeInterval(vis.len, { maxTicks: 20 });
+    var interval = niceTimeInterval(vis.len, { maxTicks: 20 / canvasTextScale() });
     var chrome = chromeColors();
 
     // Ledger-style alternating bands: cuts → annotations → each visible source lane.
@@ -327,14 +331,15 @@
       var cutIdx = cutIndexById[cut.id];
       if (cutIdx && rw >= 18) {
         var label = String(cutIdx);
-        ctx.font = "600 9px " + tc.fontMono;
+        var ts = canvasTextScale();
+        ctx.font = "600 " + 9 * ts + "px " + tc.fontMono;
         var bw = ctx.measureText(label).width + 6;
         ctx.fillStyle = hexToRgba(tc.accent, 0.9);
-        ctx.fillRect(x1 + 2, L.cutY + 2, bw, 11);
+        ctx.fillRect(x1 + 2, L.cutY + 2, bw, 11 * ts);
         ctx.fillStyle = tc.bg;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(label, x1 + 2 + bw / 2, L.cutY + 8);
+        ctx.fillText(label, x1 + 2 + bw / 2, L.cutY + 2 + 6 * ts);
         ctx.textAlign = "start";
         ctx.textBaseline = "alphabetic";
       }

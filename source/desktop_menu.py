@@ -73,8 +73,8 @@ _JS_COMMAND_PALETTE = (
     "if (window.ClipgenCommandPalette && window.ClipgenCommandPalette.toggle)"
     " window.ClipgenCommandPalette.toggle();"
 )
-# Same path as the command palette: #themeToggle also syncs the native appearance.
-_JS_TOGGLE_THEME = 'var t = document.getElementById("themeToggle"); if (t) t.click();'
+# Same path as the command palette; it also syncs the native appearance.
+_JS_TOGGLE_THEME = "if (window.toggleThemePreference) window.toggleThemePreference();"
 
 # Title → ⌘-key for the Tier 2 pass (public API cannot). A test catches orphans.
 _KEY_EQUIVALENTS: dict[str, str] = {

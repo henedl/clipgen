@@ -126,7 +126,7 @@ body[data-frontend="workflows"] {
    Sized to .wf-palette-item / .wf-stash-item so the sidebar doesn't jump. */
 .wf-row-skeleton {
   display: block;
-  height: 34px;
+  height: 2.125rem;
   border-radius: var(--radius-sm);
 }
 
@@ -1197,6 +1197,9 @@ body[data-frontend="workflows"] {
   flex: 0 0 auto;
   width: auto;
 }
+html[data-text-size] .wf-param-input[type="checkbox"] {
+  width: 0.8125rem;
+}
 
 /* ---- Participant multi-select (Video Source) ---- */
 
@@ -1991,7 +1994,7 @@ html[data-motion="reduce"] .wf-node.run-running {
 
 /* Shell comes from .cg-modal-card (tokens.css); this owns width + padding. */
 .wf-dialog {
-  width: 360px;
+  width: 22.5rem;
   padding: var(--space-4) var(--space-5);
 }
 

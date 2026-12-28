@@ -283,14 +283,14 @@
   position: relative;
   user-select: none;
   --cg-swim-h: 320px;
-  --cg-swim-row-h: 26px;
-  --cg-swim-label-w: 72px;
+  --cg-swim-row-h: 1.625rem;
+  --cg-swim-label-w: 4.5rem;
 }
 
 .cg-swim-axis {
   position: relative;
   margin-left: var(--cg-swim-label-w);
-  height: 22px;
+  height: 1.375rem;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-bottom: none;
@@ -299,8 +299,8 @@
 
 .cg-swim-axis-tick {
   position: absolute;
-  top: 5px;
-  font-size: 10px;
+  top: 0.3125rem;
+  font-size: var(--text-3xs);
   color: var(--fg-faint);
   white-space: nowrap;
   pointer-events: none;
@@ -430,7 +430,7 @@
 .cg-swim-labels {
   position: absolute;
   left: 0;
-  top: 22px;
+  top: 1.375rem;
   width: var(--cg-swim-label-w);
 }
 
@@ -439,7 +439,7 @@
   align-items: center;
   justify-content: flex-end;
   padding-right: 8px;
-  font-size: 10px;
+  font-size: var(--text-3xs);
   color: var(--fg-faint);
   white-space: nowrap;
   pointer-events: none;
@@ -492,7 +492,7 @@
 }
 
 .cg-kpi-label {
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.07em;
@@ -506,14 +506,14 @@
 }
 
 .cg-kpi-value {
-  font-size: 22px;
+  font-size: 1.375rem;
   font-weight: 500;
   color: var(--fg);
   letter-spacing: -0.01em;
 }
 
 .cg-kpi-sub {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--fg-muted);
 }
 
@@ -527,7 +527,7 @@
 .cg-cov-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .cg-cov-table thead tr {
@@ -542,7 +542,7 @@
 
 .cg-cov-th {
   padding: 8px 14px;
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.06em;

@@ -41,11 +41,8 @@ def load_onnxruntime() -> Any:
 
 
 # ── Core Runtime ─────────────────────────────────────────────────────
-# Project home, shown in /api/status and credited in every exported viewer.
+# Project home, credited in every exported viewer.
 REPO_URL: str = "https://github.com/henedl/clipgen"
-# About-tab credits, shipped in /api/status.
-AUTHOR: str = "Henrik Edlund"
-LICENSE: str = "MIT"
 REENCODING: bool = False
 AUDIO_NORMALIZE: bool = False
 FILEFORMAT: str = ".mp4"
@@ -767,7 +764,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Agents",
         "label": "Agents read only redacted transcripts",
         "type": "bool",
-        "description": "Covers Investigate and connected agents. Off adds unchecked transcripts; found names stay hidden.",
+        "description": "Covers Investigate and connected agents. Off adds unchecked transcripts where redaction is off.",
     },
     "UPDATE_CHECK_ON_LAUNCH": {
         "tab": "General",
@@ -1197,7 +1194,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Redaction",
         "label": "Redact personal data",
         "type": "bool",
-        "description": "Hides detected personal data in new transcripts, including in Workflows. Needs the Redact model below.",
+        "description": "Hides detected personal data. Without the Redact model or AI, transcripts aren't made or exported.",
     },
     "TRANSCRIBE_REDACT_MIN_SCORE": {
         "tab": "Transcription",

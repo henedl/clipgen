@@ -1349,9 +1349,6 @@
       if (existing) existing.remove();
       return;
     }
-    var top = parseFloat(row.style.top) || 0;
-    var height = parseFloat(row.style.height) || 0;
-
     var pctOfDuration = Math.abs(off) / cvState.duration * 100;
     pctOfDuration = Math.max(0, Math.min(100, pctOfDuration));
 
@@ -1363,8 +1360,8 @@
       lanes.appendChild(voidEl);
     }
     var source = CLIPGEN_CONFIG.convergenceSources[sourceIdx];
-    voidEl.style.top = top + "px";
-    voidEl.style.height = height + "px";
+    voidEl.style.top = row.style.top;
+    voidEl.style.height = row.style.height;
     if (off > 0) {
       voidEl.style.left = "0";
       voidEl.style.right = "auto";

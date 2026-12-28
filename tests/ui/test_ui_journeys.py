@@ -237,6 +237,9 @@ def test_transcripts_segment_click_seeks_video(
         )
         page.evaluate("() => document.querySelector('#videoPlayer').pause()")
         page.click(SELECTORS["theme-toggle"])
+        # By keyboard: Space must reach the menu, not the page's play/pause.
+        page.keyboard.press("ArrowUp")
+        page.keyboard.press("Space")
         page.wait_for_function(
             "() => { const r = document.documentElement;"
             " return r.getAttribute('data-theme') === 'light'"

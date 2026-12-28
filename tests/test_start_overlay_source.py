@@ -44,42 +44,48 @@ def test_confirm_footer_lives_in_the_open_panel():
     assert footer < html.index('data-start-panel="about"')
 
 
-def test_about_tab_carries_the_tool_tiles_then_the_about_rows():
+def test_about_tab_carries_the_version_then_the_licenses():
     html = read("start-overlay.html")
     about = html.index('data-start-panel="about"')
     updates = html.index('data-start-panel="updates"')
-    tiles = html.index('class="tool-tiles"')
-    rows = html.index('data-role="about-grid"')
-    # Attribution closes the tab, below clipgen's own license.
+    version = html.index('data-role="about-version"')
     attribution = html.index('data-role="attribution-list"')
-    assert about < tiles < rows < attribution < updates
+    assert about < version < attribution < updates
     assert html.index('data-role="changelog-list"') > updates
 
 
-def test_attribution_link_opens_externally():
-    """desktop.py's shim keys on target="_blank" to route clicks through
-    open_external; without it a native-window user navigates the app to GitHub
-    with no back button."""
+def test_about_links_open_externally():
+    """The desktop window needs target="_blank" to open links in the browser."""
     html = read("start-overlay.html")
-    link = html[html.index('class="about__link attribution__more"') :][:400]
-    assert 'target="_blank"' in link
-    assert 'rel="noopener noreferrer"' in link
-    assert "THIRD-PARTY-LICENSES" in link
+    links = re.findall(r'<a class="about__link"[^>]*>', html)
+    assert any("build/THIRD-PARTY-LICENSES" in link for link in links)
+    for link in links:
+        assert 'target="_blank"' in link
+        assert 'rel="noopener noreferrer"' in link
 
 
 def test_attribution_classes_built_by_js_have_css():
     """renderAttribution() builds these; without CSS the list renders unstyled."""
     css = read("start-overlay.css")
     for rule in (
-        ".attribution__intro",
-        ".attribution__group",
         ".attribution__row",
         ".attribution__row--nested",
         ".attribution__name",
         ".attribution__license",
-        ".attribution__more",
     ):
         assert rule in css, f"{rule} built by start-overlay.js but absent from CSS"
+
+
+def test_start_tabs_carry_the_scroll_shadow():
+    """The class JS toggles needs its rule in tokens.css."""
+    assert ".scroll-shadow.is-scrolled" in read("tokens.css")
+    assert 'class="start-tabs scroll-shadow' in read("start-overlay.html")
+    assert '"is-scrolled"' in read("start-overlay.js")
+
+
+def test_studio_sheet_header_carries_the_scroll_shadow():
+    assert "#sheetGrid.is-scrolled thead th::after" in read("studio.css")
+    assert 'grid.classList.toggle("is-scrolled"' in read("studio.js")
 
 
 def test_changelog_current_version_classes_have_css():
@@ -98,7 +104,6 @@ def test_update_row_classes_have_css():
         ".so-btn--sm",
         ".about__progress",
         ".about__progress-fill",
-        ".about__auto",
         ".start-tab.has-badge",
     ):
         assert rule in css, f"{rule} built by start-overlay.js but absent from CSS"

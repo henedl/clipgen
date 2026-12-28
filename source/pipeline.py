@@ -10,7 +10,7 @@ import hashlib
 import os
 import threading
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -771,14 +771,32 @@ def require_whisper_model(clips: list[ClipRecord]) -> None:
             raise transcripts.WhisperModelError(error)
 
 
+def withheld_text_note(participants: Iterable[str], transcribes: bool = False) -> str:
+    """Whose transcript text clips must leave out; empty when nobody's."""
+    stored = transcripts.load_transcripts_manifest().get("source_transcripts", {})
+    return transcripts.left_out_note(
+        transcripts.redaction_errors(participants, stored, transcribes)
+    )
+
+
+def _warn_withheld_text(clips: list[ClipRecord], transcribes: bool = False) -> None:
+    """Say before the first cut whose transcript text is left out."""
+    pids = [c.get("participant", "") for c in clips]
+    if note := withheld_text_note(pids, transcribes):
+        utils.warning_print(note)
+
+
 def _manifest_transcript(
     manifest: dict[str, Any], participant: str, fallback_source: str
-) -> transcripts.TranscriptResult:
+) -> transcripts.TranscriptResult | None:
     """Corrected TranscriptResult with PII placeholders baked in over the whole entry.
 
     Rendering before any clip filter keeps placeholder numbering per participant.
+    None while redaction is on and has not checked the text.
     """
     entry = manifest["source_transcripts"][participant]
+    if transcripts.redaction_error(entry, participant):
+        return None
     corrected = transcripts.apply_corrections(
         entry.get("segments", []), manifest.get("corrections", [])
     )
@@ -797,7 +815,7 @@ def _manifest_transcript(
 
 def redact_fresh(
     manifest: dict[str, Any], participant: str, fresh: transcripts.TranscriptResult
-) -> transcripts.TranscriptResult:
+) -> transcripts.TranscriptResult | None:
     """An unsaved transcript as readers of a saved one would see it."""
     saved = manifest["source_transcripts"].get(participant) or {}
     entry = {"redaction": saved.get("redaction"), **fresh}
@@ -878,6 +896,8 @@ def _transcribe_segments(
         participant = clip.get("participant", "")
         manifest = transcripts_manifest or transcripts.load_transcripts_manifest()
         source_transcripts = manifest.get("source_transcripts", {})
+        if transcripts.redaction_errors([participant], source_transcripts, True):
+            return
 
         if _has_manifest_transcript(source_transcripts, participant):
             transcript_cache[base_video] = _manifest_transcript(
@@ -1024,6 +1044,9 @@ def process_clips(
         return (0, [])
 
     require_whisper_model([clip for clip, _ in prepared])
+    _warn_withheld_text(
+        [clip for clip, _ in prepared], config.TRANSCRIBE_FORMAT != "off"
+    )
 
     # -- Phase 2: Execute ffmpeg work ------------------------------------------
     def _cut(
@@ -1201,8 +1224,10 @@ def _build_reel_transcript(
         title_offset = titlecard_duration if carded else 0
         end_offset = endcard_duration if carded else 0
 
+        full_transcript = None
         if _has_manifest_transcript(source_transcripts, participant):
             full_transcript = _manifest_transcript(manifest, participant, "")
+        if full_transcript:
             clipped = transcripts.filter_segments(
                 full_transcript, comp_start, comp_end, offset_to_zero=True
             )
@@ -1251,6 +1276,7 @@ def process_reel(
         Each reel record contains an ``id``, ``file``, ``study``, ``description``,
         and an ordered ``components`` list with per-segment metadata.
     """
+    _warn_withheld_text(clips_list)
     try:
         return _process_reel(
             clips_list,

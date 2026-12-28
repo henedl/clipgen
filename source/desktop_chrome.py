@@ -220,7 +220,10 @@ def reassert(window: Any) -> None:
 
 
 def set_appearance(window: Any, theme: str) -> None:
-    """Match *window*'s NSAppearance to the page's ``data-theme``.
+    """Match *window*'s NSAppearance to the page's theme choice.
+
+    ``"system"`` clears it: the page's ``prefers-color-scheme`` reads the window's
+    appearance, so a pinned one would hide system changes.
 
     A window resize exposes area that AppKit fills with an appearance-derived
     colour for the one frame before WebKit repaints it. In Light appearance that
@@ -238,7 +241,11 @@ def set_appearance(window: Any, theme: str) -> None:
     try:
         AppKit = utils.import_appkit()
         # The constants are their own names; getattr is belt-and-braces.
-        appearance = AppKit.NSAppearance.appearanceNamed_(getattr(AppKit, name, name))
+        appearance = (
+            None
+            if theme == "system"
+            else AppKit.NSAppearance.appearanceNamed_(getattr(AppKit, name, name))
+        )
 
         def apply_appearance() -> None:
             native.setAppearance_(appearance)

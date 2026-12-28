@@ -20,17 +20,17 @@ _BASELINE = {
     "export-chrome.css": (2, 0, 0, 0),
     "gallery.css": (3, 0, 0, 0),
     "log-panel.css": (1, 0, 0, 0),
-    "overview-convergence.css": (16, 1, 0, 0),
-    "overview-metadata.css": (15, 1, 0, 0),
+    "overview-convergence.css": (9, 1, 0, 0),
+    "overview-metadata.css": (13, 1, 0, 0),
     "overview-reports.css": (0, 0, 2, 1),
     "overview.css": (0, 0, 1, 0),
-    "primitives.css": (31, 3, 0, 0),
-    "screenspace.css": (48, 0, 1, 8),
+    "primitives.css": (25, 3, 0, 0),
+    "screenspace.css": (46, 0, 1, 8),
     "settings-modal.css": (9, 0, 1, 4),
-    "start-overlay.css": (112, 9, 33, 9),
+    "start-overlay.css": (100, 9, 19, 9),
     "studio.css": (40, 5, 9, 24),
     "topnav.css": (17, 0, 0, 0),
-    "transcripts.css": (32, 2, 6, 0),
+    "transcripts.css": (28, 2, 6, 0),
     "viewer.css": (22, 0, 1, 8),
     "workflows.css": (6, 2, 3, 1),
 }
@@ -46,7 +46,7 @@ _SCOPED_OVERRIDES = {
 
 # Raw cubic-bezier() counts; shared curves are the --ease-* tokens.
 _EASING_BASELINE = {
-    "start-overlay.css": 6,  # bespoke tool-tile artwork loops
+    "start-overlay.css": 1,  # rail shimmer
 }
 
 _PROP = re.compile(

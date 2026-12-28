@@ -294,6 +294,11 @@
       clusterEls: [],
     };
 
+    // Rem, so rows grow with Text size.
+    function rem(px) {
+      return px / 16 + "rem";
+    }
+
     function effectiveSubRowH() {
       if (state.subRowH) return state.subRowH;
       var totalRows = state.participants.length * state.sources.length;
@@ -309,9 +314,9 @@
 
     function applyHeight() {
       var h = effectiveHeight();
-      wrap.style.setProperty("--cg-swim-h", h + "px");
-      wrap.style.setProperty("--cg-swim-row-h", effectiveSubRowH() + "px");
-      lanes.style.height = (h - AXIS_H) + "px";
+      wrap.style.setProperty("--cg-swim-h", rem(h));
+      wrap.style.setProperty("--cg-swim-row-h", rem(effectiveSubRowH()));
+      lanes.style.height = rem(h - AXIS_H);
     }
 
     function renderAxisTicks() {
@@ -379,8 +384,8 @@
         for (var si = 0; si < sCount; si++) {
           var row = document.createElement("div");
           row.className = "cg-swim-row";
-          row.style.top = ((pi * sCount + si) * subH) + "px";
-          row.style.height = subH + "px";
+          row.style.top = rem((pi * sCount + si) * subH);
+          row.style.height = rem(subH);
           row.dataset.participantIdx = pi;
           row.dataset.participant = state.participants[pi];
           row.dataset.sourceIdx = si;
@@ -424,8 +429,8 @@
         marker.className = "cg-swim-event";
         if (e.navigational) marker.classList.add("cg-swim-event--navigational");
         marker.style.left = leftPct + "%";
-        marker.style.top = top + "px";
-        marker.style.height = markerH + "px";
+        marker.style.top = rem(top);
+        marker.style.height = rem(markerH);
         if (widthPct > 0) {
           marker.style.width = widthPct + "%";
           marker.style.minWidth = MIN_MARKER_PX + "px";
@@ -493,7 +498,7 @@
       state.participants.forEach(function (p, pi) {
         var label = document.createElement("div");
         label.className = "cg-swim-label";
-        label.style.height = participantH + "px";
+        label.style.height = rem(participantH);
         label.dataset.participant = p;
         label.dataset.participantIdx = pi;
         label.textContent = p;
