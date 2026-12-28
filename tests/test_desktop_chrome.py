@@ -10,6 +10,7 @@ bar has to opt into pywebview's drag selector for the desktop launch only.
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import desktop
 import desktop_chrome
@@ -353,14 +354,30 @@ def test_window_appearance_follows_the_page_theme():
     expose = DESKTOP_SOURCE[DESKTOP_SOURCE.index("window.expose(") :]
     assert "set_window_appearance" in expose[: expose.index(")")]
 
-    for setter in ("applyStoredThemePreference", "toggleThemePreference"):
-        body = UTILS_JS[UTILS_JS.index("var " + setter + " = function") :]
-        assert "syncDesktopAppearance" in body[: body.index("\n};")], setter
+    # Load, menu, toggle and system change all pass through applyTheme.
+    body = UTILS_JS[UTILS_JS.index("var applyTheme = function") :]
+    assert "syncDesktopAppearance(choice)" in body[: body.index("\n};")]
     sync = UTILS_JS[UTILS_JS.index("var syncDesktopAppearance") :]
     sync = sync[: sync.index("\n};")]
     # Desktop-only, and the bridge does not exist yet on the first page load.
     assert "dataset.desktopChrome" in sync
     assert "pywebviewready" in sync
+
+
+def test_follow_system_clears_the_window_appearance(monkeypatch):
+    """A pinned window would answer prefers-color-scheme with the pinned theme."""
+    calls = []
+    appkit = SimpleNamespace(
+        NSAppearance=SimpleNamespace(appearanceNamed_=lambda name: name)
+    )
+    window = SimpleNamespace(native=SimpleNamespace(setAppearance_=calls.append))
+    monkeypatch.setattr(desktop_chrome.sys, "platform", "darwin")
+    monkeypatch.setattr(desktop_chrome.utils, "import_appkit", lambda: appkit)
+    monkeypatch.setattr(desktop_chrome, "_call_after", lambda fn: fn())
+    monkeypatch.setattr(desktop_chrome, "_apply_titlebar_layout", lambda *_: None)
+    for choice in ("light", "dark", "system"):
+        desktop_chrome.set_appearance(window, choice)
+    assert calls == ["NSAppearanceNameAqua", "NSAppearanceNameDarkAqua", None]
 
 
 def test_topnav_css_insets_the_left_column_not_the_bar():

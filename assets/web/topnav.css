@@ -258,7 +258,7 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   width: 1.875rem;
   height: 1.875rem;
   padding: 0;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   background: transparent;
@@ -316,6 +316,20 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   opacity: 1;
   transform: none;
   pointer-events: auto;
+}
+
+.topnav-theme-panel {
+  min-width: 12.5rem;
+}
+/* Visible at once, so the current choice can take focus. */
+.topnav-theme-panel.is-open {
+  transition-property: opacity, transform;
+}
+.topnav-theme-check {
+  margin-left: auto;
+}
+[aria-checked="false"] > .topnav-theme-check {
+  visibility: hidden;
 }
 
 /* Agent activity list (topnav.js agent chip); the shell is .topnav-qa-panel. */
