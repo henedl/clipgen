@@ -478,10 +478,12 @@
           var x2 = timeToX(span.end);
           var rw = Math.max(x2 - x1, 2);
           ctx.fillRect(x1, resultY, rw, resultH);
-          if (Math.abs(x1 - lastGlyphX) >= GLYPH_PX) {
+          // A span that starts off screen keeps its shape at the left edge.
+          var glyphX = Math.max(x1, 0);
+          if (x1 + rw > 0 && Math.abs(glyphX - lastGlyphX) >= GLYPH_PX) {
             ctx.fillStyle = isExcluded || dimmed ? hexToRgba(color, 0.3) : color;
-            drawGlyph(ctx, glyph, x1 + GLYPH_PX / 2 + 1, glyphY, GLYPH_PX);
-            lastGlyphX = x1;
+            drawGlyph(ctx, glyph, glyphX + GLYPH_PX / 2 + 1, glyphY, GLYPH_PX);
+            lastGlyphX = glyphX;
           }
           _timelineHitRects.push({ x1: x1, x2: x1 + rw, y: resultY, h: resultH, task: task, result: span });
         });
@@ -515,8 +517,8 @@
           ctx.lineTo(x, resultY + resultH);
           ctx.stroke();
           ctx.setLineDash([]);
-          // Crowded results share one shape.
-          if (Math.abs(x - lastGlyphX) >= GLYPH_PX) {
+          // Crowded results share one shape, drawn on a visible one.
+          if (x >= 0 && Math.abs(x - lastGlyphX) >= GLYPH_PX) {
             ctx.fillStyle = ctx.strokeStyle;
             drawGlyph(ctx, glyph, x, glyphY, GLYPH_PX);
             lastGlyphX = x;
@@ -526,42 +528,44 @@
       }
     });
 
-    // Pins sit above the results as plus or minus discs; hovering adds a line.
-    if (state.pins && state.pins.length) {
-      var bodyStyle = getComputedStyle(document.body);
-      var pinColors = {
-        positive: bodyStyle.getPropertyValue("--color-pin-positive").trim() || "#4ade80",
-        negative: bodyStyle.getPropertyValue("--color-pin-negative").trim() || "#ef4444",
-      };
-      var signColor = bodyStyle.getPropertyValue("--on-severity").trim();
-      var PIN_R = 5.5;
-      var pinY = resultY - PIN_R - 1;
-      state.pins.forEach(function (pin) {
-        var px = timeToX(pin.timestamp);
-        if (px < 0 || px > w) return;
-        var color = pinColors[pin.polarity] || "#888";
-        var hovered = state.hoveredPinId === pin.id;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(px, pinY, PIN_R, 0, 2 * Math.PI);
-        ctx.fill();
-        ctx.fillStyle = signColor;
-        ctx.fillRect(px - 3.5, pinY - 0.75, 7, 1.5);
-        if (pin.polarity === "positive") ctx.fillRect(px - 0.75, pinY - 3.5, 1.5, 7);
-        if (hovered) {
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(px, pinY + PIN_R);
-          ctx.lineTo(px, resultY + resultH);
-          ctx.stroke();
-        }
-      });
-    }
-
+    drawPins(ctx, timeToX, w, resultY, resultH);
     renderBoundaryFlags(visStart, visLen, w, excludedByTask, focused);
     renderTimelineLegend();
     renderPlayhead();
+  }
+
+  // Pins sit above the results as plus or minus discs; hovering adds a line.
+  function drawPins(ctx, timeToX, w, resultY, resultH) {
+    if (!state.pins || !state.pins.length) return;
+    var bodyStyle = getComputedStyle(document.body);
+    var pinColors = {
+      positive: bodyStyle.getPropertyValue("--color-pin-positive").trim() || "#4ade80",
+      negative: bodyStyle.getPropertyValue("--color-pin-negative").trim() || "#ef4444",
+    };
+    var signColor = bodyStyle.getPropertyValue("--on-severity").trim();
+    var PIN_R = 5.5;
+    var pinY = resultY - PIN_R - 1;
+    state.pins.forEach(function (pin) {
+      var px = timeToX(pin.timestamp);
+      if (px < 0 || px > w) return;
+      var color = pinColors[pin.polarity] || "#888";
+      var hovered = state.hoveredPinId === pin.id;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(px, pinY, PIN_R, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.fillStyle = signColor;
+      ctx.fillRect(px - 3.5, pinY - 0.75, 7, 1.5);
+      if (pin.polarity === "positive") ctx.fillRect(px - 0.75, pinY - 3.5, 1.5, 7);
+      if (hovered) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px, pinY + PIN_R);
+        ctx.lineTo(px, resultY + resultH);
+        ctx.stroke();
+      }
+    });
   }
 
   // Stacked per-series bands normalized to their own peaks; dimKey paints last; colors are #rrggbb.

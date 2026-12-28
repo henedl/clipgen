@@ -1279,6 +1279,7 @@ body {
 /* Segment mark gutter: a hollow 14 px circle, or the category's shape and color. */
 
 .segment-mark {
+  position: relative;
   flex: 0 0 14px;
   width: 14px;
   height: 14px;
@@ -1297,12 +1298,16 @@ body {
 }
 
 .segment-mark.marked {
-  border-color: transparent;
+  border: none;
 }
 
-/* The shape clips a ring, so the shape itself reacts. */
-.segment-mark.marked:hover {
-  opacity: 0.75;
+/* Clipped here, not on the mark: a clip also limits where clicks land. */
+.segment-mark.marked::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--mark-color);
+  clip-path: var(--mark-shape);
 }
 
 /* Inline annotation badge inside segment text — color-mix(in oklch) chip

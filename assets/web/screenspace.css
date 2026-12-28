@@ -361,6 +361,10 @@ body {
   background: var(--sev, var(--color-text-dim)); /* tokens.css severity indirection */
 }
 
+.ss-info-mark-dot {
+  margin-top: 0.3em;
+}
+
 .ss-info-issue-text {
   flex: 1;
   min-width: 0;

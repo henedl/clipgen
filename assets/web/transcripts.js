@@ -1132,7 +1132,7 @@
       var markCat = markObj ? (MARK_CATEGORIES[markObj.category] || MARK_CATEGORIES.bookmark) : null;
       var markColor = markCat ? markCat.color : null;
       var markClass = markObj ? "segment-mark marked" : "segment-mark";
-      var markStyle = markColor ? _markStyleAttr(markColor, markObj.category) : "";
+      var markStyle = markColor ? ' style="' + _markStyle(markColor, markObj.category) + '"' : "";
       // escapeHtml leaves quotes alone; a quote would end the attribute.
       var markLabel = markObj && markObj.label ? ' data-tooltip="' + escapeHtml(markObj.label).replace(/"/g, "&quot;") + '"' : "";
       var annoBadgeHtml = "";
@@ -1278,8 +1278,8 @@
     );
   }
 
-  function _markStyleAttr(color, category) {
-    return ' style="background:' + color + ";clip-path:" + glyphClipPath(markGlyph(category)) + '"';
+  function _markStyle(color, category) {
+    return "--mark-color:" + color + ";--mark-shape:" + glyphClipPath(markGlyph(category));
   }
 
   function _sevDotHtml(sev) {
@@ -1292,7 +1292,7 @@
     var cachedMark = _streamingMarks[segId];
     var cachedColor = cachedMark ? cachedMark.color : null;
     var markClass = "segment-mark" + (cachedColor ? " marked" : "");
-    var markStyle = cachedColor ? _markStyleAttr(cachedColor, cachedMark.category) : "";
+    var markStyle = cachedColor ? ' style="' + _markStyle(cachedColor, cachedMark.category) + '"' : "";
     var html = '<div class="segment-row segment-streaming" data-index="' + i + '" data-start="' + seg.start + '">';
     html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(segId) + '"' + markStyle + '></span>';
     html += _sevDotHtml(cachedMark && cachedMark.severity);
@@ -1914,8 +1914,7 @@
     if (markObj) {
       var cat = MARK_CATEGORIES[markObj.category] || MARK_CATEGORIES.bookmark;
       dot.classList.add("marked");
-      dot.style.background = cat.color;
-      dot.style.clipPath = glyphClipPath(markGlyph(markObj.category));
+      dot.style.cssText = _markStyle(cat.color, markObj.category);
       if (markObj.severity) {
         var sevDot = document.createElement("span");
         sevDot.className = "segment-sev-dot " + severityClass(markObj.severity);
@@ -1936,8 +1935,7 @@
       }
     } else {
       dot.classList.remove("marked");
-      dot.style.background = "";
-      dot.style.clipPath = "";
+      dot.style.cssText = "";
       dot.removeAttribute("data-tooltip");
     }
   }
@@ -1990,8 +1988,7 @@
         var m = data.marks[0];
         showToast("Marked");
         markEl.classList.add("marked");
-        markEl.style.background = cat.color;
-        markEl.style.clipPath = glyphClipPath(markGlyph(state.lastMarkCategory));
+        markEl.style.cssText = _markStyle(cat.color, state.lastMarkCategory);
         _streamingMarks[segmentId] = {
           color: cat.color,
           id: m.id,
