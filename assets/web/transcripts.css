@@ -1276,10 +1276,10 @@ body {
   -webkit-mask-image: url(icons/microphone.svg);
 }
 
-/* Segment mark gutter — 14 px circular dot, hollow when unmarked
-   (1.5 px border-strong) and filled with the category color when marked. */
+/* Segment mark gutter: a hollow 14 px circle, or the category's shape and color. */
 
 .segment-mark {
+  position: relative;
   flex: 0 0 14px;
   width: 14px;
   height: 14px;
@@ -1298,11 +1298,16 @@ body {
 }
 
 .segment-mark.marked {
-  border-color: transparent;
+  border: none;
 }
 
-.segment-mark.marked:hover {
-  box-shadow: 0 0 0 2px var(--color-accent-highlight);
+/* Clipped here, not on the mark: a clip also limits where clicks land. */
+.segment-mark.marked::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--mark-color);
+  clip-path: var(--mark-shape);
 }
 
 /* Inline annotation badge inside segment text — color-mix(in oklch) chip
@@ -1338,8 +1343,8 @@ body {
 }
 
 /* Mark popover — mirrors the redesign's AnnoPopover anatomy
-   (180 px wide, 10 px padding, 18 px circular swatches with white border on
-   active, 26 px label input, bottom-right Remove button). Categories and
+   (180 px wide, 10 px padding, one shape per category with an outline on the
+   active one, 26 px label input, bottom-right Remove button). Categories and
    colors still come from the manifest, not a hard-coded six. */
 
 .mark-popover {
@@ -1356,14 +1361,17 @@ body {
 .mark-popover-categories {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
 }
 
 .mark-cat-pill {
+  display: grid;
+  place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: var(--radius-full);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
   cursor: pointer;
   transition: transform var(--duration-fast), box-shadow var(--duration-fast);
   padding: 0;
@@ -1373,10 +1381,13 @@ body {
   transform: scale(1.1);
 }
 
+.mark-cat-glyph {
+  width: 14px;
+  height: 14px;
+}
+
 .mark-cat-pill.active {
-  border: 2px solid var(--accent-fg);
-  outline: 1px solid var(--border-strong);
-  outline-offset: 1px;
+  outline: 2px solid var(--fg);
 }
 
 .mark-cat-pill:focus {

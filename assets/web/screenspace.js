@@ -1258,6 +1258,7 @@
       var li = el("li", "ss-info-issue");
       li.appendChild(row.dot);
       li.appendChild(el("span", "ss-info-issue-text", row.text));
+      if (row.severity) li.appendChild(el("span", "ss-info-issue-ts", row.severity));
       if (row.ts != null) {
         li.appendChild(el("span", "ss-info-issue-ts", formatTime(row.ts)));
         li.classList.add("ss-info-issue--clickable");
@@ -1273,6 +1274,7 @@
       return {
         dot: el("span", "ss-info-issue-dot " + (severityClass(issue.severity) || "")),
         text: issue.observation || "(no observation)",
+        severity: issue.severity,
         ts: issue.timestamp,
       };
     });
@@ -1281,8 +1283,9 @@
   function renderInfoMarks(marks) {
     renderInfoList("#ssInfoMarksBlock", "#ssInfoMarks", marks, function (mark) {
       var cat = MARK_CATEGORIES[mark.category] || MARK_CATEGORIES.bookmark;
-      var dot = el("span", "ss-info-issue-dot");
+      var dot = el("span", "legend-dot ss-info-mark-dot");
       if (cat) dot.style.backgroundColor = cat.color;
+      dot.style.clipPath = glyphClipPath(markGlyph(mark.category));
       var label = (mark.label && mark.label.trim()) || mark.text || "(mark)";
       if (label.length > 120) label = label.slice(0, 117) + "…";
       return { dot: dot, text: label, ts: mark.start };

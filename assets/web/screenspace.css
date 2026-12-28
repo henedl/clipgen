@@ -361,6 +361,10 @@ body {
   background: var(--sev, var(--color-text-dim)); /* tokens.css severity indirection */
 }
 
+.ss-info-mark-dot {
+  margin-top: 0.3em;
+}
+
 .ss-info-issue-text {
   flex: 1;
   min-width: 0;
@@ -803,7 +807,7 @@ body[data-frontend="screenspace"] {
 .pin-tray-item {
   position: relative;
   flex-shrink: 0;
-  width: 84px;
+  width: 5.25rem;
   border: 2px solid var(--pin-color, var(--color-border));
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -846,12 +850,26 @@ body[data-frontend="screenspace"] {
 }
 
 .pin-tray-polarity {
-  width: 0.6rem;
-  height: 0.6rem;
+  position: relative;
+  width: 0.75rem;
+  height: 0.75rem;
   border-radius: var(--radius-full, 9999px);
   background: var(--pin-color, var(--color-border));
   flex-shrink: 0;
   cursor: pointer;
+}
+
+/* Minus, or plus: the same signs the timeline draws. */
+:is(.pin-tray-polarity, .cal-dot)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--pin-sign, var(--on-severity)) 0 0) center / 60% 1.5px no-repeat;
+}
+:is(.pin-tray-item--positive .pin-tray-polarity, .cal-dot--positive)::after {
+  background:
+    linear-gradient(var(--pin-sign, var(--on-severity)) 0 0) center / 60% 1.5px no-repeat,
+    linear-gradient(var(--pin-sign, var(--on-severity)) 0 0) center / 1.5px 60% no-repeat;
 }
 
 .pin-tray-stale-tag {
@@ -1185,9 +1203,8 @@ body[data-frontend="screenspace"] {
 }
 
 .legend-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
+  width: 10px;
+  height: 10px;
   flex-shrink: 0;
 }
 
@@ -2262,6 +2279,7 @@ html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
 
 /* not-evaluable: hollow ring in the polarity colour. */
 .cal-dot--hollow {
+  --pin-sign: currentColor;
   background: transparent;
   border: 2px solid currentColor;
 }
