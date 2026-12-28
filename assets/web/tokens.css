@@ -468,6 +468,12 @@ html[data-text-size="large"]   { font-size: max(18px, 112.5%); }
 html[data-text-size="larger"]  { font-size: max(20px, 125%); }
 html[data-text-size="largest"] { font-size: max(24px, 150%); }
 
+/* No specificity, so styled checkboxes and switches keep their own size. */
+:where(html[data-text-size]) :where(input[type="checkbox"], input[type="radio"]) {
+  width: 0.8125rem;
+  height: 0.8125rem;
+}
+
 /* ---- High contrast ----
  * New colors need a value here; tests/test_high_contrast.py checks the ratios. */
 
@@ -1923,6 +1929,31 @@ body.dragging #coToolbar {
   height: 100%;
   flex: 1 1 auto;
   margin-left: 50px;
+}
+/* Larger text wraps these packed toolbars, so they take space above the shell. */
+html[data-text-size] body:is([data-frontend="workflows"], [data-frontend="composer"]) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100vh;
+  padding-top: var(--topnav-height);
+}
+html[data-text-size] :is(#wfToolbar, #coToolbar) {
+  position: relative;
+  top: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  height: auto;
+  min-height: var(--subheader-height);
+  padding-block: var(--space-1);
+}
+html[data-text-size] :is(#wfToolbar, #coToolbar) .btn { white-space: nowrap; }
+html[data-text-size] :is(#wfShell, #coShell) {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  padding-top: 0;
 }
 html[data-text-size] .subheader-tabs {
   gap: var(--space-3);

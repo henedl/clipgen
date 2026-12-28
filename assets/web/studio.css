@@ -2774,3 +2774,14 @@ html[data-text-size] .stash-empty-hint {
   flex: 0 1 auto;
   line-height: 1.3;
 }
+
+/* In a short window the whole intake panel scrolls. */
+html[data-text-size] :is(#intakePanel, #trIntakePanel, #coIntakePanel) {
+  overflow-y: auto;
+}
+html[data-text-size] :is(#intakePanel, #trIntakePanel, #coIntakePanel) > * {
+  flex-shrink: 0;
+}
+html[data-text-size] .intake-cards-grid {
+  min-height: 12rem;
+}

@@ -1375,8 +1375,14 @@ var getCanvasThemeColors = function () {
     positive:   v("--cell-data-positive-fg", "#16a34a"),
     fontMono:   v("--font-mono",         "monospace"),
     markAlpha:  parseFloat(v("--mark-alpha", "0.55")),
+    textScale:  parseFloat(cs.fontSize) / 16 || 1,
   };
   return _canvasThemeColorsCache;
+};
+
+// Canvas font multiplier for Text size; 1 at Default and in exports.
+var canvasTextScale = function () {
+  return getCanvasThemeColors().textScale;
 };
 
 var invalidateCanvasThemeColors = function () {
@@ -2880,12 +2886,13 @@ var drawTimelineRuler = function (ctx, opts) {
   var timeToX = opts.timeToX;
   var fmt = opts.format || formatTime;
   var tickH = opts.tickHeight != null ? opts.tickHeight : 6;
-  var labelY = opts.labelY != null ? opts.labelY : 16;
+  var scale = canvasTextScale();
+  var labelY = (opts.labelY != null ? opts.labelY : 16) * scale;
   var c = opts.colors || {};
 
   ctx.strokeStyle = c.border;
   ctx.fillStyle = c.textDim;
-  ctx.font = "10px " + (c.fontMono || "monospace");
+  ctx.font = 10 * scale + "px " + (c.fontMono || "monospace");
   ctx.textAlign = "center";
   ctx.lineWidth = 1;
   var firstTick = Math.ceil(visStart / interval) * interval;
