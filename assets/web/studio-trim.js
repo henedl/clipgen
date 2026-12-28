@@ -24,10 +24,14 @@
   var TRIM_DRAG_THRESHOLD = 3; // px of movement before a press counts as a drag
   var activeTrim = null;
 
+  var BADGE = ".queue-card-duration--editable";
   function closeTrimPopover() {
     if (!activeTrim) return;
     var t = activeTrim;
     activeTrim = null;
+    // The keyboard goes back to the badge, which a re-render replaces.
+    var held = t.byKeyboard && t.popover.contains(document.activeElement);
+    var badges = Array.prototype.slice.call(qsa(BADGE));
     document.removeEventListener("pointerdown", t.onDocDown, true);
     document.removeEventListener("keydown", t.onKey, true);
     window.removeEventListener("scroll", t.onDismiss, true);
@@ -36,7 +40,9 @@
       t.popover.parentNode.removeChild(t.popover);
     }
     // Re-render only on change so derived totals (reel duration) update.
+    var at = badges.indexOf(t.badge);
     if (t.dirty && t.renderFn) t.renderFn();
+    if (held && at !== -1) qsa(BADGE)[at].focus();
   }
 
   function positionTrimPopover(popover, anchorRect) {
@@ -97,6 +103,11 @@
       target.addEventListener("pointerup", onUp);
       target.addEventListener("pointercancel", onUp);
     });
+    if (!handlers.onClick) return;
+    // A press from the keyboard has no pointer events; its click has no detail.
+    pressable(target).addEventListener("click", function (ev) {
+      if (!ev.detail) handlers.onClick();
+    });
   }
 
   function makeTrimButton(label, title, onClick) {
@@ -115,6 +126,7 @@
   }
 
   function openTrimPopover(badge, item, renderFn) {
+    var byKeyboard = keyboardFocused(badge);
     closeTrimPopover();
 
     var pop = el("div", "trim-popover");
@@ -221,10 +233,12 @@
         if (ev.key === "Enter") {
           ev.preventDefault();
           input.blur();
+          span.focus();
         } else if (ev.key === "Escape") {
           ev.preventDefault();
           done = true;
           if (input.parentNode) input.parentNode.replaceChild(span, input);
+          span.focus();
         }
       });
       input.addEventListener("pointerdown", function (ev) {
@@ -290,20 +304,22 @@
 
     activeTrim = {
       popover: pop,
+      badge: badge, byKeyboard: byKeyboard,
       renderFn: renderFn,
       onDocDown: onDocDown,
       onKey: onKey,
       onDismiss: onDismiss,
     };
+    if (byKeyboard) inVal.focus();
   }
 
   // Editable badge opening the trim pop-over; artifact and reel queues share it.
   function appendDurationBadge(thumb, item, renderFn) {
-    var badge = el(
+    var badge = pressable(el(
       "span",
       "queue-card-duration queue-card-duration--editable",
       formatDuration(item.end - item.start)
-    );
+    ));
     badge.title = "Adjust clip length";
     badge.addEventListener("pointerdown", function (ev) {
       ev.stopPropagation();

@@ -145,6 +145,7 @@
     { id: "screenspace.navActivate",   section: "screenspace", group: "Focus", label: "Activate the focused item", combos: ["Enter"], rebindable: false },
 
     { id: "transcripts.mark",         section: "transcripts", group: "Marks", label: "Mark active segment", combos: ["M"] },
+    { id: "transcripts.edit",         section: "transcripts", group: "Marks", label: "Edit active segment", combos: ["E"] },
     { id: "transcripts.nextMarked",   section: "transcripts", group: "Marks", label: "Next marked segment", combos: ["N"] },
     { id: "transcripts.prevMarked",   section: "transcripts", group: "Marks", label: "Previous marked segment", combos: ["P"] },
     { id: "transcripts.markCategory", section: "transcripts", group: "Marks", label: "Mark with category 1–9", combos: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], rebindable: false, displayKeys: "1–9" },
@@ -442,7 +443,7 @@
 
   function isTypingTarget(t) {
     if (!t || !t.matches) return false;
-    return t.matches("input, textarea, select") || t.isContentEditable === true;
+    return t.matches('input:not([type="checkbox"]), textarea, select') || t.isContentEditable === true;
   }
 
   // Free-text fields only; <select> and checkbox/radio/range are safe to blur on Escape.
@@ -475,6 +476,18 @@
     return document.body && document.body.classList.contains("modal-open");
   }
 
+  // Space and Enter press the control under the keyboard, ahead of any hotkey.
+  function pressFocused(e) {
+    if ((e.key !== " " && e.key !== "Enter") || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    var t = e.target;
+    if (!t.matches || !keyboardFocused(t)) return false;
+    if (t.matches("button, summary, [type=checkbox]")) return true;
+    if (!t.matches("a[href], [role=button]")) return false;
+    e.preventDefault();
+    if (!e.repeat) t.click();
+    return true;
+  }
+
   function onDocKeydown(e) {
     if (e.key === "Alt") {
       // Bare Alt arms the hints; !ctrlKey keeps Windows AltGr (Ctrl+Alt) from arming them.
@@ -497,6 +510,7 @@
       if (blurStrayFocus()) e.preventDefault();
       return;
     }
+    if (pressFocused(e)) return;
     var modalOpen = blockingModalOpen();
     if (modalOpen && _sheetOpen) {
       // Our own cheatsheet modal: its toggle combo still closes it; everything else stays suppressed.

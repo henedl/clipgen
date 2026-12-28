@@ -85,7 +85,6 @@ html[data-text-size] .md-search-input {
 }
 .md-search-input::placeholder { color: var(--color-text-dim); }
 .md-search-input:focus {
-  outline: none;
   border-color: var(--color-accent);
 }
 

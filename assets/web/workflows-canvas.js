@@ -111,7 +111,17 @@
     var type = e.dataTransfer.getData("application/x-wf-node-type");
     if (!type) return;
     e.preventDefault();
-    var w = clientToWorld(e.clientX, e.clientY);
+    addNode(type, clientToWorld(e.clientX, e.clientY));
+  }
+
+  // No position: the middle of the view, each press a little further on.
+  function addNode(type, w) {
+    if (!w) {
+      w = viewportCenterWorld();
+      while (state.nodes.some(function (n) { return n.position.x === Math.round(w.x) && n.position.y === Math.round(w.y); })) {
+        w = { x: w.x + 24, y: w.y + 24 };
+      }
+    }
     var node = {
       id: "n_" + randomId(),
       type: type,
@@ -1047,6 +1057,7 @@
   }
 
   WF.initCanvas = initCanvas;
+  WF.addNode = addNode; // hub palette press
   WF.applyViewport = applyViewport;
   WF.autoArrange = autoArrange;
   // Consumed by the hub's #wfMinimapFit button.

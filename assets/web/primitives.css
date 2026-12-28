@@ -47,10 +47,6 @@
   background: var(--cg-chip-bg);
   border-color: var(--cg-chip-border);
 }
-.filter-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
 
 .filter-chip-dot {
   width: 0.3125rem;
@@ -103,10 +99,6 @@
   background: var(--bg-active);
   border-color: var(--border-strong);
   color: var(--fg);
-}
-.participant-pill:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 /* ---- DensityTimeline ---- */
@@ -206,10 +198,6 @@
   transition: background-color var(--duration-instant) ease-out, border-color var(--duration-instant) ease-out, color var(--duration-instant) ease-out, transform var(--duration-instant);
 }
 .cg-btn:hover { background: var(--bg-hover); }
-.cg-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
 .cg-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;

@@ -2333,7 +2333,7 @@
     if (item.kind === "color") {
       // Label row carries an inline swatch that opens the color picker.
       var labelRow = el("div", "card-tile-label-row");
-      labelRow.appendChild(el("span", "card-tile-label", item.label));
+      labelRow.appendChild(pressable(el("span", "card-tile-label", item.label)));
       var box = el("button", "card-tile-color-box");
       box.type = "button";
       box.title = "Pick color";
@@ -2347,7 +2347,7 @@
       labelRow.appendChild(box);
       tile.appendChild(labelRow);
     } else {
-      tile.appendChild(el("span", "card-tile-label", item.label));
+      tile.appendChild(pressable(el("span", "card-tile-label", item.label)));
     }
 
     if (item.deletable) {
@@ -2389,7 +2389,7 @@
   function _cardUploadTile(settingName) {
     var tile = el("div", "card-tile card-tile--upload");
     tile.appendChild(el("span", "card-tile-upload-icon", "+"));
-    tile.appendChild(el("span", "card-tile-label", "Upload"));
+    tile.appendChild(pressable(el("span", "card-tile-label", "Upload")));
 
     var input = document.createElement("input");
     input.type = "file";
@@ -2729,7 +2729,8 @@
     }
     _navRow = row || null;
     if (row && focus !== false) {
-      row.focus();
+      // A switch says on or off itself; a row cannot.
+      (row.querySelector(".settings-control input.settings-toggle:enabled") || row).focus();
       if (row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
     }
   }
@@ -2855,14 +2856,12 @@
     switch (e.key) {
       case "ArrowDown": e.preventDefault(); _showNavCursor(); _moveNav(1); break;
       case "ArrowUp":   e.preventDefault(); _showNavCursor(); _moveNav(-1); break;
-      case "Tab":
-        // At the list edges fall through to native Tab so focus can leave.
-        _showNavCursor();
-        if (_moveNav(e.shiftKey ? -1 : 1)) e.preventDefault();
-        break;
       case "ArrowLeft":  e.preventDefault(); _showNavCursor(); _actuateNav(_navRow, -1); break;
       case "ArrowRight": e.preventDefault(); _showNavCursor(); _actuateNav(_navRow, 1); break;
-      case "Enter":      e.preventDefault(); _showNavCursor(); _editNav(_navRow); break;
+      case "Enter":
+        // A focused button inside the row presses itself.
+        if (t !== _navRow && t.matches("button, a, [role=button]")) return;
+        e.preventDefault(); _showNavCursor(); _editNav(_navRow); break;
       // Space is left to the browser so it still scrolls the settings list.
       default: break;
     }

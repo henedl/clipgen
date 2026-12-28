@@ -839,7 +839,6 @@
   font-size: var(--text-xs-5);
   /* Left side gap is provided by the icon's own padding. */
   padding: 0 10px 0 2px;
-  outline: none;
   height: 100%;
   letter-spacing: 0;
 }
@@ -1409,7 +1408,6 @@
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   padding: 2px 6px;
-  outline: none;
 }
 
 .start-overlay .source-preview__input:focus {
@@ -2038,7 +2036,6 @@ html[data-theme="light"] .start-overlay .rail__shimmer::before {
 .so-shared-item:hover,
 .so-shared-item:focus-visible {
   background: var(--bg-hover);
-  outline: none;
 }
 
 /* ---- Where to work: this computer or a remote host ---- */
@@ -2089,11 +2086,6 @@ html[data-theme="light"] .start-overlay .rail__shimmer::before {
   color: var(--fg);
 }
 
-.start-overlay .where__opt:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .start-overlay .where__icon {
   flex-shrink: 0;
   margin-top: calc(var(--space-1) / 2);
@@ -2136,9 +2128,7 @@ html[data-theme="light"] .start-overlay .rail__shimmer::before {
 
 .start-overlay .host-row__pick:focus-visible,
 .start-overlay .host-row__forget:focus-visible {
-  outline: none;
   background: var(--bg-hover);
-  box-shadow: var(--shadow-focus);
 }
 
 .start-overlay .host-row__forget {

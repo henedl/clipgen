@@ -190,11 +190,6 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   background: var(--bg-hover);
   color: var(--fg);
 }
-.topnav-icon-btn:focus-visible,
-.topnav-qa-trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
 
 /* Press feedback; ungated by reduced motion like every press affordance. */
 .topnav-icon-btn:active:not(:disabled),
@@ -275,10 +270,6 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
 }
 .topnav-right #themeToggle:active {
   transform: scale(var(--scale-press));
-}
-.topnav-right #themeToggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 /* ---- Quick Actions menu ---- */

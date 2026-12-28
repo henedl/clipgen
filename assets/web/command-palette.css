@@ -94,7 +94,6 @@
   min-width: 0;
   background: transparent;
   border: none;
-  outline: none;
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--text-md);

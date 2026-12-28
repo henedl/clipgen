@@ -113,6 +113,9 @@
         e.dataTransfer.setData("text/plain", node.id);
         e.dataTransfer.effectAllowed = "copy";
       });
+      pressable(item).addEventListener("click", function () {
+        if (state.ready && !(aiGated && clipgenAiOff(node.ai))) WF.addNode(node.id);
+      });
     } else {
       item.classList.add("disabled");
       // Disabled rows still show the description, plus what context they need.

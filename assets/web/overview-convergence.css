@@ -40,7 +40,6 @@
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  outline: none;
   -moz-appearance: textfield;
 }
 .cv-control-input::-webkit-outer-spin-button,
@@ -447,7 +446,6 @@
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  outline: none;
   -moz-appearance: textfield;
 }
 .cv-offset-input::-webkit-outer-spin-button,
@@ -491,7 +489,6 @@
   color: var(--fg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  outline: none;
   -moz-appearance: textfield;
 }
 .cv-offset-lane-input:focus {

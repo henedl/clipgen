@@ -446,7 +446,7 @@
 
     var panel = el("div", "run-picker-panel hidden");
 
-    var toggleAll = el("span", "run-picker-toggle-all");
+    var toggleAll = pressable(el("span", "run-picker-toggle-all"));
     toggleAll.textContent = state.runParticipants.length === state.participants.length ? "Deselect all" : "Select all";
     toggleAll.addEventListener("click", function () {
       var allSelected = state.runParticipants.length === state.participants.length;
@@ -714,7 +714,7 @@
     ));
 
     if (names.length > 0) {
-      var toggleAll = el("span", "run-picker-toggle-all");
+      var toggleAll = pressable(el("span", "run-picker-toggle-all"));
       var allActiveSelected = activeRefs.every(function (ref) { return hasRunRegion(ref); });
       toggleAll.textContent = allActiveSelected ? "Deselect all" : "Select all";
       toggleAll.addEventListener("click", function () {
@@ -748,7 +748,8 @@
       var stashNames = Object.keys(stash.regions);
       if (stashNames.length === 0) return;
 
-      var header = el("div", "stash-folder-header");
+      var header = pressable(el("div", "stash-folder-header"));
+      header.setAttribute("aria-expanded", "false");
       var chevron = el("span", "chevron", "\u25B8");
       header.appendChild(chevron);
       header.appendChild(document.createTextNode(stash.name + " (" + stashNames.length + ")"));
@@ -758,6 +759,7 @@
       header.addEventListener("click", function () {
         var expanded = header.classList.toggle("expanded");
         content.classList.toggle("expanded", expanded);
+        header.setAttribute("aria-expanded", expanded);
       });
 
       panel.appendChild(header);
@@ -1183,12 +1185,12 @@
       var meta = el("div", "pin-tray-meta");
       var dot = el("span", "pin-tray-polarity");
       dot.title = "Toggle polarity (" + pin.polarity + ")";
-      dot.addEventListener("click", function (e) {
+      pressable(dot, dot.title).addEventListener("click", function (e) {
         e.stopPropagation();
         togglePinPolarity(pin.id);
       });
       meta.appendChild(dot);
-      var time = el("span", "");
+      var time = pressable(el("span", ""));
       time.textContent = formatTime(pin.timestamp, { decimals: 1 });
       meta.appendChild(time);
       if (pin.stale) {
@@ -1262,6 +1264,7 @@
       if (row.ts != null) {
         li.appendChild(el("span", "ss-info-issue-ts", formatTime(row.ts)));
         li.classList.add("ss-info-issue--clickable");
+        pressable(li.querySelector(".ss-info-issue-text"));
         li.addEventListener("click", function () { loadFrame(row.ts); });
       }
       frag.appendChild(li);

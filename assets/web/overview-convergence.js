@@ -820,7 +820,7 @@
     card.addEventListener("mouseleave", function () {
       if (cvState.swimLaneEl) cvState.swimLaneEl.setHoveredCluster(-1);
     });
-    card.addEventListener("click", function () {
+    pressable(card).addEventListener("click", function () {
       // Toggle: clicking the active card again clears the inline panel.
       if (cvState.selection && cvState.selection.zone === zone) {
         clearSelection();

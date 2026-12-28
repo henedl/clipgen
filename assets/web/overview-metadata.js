@@ -542,14 +542,6 @@
     };
   }
 
-  function isRowEmpty(row, participants) {
-    for (var j = 0; j < participants.length; j++) {
-      var c = row.cells[participants[j]];
-      if (c && c.hasText) return false;
-    }
-    return true;
-  }
-
   // Sheet rows where at least one of *participants* has text.
   function nonEmptyRows(participants) {
     var allRows = state.sheetData ? state.sheetData.rows : [];
@@ -872,7 +864,7 @@
       ctx.innerHTML = clipgenHighlightMatches(rec.context, query, "md-search-highlight");
       row.appendChild(ctx);
     }
-    row.addEventListener("click", function () { jumpToSearchResult(rec); });
+    pressable(row).addEventListener("click", function () { jumpToSearchResult(rec); });
     return row;
   }
 
@@ -1121,7 +1113,8 @@
     if (mdState.collapsedSections[key]) section.classList.add("collapsed");
 
     var header = el("div", "md-section-header");
-    var chevron = el("span", "md-section-chevron");
+    var chevron = pressable(el("span", "md-section-chevron"), title);
+    chevron.setAttribute("aria-expanded", !mdState.collapsedSections[key]);
     header.appendChild(chevron);
     var h3 = el("h3", "", title);
     header.appendChild(h3);
@@ -1132,6 +1125,7 @@
     header.addEventListener("click", function () {
       var collapsed = section.classList.toggle("collapsed");
       mdState.collapsedSections[key] = collapsed;
+      chevron.setAttribute("aria-expanded", !collapsed);
     });
     section.appendChild(header);
 

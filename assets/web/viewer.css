@@ -188,11 +188,6 @@ html[data-motion="reduce"] .artifact-marker.gif { background-image: none !import
   background: var(--color-surface);
 }
 
-.track-expand-btn:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
 /* The exported timeline viewer is a single self-contained .html file with
    no `icons/` route, so we embed icon path data as inline data URLs
    (matches the .brand-mark pattern in tokens.css). The path data here

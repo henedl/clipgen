@@ -520,6 +520,7 @@
       var btn = rows[i].querySelector(".segment-comment");
       if (!btn) {
         btn = countButton("segment-comment", "Comment on this line");
+        btn.tabIndex = -1; // transcripts.js makes one row's buttons Tab stops
         btn.addEventListener("click", lineClick);
         rows[i].appendChild(btn);
       }
