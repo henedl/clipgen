@@ -496,3 +496,30 @@ def test_enter_adds_a_list_entry():
     )
     entry = _JS.index('e.key === "Enter" && t.hasAttribute("data-list-entry")')
     assert entry < _JS.index('e.key === "Enter" && t.tagName !== "TEXTAREA"')
+
+
+def test_summaries_row_is_real_switches_in_running_order():
+    """Each step is a native switch; Redact is a link, never a second switch."""
+    step = _fn("_buildSwitchStep", "_renderRunSteps")
+    assert 'input.type = "checkbox"' in step
+    assert 'setAttribute("role", "switch")' in step
+    # The existing Settings switch at chip size, not a second one.
+    assert "settings-toggle settings-toggle--sm" in step
+    assert ".settings-toggle--sm" in read("settings-modal.css")
+    redact = _fn("_buildRedactStep", "_buildSwitchStep")
+    assert 'el("button"' in redact and "checkbox" not in redact
+    assert '_openSetting("Transcription", "TRANSCRIBE_REDACT")' in redact
+    row = _fn("_renderRunSteps", "_stepModelMissing")
+    assert 'setAttribute("role", "list")' in row
+    # Redact sits before the first switch, matching the order the server runs.
+    assert row.index("_buildRedactStep(view)") < row.index("_buildSwitchStep(view")
+
+
+def test_summaries_row_never_shows_state_by_color_alone():
+    paint = _fn("_paintStepChips", "_paintSteps")
+    # A blocked or waiting step gets a glyph with a name; Redact a word.
+    assert 'c.badge.setAttribute("aria-label", mark.text)' in paint
+    assert 'redactOn ? "On" : "Off"' in paint
+    # Left/Right walk the row's controls; the first switch is not toggled blind.
+    nav = _fn("_actuateNav", "_editNav")
+    assert nav.index(".settings-step-stop") < nav.index("input.settings-toggle")

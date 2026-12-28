@@ -4426,6 +4426,8 @@ def api_models() -> Response:
         llm_agents.append(
             {
                 "key": a["key"],
+                # The setting that picks this step's model; blank follows the summary's.
+                "model_setting": a["model_config_key"],
                 "model": model,
                 "label": llm_client.model_label(model),
                 "model_url": llm_client.model_card_url(model),
