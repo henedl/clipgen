@@ -58,7 +58,6 @@ SELECTORS = {
     "ts-segment-seek": '#segmentList .segment-row[data-index="1"] .segment-timestamp',
     "ts-pill-options": "body > .pill-options",
     "theme-toggle": "#themeToggle",
-    "theme-light": '[data-theme-choice="light"]',
     "settings-input": '.settings-row[data-setting="WEBP_QUALITY"] .settings-control input',
     "settings-status": ".settings-save-status",
     "start-tab-excel": '#startOverlay .sheet-card__tab[data-tab="excel"]',
@@ -238,7 +237,9 @@ def test_transcripts_segment_click_seeks_video(
         )
         page.evaluate("() => document.querySelector('#videoPlayer').pause()")
         page.click(SELECTORS["theme-toggle"])
-        page.click(SELECTORS["theme-light"])
+        # By keyboard: Space must reach the menu, not the page's play/pause.
+        page.keyboard.press("ArrowUp")
+        page.keyboard.press("Space")
         page.wait_for_function(
             "() => { const r = document.documentElement;"
             " return r.getAttribute('data-theme') === 'light'"

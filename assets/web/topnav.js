@@ -232,6 +232,8 @@
   }
 
   function moveInThemeMenu(e) {
+    // Page hotkeys such as play/pause would cancel the button's own click.
+    if (e.key === " " || e.key === "Enter") e.stopPropagation();
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
     var items = Array.prototype.slice.call(themeMenu.panel.querySelectorAll("button"));
