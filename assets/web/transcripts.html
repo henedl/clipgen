@@ -223,7 +223,7 @@
           <div class="friction-header">
             <span id="redactStatus" class="friction-status"></span>
             <div class="friction-header-actions">
-              <label class="redact-switch" data-tooltip="Show placeholders instead of the detected text">
+              <label class="redact-switch" data-tooltip="Hide detected text for this participant, also in clips, exports and Workflows">
                 <input id="redactSwitch" type="checkbox" tabindex="-1">
                 <span>Apply</span>
               </label>
@@ -306,7 +306,7 @@
       </section>
       <section class="dict-section">
         <h4>Redaction terms</h4>
-        <p class="dict-hint">Hidden wherever Redact is on. Kept out of the CSV and the global dictionary.</p>
+        <p class="dict-hint">Hidden wherever Redact is on, Workflows included. Kept out of the CSV and global dictionary.</p>
         <div class="term-form">
           <input id="redactTermInput" aria-label="Redaction term" type="text" placeholder="Name or word to hide" autocomplete="off">
           <button id="addRedactTermBtn" class="btn btn-small">Add</button>

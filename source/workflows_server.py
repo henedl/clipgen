@@ -35,6 +35,7 @@ import redact
 import manifest as manifest_io
 import open_sheet
 import server_utils
+import transcripts
 import utils
 import workflows
 from server_utils import (
@@ -81,6 +82,7 @@ _watch_seen: set[str] = set()  # pids already accounted for (never fire again)
 _watch_pending: dict[str, tuple] = {}  # pid -> last-poll (path, size, mtime) per part
 # Chaining-trigger baselines: completions already accounted for (never re-fire).
 _watch_transcript_baseline: dict[str, str] = {}  # pid -> transcribed_at stamp
+_watch_unchecked: dict[str, str] = {}  # same, seen once with no Redact pass live
 _watch_scan_seen: set[str] = set()  # completed screenspace task ids
 # mtime-gated parse caches so an unchanged manifest is never re-read per poll.
 _watch_memo: dict[str, tuple[tuple[int, int] | None, dict[str, str]]] = {}
@@ -542,6 +544,34 @@ def _load_blueprint(bp_id: Any) -> dict[str, Any]:
     return blueprint
 
 
+def _redaction_mark(blueprint: dict[str, Any]) -> int | None:
+    """Checksum of what redaction hides in this run; None while it hides nothing.
+
+    Results from a run with another mark may hold text that is hidden now.
+    """
+    manifest = transcripts.load_transcripts_manifest()
+    stored = manifest["source_transcripts"]
+    params = [n.get("params") or {} for n in blueprint.get("nodes", [])]
+    pids = {
+        str((node.get("params") or {}).get("participant") or "")
+        for node in workflows.blueprint_participant_nodes(blueprint)
+    }
+    # These read every participant; "" stands for one with nothing saved.
+    if any(p.get("include_friction") for p in params) or any(
+        n.get("type") == "sheet_selection" for n in blueprint.get("nodes", [])
+    ):
+        pids |= {"", *stored}
+    covered = []
+    for pid in sorted(pids):
+        entry = stored.get(pid) or {}
+        if redact.entry_wanted(entry):
+            restored = (entry.get("redaction") or {}).get("excluded") or []
+            covered.append([pid, sorted([e["label"], e["key"]] for e in restored)])
+    if not covered:
+        return None
+    return redact.text_crc(json.dumps([sorted(manifest["redact_terms"]), covered]))
+
+
 def _launch_run(
     blueprint: dict[str, Any],
     participant: str = "",
@@ -573,6 +603,7 @@ def _launch_run(
         seed_results=seed_results,
         seed_note=seed_note,
         sample_window=sample_window,
+        redaction_mark=lambda: _redaction_mark(blueprint),
     )
     with _runs_lock:
         _runs[run_id] = runner
@@ -622,6 +653,7 @@ def api_run_create() -> Any:
     participant = ""
     seed_results: dict[str, dict[str, Any]] | None = None
     seed_note = ""
+    notice = {}
     resume_from = str(data.get("resumeFromRunId") or "")
     if resume_from:
         prior = _run_snapshot(resume_from)
@@ -641,12 +673,17 @@ def api_run_create() -> Any:
         def _load_sidecar(node_id: str) -> dict[str, Any] | None:
             return workflows.read_node_sidecar(output_dir, resume_from, node_id)
 
-        seed_results, plan_notes = workflows.compute_resume_plan(
-            blueprint, prior.get("nodeStates") or {}, _load_sidecar, sample_window
-        )
-        seed_note = "; ".join([f"Reused from run {resume_from}"] + plan_notes)
+        mark = _redaction_mark(blueprint)
+        if mark is not None and prior.get("redaction") != mark:
+            notice = {"notice": "Redaction changed, so everything runs again"}
+        else:
+            seed_results, plan_notes = workflows.compute_resume_plan(
+                blueprint, prior.get("nodeStates") or {}, _load_sidecar, sample_window
+            )
+            seed_note = "; ".join([f"Reused from run {resume_from}"] + plan_notes)
 
     return ok(
+        **notice,
         run=_launch_run(
             blueprint,
             participant=participant,
@@ -654,7 +691,7 @@ def api_run_create() -> Any:
             seed_results=seed_results,
             seed_note=seed_note,
             sample_window=sample_window,
-        )
+        ),
     )
 
 
@@ -872,6 +909,7 @@ def _run_batch_child(
         batch_id=batch_id,
         # Own deep copy per child: executors mutate seeds in place (files.prepare_clip adds `times`).
         seed_results=copy.deepcopy(seed_results),
+        redaction_mark=lambda: _redaction_mark(child_bp),
     )
     with _runs_lock:
         _runs[run_id] = runner
@@ -1134,6 +1172,7 @@ def _seed_watch_seen(trigger_type: str | None = None) -> None:
             # Force a fresh parse (the cached mtime may predate this call).
             _watch_memo.pop("transcripts", None)
             _watch_transcript_baseline.clear()
+            _watch_unchecked.clear()
             _watch_transcript_baseline.update(_transcript_markers())
         if trigger_type in (None, "scan_event"):
             _watch_memo.pop("screenspace", None)
@@ -1233,15 +1272,32 @@ def _poll_transcript_completions() -> None:
     the chained graph should re-process the fresh transcript. Workflow-launched
     Transcribe nodes never write the transcripts manifest, so a triggered graph
     can't re-fire itself.
+
+    An unchecked transcript waits while its Redact pass is live, plus one poll
+    for a pass not queued or saved yet. Then it fires, and the node says why.
     """
+    import transcripts_server
+
     fire: list[str] = []
     with _watch_lock:
         # Under the lock: an arming _seed_watch_seen also rebinds the cache.
         markers = _transcript_markers()
-        for pid, stamp in markers.items():
-            if _watch_transcript_baseline.get(pid) != stamp:
-                _watch_transcript_baseline[pid] = stamp
-                fire.append(pid)
+        new = [p for p, s in markers.items() if _watch_transcript_baseline.get(p) != s]
+        stored = (
+            transcripts.load_transcripts_manifest()["source_transcripts"] if new else {}
+        )
+        for pid in new:
+            entry = stored.get(pid) or {}
+            if transcripts.redaction_error(entry, pid):
+                if transcripts_server.redact_active(pid):
+                    _watch_unchecked.pop(pid, None)
+                    continue
+                if _watch_unchecked.get(pid) != markers[pid]:
+                    _watch_unchecked[pid] = markers[pid]
+                    continue
+            _watch_unchecked.pop(pid, None)
+            _watch_transcript_baseline[pid] = markers[pid]
+            fire.append(pid)
     for pid in fire:
         _maybe_fire_trigger(pid, "transcript_complete")
 

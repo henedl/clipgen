@@ -1197,7 +1197,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Redaction",
         "label": "Redact personal data",
         "type": "bool",
-        "description": "Replace names, emails, phones, addresses and ids with placeholders. Needs the Redact model below.",
+        "description": "Hides detected personal data in new transcripts, including in Workflows. Needs the Redact model below.",
     },
     "TRANSCRIBE_REDACT_MIN_SCORE": {
         "tab": "Transcription",

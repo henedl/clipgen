@@ -1914,6 +1914,24 @@ def redact_fresh_entry(entry: dict[str, Any], corrections: list[Any]) -> None:
     entry["redaction"] = redact.on_block(entry)
 
 
+def redaction_error(entry: dict[str, Any], participant: str) -> str | None:
+    """Why *entry*'s text must not be passed on yet; None when it may."""
+    if not redact.entry_wanted(entry):
+        return None
+    if segments := entry.get("segments"):
+        if redact.is_checked(segments):
+            return None
+        return (
+            f"{participant}'s transcript isn't redacted yet. "
+            "Run redaction on the Transcripts page."
+        )
+    if utils.ai_blocked():
+        return "Redaction is on and needs AI. Turn on AI in Settings → General."
+    if not config.DEBUGGING and not redact.is_redact_model_available():
+        return "Redaction is on. Download the Redact model in Settings → Transcription."
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Transcripts manifest (source-video transcripts + corrections dictionary)
 # ---------------------------------------------------------------------------

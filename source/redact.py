@@ -856,6 +856,11 @@ def entry_wanted(entry: dict[str, Any]) -> bool:
     return bool(config.TRANSCRIBE_REDACT)
 
 
+def is_checked(segments: list[Any]) -> bool:
+    """True once the pass ran: it leaves a crc on every segment, hits or not."""
+    return any("pii_crc" in s for s in segments)
+
+
 def entry_applied(
     entry: dict[str, Any], segments: list[Any], terms: Iterable[str] = ()
 ) -> bool:
