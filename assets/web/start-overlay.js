@@ -78,6 +78,7 @@
     // Fetched once; kept in state because renderAttribution() re-runs on every About activation.
     licensesLoaded: false,
     licenseComponents: [],
+    defaultModels: [],
     googleSheets: [],
     googleListLoad: null,   // promise of the newest tab-triggered list load
     // Last unauthenticated Google payload (credentials paths, setup link); the auth poll re-renders without one.
@@ -269,6 +270,7 @@
     els.aboutVersion = root.querySelector('[data-role="about-version"]');
     els.aboutUpdate = root.querySelector('[data-role="about-update"]');
     els.attributionList = root.querySelector('[data-role="attribution-list"]');
+    els.defaultModels = root.querySelector('[data-role="default-models"]');
 
     els.aiChoice = root.querySelector('[data-role="ai-choice"]');
     els.aiChoiceAi = root.querySelector('[data-role="ai-choice-ai"]');
@@ -2120,6 +2122,7 @@
     return apiGet("/api/licenses").then(function (r) {
       state.licensesLoaded = true;
       state.licenseComponents = (r && r.components) || [];
+      state.defaultModels = (r && r.models) || [];
       renderAttribution();
     }).catch(function () {
       // Without build/THIRD-PARTY-LICENSES the heading and link still show; only the list stays empty.
@@ -2368,6 +2371,26 @@
         row.appendChild(el("span", "attribution__license", item.license));
         els.attributionList.appendChild(row);
       });
+    });
+    renderDefaultModels();
+  }
+
+  function renderDefaultModels() {
+    els.defaultModels.innerHTML = "";
+    state.defaultModels.forEach(function (item) {
+      var row = el("tr");
+      row.appendChild(el("td", null, item.use));
+      row.appendChild(el("td", null, item.model));
+      var license = el("td", null, item.license_url ? "" : item.license);
+      if (item.license_url) {
+        var link = el("a", "about__link", item.license);
+        link.href = item.license_url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        license.appendChild(link);
+      }
+      row.appendChild(license);
+      els.defaultModels.appendChild(row);
     });
   }
 

@@ -3996,7 +3996,47 @@ def api_licenses() -> Response:
     # SUMMARY table only; `--licenses` prints the whole ~100 KB notice.
     import licenses
 
-    return ok(components=licenses.load_components())
+    components = licenses.load_components()
+    return ok(components=components, models=_default_models(components))
+
+
+def _default_models(components: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The model each AI feature starts with, whatever the user has picked since."""
+    import llm_client
+    import transcripts
+
+    whisper = config.SETTING_DEFAULTS["TRANSCRIBE_MODEL"]
+    llm = config.SETTING_DEFAULTS["LLM_SUMMARY_MODEL"]
+    bundled = {row["component"]: row["license"] for row in components}
+
+    def row(use: str, model: str, license: str = "", license_url: str = "") -> dict:
+        license = license or bundled.get(model, "")
+        return {
+            "use": use,
+            "model": model,
+            "license": license,
+            "license_url": license_url,
+        }
+
+    entry = next(m for m in transcripts.WHISPER_MODELS if m["name"] == whisper)
+    return [
+        row(
+            "Transcription",
+            f"Whisper {whisper}",
+            entry["license"],
+            entry["license_url"],
+        ),
+        row(
+            "Summaries, reports and Investigate",
+            llm_client.model_label(llm),
+            **llm_client.model_license(llm),
+        ),
+        row("Speaker labels", "WeSpeaker CAM++ (bundled)"),
+        row(
+            "Personal-data detection", "Redact", redact.LICENSE_NAME, redact.LICENSE_URL
+        ),
+        row("Text detection", "PP-OCR models (bundled)"),
+    ]
 
 
 def api_start_settings_get() -> Response:

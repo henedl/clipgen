@@ -1743,8 +1743,12 @@
 
 /* ---- Third-party attribution ---------------------------------------- */
 
-.start-overlay h2.eyebrow {
+.start-overlay :is(h2, h3).eyebrow {
   margin: 0;
+}
+
+.start-overlay h3.eyebrow {
+  margin-top: var(--space-4);
 }
 
 .start-overlay .attribution__intro {
@@ -1753,7 +1757,7 @@
   line-height: 1.5;
 }
 
-.start-overlay .attribution__intro .about__link {
+.start-overlay :is(.attribution__intro, .about__models) .about__link {
   font-size: inherit;
 }
 
@@ -1790,6 +1794,24 @@
   color: var(--fg-muted);
   font-size: var(--text-2xs-5);
   text-align: right;
+}
+
+.start-overlay .about__models {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+}
+
+.start-overlay .about__models :is(th, td) {
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.start-overlay .about__models th {
+  color: var(--fg-muted);
+  font-weight: 500;
 }
 
 /* ---- Footer --------------------------------------------------------- */
