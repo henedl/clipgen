@@ -409,6 +409,23 @@ var createLoopVideo = function (src, alt) {
   return v;
 };
 
+// For long lists: the loop plays only while on screen.
+var _loopObserver = null;
+var lazyLoopVideo = function (src, alt) {
+  var video = createLoopVideo(src, alt);
+  video.autoplay = false;
+  video.preload = "metadata";
+  _loopObserver = _loopObserver || new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      // Safari draws no first frame from metadata alone.
+      if (entry.isIntersecting) entry.target.preload = "auto";
+      entry.target.parentNode.setPlaying(entry.isIntersecting && !ClipgenMotion.isReduced());
+    });
+  }, { rootMargin: "80px" });
+  _loopObserver.observe(video);
+  return loopPreview(video);
+};
+
 // ---- Export attribution (version + repo from CLIPGEN_DATA.meta) ----
 var clipgenRenderFooter = function (meta) {
   var el = document.getElementById("footerCredit");

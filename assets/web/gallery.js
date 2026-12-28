@@ -3,9 +3,7 @@
  * Same artifact payload contract as the timeline viewer: `window.CLIPGEN_DATA`
  * is injected by the export pipeline (see viewer.py). No live backend.
  *
- * Grid + lightbox: `createGalleryLoopVideo` prefers IntersectionObserver so
- * only in-viewport clips request decode/play; falls back to autoplay when IO
- * is unavailable.
+ * Grid + lightbox: `lazyLoopVideo` (utils.js) plays only the clips on screen.
  */
 (function () {
   "use strict";
@@ -13,31 +11,6 @@
   var data = window.CLIPGEN_DATA || null;
   if (data) clipgenApplyConfig(data.config);
   var state = { artifacts: [], lightboxIndex: -1 };
-  var _galleryVideoObserver = null;
-
-  function _ensureGalleryVideoObserver() {
-    if (_galleryVideoObserver || typeof IntersectionObserver === "undefined") return;
-    _galleryVideoObserver = new IntersectionObserver(function (entries) {
-      for (var i = 0; i < entries.length; i++) {
-        var ent = entries[i];
-        ent.target.parentNode.setPlaying(ent.isIntersecting && !ClipgenMotion.isReduced());
-      }
-    }, { rootMargin: "80px" });
-  }
-
-  function createGalleryLoopVideo(src, alt) {
-    var video = createLoopVideo(src, alt);
-    video.autoplay = false;
-    video.removeAttribute("autoplay");
-    video.preload = "metadata";
-    _ensureGalleryVideoObserver();
-    if (_galleryVideoObserver) {
-      _galleryVideoObserver.observe(video);
-    } else {
-      video.autoplay = true;
-    }
-    return loopPreview(video);
-  }
 
   // ---- Init ----
 
@@ -116,7 +89,7 @@
       var src = a.data || a.file;
       var altText = stampLabel(a);
       if (isVideoLoop(a.file)) {
-        card.appendChild(createGalleryLoopVideo(src, altText));
+        card.appendChild(lazyLoopVideo(src, altText));
       } else {
         var img = document.createElement("img");
         img.decoding = "async";
@@ -136,7 +109,7 @@
     grid.appendChild(frag);
 
     document.addEventListener("visibilitychange", function () {
-      if (!_galleryVideoObserver || !document.hidden) return;
+      if (!document.hidden) return;
       var videos = grid.querySelectorAll("video");
       for (var vi = 0; vi < videos.length; vi++) videos[vi].parentNode.setPlaying(false);
     });

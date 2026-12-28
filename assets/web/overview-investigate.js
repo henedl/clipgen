@@ -399,7 +399,7 @@
   }
 
   function mediaImg(src, tile) {
-    var img = document.createElement("img");
+    var img = isVideoLoop(src) ? createLoopVideo(src) : document.createElement("img");
     img.className = "iv-media-thumb";
     img.loading = "lazy";
     img.alt = "";
