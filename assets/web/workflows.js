@@ -1123,7 +1123,12 @@
   function boot() {
     // TopNav renders these buttons before the hub loads; wire them here. No page-specific settings.
     if (typeof initThemeToggle === "function") {
-      initThemeToggle(function () { if (WF.renderMinimap) WF.renderMinimap(); });
+      initThemeToggle(function () {
+        // Text size moves the ports, so measure them again.
+        if (WF.clearPortCache) WF.clearPortCache();
+        if (WF.renderWires) WF.renderWires();
+        if (WF.renderMinimap) WF.renderMinimap();
+      });
     }
     if (window.wireSettingsButton) window.wireSettingsButton({});
 

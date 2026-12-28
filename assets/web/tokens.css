@@ -459,11 +459,12 @@ html[data-theme="light"] {
 }
 
 /* ---- Text size ----
- * Layout changes belong under html[data-text-size], so the default never moves. */
+ * The percentage grows with the browser's own font size. Layout changes go under
+ * html[data-text-size]. */
 
-html[data-text-size="large"]   { font-size: 18px; }
-html[data-text-size="larger"]  { font-size: 20px; }
-html[data-text-size="largest"] { font-size: 24px; }
+html[data-text-size="large"]   { font-size: max(18px, 112.5%); }
+html[data-text-size="larger"]  { font-size: max(20px, 125%); }
+html[data-text-size="largest"] { font-size: max(24px, 150%); }
 
 /* ---- High contrast ----
  * New colors need a value here; tests/test_high_contrast.py checks the ratios. */

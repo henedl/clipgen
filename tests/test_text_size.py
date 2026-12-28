@@ -4,7 +4,11 @@ import re
 
 from _frontend_source import WEB
 
-_SIZES = {"large": "18px", "larger": "20px", "largest": "24px"}
+_SIZES = {
+    "large": "max(18px, 112.5%)",
+    "larger": "max(20px, 125%)",
+    "largest": "max(24px, 150%)",
+}
 
 
 def _read(name: str) -> str:
@@ -21,7 +25,7 @@ def test_every_choice_has_one_root_size() -> None:
     # boot.html loads no stylesheet, so it repeats the sizes.
     for name in ("tokens.css", "boot.html"):
         rules = re.findall(
-            r'html\[data-text-size="(\w+)"\]\s*\{ font-size: (\w+); \}', _read(name)
+            r'html\[data-text-size="(\w+)"\]\s*\{ font-size: (.+?); \}', _read(name)
         )
         assert dict(rules) == _SIZES, name
 

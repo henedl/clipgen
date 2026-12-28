@@ -41,9 +41,9 @@
 <style>
   html { background: #0a0a0b; color: #ffffff; color-scheme: dark; font-size: 16px; }
   /* Mirrors tokens.css, Text size. */
-  html[data-text-size="large"]   { font-size: 18px; }
-  html[data-text-size="larger"]  { font-size: 20px; }
-  html[data-text-size="largest"] { font-size: 24px; }
+  html[data-text-size="large"]   { font-size: max(18px, 112.5%); }
+  html[data-text-size="larger"]  { font-size: max(20px, 125%); }
+  html[data-text-size="largest"] { font-size: max(24px, 150%); }
   html[data-theme="light"] { background: #fafafa; color: #14151a; color-scheme: light; }
   body {
     margin: 0;
