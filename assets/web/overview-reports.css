@@ -21,7 +21,7 @@
 
 .rp-sidebar {
   flex: 0 0 auto;
-  width: 180px;
+  width: 11.25rem;
   position: sticky;
   top: 0;
 }
@@ -71,7 +71,7 @@
 .rp-main {
   flex: 1;
   min-width: 0;
-  max-width: 720px;
+  max-width: 45rem;
 }
 
 .rp-empty {
@@ -127,7 +127,7 @@
   font-weight: 600;
   font-size: var(--text-sm);
   flex: 0 0 auto;
-  width: 160px;
+  width: 10rem;
 }
 
 .rp-source-status {
@@ -294,7 +294,7 @@
 .rp-clip {
   position: relative;
   flex: 0 0 auto;
-  width: 132px;
+  width: 8.25rem;
   padding: 0;
   border: 1px solid var(--color-border);
   /* The thicker bottom edge carries the severity color. */
@@ -323,7 +323,7 @@
 .rp-clip-thumb {
   display: block;
   width: 100%;
-  height: 74px;
+  height: 4.625rem;
   object-fit: cover;
   background: var(--color-surface-alt);
   outline: 1px solid var(--outline-media);

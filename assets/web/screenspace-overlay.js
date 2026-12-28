@@ -46,6 +46,7 @@
 
     // Canvas pixels per display pixel, so chrome keeps one physical size at any video resolution.
     var s = canvasScale(canvas);
+    var ts = s * canvasTextScale();
 
     // Draw saved regions (or preview regions when hovering a stash)
     var drawRegions = state.previewRegions || state.regions;
@@ -100,7 +101,7 @@
             }
           }
           ctx.fillStyle = "#fff";
-          ctx.fillText(name, lr.x + lr.gripPadL + lr.gripW + lr.pad, r.y - Math.round(4 * s));
+          ctx.fillText(name, lr.x + lr.gripPadL + lr.gripW + lr.pad, r.y - Math.round(4 * ts));
         }
 
         // Resize handle (bottom-right corner, 3-dot triangle)
@@ -148,9 +149,9 @@
       var w = Math.abs(d.endX - d.startX);
       var h = Math.abs(d.endY - d.startY);
       if (w > 20 && h > 20) {
-        ctx.font = Math.round(11 * s) + "px " + getThemeColors().fontMono;
+        ctx.font = Math.round(11 * ts) + "px " + getThemeColors().fontMono;
         ctx.fillStyle = "rgba(255,255,255,0.9)";
-        ctx.fillText(w + "\u00d7" + h, Math.min(d.startX, d.endX) + Math.round(4 * s), Math.max(d.startY, d.endY) + Math.round(14 * s));
+        ctx.fillText(w + "\u00d7" + h, Math.min(d.startX, d.endX) + Math.round(4 * s), Math.max(d.startY, d.endY) + Math.round(14 * ts));
       }
     }
 
@@ -197,7 +198,7 @@
       if (dragged) {
         ctx.beginPath(); ctx.arc(headX, wd.seedY, 2 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
-      ctx.font = Math.round(11 * s) + "px " + getThemeColors().fontMono;
+      ctx.font = Math.round(11 * ts) + "px " + getThemeColors().fontMono;
       ctx.fillStyle = "rgba(255,255,255,0.9)";
       // Readout rides the head, flips left when scrubbing leftward, and clamps inside the canvas.
       var wlabel = "tol " + wd.tolerance;
@@ -208,7 +209,7 @@
       ctx.fillText(
         wlabel,
         clamp(wlx, wmargin, Math.max(wmargin, canvas.width - wlw - wmargin)),
-        clamp(wd.seedY - Math.round(8 * s), Math.round(11 * s), canvas.height - wmargin)
+        clamp(wd.seedY - Math.round(8 * s), Math.round(11 * ts), canvas.height - wmargin)
       );
     }
 
@@ -230,9 +231,9 @@
         ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
         ctx.fillRect(p.x, p.y, p.w, p.h);
       }
-      ctx.font = Math.round(11 * s) + "px " + getThemeColors().fontMono;
+      ctx.font = Math.round(11 * ts) + "px " + getThemeColors().fontMono;
       ctx.fillStyle = "rgba(255,255,255,0.9)";
-      ctx.fillText(p.w + "\u00d7" + p.h + " px", p.x + Math.round(4 * s), p.y + p.h + Math.round(14 * s));
+      ctx.fillText(p.w + "\u00d7" + p.h + " px", p.x + Math.round(4 * s), p.y + p.h + Math.round(14 * ts));
     }
 
     // Template preview at effective in-video size (PNG pixels × template_scale); draggable for positioning.
@@ -247,11 +248,11 @@
       ctx.setLineDash([4 * s, 3 * s]);
       ctx.strokeRect(tBounds.x, tBounds.y, tBounds.w, tBounds.h);
       ctx.setLineDash([]);
-      ctx.font = Math.round(11 * s) + "px " + getThemeColors().fontMono;
+      ctx.font = Math.round(11 * ts) + "px " + getThemeColors().fontMono;
       ctx.fillStyle = taskTypeColor("template");
       ctx.fillText(tBounds.w + "\u00d7" + tBounds.h + " px",
         tBounds.x + Math.round(4 * s),
-        tBounds.y + tBounds.h + Math.round(14 * s));
+        tBounds.y + tBounds.h + Math.round(14 * ts));
     }
 
     // Result overlay: template match bounding boxes / flow motion arrows
@@ -266,7 +267,7 @@
           ctx.strokeRect(m.x, m.y, m.w, m.h);
           ctx.fillStyle = hexToRgba(boxColor, 0.15);
           ctx.fillRect(m.x, m.y, m.w, m.h);
-          ctx.font = Math.round(11 * s) + "px " + getThemeColors().fontMono;
+          ctx.font = Math.round(11 * ts) + "px " + getThemeColors().fontMono;
           ctx.fillStyle = boxColor;
           ctx.fillText((m.score * 100).toFixed(0) + "%", m.x + Math.round(3 * s), m.y - Math.round(4 * s));
         });

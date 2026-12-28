@@ -72,7 +72,7 @@ body {
   flex-shrink: 0;
 }
 .ss-icon--sm { width: var(--icon-size-xs); height: var(--icon-size-xs); }
-.ss-icon--xs { width: 10px; height: 10px; }
+.ss-icon--xs { width: 0.625rem; height: 0.625rem; }
 
 .participant-label {
   font-size: var(--text-sm);
@@ -131,6 +131,8 @@ body {
   gap: var(--space-3);
 }
 
+html[data-text-size] .ss-content-main { max-width: min(1200px, 100%); }
+
 #ssInfoPanel {
   flex: 0 0 400px;
   /* Sticky relative to #ssMain's scroll. */
@@ -169,9 +171,9 @@ body {
 .ss-info-expand-btn {
   /* flex-shrink: 0 prevents the button from squashing into a non-square
    * shape when the sticky panel runs out of vertical space. */
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
+  flex: 0 0 1.5rem;
+  width: 1.5rem;
+  height: 1.5rem;
   padding: 0;
   border: 1px solid var(--color-border);
   background: transparent;
@@ -202,8 +204,8 @@ body {
 .ss-info-collapse-icon,
 .ss-info-expand-icon {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
   background: currentColor;
 }
 
@@ -245,9 +247,9 @@ body {
   border: 0;
   padding: 0;
   margin: 0;
-  margin-left: calc(-1 * (12px + var(--space-1)));
+  margin-left: calc(-1 * (0.75rem + var(--space-1)));
   display: inline-grid;
-  grid-template-columns: 12px 1fr;
+  grid-template-columns: 0.75rem 1fr;
   align-items: center;
   gap: var(--space-1);
   cursor: pointer;
@@ -265,8 +267,8 @@ body {
 
 .ss-info-section-chevron {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   background: currentColor;
   mask-image: url("icons/chevron-down.svg");
   -webkit-mask-image: url("icons/chevron-down.svg");
@@ -353,9 +355,9 @@ body {
 }
 
 .ss-info-issue-dot {
-  flex: 0 0 8px;
-  width: 8px;
-  height: 8px;
+  flex: 0 0 0.5rem;
+  width: 0.5rem;
+  height: 0.5rem;
   border-radius: var(--radius-full);
   margin-top: 0.45em;
   background: var(--sev, var(--color-text-dim)); /* tokens.css severity indirection */
@@ -665,8 +667,8 @@ body {
 }
 
 .region-chip-dot {
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
   border-radius: var(--radius-full);
   flex-shrink: 0;
 }
@@ -717,7 +719,7 @@ body {
 }
 
 .wand-tolerance input[type="range"] {
-  width: 72px;
+  width: 4.5rem;
 }
 
 #wandToleranceValue,
@@ -831,7 +833,7 @@ body[data-frontend="screenspace"] {
 .pin-tray-thumb {
   display: block;
   width: 100%;
-  height: 48px;
+  height: 3rem;
   object-fit: cover;
   background: var(--color-border);
   outline: 1px solid var(--outline-media);
@@ -923,7 +925,7 @@ body[data-frontend="screenspace"] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  max-width: 280px;
+  max-width: 17.5rem;
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -1031,7 +1033,7 @@ body[data-frontend="screenspace"] {
 }
 
 .stash-folder-header .chevron {
-  font-size: 10px;
+  font-size: var(--text-3xs);
   transition: transform var(--duration-fast);
   display: inline-block;
 }
@@ -1145,7 +1147,7 @@ body[data-frontend="screenspace"] {
 
 #timelineCanvas {
   width: 100%;
-  height: 64px;
+  height: 4rem;
   border-radius: calc(var(--radius) - 2px);
   cursor: pointer;
   display: block;
@@ -1196,6 +1198,8 @@ body[data-frontend="screenspace"] {
   color: var(--color-text-dim);
 }
 
+html[data-text-size] #timelineLegend { flex-wrap: wrap; }
+
 .legend-item {
   display: flex;
   align-items: center;
@@ -1203,8 +1207,8 @@ body[data-frontend="screenspace"] {
 }
 
 .legend-dot {
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
   flex-shrink: 0;
 }
 
@@ -1339,6 +1343,11 @@ body[data-frontend="screenspace"] {
   min-width: 0;
 }
 .ss-cat-chip.open { z-index: var(--z-dropdown); } /* lift the menu above the action row */
+
+/* Larger text shows whole names and wraps to a second row. */
+html[data-text-size] #workflowCategories { flex-wrap: wrap; }
+html[data-text-size] .ss-cat-chip { flex: 0 0 auto; }
+html[data-text-size] .ss-cat-chip + .ss-cat-chip::before { display: none; }
 
 /* Hairline between segments, centered in the row gap. Dropped on either side of
  * an active chip so no line touches its filled pill. */
@@ -1524,8 +1533,8 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
      interval stepper, fast-scan toggle). Without it each sizes from its own
      padding + font and the row reads as ragged. Run is deliberately taller —
      it's the CTA, not another input. */
-  --ss-action-h: 28px;
-  --ss-run-h: 34px;
+  --ss-action-h: 1.75rem;
+  --ss-run-h: 2.125rem;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1686,15 +1695,15 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
 
 .run-picker-fullframe-icon {
   display: inline-block;
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   background-color: var(--color-text);
   flex-shrink: 0;
 }
 
 .run-picker-btn .run-picker-fullframe-icon {
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
   margin-right: var(--space-1);
 }
 
@@ -1718,8 +1727,8 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
 
 .scan-toggle-icon {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
   background: var(--color-text-dim);
 }
 
@@ -1744,8 +1753,8 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
 
 .task-fast-badge-icon {
   display: inline-block;
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   background: currentColor;
 }
 
@@ -1763,8 +1772,8 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
 
 .fast-scan-label-icon {
   display: inline-block;
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   background: currentColor;
   flex-shrink: 0;
 }
@@ -1984,7 +1993,9 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
 /* Larger text needs the full row, or the last column is cut off. */
 html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
   flex-basis: max-content;
+  overflow-x: auto;
 }
+html[data-text-size] .mv-readout-grid--color { min-width: max-content; }
 
 .mv-readout-note {
   color: var(--color-text-dim);
@@ -2146,7 +2157,7 @@ html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
 
 .cal-track-logic {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-3xs);
   padding: 0 var(--space-1);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -2661,7 +2672,7 @@ html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
 }
 
 .param-control input[type="range"] {
-  width: 80px;
+  width: 5rem;
 }
 
 .param-control input[type="number"],
@@ -3026,8 +3037,8 @@ html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
 }
 
 .color-preview {
-  width: 24px;
-  height: 24px;
+  width: 1.5rem;
+  height: 1.5rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
   flex-shrink: 0;
@@ -3114,7 +3125,7 @@ html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
 }
 
 .scene-ref-thresh {
-  width: 60px;
+  width: 3.75rem;
   flex-shrink: 0;
 }
 
@@ -3139,8 +3150,8 @@ html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
   padding: var(--space-1);
 }
 
@@ -3289,6 +3300,10 @@ body.panel-dragging #bottomPanel {
   transition: color var(--duration-fast);
 }
 
+html[data-text-size] #rightPaneTabs { flex-wrap: wrap; }
+html[data-text-size] .rp-tab-label { white-space: nowrap; }
+html[data-text-size] .rp-tab-sep { display: none; }
+
 .rp-tab:hover {
   color: var(--color-text);
 }
@@ -3368,7 +3383,7 @@ body.panel-dragging #bottomPanel {
   top: calc(100% + 4px);
   left: 0;
   transform: translateX(-50%);
-  min-width: 240px;
+  min-width: 15rem;
   max-height: 14rem;
   overflow-y: auto;
   background: var(--color-surface);
@@ -3388,8 +3403,8 @@ body.panel-dragging #bottomPanel {
 }
 
 .rp-switcher-item-badge {
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
   border-radius: var(--radius-full);
   flex-shrink: 0;
 }
@@ -3529,7 +3544,7 @@ body.panel-dragging #bottomPanel {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 120px;
+  max-width: 7.5rem;
 }
 
 /* Truncated error text is clickable to reveal the full message in a toast. */
@@ -3652,14 +3667,14 @@ body.panel-dragging #bottomPanel {
   justify-content: center;
   flex-shrink: 0;
   padding: 0.1rem 0;
-  width: 10px;
-  height: 14px;
+  width: 0.625rem;
+  height: 0.875rem;
 }
 
 .task-card-spinner::after {
   content: "";
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
   border: 1.5px solid var(--color-border);
   border-top-color: var(--color-accent);
   border-radius: var(--radius-full);
@@ -3672,8 +3687,8 @@ body.panel-dragging #bottomPanel {
   justify-content: center;
   flex-shrink: 0;
   padding: 0.1rem 0;
-  width: 10px;
-  height: 14px;
+  width: 0.625rem;
+  height: 0.875rem;
   color: var(--severity-medium);
   opacity: 0.7;
 }
@@ -3757,8 +3772,8 @@ body.panel-dragging #bottomPanel {
 
 .result-exclude-btn {
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
+  width: 1.375rem;
+  height: 1.375rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3928,7 +3943,7 @@ body.panel-dragging #bottomPanel {
 }
 
 .rp-certainty-slider {
-  width: 34px;
+  width: 2.125rem;
 }
 
 .rp-certainty-slider::-webkit-slider-thumb,
@@ -4264,7 +4279,7 @@ body.panel-dragging #bottomPanel {
 /* Shell comes from .cg-modal-card (tokens.css); this owns width + padding. */
 .modal-card {
   padding: var(--space-5);
-  width: 340px;
+  width: 21.25rem;
 }
 
 .modal-label {
@@ -4311,7 +4326,7 @@ body.panel-dragging #bottomPanel {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
   font-size: var(--text-sm);
-  max-width: 280px;
+  max-width: 17.5rem;
   pointer-events: none;
   z-index: var(--z-overlay);
   border: 1px solid var(--border);
@@ -4374,7 +4389,7 @@ body.panel-dragging #bottomPanel {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
   font-size: var(--text-sm);
-  max-width: 320px;
+  max-width: 20rem;
   z-index: var(--z-overlay);
   box-shadow: var(--shadow-lg);
   line-height: 1.5;

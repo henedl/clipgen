@@ -40,3 +40,27 @@ def test_pages_apply_the_stored_choice_before_paint() -> None:
 def test_exports_ignore_the_choice() -> None:
     """Exports inline utils.js, so it must not apply the choice on load."""
     assert not re.search(r"^applyTextSize\(", _read("utils.js"), re.MULTILINE)
+
+
+def test_page_text_has_no_pixel_size() -> None:
+    """Text in px ignores the choice. Exports and start artwork are exempt."""
+    exempt = {"viewer.css", "gallery.css", "export-chrome.css", "start-overlay.css"}
+    for path in sorted(WEB.glob("*.css")):
+        if path.name in exempt:
+            continue
+        rules = re.findall(r"([^{}]+)\{([^{}]*)\}", path.read_text(encoding="utf-8"))
+        for selector, body in rules:
+            root = re.search(r"\bhtml(\[data-text-size=[^\]]+\])?\s*$", selector)
+            sized = re.search(r"font(-size)?:[^;]*\d(\.\d+)?px", body)
+            assert root or not sized, f"{path.name}: {selector.strip()}"
+
+
+def test_canvas_text_follows_the_choice() -> None:
+    """Canvas ignores rem. Composer annotations stay, since exports burn them in."""
+    for path in sorted(WEB.glob("*.js")):
+        source = path.read_text(encoding="utf-8")
+        if ".font = " not in source or path.name == "composer-annotate.js":
+            continue
+        assert "canvasTextScale()" in source, path.name
+        fixed = re.findall(r'\.font = "[^"]*\d+px.*', source)
+        assert not fixed, f"{path.name}: {fixed}"

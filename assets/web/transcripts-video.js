@@ -346,7 +346,7 @@
     if (dur <= 0) {
       _markerHitRects = [];
       ctx.fillStyle = theme.textDim;
-      ctx.font = "11px -apple-system, sans-serif";
+      ctx.font = 11 * canvasTextScale() + "px -apple-system, sans-serif";
       ctx.textAlign = "center";
       // A pending cancel must not fall back to "Loading…", which is about the video.
       var placeholder = _txFillActive
@@ -367,7 +367,7 @@
     drawTimelineRuler(ctx, {
       visStart: 0,
       visEnd: dur,
-      interval: niceTimeInterval(dur, { targetTicks: 8 }),
+      interval: niceTimeInterval(dur, { targetTicks: 8 / canvasTextScale() }),
       timeToX: timeToX,
       colors: { border: theme.border, textDim: theme.textDim, fontMono: theme.fontMono },
       tickHeight: 6,
@@ -375,7 +375,7 @@
       format: formatTime,
     });
 
-    var markerY = 22;
+    var markerY = 22 * canvasTextScale();
     var markerH = cssH - markerY - 4;
     _markerHitRects = [];
     // Kept for hitTestFrictionBand, which must not re-derive band geometry.

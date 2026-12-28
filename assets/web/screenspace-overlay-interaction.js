@@ -103,8 +103,9 @@
   }
 
   function computeLabelRect(r, name, ctx, s) {
-    var fontSize = Math.round(12 * s);
-    var labelH = Math.round(16 * s);
+    var ts = s * canvasTextScale();
+    var fontSize = Math.round(12 * ts);
+    var labelH = Math.round(16 * ts);
     var pad = Math.round(4 * s);
     var gripW = Math.round(8 * s);
     var gripPadL = Math.round(3 * s);

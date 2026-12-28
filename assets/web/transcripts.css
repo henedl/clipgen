@@ -48,8 +48,8 @@ body {
 
 .status-indicator {
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
   border-radius: var(--radius-full);
   background: var(--color-text-dim);
   cursor: default;
@@ -74,7 +74,7 @@ body {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: 280px;
+  width: 17.5rem;
   max-width: 35vw;
 }
 
@@ -87,7 +87,7 @@ body {
 
 #searchInput {
   flex: 1;
-  height: 32px;
+  height: 2rem;
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -211,7 +211,7 @@ body {
   flex: 1;
   min-height: 0;
   /* Fixed glass chrome: TopNav (48) + subheader (44) + pill bar (56). */
-  --tr-chrome-top: 148px;
+  --tr-chrome-top: calc(var(--chrome-height) + 3.5rem);
   overflow: hidden;
 }
 
@@ -389,7 +389,7 @@ body {
 
 #timelineCanvas {
   width: 100%;
-  height: 48px;
+  height: 3rem;
   border-radius: calc(var(--radius) - 2px);
   cursor: pointer;
   display: block;
@@ -400,7 +400,7 @@ body {
   top: 0;
   left: 0;
   width: 100%;
-  height: 48px;
+  height: 3rem;
   pointer-events: none;
 }
 
@@ -412,7 +412,7 @@ body {
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
-  max-width: 320px;
+  max-width: 20rem;
   line-height: 1.35;
   z-index: var(--z-toast);
   box-shadow: var(--shadow-md);
@@ -460,6 +460,8 @@ body {
   padding: 0 var(--space-2);
 }
 
+html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
+
 .panel-tab {
   display: flex;
   align-items: center;
@@ -487,15 +489,15 @@ body {
 }
 
 .panel-tab-icon {
-  width: 13px;
-  height: 13px;
+  width: 0.8125rem;
+  height: 0.8125rem;
   flex-shrink: 0;
   background: currentColor;
 }
 
 .summary-icon {
-  width: 13px;
-  height: 13px;
+  width: 0.8125rem;
+  height: 0.8125rem;
   flex-shrink: 0;
   background: currentColor;
   mask-image: url(icons/sparkles.svg);
@@ -520,8 +522,8 @@ body {
    route — shared tokens stay free of icons/ URLs. Copy this rule verbatim into
    overview.css when the Overview agent-summary tab lands. */
 .ai-agent-badge {
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   flex-shrink: 0;
   opacity: 0.6;
   background-color: currentColor;
@@ -538,8 +540,8 @@ body {
 }
 
 .panel-tab-dot {
-  width: 7px;
-  height: 7px;
+  width: 0.4375rem;
+  height: 0.4375rem;
   border-radius: var(--radius-full);
   background: var(--color-friction);
   flex-shrink: 0;
@@ -641,8 +643,8 @@ body {
 }
 
 .summary-action-btn {
-  width: 24px;
-  height: 24px;
+  width: 1.5rem;
+  height: 1.5rem;
   border: none;
   background: transparent;
   cursor: pointer;
@@ -720,7 +722,7 @@ body {
 
 .summary-edit-textarea {
   width: 100%;
-  min-height: 80px;
+  min-height: 5rem;
   font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--color-text);
@@ -1184,7 +1186,7 @@ body {
 }
 
 .friction-cat-badge--sm {
-  font-size: 10px;
+  font-size: var(--text-3xs);
   font-weight: 500;
 }
 
@@ -1280,9 +1282,9 @@ body {
 
 .segment-mark {
   position: relative;
-  flex: 0 0 14px;
-  width: 14px;
-  height: 14px;
+  flex: 0 0 0.875rem;
+  width: 0.875rem;
+  height: 0.875rem;
   border-radius: var(--radius-full);
   border: 1.5px solid var(--border-strong);
   background: transparent;
@@ -1319,7 +1321,7 @@ body {
   vertical-align: middle;
   margin-right: var(--space-1-5);
   padding: 1px var(--space-1-5);
-  font-size: 10px;
+  font-size: var(--text-3xs);
   font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1333,9 +1335,9 @@ body {
    mark dot, colored by the shared --sev-* tokens. Rendered only when the mark
    carries a severity. */
 .segment-sev-dot {
-  flex: 0 0 7px;
-  width: 7px;
-  height: 7px;
+  flex: 0 0 0.4375rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
   border-radius: var(--radius-full);
   margin-top: var(--space-2);
   margin-left: calc(var(--space-1-5) - var(--space-3));
@@ -1355,7 +1357,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  width: 180px;
+  width: 11.25rem;
 }
 
 .mark-popover-categories {
@@ -1367,8 +1369,8 @@ body {
 .mark-cat-pill {
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 1.125rem;
+  height: 1.125rem;
   border-radius: var(--radius-sm);
   border: none;
   background: transparent;
@@ -1382,8 +1384,8 @@ body {
 }
 
 .mark-cat-glyph {
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 .mark-cat-pill.active {
@@ -1399,7 +1401,7 @@ body {
 .mark-popover-label,
 .speaker-popover-input {
   width: 100%;
-  height: 26px;
+  height: 1.625rem;
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -1419,7 +1421,7 @@ body {
 /* Speaker popover: rename (global) above, reassign this line below. */
 .speaker-popover {
   position: fixed;
-  width: 200px;
+  width: 12.5rem;
   padding: var(--space-2);
   display: flex;
   flex-direction: column;
@@ -1494,7 +1496,7 @@ body {
    filled from CLIPGEN_CONFIG.severity; a blank first option means "no severity". */
 .mark-popover-severity {
   width: 100%;
-  height: 26px;
+  height: 1.625rem;
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -1513,13 +1515,13 @@ body {
 
 .mark-popover-remove {
   align-self: flex-end;
-  height: 24px;
+  height: 1.5rem;
   padding: 0 var(--space-2-5);
   background: transparent;
   color: var(--color-text-dim);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   cursor: pointer;
   transition: color var(--duration-fast), border-color var(--duration-fast);
 }
@@ -1576,8 +1578,8 @@ body {
 }
 
 .streaming-dot {
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
   border-radius: var(--radius-full);
   background: var(--color-accent);
   /* Shared breathe from tokens.css. The -0.75s (half the duration) starts it at
@@ -1689,8 +1691,8 @@ body {
 }
 
 .segment-xref-badge .xref-badge-icon {
-  width: 9px;
-  height: 9px;
+  width: 0.5625rem;
+  height: 0.5625rem;
 }
 
 .segment-text {
@@ -1704,8 +1706,8 @@ body {
 .segment-corrected .segment-text::after {
   content: "";
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 0.375rem;
+  height: 0.375rem;
   border-radius: var(--radius-full);
   background: var(--color-accent);
   margin-left: var(--space-2);
@@ -1826,6 +1828,11 @@ body {
   white-space: nowrap;
 }
 
+html[data-text-size] .redact-item-surface {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .redact-item-meta {
   color: var(--color-text-dim);
   font-variant-numeric: tabular-nums;
@@ -1940,7 +1947,7 @@ body {
 #trPillBar {
   display: flex;
   align-items: center;
-  height: 56px;
+  height: 3.5rem;
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--border);
   background: var(--bar-bg);
@@ -1984,8 +1991,8 @@ body {
    Sized to a typical pill so the bar doesn't jump when the real ones land. */
 .pill-skeleton {
   flex: 0 0 auto;
-  width: 74px;
-  height: 30px;
+  width: 4.625rem;
+  height: 1.875rem;
   border-radius: var(--radius-full);
 }
 
@@ -2000,15 +2007,15 @@ body {
   justify-content: center;
   align-items: center;
   gap: var(--space-1);
-  height: 8px;
+  height: 0.5rem;
   margin-top: 3px;
 }
 
 .pill-dots--empty { visibility: hidden; }
 
 .pill-dot {
-  width: 4px;
-  height: 4px;
+  width: 0.25rem;
+  height: 0.25rem;
   border-radius: var(--radius-full);
   box-sizing: border-box;
   border: 1px solid var(--color-text-dim);
@@ -2077,7 +2084,7 @@ html[data-motion="reduce"] .pill-dot--running {
 .pill-id {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   font-weight: 500;
   letter-spacing: 0.01em;
 }
@@ -2099,8 +2106,8 @@ html[data-motion="reduce"] .pill-dot--running {
   border: none;
   padding: 0;
   cursor: pointer;
-  width: 18px;
-  height: 18px;
+  width: 1.125rem;
+  height: 1.125rem;
   line-height: 0;
   display: inline-flex;
   align-items: center;
@@ -2264,7 +2271,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
 
 .pill-options {
   position: fixed;
-  min-width: 220px;
+  min-width: 13.75rem;
   background: var(--color-panel-bg);
   border: 1px solid var(--color-panel-border);
   border-radius: var(--radius-md);
@@ -2294,7 +2301,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
 /* One width for every picker whatever the model/language names are; the closed
    control ellipsizes, the open list sizes itself. Base look: tokens.css. */
 .pill-options select {
-  width: 132px;
+  width: 8.25rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2341,7 +2348,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
 /* Wide enough that the label swap (Run / Re-run / Stop / Stopping…) never
    reflows the row, badge included. */
 .pill-agent-btn {
-  min-width: 92px;
+  min-width: 5.75rem;
 }
 
 .pill-agent-btn--stop {
@@ -2372,7 +2379,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
   background: var(--color-surface);
   border-radius: var(--radius-md);
   padding: var(--space-5);
-  max-width: 600px;
+  max-width: 37.5rem;
   width: 90%;
   max-height: 80vh;
   overflow-y: auto;
@@ -2393,7 +2400,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
 }
 
 .model-install-modal {
-  max-width: 460px;
+  max-width: 28.75rem;
 }
 
 .model-install-message {
@@ -2458,7 +2465,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
    on this page reads as one family; the fields borrow the mark popover's input
    treatment. Ids stay per-modal; only the presentation is shared. */
 .param-modal-card {
-  max-width: 460px;
+  max-width: 28.75rem;
 }
 
 .param-modal-message {
@@ -2485,7 +2492,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
 
 .param-modal-select,
 .param-modal-input {
-  height: 28px;
+  height: 1.75rem;
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -2504,7 +2511,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
 }
 
 .param-modal-input {
-  width: 88px;
+  width: 5.5rem;
   flex: none;
 }
 
@@ -2518,6 +2525,10 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
   margin: 0;
   accent-color: var(--color-accent);
   cursor: pointer;
+}
+html[data-text-size] :is(.param-modal-checkbox, .pill-options-check, .redact-switch input) {
+  width: 0.8125rem;
+  height: 0.8125rem;
 }
 
 .param-modal-select:focus,
