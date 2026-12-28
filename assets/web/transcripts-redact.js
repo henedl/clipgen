@@ -332,11 +332,15 @@
     sw.checked = enabled;
     sw.disabled = (!modelOk && !hasTerms) || !row;
 
+    // The automatic summary waits for this pass, so a failed or stopped one says so.
+    var held = !!task && !!task.holds_summary && enabled;
+    var heldNote = held ? " \u00B7 summary not started" : "";
     var status = "";
     if (live) status = task.status === "running"
       ? "Redacting\u2026 " + Math.round((task.progress || 0) * 100) + "%"
       : "Redaction queued";
-    else if (task && task.status === "failed" && enabled) status = "Redaction failed" + (task.error ? " (" + task.error + ")" : "");
+    else if (task && task.status === "failed" && enabled) status = "Redaction failed" + (task.error ? " (" + task.error + ")" : "") + heldNote;
+    else if (task && task.status === "cancelled" && held) status = "Redaction stopped" + heldNote;
     else if (!enabled) status = "Off";
     else if (!rd.detected && !items.length) {
       status = modelOk ? "Not run yet" : aiOff ? CLIPGEN_CONFIG.aiOffMessages.ai : "Model not downloaded";
@@ -349,7 +353,7 @@
     // Header controls appear once a pass ran or terms apply; the CTA starts it.
     var ran = enabled && (!!rd.detected || hasTerms);
     // Like Summary, the empty state speaks for itself.
-    statusEl.classList.toggle("hidden", !live && !ran && modelOk);
+    statusEl.classList.toggle("hidden", !live && !ran && modelOk && !held);
 
     document.querySelector("#redactTab .redact-switch").classList.toggle("hidden", !ran && !live);
     document.getElementById("redactForeverAll").classList.toggle("hidden", !ran || live || !items.length);

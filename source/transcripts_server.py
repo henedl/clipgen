@@ -137,6 +137,8 @@ _merged_task_ids: set[str] = set()
 _pending_chain_pids: list[str] = []
 # Of those, the agent-transcribed ones; they get a Redact pass when agents need one.
 _agent_transcribed: set[str] = set()
+# Participants whose automatic chain waits for their Redact pass; same lock.
+_awaiting_redact: set[str] = set()
 _transcript_model_warming = False
 _transcript_model_warming_lock = threading.Lock()
 # Thinking-agent orchestrator; routes call its methods, nothing reaches into its internals.
@@ -344,6 +346,9 @@ def _task_info(task: dict[str, Any]) -> dict[str, Any]:
         "completed_at": task["completed_at"],
         "start_seconds": task["start_seconds"],
         "end_seconds": task["end_seconds"],
+        # A Redact pass the automatic summary waits for.
+        "holds_summary": task.get("kind") == "redact"
+        and task["participant"] in _awaiting_redact,
     }
 
 
@@ -1060,6 +1065,7 @@ def api_redact_set(participant: str) -> FlaskResponse:
         _bump_corrections_version()
         summary = _redaction_summary(entry)
     _persist_manifest()
+    _start_redacted_chains()
     return ok(redaction=summary, task=task)
 
 
@@ -1694,6 +1700,16 @@ def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
     return ok(generating=True)
 
 
+def _refuse_while_redacting(participant: str) -> None:
+    """A run asked for by hand or by an agent also waits for Redact."""
+    if redact_active(participant):
+        raise ApiError(
+            "Redact is still running. Try again when it finishes.",
+            409,
+            reason="redacting",
+        )
+
+
 def start_analysis(
     agent_key: str, participant: str, created_by: str | None = None
 ) -> None:
@@ -1715,6 +1731,7 @@ def start_analysis(
         raise ApiError("Unknown agent", 404)
     if _orchestrator.is_generating(participant, agent_key):
         return
+    _refuse_while_redacting(participant)
     field = agent["manifest_field"]
     agent_run = created_by is not None
     if agent_run and not llm_client.is_model_installed(
@@ -1753,6 +1770,8 @@ def start_analysis(
             raise ApiError("No transcript or unmet dependency", 404)
         # This caller's run now; whoever asked before may not stop it.
         _orchestrator.drop_asked_locked(participant, agent_key)
+        # Started by hand, so nothing waits for Redact any more.
+        _awaiting_redact.discard(participant)
         if not agent_run:
             entry.pop(field, None)
             _invalidate_dependents(entry, agent)
@@ -1774,6 +1793,7 @@ def write_missing_analyses(
     ``stored`` kinds. Raises ``ApiError`` without a transcript or a model.
     """
     agents = [a for a in thinking_agents.AGENTS if a["key"] in kinds]
+    _refuse_while_redacting(participant)
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(participant)
         if not entry or not entry.get("segments"):
@@ -3832,13 +3852,35 @@ def _on_task_complete() -> None:
                 and not utils.ai_blocked()
             ):
                 _enqueue_redact_task(pid, entry)
+            # With redaction on, the chain starts after this transcript's pass.
+            if redact.entry_wanted(entry):
+                _awaiting_redact.add(pid)
+            else:
+                _awaiting_redact.discard(pid)
 
     # run_chain re-acquires the non-reentrant _manifest_lock, so it runs outside
     # the block.
     for pid in merged_pids:
-        _orchestrator.run_chain(pid)
+        if pid not in _awaiting_redact:
+            _orchestrator.run_chain(pid)
+    _start_redacted_chains()
 
     _persist_manifest()
+
+
+def _start_redacted_chains() -> None:
+    """Start waiting chains whose Redact pass finished or was switched off."""
+    with _manifest_lock:
+        src = _manifest.get("source_transcripts", {})
+        ready = [
+            pid
+            for pid in _awaiting_redact
+            if not redact.entry_wanted(src.get(pid) or {})
+            or redact.is_checked((src.get(pid) or {}).get("segments") or [])
+        ]
+        _awaiting_redact.difference_update(ready)
+    for pid in ready:
+        _orchestrator.run_chain(pid)
 
 
 def _agent_enabled(agent: thinking_agents.Agent) -> bool:
@@ -4359,6 +4401,7 @@ def _init_transcripts_state() -> None:
     _manifest = transcripts.load_transcripts_manifest()
     _merged_task_ids.clear()
     _pending_chain_pids.clear()
+    _awaiting_redact.clear()
     # The memo is keyed on (participant, version), and participant ids repeat
     # across studies.
     _bump_corrections_version()

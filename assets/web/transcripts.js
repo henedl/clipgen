@@ -465,7 +465,8 @@
       taskLine = pid + ": redaction queued";
     } else if (red && red.status === "failed" && state.redaction && state.redaction.enabled) {
       cls = "status-indicator--error";
-      taskLine = pid + ": redaction failed" + (red.error ? " (" + red.error + ")" : "");
+      taskLine = pid + ": redaction failed" + (red.error ? " (" + red.error + ")" : "") +
+        (red.holds_summary ? " \u00B7 summary not started" : "");
     } else if (row && row.has_transcript) {
       taskLine = pid + ": " + (row.segment_count || 0) + " segments";
       if (row.has_stale_artifacts) taskLine += " \u00B7 artifacts outdated";

@@ -42,6 +42,12 @@ def tr_app():
 
 
 @pytest.fixture(autouse=True)
+def _no_chain_waits_for_redact(monkeypatch):
+    """Each test starts with no summary waiting for a Redact pass."""
+    monkeypatch.setattr(transcripts_server, "_awaiting_redact", set())
+
+
+@pytest.fixture(autouse=True)
 def _agent_threads_end_with_their_test(monkeypatch):
     """Wait for every agent thread a test started before the next test begins.
 
@@ -483,6 +489,7 @@ def test_transcribe_returns_adoptable_task_records(tr_client, monkeypatch):
         "completed_at",
         "start_seconds",
         "end_seconds",
+        "holds_summary",
     }
     assert task["participant"] == "P01"
     assert task["status"] == transcripts.TASK_STATUS_QUEUED
