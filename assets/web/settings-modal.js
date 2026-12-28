@@ -1961,9 +1961,7 @@
   }
 
   function _stepArrow() {
-    var box = el("span", "settings-steps-arrow");
-    box.appendChild(_stepIcon("arrow-right"));
-    return box;
+    return _stepIcon("arrow-right", "settings-steps-arrow");
   }
 
   // A corner mark; it sits on the chip's edge, so it adds no width.

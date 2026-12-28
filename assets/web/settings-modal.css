@@ -341,7 +341,6 @@
 
 /* The same switch at chip size. */
 .settings-toggle--sm {
-  flex-shrink: 0;
   width: 1.375rem;
   height: 0.75rem;
 }
@@ -358,6 +357,7 @@
 /* ---- Run steps (Summaries): a row of step chips in running order ---- */
 
 .settings-steps {
+  --step-height: 2rem;
   /* Amber that still reads on white. */
   --steps-warn: color-mix(in srgb, var(--severity-medium) 62%, var(--fg));
   /* The panel's own fill, for marks that sit over a line. */
@@ -387,22 +387,14 @@ html[data-theme="dark"] .settings-steps {
   display: inline-flex;
 }
 
-.settings-steps-start,
-.settings-steps-arrow {
+.settings-steps-start {
   display: inline-flex;
   align-items: center;
-  height: 2rem;
-}
-
-.settings-steps-start {
   gap: var(--space-1-5);
+  height: var(--step-height);
   font-size: var(--text-xs);
   color: var(--fg-muted);
   white-space: nowrap;
-}
-
-.settings-steps-arrow {
-  color: var(--fg-faint);
 }
 
 .settings-step-icon {
@@ -414,10 +406,16 @@ html[data-theme="dark"] .settings-steps {
   mask: no-repeat center / contain;
 }
 
-.settings-steps-arrow .settings-step-icon,
+.settings-steps-arrow,
 .settings-step-go {
   width: var(--icon-size-xs);
   height: var(--icon-size-xs);
+}
+
+/* Level with the chips' middle. */
+.settings-steps-arrow {
+  margin-top: calc((var(--step-height) - var(--icon-size-xs)) / 2);
+  color: var(--fg-faint);
 }
 
 .settings-step {
@@ -425,7 +423,7 @@ html[data-theme="dark"] .settings-steps {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  height: 2rem;
+  height: var(--step-height);
   padding: 0 var(--space-2) 0 var(--space-1-5);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -450,12 +448,6 @@ html[data-theme="dark"] .settings-steps {
 .settings-step--link:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
-}
-
-.settings-step:has(:disabled),
-.settings-step:has(:disabled) .settings-toggle,
-.settings-step--link:disabled {
-  cursor: default;
 }
 
 /* Redact: no switch, a state word and a chevron, so it reads as a link. */
@@ -514,7 +506,6 @@ html[data-theme="dark"] .settings-steps {
   border: 1px solid var(--border-strong);
   border-top: none;
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  pointer-events: none;
 }
 
 .settings-steps-brace span {
