@@ -795,6 +795,19 @@ def _manifest_transcript(
     )
 
 
+def redact_fresh(
+    manifest: dict[str, Any], participant: str, fresh: transcripts.TranscriptResult
+) -> transcripts.TranscriptResult:
+    """An unsaved transcript as readers of a saved one would see it."""
+    saved = manifest["source_transcripts"].get(participant) or {}
+    entry = {"redaction": saved.get("redaction"), **fresh}
+    if not redact.entry_wanted(entry):
+        return fresh
+    transcripts.redact_fresh_entry(entry, manifest.get("corrections", []))
+    unsaved = {**manifest, "source_transcripts": {participant: entry}}
+    return _manifest_transcript(unsaved, participant, "")
+
+
 def _embed_transcript_on_artifacts(
     clip: Any,
     base_video: str,
@@ -880,12 +893,8 @@ def _transcribe_segments(
             fresh = transcripts.transcribe_source(paths, manifest, timeline=timeline)
             if config.TRANSCRIBE_SPEAKERS and fresh and fresh["segments"]:
                 transcripts.label_speakers(paths, fresh["segments"], None)
-            # The entry may exist without a transcript, holding only a switch.
-            entry = {**source_transcripts.get(participant, {}), **(fresh or {})}
-            if fresh and redact.entry_wanted(entry):
-                transcripts.redact_fresh_entry(entry, manifest.get("corrections", []))
-                unsaved = {**manifest, "source_transcripts": {participant: entry}}
-                fresh = _manifest_transcript(unsaved, participant, base_video)
+            if fresh:
+                fresh = redact_fresh(manifest, participant, fresh)
             transcript_cache[base_video] = fresh
     full_transcript = transcript_cache[base_video]
     if not full_transcript:

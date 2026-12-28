@@ -241,7 +241,7 @@ NODE_TYPES: dict[str, NodeType] = {
         "id": "transcribe",
         "ai": "transcription",
         "label": "Transcribe",
-        "description": "Transcribe a video's audio into a timestamped transcript and segments.",
+        "description": "Transcribe a video into a timestamped transcript and segments. Follows the redaction setting.",
         "domain": "transcript",
         "category": "Transcript",
         "inputs": [{"name": "video", "type": "video"}],
@@ -303,7 +303,7 @@ NODE_TYPES: dict[str, NodeType] = {
     "find_word": {
         "id": "find_word",
         "label": "Find Word",
-        "description": "Find a word or phrase in transcript segments and emit its time ranges.",
+        "description": "Find a word or phrase in segments and emit its time ranges. Can't find redacted words.",
         "domain": "transcript",
         "category": "Transcript",
         "inputs": [{"name": "segments", "type": "segments"}],

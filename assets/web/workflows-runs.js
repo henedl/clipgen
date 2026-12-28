@@ -150,6 +150,7 @@
           showToast("Couldn't start run");
           return;
         }
+        if (res.notice) showToast(res.notice);
         upsertRun(res.run);
         state.activeRunId = res.run.id;
         renderRuns();
@@ -474,6 +475,11 @@
     var results = run.results || {};
     var chips = el("div", "wf-run-results");
     var any = false;
+    // Null, or a checksum that may be 0.
+    if (run.redaction != null) {
+      chips.appendChild(el("span", "wf-run-chip", "Redaction on"));
+      any = true;
+    }
     Object.keys(results).forEach(function (nodeId) {
       var ports = results[nodeId] || {};
       Object.keys(ports).forEach(function (port) {
@@ -524,11 +530,10 @@
           ? Math.round((ns.progress || 0) * 100) + "%"
           : ns.status;
       row.appendChild(el("span", "wf-run-node-detail", detail));
-      if (ns.error) row.title = ns.error;
-      else if (ns.note) row.title = ns.note;
       rows.appendChild(row);
-      // A note means the node completed but produced nothing useful; show why.
-      if (ns.note) rows.appendChild(el("div", "wf-run-node-note", ns.note));
+      // Why a node failed, or completed without a useful result.
+      var why = ns.error || ns.note;
+      if (why) rows.appendChild(el("div", "wf-run-node-note", why));
       if (ns.hasResult) {
         row.classList.add("wf-run-node-expandable");
         var panel = el("div", "wf-result-panel hidden");

@@ -39,7 +39,7 @@ re-fire itself.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
 
@@ -285,9 +285,11 @@ def _exec_time_range(
 def _exec_transcribe(
     ctx: NodeContext, inputs: dict[str, Any], params: dict[str, Any]
 ) -> dict[str, Any]:
+    import pipeline
     import transcripts
 
     src = inputs.get("video") or {}
+    participant = str(src.get("participant", "") or "")
     paths = list(src.get("video_paths") or [])
     language = str(params.get("language", "") or "").strip()
     lang = None if language in ("", "auto") else language
@@ -309,9 +311,14 @@ def _exec_transcribe(
         }
     if error := transcripts.missing_model_error(model_name):
         raise transcripts.WhisperModelError(error)
+    manifest = transcripts.load_transcripts_manifest()
+    saved = manifest["source_transcripts"].get(participant) or {}
+    switch = {"redaction": saved.get("redaction")}
+    if error := transcripts.redaction_error(switch, participant):
+        raise RuntimeError(error)
     result = transcripts.transcribe_source(
         paths,
-        transcripts.load_transcripts_manifest(),
+        manifest,
         model_name=model_name,
         language=lang,
         cancel_flag=ctx.cancel_flag,
@@ -323,12 +330,40 @@ def _exec_transcribe(
         transcripts.label_speakers(
             paths, result["segments"], None, cancel_flag=ctx.cancel_flag
         )
+    # Again: a setting may have changed while Whisper ran.
+    if error := transcripts.redaction_error(switch, participant):
+        raise RuntimeError(error)
+    # Later nodes only ever see this text.
+    result = pipeline.redact_fresh(manifest, participant, result)
     transcript_val = dict(result)
     transcript_val["source"] = src
     return {
         "transcript": transcript_val,
         "segments": {"segments": result.get("segments", []), "source": src},
     }
+
+
+def _require_redacted(participants: Iterable[str], transcribes: bool = False) -> None:
+    """Stop a node that would pass on saved text redaction hasn't covered.
+
+    *transcribes* is set when the node transcribes a participant with nothing saved.
+    """
+    import transcripts
+
+    stored = transcripts.load_transcripts_manifest()["source_transcripts"]
+    for pid in sorted(set(participants)):
+        entry = stored.get(pid) or {}
+        has_text = entry.get("segments") or (transcribes and "segments" not in entry)
+        if has_text and (error := transcripts.redaction_error(entry, pid)):
+            raise RuntimeError(error)
+
+
+def _require_clip_text(records: list[Any]) -> None:
+    """The same for clips, which carry their transcript lines."""
+    _require_redacted(
+        (str(r.get("participant", "") or "") for r in records),
+        transcribes=config.TRANSCRIBE_FORMAT != "off",
+    )
 
 
 def _speakers_wanted(params: dict[str, Any]) -> bool:
@@ -556,6 +591,8 @@ def _exec_report(
         return _llm_down("report", "", "Report")
     # Same injection seam as the Overview Reports tab; unwired, both lists are empty.
     observation_lines, mark_lines = thinking_agents.report_source_lines(participant)
+    if mark_lines:
+        _require_redacted([participant])
     text = thinking_agents.build_report(
         summary,
         "\n".join(observation_lines),
@@ -913,6 +950,7 @@ def _exec_make_clips(
         return _artifacts_out(
             study, __note__="No clips to render. Wire clips, a time range, or a video"
         )
+    _require_clip_text(records)
     pad_pre, pad_post, max_duration = _artifact_padding_params(params)
     count, artifacts = pipeline.process_clips(
         records,
@@ -994,6 +1032,7 @@ def _exec_interval_captures(
         description="sample",
         study=study,
     )
+    _require_clip_text(records)
     count, artifacts = pipeline.process_clips(
         records,
         output_format=fmt,
@@ -1227,6 +1266,7 @@ def _exec_build_reel(
             manifest={"path": None, "records": []},
             __note__="No clips to build a reel from",
         )
+    _require_redacted(str(r.get("participant", "") or "") for r in records)
     # process_reel treats a supplied output_file as a reservation and releases it
     # on failure.
     name = utils.sanitize_filename(str(params.get("name", "") or "").strip()) or "reel"
@@ -1499,6 +1539,11 @@ def _exec_data_export(
         import transcripts
 
         t_manifest = transcripts.load_transcripts_manifest()
+        _require_redacted(
+            pid
+            for pid, e in t_manifest["source_transcripts"].items()
+            if e.get("friction")
+        )
         moments = data_export.build_friction_moments(t_manifest)
         if moments:
             surfaces.append(

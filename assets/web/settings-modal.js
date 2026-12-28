@@ -554,6 +554,8 @@
   // The Redact model: one optional download under Transcription → Redaction.
   function _buildRedactModelBlock() {
     var wrap = el("div", "settings-llm-models settings-redact-model");
+    wrap.appendChild(el("div", "settings-model-note",
+      "Run redaction yourself on older transcripts. Command-line runs ignore this setting."));
     wrap.appendChild(el("div", "settings-group-label", "Redact model"));
     if (_aiBlocked("ai")) wrap.appendChild(_aiNote("ai"));
     if (_isGuest()) wrap.appendChild(el("div", "settings-ai-note", HOST_MODELS_NOTE));

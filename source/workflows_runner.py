@@ -493,8 +493,11 @@ class WorkflowRunner:
         seed_results: dict[str, dict[str, Any]] | None = None,
         seed_note: str = "",
         sample_window: float = 0.0,
+        redaction: int | None = None,
     ) -> None:
         self.run_id = run_id
+        # Set while redaction is on; see workflows_server._redaction_mark.
+        self.redaction = redaction
         self.blueprint_id = str(blueprint.get("id", "") or "")
         # >0 bounds every unwired detector timeRange to the first N seconds; wired
         # ranges untouched.
@@ -900,6 +903,7 @@ class WorkflowRunner:
             "triggered": self.triggered,
             "triggerType": self.trigger_type,
             "sampleWindow": self.sample_window or None,
+            "redaction": self.redaction,
             "status": self.status,
             "nodeStates": node_states,
             "results": results,

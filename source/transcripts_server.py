@@ -460,12 +460,7 @@ def _requeue_stale_redactions() -> None:
         corrections = list(_manifest.get("corrections", []))
         for pid, entry in src.items():
             segs = entry.get("segments") or []
-            # Every scanned segment carries pii_crc, hits or not.
-            if (
-                not segs
-                or not redact.entry_wanted(entry)
-                or not any("pii_crc" in s for s in segs)
-            ):
+            if not redact.entry_wanted(entry) or not redact.is_checked(segs):
                 continue
             corrected = _corrected_segments(pid, segs, corrections)
             if any(
@@ -2944,8 +2939,7 @@ def transcript_states() -> dict[str, dict[str, Any]]:
             states[pid] = {
                 "segments": len(segments),
                 "redacted": redact.entry_applied(_strict_entry(entry), segments, terms),
-                # Every scanned segment carries pii_crc, hits or not.
-                "screened": any("pii_crc" in s for s in segments),
+                "screened": redact.is_checked(segments),
                 "redacting": pid in redacting,
                 "analyses": {
                     agent["key"]: _agent_made(entry, agent["manifest_field"]).get(
