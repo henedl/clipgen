@@ -2378,6 +2378,70 @@ function detectorColor(label, alpha) {
   return "color-mix(in oklch, " + v + " " + pct + "%, transparent)";
 }
 
+// ---- Glyphs ----
+
+// Points round a circle on the 0-10 grid GLYPHS uses.
+var _circlePoints = function (r) {
+  var points = [];
+  for (var i = 0; i <= 24; i++) {
+    points.push(5 + r * Math.cos(i * Math.PI / 12), 5 + r * Math.sin(i * Math.PI / 12));
+  }
+  return points;
+};
+
+// Polygons as x, y pairs; a hole is a second loop joined to the first.
+var GLYPHS = {
+  circle: _circlePoints(4.7),
+  ring: _circlePoints(5).concat(_circlePoints(2.6), [10, 5]),
+  square: [0.8, 0.8, 9.2, 0.8, 9.2, 9.2, 0.8, 9.2],
+  frame: [0.3, 0.3, 9.7, 0.3, 9.7, 9.7, 0.3, 9.7, 0.3, 0.3, 2.6, 2.6, 2.6, 7.4, 7.4, 7.4, 7.4, 2.6, 2.6, 2.6],
+  diamond: [5, 0, 10, 5, 5, 10, 0, 5],
+  triangle: [5, 0.3, 10, 9.4, 0, 9.4],
+  play: [0.8, 0, 9.8, 5, 0.8, 10],
+  forward: [0, 0.5, 5, 5, 5, 0.5, 10, 5, 5, 9.5, 5, 5, 0, 9.5],
+  tee: [0.4, 0.6, 9.6, 0.6, 9.6, 3.3, 6.4, 3.3, 6.4, 9.6, 3.6, 9.6, 3.6, 3.3, 0.4, 3.3],
+  cross: [0, 2.1, 2.1, 0, 5, 2.9, 7.9, 0, 10, 2.1, 7.1, 5, 10, 7.9, 7.9, 10, 5, 7.1, 2.1, 10, 0, 7.9, 2.9, 5],
+  bars: [0.8, 0.4, 4, 0.4, 4, 9.6, 6, 9.6, 6, 0.4, 9.2, 0.4, 9.2, 9.6, 0.8, 9.6],
+  checker: [0.3, 0.3, 5, 0.3, 5, 9.7, 9.7, 9.7, 9.7, 5, 0.3, 5],
+  star: [5, 0, 6.4, 3.4, 10, 3.7, 7.3, 6.1, 8.1, 9.7, 5, 7.8, 1.9, 9.7, 2.7, 6.1, 0, 3.7, 3.6, 3.4],
+  flag: [1, 0, 9.6, 0, 7.4, 3, 9.6, 6, 2.8, 6, 2.8, 10, 1, 10],
+};
+var DETECTOR_GLYPHS = {
+  multitool: "diamond", color: "circle", change: "triangle", similarity: "square",
+  text: "tee", numbers: "cross", timelapse: "forward", template: "frame",
+  shape: "star", flow: "play", scene: "checker", inactivity: "bars",
+  boundary: "flag", attention: "ring",
+};
+// Mark categories are the user's, so they take these in list order.
+var _MARK_GLYPHS = [
+  "cross", "circle", "square", "star", "triangle", "diamond", "ring",
+  "bars", "tee", "frame", "play", "checker",
+];
+
+var markGlyph = function (category) {
+  var i = Object.keys(MARK_CATEGORIES).indexOf(category);
+  if (i < 0) i = Math.max(0, Object.keys(MARK_CATEGORIES).indexOf("bookmark"));
+  return _MARK_GLYPHS[i % _MARK_GLYPHS.length];
+};
+
+// Centered on x, y in the current fillStyle.
+var drawGlyph = function (ctx, name, x, y, size) {
+  var p = GLYPHS[name];
+  ctx.beginPath();
+  for (var i = 0; i < p.length; i += 2) {
+    ctx.lineTo(x + (p[i] / 10 - 0.5) * size, y + (p[i + 1] / 10 - 0.5) * size);
+  }
+  ctx.fill("evenodd");
+};
+
+var glyphClipPath = function (name) {
+  var points = [];
+  for (var i = 0; i < GLYPHS[name].length; i += 2) {
+    points.push(GLYPHS[name][i].toFixed(1) * 10 + "% " + GLYPHS[name][i + 1].toFixed(1) * 10 + "%");
+  }
+  return "polygon(evenodd, " + points.join(", ") + ")";
+};
+
 // ---- Category hue palette ----
 // Hue per non-detector label; detector entries are legacy, prefer detectorColor().
 var CATEGORY_HUES = {
@@ -2454,7 +2518,7 @@ var toggleThemePreference = function () {
 // The page's canvas repaint, set by initThemeToggle.
 var _themeRepaint = null;
 
-// Every color change (theme or contrast) refreshes caches and canvases here.
+// Every color change refreshes caches and canvases here.
 var repaintTheme = function () {
   refreshDetectorColors();
   invalidateCanvasThemeColors();
@@ -2507,6 +2571,18 @@ var applyMotion = function () {
 };
 applyMotion();
 _motionQuery.addEventListener("change", applyMotion);
+
+// "on" or no key. Never called on load, so exported pages keep their colors.
+var CVD_STORAGE_KEY = "clipgen-cvd";
+
+var applyCvd = function () {
+  var stored = null;
+  try { stored = window.localStorage.getItem(CVD_STORAGE_KEY); } catch (_) {}
+  var root = document.documentElement;
+  if (stored === "on") root.setAttribute("data-cvd", "on");
+  else root.removeAttribute("data-cvd");
+  repaintTheme();
+};
 
 var updateThemeToggleButton = function (explicitTheme) {
   var btn = qs("#themeToggle");

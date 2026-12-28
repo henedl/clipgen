@@ -137,6 +137,12 @@ The Text size row stores `localStorage["clipgen-text-size"]` as `large`, `larger
 
 The Reduce motion row takes the same path as High contrast: `localStorage["clipgen-motion"]` is `on`, or absent to follow the system's `prefers-reduced-motion`, and `applyMotion()` sets `html[data-motion="reduce"]`. One rule in `tokens.css` then stops every animation, transition and page fade, so page CSS writes no media block of its own; add a `html[data-motion="reduce"]` rule only when the still state needs a different look. JavaScript asks `ClipgenMotion.isReduced()`. A looping image or video goes through `loopPreview(media)`, which shows its first frame and a Play button. SVG `<animate*>` elements ignore CSS, so rotate with `spin` instead.
 
+## Color cues and Color-blind safe colors ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))
+
+Color never carries meaning alone. `GLYPHS` in `utils.js` is one table of polygons: `DETECTOR_GLYPHS` gives each Screenspace detector its own, `markGlyph(category)` gives transcript mark categories theirs in list order, and `drawGlyph` (canvas) and `glyphClipPath` (CSS) draw them. A new detector needs an entry there.
+
+The Accessibility switch stores `localStorage["clipgen-cvd"]` as `on` (absent is off), and `applyCvd()` sets `html[data-cvd="on"]` and repaints. `tokens.css` then replaces the severity, success, danger, region and detector colors, with a second set for High contrast; detectors share the region colors. `tests/test_high_contrast.py` checks contrast and the distance between colors under simulated color blindness. Mark colors belong to the user and stay. Exported pages have no switch.
+
 ## AI switches ([config.py](../source/config.py), [utils.py](../source/utils.py), [server_utils.py](../source/server_utils.py))
 
 Two settings head Settings → General: `AI_ENABLED` (thinking agents, speaker labels, PII detection, Screenspace OCR, LLM and Redact downloads) and `AI_TRANSCRIPTION_ENABLED` (Whisper and its downloads). Off is enforced in layers, lowest first:

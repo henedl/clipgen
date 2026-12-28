@@ -455,10 +455,18 @@
       excludedByTask[tid] = exSet;
     });
 
+    // Detectors take turns at up to three heights, so close shapes overlap less.
+    var GLYPH_PX = 10;
+    var glyphRows = Math.max(1, Math.floor(resultH / (GLYPH_PX + 1)));
+
     state.tasks.forEach(function (task) {
       var taskRes = _visibleResults(task);
       if (!taskRes) return;
       var color = taskTypeColor(task.type);
+      var glyph = DETECTOR_GLYPHS[task.type];
+      var glyphRow = _DETECTOR_TYPES.indexOf(task.type) % glyphRows;
+      var glyphY = resultY + GLYPH_PX / 2 + 1 + glyphRow * (GLYPH_PX + 1);
+      var lastGlyphX = -Infinity;
       var dimmed = focused && task.id !== focused;
       var taskExcluded = excludedByTask[task.id] || {};
       if ((task.type === "color" || task.type === "inactivity") && task.status === "completed") {
@@ -470,6 +478,11 @@
           var x2 = timeToX(span.end);
           var rw = Math.max(x2 - x1, 2);
           ctx.fillRect(x1, resultY, rw, resultH);
+          if (Math.abs(x1 - lastGlyphX) >= GLYPH_PX) {
+            ctx.fillStyle = isExcluded || dimmed ? hexToRgba(color, 0.3) : color;
+            drawGlyph(ctx, glyph, x1 + GLYPH_PX / 2 + 1, glyphY, GLYPH_PX);
+            lastGlyphX = x1;
+          }
           _timelineHitRects.push({ x1: x1, x2: x1 + rw, y: resultY, h: resultH, task: task, result: span });
         });
       } else if (task.type === "timelapse") {
@@ -502,37 +515,44 @@
           ctx.lineTo(x, resultY + resultH);
           ctx.stroke();
           ctx.setLineDash([]);
+          // Crowded results share one shape.
+          if (Math.abs(x - lastGlyphX) >= GLYPH_PX) {
+            ctx.fillStyle = ctx.strokeStyle;
+            drawGlyph(ctx, glyph, x, glyphY, GLYPH_PX);
+            lastGlyphX = x;
+          }
           _timelineHitRects.push({ x1: x - 3, x2: x + 3, y: resultY, h: resultH, task: task, result: r });
         });
       }
     });
 
-    // Pin ticks above the result band, colored by polarity; hovered pin drawn fuller.
+    // Pins sit above the results as plus or minus discs; hovering adds a line.
     if (state.pins && state.pins.length) {
       var bodyStyle = getComputedStyle(document.body);
       var pinColors = {
         positive: bodyStyle.getPropertyValue("--color-pin-positive").trim() || "#4ade80",
         negative: bodyStyle.getPropertyValue("--color-pin-negative").trim() || "#ef4444",
       };
-      var PIN_GLYPH_H = 7;
-      var pinTop = Math.max(resultY - PIN_GLYPH_H - 1, 0);
+      var signColor = bodyStyle.getPropertyValue("--on-severity").trim();
+      var PIN_R = 5.5;
+      var pinY = resultY - PIN_R - 1;
       state.pins.forEach(function (pin) {
         var px = timeToX(pin.timestamp);
         if (px < 0 || px > w) return;
         var color = pinColors[pin.polarity] || "#888";
         var hovered = state.hoveredPinId === pin.id;
-        ctx.fillStyle = hovered ? color : hexToRgba(color, 0.85);
+        ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.moveTo(px - 4, pinTop);
-        ctx.lineTo(px + 4, pinTop);
-        ctx.lineTo(px, pinTop + PIN_GLYPH_H);
-        ctx.closePath();
+        ctx.arc(px, pinY, PIN_R, 0, 2 * Math.PI);
         ctx.fill();
+        ctx.fillStyle = signColor;
+        ctx.fillRect(px - 3.5, pinY - 0.75, 7, 1.5);
+        if (pin.polarity === "positive") ctx.fillRect(px - 0.75, pinY - 3.5, 1.5, 7);
         if (hovered) {
           ctx.strokeStyle = color;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(px, pinTop + PIN_GLYPH_H);
+          ctx.moveTo(px, pinY + PIN_R);
           ctx.lineTo(px, resultY + resultH);
           ctx.stroke();
         }
@@ -834,6 +854,7 @@
       var item = el("span", "legend-item");
       var dot = el("span", "legend-dot");
       dot.style.background = taskTypeColor(type);
+      dot.style.clipPath = glyphClipPath(DETECTOR_GLYPHS[type]);
       item.appendChild(dot);
       item.appendChild(document.createTextNode(type));
       if (focusedType && type !== focusedType) {

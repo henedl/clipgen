@@ -42,6 +42,12 @@
       default: "default",
     },
     {
+      name: "COLOR_BLIND_SAFE", key: CVD_STORAGE_KEY, apply: applyCvd,
+      tab: BROWSER_PAGE, group: "Vision", type: "bool", label: "Color-blind safe colors",
+      description: "Blue and orange replace green and red.",
+      default: false,
+    },
+    {
       name: "REDUCE_MOTION", key: MOTION_STORAGE_KEY, apply: applyMotion,
       tab: BROWSER_PAGE, group: "Motion", type: "select", label: "Reduce motion",
       description: "Stops animations, page fades and looping previews.",
@@ -1525,7 +1531,8 @@
     BROWSER_SETTINGS.forEach(function (s) {
       var stored = null;
       try { stored = localStorage.getItem(s.key); } catch (_e) { /* private mode */ }
-      s.value = s.options.indexOf(stored) === -1 ? s.default : stored;
+      if (s.type === "bool") s.value = stored === "on";
+      else s.value = s.options.indexOf(stored) === -1 ? s.default : stored;
     });
     return BROWSER_SETTINGS;
   }
@@ -1534,7 +1541,7 @@
     s.value = value;
     try {
       if (value === s.default) localStorage.removeItem(s.key);
-      else localStorage.setItem(s.key, value);
+      else localStorage.setItem(s.key, value === true ? "on" : value);
     } catch (_e) { /* private mode */ }
     s.apply();
   }

@@ -1258,6 +1258,7 @@
       var li = el("li", "ss-info-issue");
       li.appendChild(row.dot);
       li.appendChild(el("span", "ss-info-issue-text", row.text));
+      if (row.severity) li.appendChild(el("span", "ss-info-issue-ts", row.severity));
       if (row.ts != null) {
         li.appendChild(el("span", "ss-info-issue-ts", formatTime(row.ts)));
         li.classList.add("ss-info-issue--clickable");
@@ -1273,6 +1274,7 @@
       return {
         dot: el("span", "ss-info-issue-dot " + (severityClass(issue.severity) || "")),
         text: issue.observation || "(no observation)",
+        severity: issue.severity,
         ts: issue.timestamp,
       };
     });

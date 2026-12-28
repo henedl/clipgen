@@ -178,6 +178,8 @@
   --severity-high:          #f87171;
   --severity-critical:      #ef4444;
   --severity-na:            rgba(255, 255, 255, 0.35);
+  /* Signs drawn on a severity fill */
+  --on-severity:            #0a0a0b;
 
   /* Pop shadow — used by popovers, dropdowns, the annotation editor */
   --shadow-pop: 0 12px 36px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -564,6 +566,7 @@ html[data-contrast="more"][data-theme="light"] {
   --severity-high:          #782607;
   --severity-critical:      #7a0e0e;
   --severity-na:            #26282e;
+  --on-severity:            #ffffff;
 
   --color-selected:         #dbe2f2;
   --color-accent-hover:     #e7ecf6;
@@ -600,6 +603,92 @@ html[data-contrast="more"][data-theme="light"] {
   --color-pulse:      #9049d4;
   --category-l:       0.45;
   --mark-alpha:       0.8;
+}
+
+/* ---- Color-blind safe colors ----
+ * Chosen to stay apart under simulated protanopia, deuteranopia and tritanopia; see tests/test_high_contrast.py. */
+
+html[data-cvd="on"]:not([data-theme="light"]) {
+  --severity-very-positive: #569df6;
+  --severity-positive: #afd5fe;
+  --severity-medium: #fdfbd4;
+  --severity-high: #fcbc7c;
+  --severity-critical: #fa6e1d;
+  --success:        #2b7de0;
+  --success-strong: #2b7de0;
+  --danger:         #d9500b;
+  --region-color-1: #67b0f9;
+  --region-color-2: #f0772d;
+  --region-color-3: #a8d8fb;
+  --region-color-4: #f0ce65;
+  --region-color-5: #855ef1;
+  --region-color-6: #aaaca5;
+  --region-color-7: #af648d;
+  --region-color-8: #fdf9e3;
+}
+
+html[data-cvd="on"][data-theme="light"] {
+  --severity-very-positive: #001952;
+  --severity-positive: #1263a6;
+  --severity-medium: #646241;
+  --severity-high: #7c3c00;
+  --severity-critical: #6f1200;
+  --on-severity:    #ffffff;
+  --success:        var(--severity-positive);
+  --success-strong: var(--severity-very-positive);
+  --danger:         #a33a00;
+  --cell-data-positive-bg:       color-mix(in srgb, var(--severity-positive) 18%, transparent);
+  --cell-data-positive-bg-solid: color-mix(in srgb, var(--severity-positive) 18%, var(--bg));
+  --cell-data-positive-fg:       var(--severity-positive);
+  --region-color-1: #0248ca;
+  --region-color-2: #c55f1d;
+  --region-color-3: #2880c2;
+  --region-color-4: #645000;
+  --region-color-5: #431c8d;
+  --region-color-6: #80787a;
+  --region-color-7: #6f024c;
+  --region-color-8: #361d08;
+}
+
+/* Detectors share the region colors; their shapes tell a pair apart. */
+html[data-cvd="on"]:not([data-theme="light"]),
+html[data-cvd="on"][data-theme="light"] {
+  --color-task-multitool: var(--region-color-1);
+  --color-task-color: var(--region-color-5);
+  --color-task-change: var(--region-color-2);
+  --color-task-similarity: var(--region-color-3);
+  --color-task-text: var(--region-color-3);
+  --color-task-numbers: var(--region-color-4);
+  --color-task-timelapse: var(--region-color-7);
+  --color-task-template: var(--region-color-7);
+  --color-task-shape: var(--region-color-2);
+  --color-task-flow: var(--region-color-5);
+  --color-task-scene: var(--region-color-1);
+  --color-task-inactivity: var(--region-color-6);
+  --color-task-boundary: var(--region-color-7);
+  --color-task-attention: var(--region-color-4);
+}
+
+html[data-cvd="on"][data-contrast="more"]:not([data-theme="light"]) {
+  --severity-very-positive: #8cc4f4;
+  --severity-positive: #c0e8fd;
+  --severity-medium: #fdfbd4;
+  --severity-high: #fed397;
+  --severity-critical: #f5ac9a;
+  --success:        var(--severity-positive);
+  --success-strong: var(--severity-very-positive);
+  --danger:         var(--severity-critical);
+}
+
+html[data-cvd="on"][data-contrast="more"][data-theme="light"] {
+  --severity-very-positive: #001952;
+  --severity-positive: #00447a;
+  --severity-medium: #4b4625;
+  --severity-high: #492b00;
+  --severity-critical: #400600;
+  --success:        var(--severity-positive);
+  --success-strong: var(--severity-very-positive);
+  --danger:         var(--severity-critical);
 }
 
 /* !important: these beat every page rule, whatever its specificity. */
