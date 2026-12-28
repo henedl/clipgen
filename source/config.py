@@ -41,11 +41,8 @@ def load_onnxruntime() -> Any:
 
 
 # ── Core Runtime ─────────────────────────────────────────────────────
-# Project home, shown in /api/status and credited in every exported viewer.
+# Project home, credited in every exported viewer.
 REPO_URL: str = "https://github.com/henedl/clipgen"
-# About-tab credits, shipped in /api/status.
-AUTHOR: str = "Henrik Edlund"
-LICENSE: str = "MIT"
 REENCODING: bool = False
 AUDIO_NORMALIZE: bool = False
 FILEFORMAT: str = ".mp4"

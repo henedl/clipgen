@@ -38,12 +38,6 @@
   --so-tabs-bg:        rgba(0, 0, 0, 0.18);
   --so-hover-tint:     rgba(255, 255, 255, 0.04);
   --so-grid-line:      rgba(140, 190, 255, 0.35);
-  --so-art-fade:       rgba(0, 0, 0, 0.25);   /* tool-tile art gradient bottom */
-  --so-art-panel:      rgba(255, 255, 255, 0.06);
-  --so-art-stroke:     rgba(255, 255, 255, 0.10);
-  --so-art-tick:       rgba(255, 255, 255, 0.22);
-  --so-art-line:       rgba(255, 255, 255, 0.10);
-  --so-art-line-fill:  rgba(255, 255, 255, 0.28);
 }
 
 /* The backdrop element itself is styled by tokens.css .cg-veil-layer. It stays a
@@ -136,7 +130,8 @@
   transform: translateY(8px);
   transition:
     opacity 420ms var(--ease-out),
-    transform 420ms var(--ease-out);
+    transform 420ms var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .start-overlay .cascade-in.is-in {
@@ -1551,235 +1546,6 @@
   border-color: var(--accent-hover);
 }
 
-/* ---- Tool tiles + hover animations --------------------------------- */
-
-.start-overlay .tool-tiles {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.start-overlay .tool-tile {
-  border: 1px solid var(--border);
-  background: var(--bg-input);
-  border-radius: 12px;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  position: relative;
-  overflow: hidden;
-  transition: border-color 200ms;
-  box-shadow: var(--shadow-card);
-}
-
-.start-overlay .tool-tile:hover {
-  border-color: var(--border-strong);
-}
-
-.start-overlay .tool-tile__art {
-  height: 56px;
-  border-radius: 8px;
-  border: 1px solid var(--hairline);
-  position: relative;
-  overflow: hidden;
-}
-
-.start-overlay .tool-tile[data-tool="studio"] .tool-tile__art {
-  background: linear-gradient(180deg, rgba(96, 165, 250, 0.14), var(--so-art-fade));
-}
-
-.start-overlay .tool-tile[data-tool="screenspace"] .tool-tile__art {
-  background: linear-gradient(180deg, rgba(34, 211, 238, 0.14), var(--so-art-fade));
-}
-
-.start-overlay .tool-tile[data-tool="transcripts"] .tool-tile__art {
-  background: linear-gradient(180deg, rgba(52, 211, 153, 0.14), var(--so-art-fade));
-}
-
-/* Neutral SVG scaffolding inside the tool-tile artworks. CSS fill/stroke beat
- * the inline presentation attributes, so the inline values stay as a dark
- * fallback while these theme-aware vars drive the actual paint (accent-colored
- * shapes keep their inline fills untouched). We avoid var() inside SVG
- * presentation attributes for Safari's sake. */
-.start-overlay .so-art-clip { fill: var(--so-art-panel); stroke: var(--so-art-stroke); }
-.start-overlay .so-art-fill { fill: var(--so-art-panel); }
-.start-overlay .so-art-tick { stroke: var(--so-art-tick); }
-.start-overlay .so-art-line { fill: var(--so-art-line); }
-.start-overlay .art-transcripts__line-fill { fill: var(--so-art-line-fill); }
-
-.start-overlay .tool-tile__title {
-  font-size: var(--text-sm-5);
-  font-weight: 600;
-  color: var(--fg);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.start-overlay .tool-tile__dot {
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: var(--radius-full);
-}
-
-.start-overlay .tool-tile__desc {
-  font-size: var(--text-xs);
-  color: var(--fg-muted);
-  line-height: 1.5;
-}
-
-/* Studio: playhead sweep + clip pulse. Loops sit paused on the base rule and run
- * on hover, so leaving freezes them in place; removing one snaps it to frame 0. */
-.start-overlay .art-studio__playhead {
-  transform-origin: 0 0;
-  transform: translateX(0);
-  opacity: 0;
-  transition:
-    transform 700ms var(--ease-out),
-    opacity 500ms ease-out;
-  animation: so-studio-sweep 2.2s cubic-bezier(.45, .05, .55, .95) infinite paused;
-}
-
-.start-overlay .tool-tile:hover .art-studio__playhead {
-  opacity: 1;
-  transition: opacity 200ms ease-in;
-  animation-play-state: running;
-}
-
-@keyframes so-studio-sweep {
-  0%   { transform: translateX(0); }
-  100% { transform: translateX(228px); }
-}
-
-.start-overlay .art-studio__clip {
-  opacity: 0.6;
-  transition: opacity 600ms ease-out;
-  animation: so-studio-flash 2.2s linear infinite paused;
-}
-
-.start-overlay .tool-tile:hover .art-studio__clip {
-  animation-play-state: running;
-}
-
-@keyframes so-studio-flash {
-  0%, 100% { opacity: .6; }
-  50%      { opacity: 1; }
-}
-
-/* Screenspace: marching dashed boxes + pulsing solid + drawn-by-cursor rect. */
-.start-overlay .art-screenspace__box {
-  stroke-dasharray: 4 3;
-  stroke-dashoffset: 0;
-  transition: stroke-dashoffset 700ms var(--ease-out);
-  animation: so-screenspace-march 1.2s linear infinite paused;
-}
-
-.start-overlay .tool-tile:hover .art-screenspace__box {
-  animation-play-state: running;
-}
-
-@keyframes so-screenspace-march {
-  to { stroke-dashoffset: -14; }
-}
-
-.start-overlay .art-screenspace__solid {
-  opacity: 0.55;
-  transition: opacity 600ms ease-out;
-  /* Starts at the trough (-0.8s, half a cycle), which matches the resting opacity. */
-  --pulse-trough: .55;
-  animation: cg-pulse 1.6s ease-in-out -0.8s infinite paused;
-}
-
-.start-overlay .tool-tile:hover .art-screenspace__solid {
-  animation-play-state: running;
-}
-
-/* Geometry-property animation on width/height needs the un-prefixed values
- * (no px) inside keyframes. Default state (rest) is full-size. */
-.start-overlay .art-screenspace__drawn {
-  width: 68px;
-  height: 20px;
-  transition:
-    width 700ms var(--ease-out),
-    height 700ms var(--ease-out),
-    opacity 500ms ease-out;
-}
-
-.start-overlay .tool-tile:hover .art-screenspace__drawn {
-  animation:
-    so-screenspace-march 1.2s linear infinite,
-    so-screenspace-draw 3.6s cubic-bezier(.32, .72, .34, 1) infinite;
-}
-
-@keyframes so-screenspace-draw {
-  0%   { width: 0;    height: 0;    opacity: 1; }
-  4%   { width: 0;    height: 0;    opacity: 1; }
-  32%  { width: 68px; height: 20px; opacity: 1; }
-  88%  { width: 68px; height: 20px; opacity: 1; }
-  100% { width: 68px; height: 20px; opacity: 0; }
-}
-
-.start-overlay .art-screenspace__cursor {
-  transform: translate(22px, 18px);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    transform 700ms var(--ease-out),
-    opacity 500ms ease-out;
-}
-
-.start-overlay .tool-tile:hover .art-screenspace__cursor {
-  animation: so-screenspace-cursor 3.6s cubic-bezier(.32, .72, .34, 1) infinite;
-}
-
-@keyframes so-screenspace-cursor {
-  0%   { transform: translate(22px, 18px); opacity: 0; }
-  4%   { transform: translate(22px, 18px); opacity: 1; }
-  32%  { transform: translate(90px, 38px); opacity: 1; }
-  78%  { transform: translate(90px, 38px); opacity: 1; }
-  92%  { transform: translate(90px, 38px); opacity: 0; }
-  100% { transform: translate(22px, 18px); opacity: 0; }
-}
-
-/* Transcripts: scrubber sweep + progressive line fill. */
-.start-overlay .art-transcripts__cursor {
-  transform: translateX(-6px);
-  opacity: 0;
-  transition:
-    transform 700ms var(--ease-out),
-    opacity 500ms ease-out;
-  animation: so-transcripts-scrub 2.4s cubic-bezier(.45, .05, .55, .95) infinite paused;
-}
-
-.start-overlay .tool-tile:hover .art-transcripts__cursor {
-  opacity: 1;
-  transition: opacity 200ms ease-in;
-  animation-play-state: running;
-}
-
-@keyframes so-transcripts-scrub {
-  0%   { transform: translateX(-6px); }
-  100% { transform: translateX(232px); }
-}
-
-.start-overlay .art-transcripts__line-fill {
-  transform-origin: left;
-  transform: scaleX(0);
-  transition: transform 700ms var(--ease-out);
-  animation: so-transcripts-fill 2.4s cubic-bezier(.45, .05, .55, .95) infinite paused;
-}
-
-.start-overlay .tool-tile:hover .art-transcripts__line-fill {
-  animation-play-state: running;
-}
-
-@keyframes so-transcripts-fill {
-  0%   { transform: scaleX(0); }
-  95%  { transform: scaleX(1); }
-  100% { transform: scaleX(1); }
-}
-
 /* ---- Changelog ------------------------------------------------------ */
 
 /* No max-height / scroller of its own: the enclosing .start-tabpanel__scroll
@@ -1898,53 +1664,23 @@
 
 /* ---- About ---------------------------------------------------------- */
 
-.start-overlay .about {
+.start-overlay .about__head {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.start-overlay .about__row {
-  display: grid;
-  grid-template-columns: 6rem 1fr;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 14px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--hairline);
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
 }
 
-.start-overlay .about__row:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-
-.start-overlay .about__label {
-  font-size: var(--text-3xs-5);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
-  color: var(--fg-faint);
-}
-
-.start-overlay .about__value {
-  font-size: var(--text-xs-5);
-  color: var(--fg);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.start-overlay .about__title {
+.start-overlay .about__version {
+  margin: 0;
   font-size: var(--text-base);
   font-weight: 600;
-  color: var(--fg);
-  letter-spacing: -0.01em;
 }
 
 .start-overlay .about__sub {
-  color: var(--fg-muted);
+  flex-basis: 100%;
   font-size: var(--text-2xs-5);
-  font-weight: 400;
 }
 
 .start-overlay .about__link {
@@ -1960,40 +1696,30 @@
   text-decoration: underline;
 }
 
-.start-overlay .about__pill {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  padding: 2px 8px;
-  background: var(--so-hover-tint);
-  border: 1px solid var(--hairline);
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  color: var(--fg);
-  letter-spacing: 0.04em;
-}
-
 /* ---- Self-update row ------------------------------------------------ */
 
 .start-overlay .about__update {
-  color: var(--fg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-xs-5);
+  color: var(--fg-muted);
 }
 
-.start-overlay .about__auto {
-  margin-top: var(--space-1);
-  font-size: var(--text-xs);
+.start-overlay .about__update:empty {
+  display: none;
 }
 
 .start-overlay .about__update-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2-5);
-  margin-top: var(--space-1);
 }
 
-.start-overlay .so-btn--sm {
+/* Doubled class: .so-btn comes later in this file. */
+.start-overlay .so-btn.so-btn--sm {
   height: var(--space-6);
   padding: 0 var(--space-3);
   border-radius: var(--radius-md);
@@ -2001,8 +1727,8 @@
 }
 
 .start-overlay .about__progress {
+  flex-basis: 100%;
   height: var(--space-1);
-  margin-top: var(--space-1-5);
   border-radius: var(--radius-full);
   background: var(--bg-hover);
   overflow: hidden;
@@ -2017,74 +1743,53 @@
 
 /* ---- Third-party attribution ---------------------------------------- */
 
-/* Sizes match .about__label and .about__sub in the rows above. */
+.start-overlay h2.eyebrow {
+  margin: 0;
+}
 
 .start-overlay .attribution__intro {
   font-size: var(--text-2xs-5);
   color: var(--fg-muted);
   line-height: 1.5;
-  margin-bottom: var(--space-3);
 }
 
+.start-overlay .attribution__intro .about__link {
+  font-size: inherit;
+}
+
+/* Two columns, or one when the panel is narrow or the text large. */
 .start-overlay .attribution {
-  display: flex;
-  flex-direction: column;
-}
-
-.start-overlay .attribution__group {
-  font-size: var(--text-3xs-5);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
-  color: var(--fg-faint);
-  margin-top: var(--space-3);
-  margin-bottom: var(--space-1-5);
-}
-
-.start-overlay .attribution__group:first-child {
-  margin-top: 0;
+  columns: 17rem 2;
+  column-gap: var(--space-6);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .start-overlay .attribution__row {
-  display: grid;
-  grid-template-columns: 1fr minmax(0, 40%);
+  display: flex;
   align-items: baseline;
+  justify-content: space-between;
   gap: var(--space-2-5);
   padding: var(--space-1) 0;
   border-bottom: 1px solid var(--hairline);
   font-size: var(--text-xs);
+  break-inside: avoid;
 }
 
-.start-overlay .attribution__row:last-child {
-  border-bottom: 0;
-}
-
-/* Sub-components (the cv2 FFmpeg DLL, the PP-OCR models) hang off the row
-   above; the indent is the only thing marking the relationship. */
+/* Ships inside the component above it. */
 .start-overlay .attribution__row--nested {
   padding-left: var(--space-3);
 }
 
 .start-overlay .attribution__name {
-  color: var(--fg);
-  min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.start-overlay .attribution__row--nested .attribution__name {
-  color: var(--fg-muted);
 }
 
 .start-overlay .attribution__license {
   color: var(--fg-muted);
   font-size: var(--text-2xs-5);
   text-align: right;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.start-overlay .attribution__more {
-  margin-top: var(--space-3);
 }
 
 /* ---- Footer --------------------------------------------------------- */
@@ -2229,12 +1934,6 @@ html[data-theme="light"] .start-overlay {
   --so-tabs-bg:        rgba(0, 0, 0, 0.03);
   --so-hover-tint:     rgba(20, 21, 26, 0.05);
   --so-grid-line:      rgba(45, 107, 255, 0.14);  /* subtle blue grid on white */
-  --so-art-fade:       rgba(0, 0, 0, 0.05);
-  --so-art-panel:      rgba(20, 21, 26, 0.05);
-  --so-art-stroke:     rgba(20, 21, 26, 0.12);
-  --so-art-tick:       rgba(20, 21, 26, 0.20);
-  --so-art-line:       rgba(20, 21, 26, 0.10);
-  --so-art-line-fill:  rgba(20, 21, 26, 0.28);
 }
 
 /* Diagonal shimmer sweep is white-on-dark; give it a faint blue tint so it
@@ -2458,7 +2157,7 @@ html[data-contrast="more"] .start-overlay :is(.path-input, .sheet-card).is-dirty
 html[data-contrast="more"] .start-overlay :is(.path-input, .sheet-card).is-error {
   border-color: var(--danger);
 }
-/* The tool dots keep their hue; light needs them darker. */
-html[data-contrast="more"][data-theme="light"] .start-overlay :is(.changelog__tag-dot, .tool-tile__dot) {
+/* The tag dots keep their hue; light needs them darker. */
+html[data-contrast="more"][data-theme="light"] .start-overlay .changelog__tag-dot {
   filter: brightness(0.55);
 }

@@ -27,7 +27,7 @@ _BASELINE = {
     "primitives.css": (31, 3, 0, 0),
     "screenspace.css": (48, 0, 1, 8),
     "settings-modal.css": (9, 0, 1, 4),
-    "start-overlay.css": (112, 9, 33, 9),
+    "start-overlay.css": (100, 9, 19, 9),
     "studio.css": (40, 5, 9, 24),
     "topnav.css": (17, 0, 0, 0),
     "transcripts.css": (32, 2, 6, 0),
@@ -46,7 +46,7 @@ _SCOPED_OVERRIDES = {
 
 # Raw cubic-bezier() counts; shared curves are the --ease-* tokens.
 _EASING_BASELINE = {
-    "start-overlay.css": 6,  # bespoke tool-tile artwork loops
+    "start-overlay.css": 1,  # rail shimmer
 }
 
 _PROP = re.compile(

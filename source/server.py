@@ -3340,9 +3340,6 @@ def status() -> Response:
         version=utils.get_version(),
         # Native window: pages may offer "show on disk" actions.
         desktop=utils.GUI_LAUNCH and server_utils.is_local_request(),
-        author=config.AUTHOR,
-        license=config.LICENSE,
-        repo_url=config.REPO_URL,
     )
 
 

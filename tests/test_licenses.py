@@ -241,8 +241,7 @@ def test_real_notice_groups_follow_file_order():
     for row in rows:
         if not row["nested"] and (not groups or groups[-1] != row["group"]):
             groups.append(row["group"])
-    # Each license family appears exactly once: the table is clustered, so the
-    # frontend can open a heading on change instead of re-sorting.
+    # Each license family appears once: the notice's table stays clustered.
     assert len(groups) == len(set(groups)), groups
 
 
