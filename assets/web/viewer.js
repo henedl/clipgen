@@ -93,7 +93,7 @@
       var media;
       // Reels play with sound, no loop; timelapse mp4s loop muted.
       var isVideo =
-        (a.type === "timelapse" || a.type === "reel") && /\.mp4$/i.test(a.file);
+        a.type === "reel" || (a.type === "timelapse" && /\.mp4$/i.test(a.file));
       var isDoc = /\.(json|csv|md|srt|vtt|txt)$/i.test(a.file || "");
       if (isDoc) {
         media = document.createElement("a");
@@ -438,8 +438,12 @@
       var hasSev = !!(a.severity || "").trim();
 
       if (a.type === "screen" || a.type === "gif") {
-        m.style.backgroundImage = "url(" + encodeURI(a.file) + ")";
-        if (a.type === "gif") {
+        if (isVideoLoop(a.file)) {
+          m.appendChild(lazyLoopVideo(a.file));
+        } else {
+          m.style.backgroundImage = "url(" + encodeURI(a.file) + ")";
+        }
+        if (a.type === "gif" && !isVideoLoop(a.file)) {
           // Replaces the looping background while motion is reduced.
           var gif = new Image();
           m.appendChild(stillCanvas(gif));
@@ -1417,14 +1421,7 @@
       card.dataset.id = a.id;
 
       var media = el("div", "artifact-media");
-      if (a.type === "screen" || a.type === "gif") {
-        var img = document.createElement("img");
-        img.decoding = "async";
-        img.src = a.file;
-        img.alt = a.description || "";
-        img.loading = "lazy";
-        media.appendChild(a.type === "gif" && !isVideoLoop(a.file) ? loopPreview(img) : img);
-      } else if (a.type === "clip") {
+      if (!appendStillPreview(media, a, true) && a.type === "clip") {
         if (_thumbCache.get(a.id)) {
           showThumb(media, _thumbCache.get(a.id), a.description);
         } else {
@@ -1568,13 +1565,15 @@
 
   function findArtifact(id) { return findById(state.artifacts, id); }
 
-  // Screenshot or GIF into container; false for clips, which need a player.
-  function appendStillPreview(container, a) {
+  // Screenshot or GIF into container (lazy in lists); false for clips, which need a player.
+  function appendStillPreview(container, a, lazy) {
     if (a.type === "gif" && isVideoLoop(a.file)) {
-      container.appendChild(loopPreview(createLoopVideo(a.file, a.description || "gif")));
+      var alt = a.description || "gif";
+      container.appendChild(lazy ? lazyLoopVideo(a.file, alt) : loopPreview(createLoopVideo(a.file, alt)));
     } else if (a.type === "screen" || a.type === "gif") {
       var img = document.createElement("img");
       img.decoding = "async";
+      if (lazy) img.loading = "lazy";
       img.src = a.file;
       img.alt = a.description || (a.type === "screen" ? "screenshot" : "gif");
       container.appendChild(a.type === "gif" ? loopPreview(img) : img);
