@@ -9,7 +9,7 @@ computed styles, count rendered nodes, dump ``state``, call
 
     uv run --extra ui python tests/ui/shot.py studio
     uv run --extra ui python tests/ui/shot.py studio --selector "#sheetGrid"
-    uv run --extra ui python tests/ui/shot.py studio --theme light
+    uv run --extra ui python tests/ui/shot.py studio --theme light --contrast more
     uv run --extra ui python tests/ui/shot.py studio --state settings
     uv run --extra ui python tests/ui/shot.py screenspace --all-states
     uv run --extra ui python tests/ui/shot.py transcripts \
@@ -93,6 +93,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="dark",
         help="Boot the page in this theme. Light is a shipped feature the "
         "harness otherwise never renders.",
+    )
+    parser.add_argument(
+        "--contrast",
+        choices=("no-preference", "more"),
+        default="no-preference",
+        help="System contrast to simulate; 'more' boots the page in High contrast.",
     )
     parser.add_argument(
         "--state",
@@ -476,6 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         with _ui_session.ui_session(
             viewport=viewport,
             theme=args.theme,
+            contrast=args.contrast,
             full_chromium=args.full_chromium,
             input_dir=args.input_dir,
             output_dir=args.output_dir,

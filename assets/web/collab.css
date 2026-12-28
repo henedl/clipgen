@@ -8,8 +8,9 @@
 :root {
   --collab-l: 72%;
   --collab-c: 0.15;
+  --collab-ink-l: 22%;
   --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
-  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  --collab-ink: oklch(var(--collab-ink-l) 0.03 var(--collab-hue, 250));
 }
 
 html[data-theme="light"] {
@@ -40,7 +41,7 @@ html[data-theme="light"] {
 
 .collab-avatar {
   --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
-  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  --collab-ink: oklch(var(--collab-ink-l) 0.03 var(--collab-hue, 250));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -370,7 +371,7 @@ a.collab-avatar:focus-visible {
 
 .collab-cursor {
   --collab-color: oklch(var(--collab-l) var(--collab-c) var(--collab-hue, 250));
-  --collab-ink: oklch(22% 0.03 var(--collab-hue, 250));
+  --collab-ink: oklch(var(--collab-ink-l) 0.03 var(--collab-hue, 250));
   position: absolute;
   top: 0;
   left: 0;
@@ -558,4 +559,14 @@ a.collab-feed-row:hover {
   color: var(--fg);
   font-size: var(--text-sm);
   z-index: var(--z-toast);
+}
+
+/* ---- High contrast ---- */
+
+html[data-contrast="more"] {
+  --collab-ink-l: 12%;
+}
+html[data-contrast="more"][data-theme="light"] {
+  --collab-l: 40%;
+  --collab-ink-l: 98%;
 }

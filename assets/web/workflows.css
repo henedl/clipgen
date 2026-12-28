@@ -2184,3 +2184,22 @@ html[data-theme="light"] .wf-node.wf-note {
   color: var(--accent);
   font-weight: 600;
 }
+
+/* ---- High contrast ---- */
+
+html[data-contrast="more"] .wf-palette-item {
+  border-color: var(--border);
+}
+/* Muted cards stay readable; the dashed edge tells them apart. */
+html[data-contrast="more"] .wf-node-muted {
+  opacity: 0.8;
+  border-style: dashed;
+}
+/* Dark hues take black titles; light ones go darker under white. */
+html[data-contrast="more"] .wf-node .wf-node-title {
+  text-shadow: none;
+}
+html[data-contrast="more"][data-theme="light"] .wf-node .wf-node-title {
+  --wf-shade: color-mix(in srgb, var(--fg) 30%, transparent);
+  background-image: linear-gradient(var(--wf-shade), var(--wf-shade));
+}

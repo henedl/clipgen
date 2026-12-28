@@ -22,7 +22,7 @@ _INLINE_SVG = {
     "studio.html": 2,  # title-spinner animations (animateTransform)
     "studio.js": 1,  # createPulserOverlay animation
     "timeline-viewer.html": 5,  # self-contained export
-    "tokens.css": 3,  # --select-caret (background-image, per theme)
+    "tokens.css": 5,  # --select-caret (background-image, per theme and contrast)
     "viewer.css": 2,  # data-URI masks (self-contained export)
     "viewer.html": 4,  # self-contained export
     "workflows.html": 1,  # empty #wfWires container, holds no icon

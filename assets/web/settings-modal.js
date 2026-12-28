@@ -13,6 +13,7 @@
   var PAGES = [
     { name: "General", section: "App", icon: "octicon/sliders-16" },
     { name: "Display", section: "App", icon: "octicon/eye-16" },
+    { name: "Accessibility", section: "App", icon: "octicon/accessibility-16" },
     { name: "Hotkeys", section: "App", icon: "octicon/command-palette-16" },
     { name: "Collaboration", section: "App", icon: "octicon/people-16" },
     { name: "Video & Clips", section: "Tools", icon: "octicon/video-16" },
@@ -20,6 +21,18 @@
     { name: "Transcription", section: "AI", icon: "octicon/quote-16" },
     { name: "Summaries", section: "AI", icon: "octicon/note-16" },
     { name: "Models", section: "AI", icon: "octicon/ai-model-16" },
+  ];
+  // Shaped like /api/settings records; `key` is the localStorage key, absent at the default.
+  var BROWSER_PAGE = "Accessibility";
+  var BROWSER_SETTINGS = [
+    {
+      name: "HIGH_CONTRAST", key: CONTRAST_STORAGE_KEY, apply: applyContrast,
+      tab: BROWSER_PAGE, group: "Vision", type: "select", label: "High contrast",
+      description: "Stronger text, borders and focus outlines.",
+      options: ["system", "on", "off"],
+      optionLabels: { system: "Follow system", on: "On", off: "Off" },
+      default: "system",
+    },
   ];
   // A tab the list above does not know still gets a page.
   var OTHER_SECTION = "More";
@@ -1275,7 +1288,7 @@
           _panelsEl.textContent = "Failed to load settings.";
           return;
         }
-        _settings = data.settings;
+        _settings = data.settings.concat(_readBrowserSettings());
         _noteSent();
         _syncRevealBtn(data.desktop, data.path);
         _render();
@@ -1490,6 +1503,28 @@
     return row;
   }
 
+  function _readBrowserSettings() {
+    BROWSER_SETTINGS.forEach(function (s) {
+      var stored = null;
+      try { stored = localStorage.getItem(s.key); } catch (_e) { /* private mode */ }
+      s.value = s.options.indexOf(stored) === -1 ? s.default : stored;
+    });
+    return BROWSER_SETTINGS;
+  }
+
+  function _storeBrowserSetting(s, value) {
+    s.value = value;
+    try {
+      if (value === s.default) localStorage.removeItem(s.key);
+      else localStorage.setItem(s.key, value);
+    } catch (_e) { /* private mode */ }
+    s.apply();
+  }
+
+  function _resetBrowserSettings() {
+    BROWSER_SETTINGS.forEach(function (s) { _storeBrowserSetting(s, s.default); });
+  }
+
   function _findSetting(name) {
     if (!_settings) return null;
     for (var i = 0; i < _settings.length; i++) {
@@ -1538,6 +1573,7 @@
     var changed = 0;
     for (var i = 0; i < _settings.length; i++) {
       var s = _settings[i];
+      if (s.key) continue; // kept in this browser
       // A stale modal in another tab must not re-save an old switch value.
       if (s.group === "AI" && !_aiDirty) continue;
       if (s.group === "Sharing" && !_collabDirty) continue;
@@ -1659,12 +1695,20 @@
   }
 
   function _resetTab(tabName) {
+    if (tabName === BROWSER_PAGE) {
+      _resetBrowserSettings();
+      _render();
+      _setStatus("Reset " + tabName);
+      setTimeout(function () { _setStatus(""); }, 2000);
+      return;
+    }
     _reset("tab:" + tabName, "Reset " + tabName, tabName);
   }
 
   function _resetAll() {
     if (_isGuest()) return;
     _confirm("Reset every setting to its default?", "Reset all", function () {
+      _resetBrowserSettings();
       _reset("all", "Reset to defaults", "all");
     });
   }
@@ -1673,7 +1717,7 @@
     apiGet(API_ROOT + "/settings")
       .then(function (data) {
         if (!data.ok) return;
-        _settings = data.settings;
+        _settings = data.settings.concat(_readBrowserSettings());
         _noteSent();
         _render();
         if (typeof _opts.onReset === "function") {
@@ -1706,7 +1750,8 @@
     var settingName = s.name;
     function commit(v) {
       var setting = _findSetting(settingName);
-      if (setting) setting.value = v;
+      if (setting && setting.key) _storeBrowserSetting(setting, v);
+      else if (setting) setting.value = v;
       _updateChanged(settingName);
       _scheduleSave();
       // The model rows' eyes follow the vision switch.
@@ -2463,8 +2508,8 @@
       tabBtn.type = "button";
       tabBtn.setAttribute("role", "tab");
       tabBtn.setAttribute("data-tab", name);
-      // First nine pages get Alt-hold chips; the settings.tab hotkey (1–9) switches.
-      if (j < 9) {
+      // Ten pages get Alt-hold chips; the settings.tab hotkey (1–9, 0) switches.
+      if (j < 10) {
         tabBtn.setAttribute("data-hotkey", "settings.tab");
         tabBtn.setAttribute("data-hotkey-combo", String(j));
       }
@@ -2489,6 +2534,10 @@
         if (it.type === "model_slot") { slots.push(it); continue; }
         (it.advanced ? advanced : plain).push(it);
       }
+      if (name === BROWSER_PAGE) {
+        panel.appendChild(el("p", "settings-page-note",
+          "Saved in this browser. Other people keep their own."));
+      }
       // The model tiles lead their tab; its plain settings follow.
       if (slots.length) panel.appendChild(_buildModelsBlock(slots));
       _appendGroups(panel, plain);
@@ -2501,7 +2550,7 @@
       resetTabBtn.type = "button";
       resetTabBtn.setAttribute("data-hotkey", "settings.resetTab");
       resetTabBtn.addEventListener("click", _makeTabResetHandler(name));
-      if (!_isGuest()) panel.appendChild(resetTabBtn);
+      if (!_isGuest() || name === BROWSER_PAGE) panel.appendChild(resetTabBtn);
 
       _panelsEl.appendChild(panel);
     }
@@ -2831,7 +2880,7 @@
     btns[((cur + delta) % btns.length + btns.length) % btns.length].click();
   }
 
-  // Modal-only tab hotkeys: digits 1–9 jump, Z/X cycle like Screenspace's tool tabs.
+  // Modal-only tab hotkeys: digits jump (0 opens the tenth page), Z/X cycle.
   window.ClipgenHotkeys.register([
     {
       id: "settings.tab",
@@ -2841,7 +2890,7 @@
         var n = parseInt(combo, 10);
         if (!_tabsEl || isNaN(n)) return;
         var btns = _tabsEl.querySelectorAll(".settings-tab");
-        var btn = btns[n - 1];
+        var btn = btns[(n || 10) - 1];
         if (btn) btn.click();
       }
     },

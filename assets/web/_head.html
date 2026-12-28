@@ -21,5 +21,12 @@
       if (stored === "light") {
         document.documentElement.setAttribute("data-theme", "light");
       }
+      // Mirrors utils.js applyContrast.
+      var contrast = null;
+      try { contrast = window.localStorage.getItem("clipgen-contrast"); } catch (e) {}
+      if (contrast === "on" ||
+          (contrast !== "off" && window.matchMedia("(prefers-contrast: more)").matches)) {
+        document.documentElement.setAttribute("data-contrast", "more");
+      }
     })();
   </script>

@@ -234,12 +234,16 @@ def test_models_assign_by_click_keyboard_and_drag():
 
 
 def test_sidebar_lists_every_settings_tab():
-    """Each tab in the schema is a sidebar page with a vendored icon."""
+    """Each tab in the schema is a sidebar page with a vendored icon.
+
+    Accessibility has no server settings; its rows live in the browser.
+    """
     pages = dict(
         re.findall(r'\{ name: "([^"]+)", section: "[^"]+", icon: "([^"]+)" \}', _JS)
     )
     tabs = {s.get("tab", "General") for s in config.STUDIO_SETTINGS.values()}
-    assert tabs == set(pages)
+    assert tabs | {"Accessibility"} == set(pages)
+    assert len(pages) <= 10, "the number keys reach ten pages"
     icons = utils.get_bundled_assets_root() / "assets" / "icons"
     for icon in pages.values():
         assert (icons / f"{icon}.svg").is_file(), icon
@@ -414,10 +418,26 @@ def test_guests_get_read_only_host_controls():
     assert "var guest = _isGuest();" in _fn("_buildListRow", "_findSetting")
     # Resets and model picks are host-only too.
     assert "if (!_isGuest()) actions.appendChild(resetAll);" in _JS
-    assert "if (!_isGuest()) panel.appendChild(resetTabBtn);" in _JS
+    assert (
+        "if (!_isGuest() || name === BROWSER_PAGE) panel.appendChild(resetTabBtn);"
+        in _JS
+    )
     assert '_aiBlocked("ai") || _isGuest()) return;' in _fn(
         "_assignModel", "_armModelPick"
     )
+
+
+def test_browser_rows_never_reach_the_server():
+    """Accessibility rows are stored per browser, and both resets clear them."""
+    assert "if (s.key) continue;" in _fn("_save", "_markRejected")
+    tab_reset = _fn("_resetTab", "_resetAll")
+    assert tab_reset.index("_resetBrowserSettings()") < tab_reset.index("_reset(")
+    assert "_resetBrowserSettings()" in _fn("_resetAll", "_reloadAfterReset")
+    for start, end in (
+        ("_load", "_syncRevealBtn"),
+        ("_reloadAfterReset", "_clampToSetting"),
+    ):
+        assert "concat(_readBrowserSettings())" in _fn(start, end), start
 
 
 def test_reset_says_what_it_kept():

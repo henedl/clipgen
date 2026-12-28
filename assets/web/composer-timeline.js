@@ -356,7 +356,7 @@
         var x2 = tx(Math.max(m.end, m.start));
         var rw = Math.max(x2 - x1, 2);
         var y = lane.y + m._row * rowH;
-        ctx.fillStyle = hexToRgba(color, 0.55);
+        ctx.fillStyle = hexToRgba(color, tc.markAlpha);
         ctx.fillRect(x1, y, rw, rowH - 1);
         if (state.markerThumbnails && CO.drawMarkerThumbs) {
           CO.drawMarkerThumbs(ctx, m.key, m.start, m.end, x1, y, rw, rowH - 1, color);

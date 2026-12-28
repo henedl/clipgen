@@ -35,7 +35,7 @@
   }
 
   function fmtHue(hue, lightness, chroma, alpha) {
-    var l = lightness != null ? lightness : 0.7;
+    var l = lightness != null ? lightness : "var(--category-l)";
     var c = chroma != null ? chroma : 0.16;
     if (alpha == null || alpha >= 1) {
       return "oklch(" + l + " " + c + " " + hue + ")";
@@ -155,7 +155,7 @@
         // `e.color` overrides the oklch(hue) path; detector bars pin to `--color-task-*` tokens.
         bar.style.background = e.color
           ? "color-mix(in oklch, " + e.color + " " + Math.round(alpha * 100) + "%, transparent)"
-          : fmtHue(hue, 0.7, 0.16, alpha);
+          : fmtHue(hue, null, 0.16, alpha);
         bar.dataset.idx = idx;
         frag.appendChild(bar);
       });
