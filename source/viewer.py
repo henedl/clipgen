@@ -8,12 +8,14 @@ Timeline (--viewer / interactive 'viewer'), from viewer.html::
     { meta: {study, participant, generatedAt, clipgenVersion, repoUrl, mode,
       sourceSpreadsheet, sourceFileType, filmstripEnabled},
       artifacts: [{id, type, file, start, end, study, participant, category,
-      description, cellRow, cellCol, cellA1, annotations, sourceVideo}],
+      description, cellRow, cellCol, cellA1, annotations, sourceVideo,
+      thumbnail}],
       timeline: {duration, startOffset} }
 
 Artifact ``type`` is clip / screen / gif / reel (timeline events) or the
 non-timeline "attachment" types timelapse / heatmap / export, which carry
 start/end 0 — the viewer JS branches on type and gives those their own panel.
+``thumbnail`` is a clip's filmstrip as a data URL, set only in the exported page.
 
 Gallery (--gallery), from gallery.html::
 
@@ -28,8 +30,10 @@ deduplicating by id (newer wins), for Studio and standalone --viewer.
 """
 
 import base64
+import concurrent.futures
 import functools
 import json
+import math
 import re
 import threading
 from datetime import UTC, datetime
@@ -41,6 +45,7 @@ import config
 import files
 import manifest as manifest_io
 import utils
+import video
 
 # Mutable lists of records collected during an interactive session.
 INTERACTIVE_ARTIFACTS: list[dict[str, Any]] = []
@@ -438,6 +443,59 @@ def _generate_viewer_html(
     return out_path
 
 
+# Mirror viewer.css: the page's width and the height of a marker on each page.
+_TRACK_WIDTH = 1120
+_MARKER_HEIGHTS = {"viewer.html": 44, "timeline-viewer.html": 24}
+_STRIP_HEIGHT = 88
+_STRIP_MAX_FRAMES = 20
+
+
+def _clip_filmstrip(
+    artifact: dict[str, Any], timeline_seconds: float, marker_height: int
+) -> str:
+    """Return a data URL of evenly spaced frames filling the clip's marker, or ""."""
+    path = str(utils.resolve_output_path(artifact.get("file") or ""))
+    props = video.probe_video_properties(path)
+    if not props or not (props["duration"] and props["width"] and props["height"]):
+        return ""
+    aspect = props["width"] / props["height"]
+    span = (artifact.get("end") or 0) - (artifact.get("start") or 0)
+    marker_width = _TRACK_WIDTH * span / (timeline_seconds or 1)
+    fit = math.ceil(marker_width / (marker_height * aspect))
+    frames = min(_STRIP_MAX_FRAMES, max(1, fit))
+    strip = video.extract_sprite_sheet_bytes(
+        path,
+        props["duration"] / frames / 2,
+        props["duration"],
+        frames,
+        1,
+        frame_width=round(_STRIP_HEIGHT * aspect),
+        keyframes_only=True,
+    )
+    if not strip:
+        return ""
+    return "data:image/jpeg;base64," + base64.b64encode(strip).decode("ascii")
+
+
+def _add_filmstrips(data: dict[str, Any], marker_height: int) -> dict[str, Any]:
+    """Return *data* with a strip in each clip's ``thumbnail``.
+
+    Browsers can't read frames from a video on disk, so the page carries them.
+    The records are copied because the caller saves its own to the manifest.
+    """
+    seconds = data["timeline"]["duration"]
+
+    def fill(artifact: dict[str, Any]) -> dict[str, Any]:
+        if artifact.get("type") != "clip":
+            return artifact
+        return artifact | {
+            "thumbnail": _clip_filmstrip(artifact, seconds, marker_height)
+        }
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        return data | {"artifacts": list(pool.map(fill, data["artifacts"]))}
+
+
 def generate_timeline_viewer(
     data: dict[str, Any],
     *,
@@ -446,7 +504,7 @@ def generate_timeline_viewer(
 ) -> Path | None:
     """Create a per-run timeline viewer HTML file with inlined JS/CSS."""
     return _generate_viewer_html(
-        data,
+        _add_filmstrips(data, _MARKER_HEIGHTS[template_name]),
         template_name=template_name,
         js_name="viewer.js",
         css_name="viewer.css",

@@ -8,9 +8,8 @@
  *
  * Lazy thumbnails: clip cards request thumbnails as they scroll into view
  * via _thumbObserver / _thumbQueue, with results cached in _thumbCache for
- * the session. Filmstrip mode does the same with its own observer/queue, and
- * caches its multi-frame strips separately in _filmstripCache — the two image
- * formats (320x180 poster vs N-frame strip) must never share a cache key.
+ * the session. Filmstrip mode shows the strip the export saved in each clip's
+ * `thumbnail`, since a page opened from disk can't read frames from a video.
  */
 (function () {
   "use strict";
@@ -32,13 +31,8 @@
   var THUMB_CONCURRENCY = 3;
   var _thumbObserver = null;
   var _thumbCache = createBlobCache();
-  var _filmstripCache = createBlobCache();
 
   var _filmstripEnabled = false;
-  var _filmstripObserver = null;
-  var _filmstripThumbQueue = [];
-  var _filmstripThumbActive = 0;
-  var FILMSTRIP_CONCURRENCY = 4;
   var FILMSTRIP_STORAGE_KEY = "clipgen-viewer-filmstrip";
 
   var _cardScrub = null; // { mediaEl, videoEl, raf, audioKey, audioUrl }
@@ -421,15 +415,7 @@
   }
 
   function applyFilmstripMode() {
-    if (_filmstripObserver) { _filmstripObserver.disconnect(); _filmstripObserver = null; }
-    _filmstripThumbQueue = [];
-    _filmstripThumbActive = 0;
-
     var markers = qsa(".artifact-marker");
-    if (!markers.length) return;
-
-    var needsObserver = [];
-
     markers.forEach(function (m) {
       var id = m.dataset.id;
       var a = findArtifact(id);
@@ -451,168 +437,17 @@
         }
         m.classList.add("filmstrip-thumb");
         if (hasSev) m.classList.add("filmstrip-sev-border");
-      } else if (a.type === "clip") {
-        if (_filmstripCache.get(a.id)) {
-          m.style.backgroundImage = "url(" + _filmstripCache.get(a.id) + ")";
-          m.classList.add("filmstrip-thumb");
-          if (hasSev) m.classList.add("filmstrip-sev-border");
-        } else {
-          m.classList.add("filmstrip-loading");
-          if (hasSev) m.classList.add("filmstrip-sev-border");
-          needsObserver.push({ el: m, artifact: a });
-        }
+      } else if (a.type === "clip" && a.thumbnail) {
+        m.style.backgroundImage = "url(" + a.thumbnail + ")";
+        m.classList.add("filmstrip-thumb");
+        if (hasSev) m.classList.add("filmstrip-sev-border");
       }
     });
-
-    if (!needsObserver.length) return;
-
-    function enqueueMarker(item) {
-      _filmstripThumbQueue.push(item);
-      processFilmstripThumbQueue();
-    }
-
-    if (typeof IntersectionObserver !== "undefined") {
-      _filmstripObserver = new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          if (!entry.isIntersecting) return;
-          _filmstripObserver.unobserve(entry.target);
-          var id = entry.target.dataset.id;
-          var a = findArtifact(id);
-          if (a) enqueueMarker({ el: entry.target, artifact: a });
-        });
-      }, { rootMargin: "200px 0px" });
-      needsObserver.forEach(function (item) { _filmstripObserver.observe(item.el); });
-    } else {
-      needsObserver.forEach(enqueueMarker);
-    }
-  }
-
-  function generateFilmstripThumb(markerEl, artifact, callback) {
-    var STRIP_HEIGHT = 88;
-    var MIN_FRAMES = 2;
-    var MAX_FRAMES = 20;
-
-    var done = false;
-    var perFrameTimer = null;
-    function finish() {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      clearTimeout(perFrameTimer);
-      video.onerror = null;
-      video.onloadedmetadata = null;
-      video.onseeked = null;
-      callback();
-      try { video.src = ""; video.load(); } catch (_) {}
-    }
-
-    var video = document.createElement("video");
-    video.preload = "metadata";
-    video.muted = true;
-    video.playsInline = true;
-    video.src = artifact.file;
-
-    var timer = setTimeout(finish, 20000);
-
-    video.onerror = function () {
-      markerEl.classList.remove("filmstrip-loading");
-      finish();
-    };
-
-    video.onloadedmetadata = function () {
-      var dur = video.duration;
-      if (!dur || !isFinite(dur)) { markerEl.classList.remove("filmstrip-loading"); finish(); return; }
-
-      var aspect = (video.videoWidth / video.videoHeight) || (16 / 9);
-      var thumbW = Math.round(STRIP_HEIGHT * aspect);
-      var markerH = markerEl.offsetHeight || STRIP_HEIGHT;
-      var markerW = markerEl.offsetWidth || thumbW;
-      var displayThumbW = thumbW * markerH / STRIP_HEIGHT;
-      var numFrames = Math.min(MAX_FRAMES, Math.max(MIN_FRAMES, Math.ceil(markerW / displayThumbW)));
-
-      var canvas = document.createElement("canvas");
-      canvas.width = thumbW * numFrames;
-      canvas.height = STRIP_HEIGHT;
-      var ctx = canvas.getContext("2d");
-
-      var seekTimes = [];
-      for (var i = 0; i < numFrames; i++) {
-        // The clip file runs 0..dur; artifact.start is a source-video time.
-        var t = (dur * (i + 0.5)) / numFrames;
-        seekTimes.push(Math.min(Math.max(0, t), dur - 0.01));
-      }
-
-      var frameIndex = 0;
-      var seekGen = 0;
-
-      function captureAndAdvance() {
-        clearTimeout(perFrameTimer);
-        try { ctx.drawImage(video, frameIndex * thumbW, 0, thumbW, STRIP_HEIGHT); } catch (_) {}
-        frameIndex++;
-        if (frameIndex < seekTimes.length) {
-          seekToFrame(frameIndex);
-        } else {
-          video.onseeked = null;
-          canvas.toBlob(function (blob) {
-            if (!blob) { markerEl.classList.remove("filmstrip-loading"); finish(); return; }
-            applyFilmstripBg(markerEl, _filmstripCache.setBlob(artifact.id, blob));
-            finish();
-          }, "image/jpeg", 0.7);
-        }
-      }
-
-      function seekToFrame(idx) {
-        var gen = ++seekGen;
-        video.onseeked = function () {
-          if (gen !== seekGen) return;
-          captureAndAdvance();
-        };
-        perFrameTimer = setTimeout(function () {
-          if (gen !== seekGen) return;
-          captureAndAdvance();
-        }, 800);
-        video.currentTime = seekTimes[idx];
-      }
-
-      seekToFrame(0);
-    };
-  }
-
-  // Paints a finished strip onto a marker that is still waiting for it.
-  function applyFilmstripBg(markerEl, url) {
-    if (!_filmstripEnabled || !markerEl.classList.contains("filmstrip-loading")) return;
-    markerEl.style.backgroundImage = "url(" + url + ")";
-    markerEl.classList.remove("filmstrip-loading");
-    markerEl.classList.add("filmstrip-thumb");
-  }
-
-  function processFilmstripThumbQueue() {
-    while (_filmstripThumbActive < FILMSTRIP_CONCURRENCY && _filmstripThumbQueue.length) {
-      var item = _filmstripThumbQueue.shift();
-      if (_filmstripCache.get(item.artifact.id)) {
-        applyFilmstripBg(item.el, _filmstripCache.get(item.artifact.id));
-        continue;
-      }
-      _filmstripThumbActive++;
-      try {
-        generateFilmstripThumb(item.el, item.artifact, function () {
-          _filmstripThumbActive--;
-          processFilmstripThumbQueue();
-        });
-      } catch (_) {
-        item.el.classList.remove("filmstrip-loading");
-        _filmstripThumbActive--;
-      }
-    }
   }
 
   function removeFilmstripMode() {
-    if (_filmstripObserver) { _filmstripObserver.disconnect(); _filmstripObserver = null; }
-    _filmstripThumbQueue = [];
-    _filmstripThumbActive = 0;
-
-    qsa(".artifact-marker.filmstrip-thumb, .artifact-marker.filmstrip-loading").forEach(function (m) {
-      m.classList.remove("filmstrip-thumb", "filmstrip-sev-border", "filmstrip-loading");
+    qsa(".artifact-marker.filmstrip-thumb").forEach(function (m) {
+      m.classList.remove("filmstrip-thumb", "filmstrip-sev-border");
       m.style.backgroundImage = "";
       m.textContent = "";
     });
