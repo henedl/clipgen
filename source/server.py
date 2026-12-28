@@ -869,7 +869,16 @@ def _withheld_note(items: list[dict[str, Any]]) -> str:
         str(i.get("participant") or "")
         for i in items
         if i.get("source") == "transcript"
+        or (i.get("event_type") and not _shown_title(i, i["event_type"]))
     )
+
+
+def _shown_title(item: dict[str, Any], title: str) -> str:
+    """The item's title; empty when it quotes a line redaction has not checked."""
+    import transcripts
+
+    read = transcripts.title_reader(transcripts.load_transcripts_manifest())
+    return read(title, str(item.get("participant") or ""))
 
 
 def _process_intake_item(
@@ -893,9 +902,12 @@ def _process_intake_item(
     participant = item.get("participant", "")
     start = float(item.get("start", 0))
     end = float(item.get("end", 0))
-    event_type = item.get("event_type", "")
     event_ids = item.get("event_ids", [])
     source = item.get("source", "screenspace")
+    event_type = item.get("event_type", "")
+    if event_type:
+        # A Composer cut can be named after a transcript line.
+        event_type = _shown_title(item, event_type) or source
     mark_ids = item.get("mark_ids", [])
     # A MindNode document may hold several trees, so an item can name its own study.
     study = str(item.get("study") or "") or study
@@ -2425,6 +2437,8 @@ def build_segment_reel(
     for seg in segments:
         participant = seg.get("participant", "")
         text = (seg.get("event_type") or seg.get("desc") or "").strip()
+        if text and not seg.get("row"):
+            text = _shown_title(seg, text) or seg.get("source") or "transcript"
         link = {k: seg[k] for k in ("source", "event_ids", "mark_ids") if seg.get(k)}
         if seg.get("row"):
             link["cellRow"] = seg["row"]

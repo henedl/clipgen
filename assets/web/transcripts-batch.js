@@ -135,7 +135,8 @@
         if (!data) return;
         if (data.token) job.token = data.token; // echoed by Stop to scope the cancel
         if (data.done) sawDone = true;
-        if (data.notice || data.error) job.reason = data.notice || data.error;
+        if (data.notice) job.notice = data.notice;
+        if (data.error) job.error = data.error;
         if (cfg.onLine) cfg.onLine(data, job);
         // Header and trailing sentinel lines have no index; they stay out of the tally.
         if (typeof data.index !== "number") return;
@@ -275,9 +276,11 @@
     };
   }
 
-  // The last line's reason: why a file failed or lost its text.
+  // Why a file failed, then whose transcript text was left out.
   function _reasonSuffix(job) {
-    return job.reason ? ". " + job.reason : "";
+    return [job.error, job.notice].filter(Boolean).map(function (reason) {
+      return ". " + reason.replace(/\.$/, "");
+    }).join("");
   }
 
   function _clipMarksToast(kind, job, err) {

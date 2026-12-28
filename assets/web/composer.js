@@ -1357,10 +1357,12 @@
     });
     var done = 0;
     var failed = 0;
+    var notice = "";
 
     function handleLine(line) {
       var data;
       try { data = JSON.parse(line); } catch (_) { return; }
+      if (data && data.notice) notice = ". " + data.notice;
       if (!data || typeof data.index !== "number") return;
       var cut = cuts[data.index];
       if (cut) cut._genStatus = data.ok ? "ok" : "fail";
@@ -1379,8 +1381,8 @@
       updateGenerateButton();
       renderCutList();
       if (message) showToast(message);
-      else if (failed) showToast((done - failed) + " clip(s) generated, " + failed + " failed");
-      else showToast(done + " clip(s) generated");
+      else if (failed) showToast((done - failed) + " clip(s) generated, " + failed + " failed" + notice);
+      else showToast(done + " clip(s) generated" + notice);
     }
 
     _generateAbort = new AbortController();

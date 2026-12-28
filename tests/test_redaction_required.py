@@ -189,6 +189,62 @@ def test_viewer_hides_text_saved_before(study, monkeypatch, state):
     assert record["transcriptText"] == LINE
 
 
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("title", [LINE, "Ana met…", f"{LINE} And then he left…"])
+def test_viewer_hides_quoted_titles(study, monkeypatch, state, title):
+    """Clips of marked lines and Composer cuts are named after the line."""
+    _save(monkeypatch, state)
+    clip = {"participant": "P01", "description": title, "intake_label": title}
+    reel = {"components": [{"participant": "P01", "description": title}]}
+    typed = {"participant": "P01", "description": "Erik's checkout", "cellRow": 4}
+    shown = transcripts.redact_saved_records([clip, reel, typed])
+    assert _names(shown[:2]) is (state == "off")
+    assert ("GIVEN_NAME_1" in str(shown[:2])) is (state == "checked")
+    assert shown[2] == typed
+    assert clip["description"] == title
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_composer_cut_named_after_line(study, monkeypatch, state):
+    _save(monkeypatch, state)
+    app = Flask(__name__)
+    app.register_blueprint(server.studio_bp, url_prefix="/studio")
+    cut = {"participant": "P01", "start": 1, "end": 4, "source": "composer"}
+    items = [cut | {"event_type": LINE}, cut | {"event_type": "Erik's checkout"}]
+    lines = [
+        json.loads(line)
+        for line in app.test_client()
+        .post("/studio/api/generate-intake", json={"items": items})
+        .get_data(as_text=True)
+        .splitlines()
+    ]
+    made = {line["index"]: line["artifact"] for line in lines if "index" in line}
+    assert _names(made[0]) is (state == "off")
+    assert made[1]["description"] == "Erik's checkout"
+    notice = " ".join(line.get("notice", "") for line in lines)
+    assert ("left out for P01" in notice) is (state == "unchecked")
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_reel_card_named_after_line(study, monkeypatch, state):
+    _save(monkeypatch, state)
+    built: list[Any] = []
+    monkeypatch.setattr(
+        server, "_build_reel", lambda clips, *_a, **_k: built.extend(clips)
+    )
+    segment = {"participant": "P01", "start": 1, "end": 4, "source": "composer"}
+    server.build_segment_reel([segment | {"desc": LINE}], lambda _e: None, None, None)
+    assert _names([built[0]["desc"], built[0]["card_text"]]) is (state == "off")
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_exported_comment_on_named_cut(study, monkeypatch, state):
+    _save(monkeypatch, state)
+    target = {"kind": "composer-cut", "id": "c1", "participant": "P01", "name": LINE}
+    rows = data_export.build_comments({"items": [{"id": "x", "target": target}]})
+    assert _names(rows[0]["quote"]) is (state == "off")
+
+
 # ---- Command line ----
 
 

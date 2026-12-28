@@ -1956,6 +1956,47 @@ def left_out_note(errors: dict[str, str]) -> str:
     return f"Transcript text left out for {', '.join(errors)}. {' '.join(fixes)}"
 
 
+def _quotes(title: str, line: str) -> bool:
+    """True when *title* is *line*, its cut-off start, or begins with all of it."""
+    named, said = (" ".join(re.findall(r"\w+", t.casefold())) for t in (title, line))
+    if not named or not said:
+        return False
+    cut_off = title.endswith("…") and said.startswith(named)
+    return cut_off or f"{named} ".startswith(f"{said} ")
+
+
+def title_reader(manifest: dict[str, Any]) -> Callable[[str, str], str]:
+    """Return ``read(title, participant)``: a clip title as a file may show it.
+
+    Composer cuts and clips of marked lines are named after the line they quote.
+    Such a title gets placeholders, or is empty when redaction has not checked it.
+    Any other title is one a person typed, and stays.
+    """
+    lines: dict[str, list[tuple[str, str, str]]] = {}
+
+    def read(title: str, participant: str) -> str:
+        entry = (manifest.get("source_transcripts") or {}).get(participant) or {}
+        if not title or not redact.entry_wanted(entry):
+            return title
+        if participant not in lines:
+            raw = [seg["text"] for seg in entry.get("segments") or []]
+            corrected = apply_corrections(
+                entry.get("segments") or [], manifest.get("corrections") or []
+            )
+            texts = [seg["text"] for seg in corrected]
+            shown = redact.entry_texts(entry, texts, manifest.get("redact_terms") or [])
+            lines[participant] = list(zip(raw, texts, shown, strict=True))
+        for raw_text, text, shown_text in lines[participant]:
+            if _quotes(title, raw_text) or _quotes(title, text):
+                if redaction_error(entry, participant):
+                    return ""
+                line = shown_text.strip()
+                return line if len(line) <= 80 else line[:77] + "…"
+        return title
+
+    return read
+
+
 def redact_saved_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Copies of clip and reel records, holding only text a file may show now.
 
@@ -1966,7 +2007,26 @@ def redact_saved_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     hidden: dict[str, dict[str, str]] = {}
     errors: dict[str, str] = {}
     shown: list[dict[str, Any]] = []
+    read_title = title_reader(manifest)
+
+    def retitle(part: dict[str, Any]) -> dict[str, Any]:
+        # Sheet observations and mark labels are typed, never quoted.
+        if (part.get("cellRow") or 0) > 0 or part.get("transcriptLabel"):
+            return part
+        pid = part.get("participant", "")
+        titles = {k: part[k] for k in ("description", "intake_label") if part.get(k)}
+        for key, title in titles.items():
+            titles[key] = read_title(title, pid)
+            if not titles[key]:
+                titles[key] = "transcript"
+                errors.update(redaction_errors([pid], stored))
+        return {**part, **titles}
+
     for record in records:
+        if components := record.get("components"):
+            record = {**record, "components": [retitle(c) for c in components]}
+        else:
+            record = retitle(record)
         text = {k: record[k] for k in ("transcript", "transcriptText") if k in record}
         if not text:
             shown.append(record)

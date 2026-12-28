@@ -255,11 +255,14 @@ def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     Bodies and quotes get the participant's placeholders, as on screen: a
     comment is free text written by someone who saw the real names.
     """
+    from transcripts import title_reader  # a layer above this module
+
     items = [c for c in (manifest.get("items") or []) if isinstance(c, dict)]
     transcripts = manifest_io.load_manifest_section("transcripts")
     transcripts = transcripts if isinstance(transcripts, dict) else {}
     source = transcripts.get("source_transcripts") or {}
     withheld = _withheld(source)
+    read_title = title_reader(transcripts)
     corrections = _corrections(transcripts)
     terms = list(transcripts.get("redact_terms") or [])
     placeholders_by_pid: dict[str, dict[str, str]] = {}
@@ -298,7 +301,10 @@ def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
                 "x": utils.sanitize_floats(target.get("x", "")),
                 "y": utils.sanitize_floats(target.get("y", "")),
                 "quote": redact.scrub_text(
-                    str(target.get("quote") or target.get("name") or ""), hidden
+                    read_title(
+                        str(target.get("quote") or target.get("name") or ""), pid
+                    ),
+                    hidden,
                 ),
                 "thread": comment.get("root", ""),
                 "id": comment.get("id", ""),
