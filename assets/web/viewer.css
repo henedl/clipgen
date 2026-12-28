@@ -122,6 +122,18 @@
 html:not([data-motion="reduce"]) .artifact-marker > .cg-loop-still { display: none; }
 html[data-motion="reduce"] .artifact-marker.gif { background-image: none !important; }
 
+/* WebM can't be a background, so the marker holds the video. */
+.artifact-marker > .cg-loop,
+.artifact-marker video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left center;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.artifact-marker .cg-loop-btn { display: none; }
+
 .artifact-marker.filmstrip-thumb.filmstrip-sev-border {
   border-bottom-width: 3px;
 }

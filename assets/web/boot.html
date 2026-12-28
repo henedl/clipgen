@@ -43,6 +43,12 @@
     if (motion === "on" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       document.documentElement.setAttribute("data-motion", "reduce");
     }
+    // Mirrors utils.js applyCvd.
+    try {
+      if (window.localStorage.getItem("clipgen-cvd") === "on") {
+        document.documentElement.setAttribute("data-cvd", "on");
+      }
+    } catch (e) {}
   })();
 </script>
 <style>
