@@ -75,7 +75,7 @@ var loopPreview = function (media) { return media; };
 var lazyLoopVideo = function (src) { return { tag: "video", src: src }; };
 var isVideoLoop = function (file) { return /\.webm$/.test(file); };
 var formatTime = String, markerTypeClass = String;
-var _ensureArtifactListDelegation = String, initClipThumbnails = String;
+var _ensureArtifactListDelegation = String;
 var orderedArtifactsForList = function () {
   return ["a.gif", "b.webp", "c.webm"].map(function (file) {
     return { type: "gif", file: file };

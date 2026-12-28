@@ -122,7 +122,7 @@ def test_viewer_renders_reels_from_data():
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs real ffmpeg")
-def test_export_carries_clip_filmstrips(tmp_path, monkeypatch):
+def test_export_carries_clip_images(tmp_path, monkeypatch):
     # A page opened from disk can't read frames from a video, so the export must.
     monkeypatch.setattr(utils, "get_effective_output_dir", lambda: tmp_path)
     source = "testsrc2=s=320x180:r=10:d=2"
@@ -131,23 +131,31 @@ def test_export_carries_clip_filmstrips(tmp_path, monkeypatch):
     clip = {"id": "a", "type": "clip", "file": "a.mp4", "start": 0, "end": 2}
     short = clip | {"id": "b", "end": 0.1}
     missing = clip | {"id": "c", "file": "gone.mp4"}
-
     data = viewer.finalize_timeline_data([clip, short, missing])
-    out_path = viewer.generate_timeline_viewer(data)
-    assert out_path is not None
 
-    html = out_path.read_text(encoding="utf-8")
-    payload = html.split("window.CLIPGEN_DATA=", 1)[1].split(";</script>", 1)[0]
-    strips = [a["thumbnail"] for a in json.loads(payload)["artifacts"]]
-    widths = []
-    for strip in strips[:2]:
-        head, encoded = strip.split(",", 1)
-        assert head == "data:image/jpeg;base64"
-        image = Image.open(io.BytesIO(base64.b64decode(encoded)))
-        assert image.height == 88
-        widths.append(image.width // 156)
-    # The long clip fills the track; the short one needs a single frame.
-    assert widths == [14, 1]
-    assert strips[2] == ""
+    def image_sizes(template_name):
+        out_path = viewer.generate_timeline_viewer(data, template_name=template_name)
+        assert out_path is not None
+        html = out_path.read_text(encoding="utf-8")
+        payload = html.split("window.CLIPGEN_DATA=", 1)[1].split(";</script>", 1)[0]
+        sizes = []
+        for artifact in json.loads(payload)["artifacts"]:
+            urls = {k: artifact[k] for k in ("thumbnail", "filmstrip") if k in artifact}
+            sizes.append({k: _image_size(url) for k, url in urls.items()})
+        return sizes
+
+    # The long clip's marker needs 14 frames; the short one's shows the card image.
+    card = (612, 344)
+    strip = {"thumbnail": card, "filmstrip": (2192, 88)}
+    assert image_sizes("viewer.html") == [strip, {"thumbnail": card}, {}]
+    # This page has no cards.
+    rows = image_sizes("timeline-viewer.html")
+    assert [list(row) for row in rows] == [["filmstrip"], ["filmstrip"], []]
     # The caller saves its own records to the manifest, so they stay as they were.
     assert "thumbnail" not in clip
+
+
+def _image_size(url):
+    head, encoded = url.split(",", 1)
+    assert head == "data:image/webp;base64"
+    return Image.open(io.BytesIO(base64.b64decode(encoded))).size
