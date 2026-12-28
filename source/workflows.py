@@ -311,14 +311,19 @@ def _exec_transcribe(
         }
     if error := transcripts.missing_model_error(model_name):
         raise transcripts.WhisperModelError(error)
-    manifest = transcripts.load_transcripts_manifest()
-    saved = manifest["source_transcripts"].get(participant) or {}
-    switch = {"redaction": saved.get("redaction")}
-    if error := transcripts.redaction_error(switch, participant):
-        raise RuntimeError(error)
+
+    def load_manifest() -> dict[str, Any]:
+        """The saved manifest, once redaction can run or isn't wanted."""
+        manifest = transcripts.load_transcripts_manifest()
+        saved = manifest["source_transcripts"].get(participant) or {}
+        switch = {"redaction": saved.get("redaction")}
+        if error := transcripts.redaction_error(switch, participant):
+            raise RuntimeError(error)
+        return manifest
+
     result = transcripts.transcribe_source(
         paths,
-        manifest,
+        load_manifest(),
         model_name=model_name,
         language=lang,
         cancel_flag=ctx.cancel_flag,
@@ -330,11 +335,8 @@ def _exec_transcribe(
         transcripts.label_speakers(
             paths, result["segments"], None, cancel_flag=ctx.cancel_flag
         )
-    # Again: a setting may have changed while Whisper ran.
-    if error := transcripts.redaction_error(switch, participant):
-        raise RuntimeError(error)
-    # Later nodes only ever see this text.
-    result = pipeline.redact_fresh(manifest, participant, result)
+    # Read again: the switch may have changed. Later nodes only see this text.
+    result = pipeline.redact_fresh(load_manifest(), participant, result)
     transcript_val = dict(result)
     transcript_val["source"] = src
     return {

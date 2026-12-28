@@ -894,6 +894,8 @@ def _transcribe_segments(
             if config.TRANSCRIBE_SPEAKERS and fresh and fresh["segments"]:
                 transcripts.label_speakers(paths, fresh["segments"], None)
             if fresh:
+                # Read again: the participant's switch may have changed meanwhile.
+                manifest = transcripts.load_transcripts_manifest()
                 fresh = redact_fresh(manifest, participant, fresh)
             transcript_cache[base_video] = fresh
     full_transcript = transcript_cache[base_video]

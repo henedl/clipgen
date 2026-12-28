@@ -279,6 +279,11 @@ def _active_tasks(kind: str, pid: str | None = None) -> list[dict[str, Any]]:
     ]
 
 
+def redact_active(pid: str) -> bool:
+    """True while a Redact pass for *pid* is queued or running."""
+    return bool(_active_tasks("redact", pid))
+
+
 def work_active() -> bool:
     """True while a transcript task, thinking agent or video batch is live."""
     live = (transcripts.TASK_STATUS_QUEUED, transcripts.TASK_STATUS_RUNNING)

@@ -493,11 +493,12 @@ class WorkflowRunner:
         seed_results: dict[str, dict[str, Any]] | None = None,
         seed_note: str = "",
         sample_window: float = 0.0,
-        redaction: int | None = None,
+        redaction_mark: Callable[[], int | None] = lambda: None,
     ) -> None:
         self.run_id = run_id
         # Set while redaction is on; see workflows_server._redaction_mark.
-        self.redaction = redaction
+        self._redaction_mark = redaction_mark
+        self.redaction = redaction_mark()
         self.blueprint_id = str(blueprint.get("id", "") or "")
         # >0 bounds every unwired detector timeRange to the first N seconds; wired
         # ranges untouched.
@@ -581,6 +582,9 @@ class WorkflowRunner:
     ) -> None:
         """Store a node's result, persist its sidecar, and mark it finished."""
         node_id = node["id"]
+        # Redaction changed mid-run: Resume must not trust these results.
+        if self.redaction is not None and self._redaction_mark() != self.redaction:
+            self.redaction = None
         with self._lock:
             self._results[node_id] = result
         # Sidecars outlive this runner (resume, inspector); only "written" means one exists.

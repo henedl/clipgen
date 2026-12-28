@@ -15,6 +15,7 @@ import llm_client
 import redact
 import thinking_agents
 import transcripts
+import transcripts_server
 import video
 import workflows
 import workflows_server
@@ -280,6 +281,41 @@ def test_ai_turned_off_during_transcription_fails(study, monkeypatch):
     assert runner.node_states["transcribe"]["status"] == "failed"
 
 
+def _switch_during_whisper(monkeypatch, **block):
+    """Save a redaction choice for P01 while Whisper runs."""
+    whisper = transcripts.transcribe_video
+
+    def transcribe(path, **kwargs):
+        transcripts.save_transcripts_manifest({"P01": {"redaction": block}}, [])
+        return whisper(path, **kwargs)
+
+    monkeypatch.setattr(transcripts, "transcribe_video", transcribe)
+
+
+def test_switch_turned_on_during_transcription_applies(study, monkeypatch):
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", False)
+    _switch_during_whisper(monkeypatch, enabled=True)
+    runner = _run([_node("transcribe")], [_TRANSCRIBE])
+    _check(json.dumps(runner._results["transcribe"]["segments"]["segments"]), True)
+
+
+def test_switch_turned_on_without_the_model_fails(study, monkeypatch):
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", False)
+    monkeypatch.setattr(redact, "is_redact_model_available", lambda: False)
+    _switch_during_whisper(monkeypatch, enabled=True)
+    runner = _run([_node("transcribe")], [_TRANSCRIBE])
+    assert runner.node_states["transcribe"]["status"] == "failed"
+
+
+def test_switch_turned_on_while_a_clip_is_transcribed(study, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", False)
+    monkeypatch.setattr(config, "TRANSCRIBE_FORMAT", "md")
+    _switch_during_whisper(monkeypatch, enabled=True)
+    _run(*_SAVED_TEXT_GRAPHS["make_clips"])
+    (written,) = tmp_path.glob("*.md")
+    _check(written.read_text(encoding="utf-8"), True)
+
+
 def test_missing_model_is_fine_while_off(study, monkeypatch):
     monkeypatch.setattr(config, "TRANSCRIBE_REDACT", False)
     monkeypatch.setattr(redact, "is_redact_model_available", lambda: False)
@@ -369,25 +405,23 @@ def test_clips_without_a_saved_transcript(study, monkeypatch, fmt):
 # ---- Resume and triggers ----
 
 
-def test_resume_reuses_only_results_redacted_the_same_way(study, monkeypatch):
-    """Turning redaction on, or adding a term, runs everything again."""
-    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", False)
+@pytest.fixture
+def resume(study):
+    """Run a Transcribe graph through the API; pass a run id to resume it."""
+    wire = {"from": "v", "fromPort": "video", "to": "transcribe", "toPort": "video"}
+    source = {"id": "v", "type": "video_source", "params": {"participant": "P01"}}
     blueprint = {
         "id": "bp",
-        "nodes": [
-            {"id": "v", "type": "video_source", "params": {"participant": "P01"}},
-            _node("transcribe"),
-        ],
-        "edges": [{"from": "v", "fromPort": "video", "to": "transcribe"}],
+        "nodes": [source, _node("transcribe")],
+        "edges": [wire],
     }
-    blueprint["edges"][0]["toPort"] = "video"
     workflows_server._manifest["blueprints"].append(blueprint)
     app = pytest.importorskip("flask").Flask(__name__)
     app.register_blueprint(workflows_server.workflows_bp, url_prefix="/workflows")
     client = app.test_client()
 
-    def run(resume=""):
-        body = {"blueprintId": "bp", "resumeFromRunId": resume}
+    def run(prior=""):
+        body = {"blueprintId": "bp", "resumeFromRunId": prior}
         data = client.post("/workflows/api/runs", json=body).get_json()
         for thread in threading.enumerate():
             if thread.name == f"workflow-{data['run']['id']}":
@@ -396,53 +430,125 @@ def test_resume_reuses_only_results_redacted_the_same_way(study, monkeypatch):
         assert done["status"] == "completed", done
         return done, data
 
-    first, _ = run()
+    return run
+
+
+def test_resume_reuses_only_results_redacted_the_same_way(study, monkeypatch, resume):
+    """Turning redaction on, or adding a term, runs everything again."""
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", False)
+    first, _ = resume()
     assert first["redaction"] is None
-    run(first["id"])
+    resume(first["id"])
     assert len(study) == 1  # reused while off
 
     monkeypatch.setattr(config, "TRANSCRIBE_REDACT", True)
-    second, data = run(first["id"])
+    second, data = resume(first["id"])
     assert len(study) == 2
     assert second["redaction"] is not None
     assert "Redaction" in data["notice"]
-    _, data = run(second["id"])
+    _, data = resume(second["id"])
     assert len(study) == 2  # both runs redacted the same way
     assert "notice" not in data
 
     transcripts.save_transcripts_manifest({}, [], redact_terms=["Lund"])
-    run(second["id"])
+    resume(second["id"])
     assert len(study) == 3
 
 
-def test_transcript_trigger_waits_for_the_redact_pass(study, monkeypatch):
+def _choose(pid="P01", **block):
+    transcripts.save_transcripts_manifest({pid: {"redaction": block}}, [])
+
+
+def test_resume_after_a_participant_switch(study, resume):
+    """The setting is on throughout; only P01's switch moves."""
+    _choose(enabled=False)
+    first, _ = resume()
+    assert first["redaction"] is None  # no "Redaction on" over original text
+    _choose(enabled=True)
+    second, data = resume(first["id"])
+    assert len(study) == 2
+    assert "notice" in data
+    assert second["redaction"] is not None
+
+
+def test_resume_after_hiding_a_restored_word(study, resume):
+    ana = {"label": "GIVEN_NAME", "key": "ana"}
+    _choose(enabled=True, excluded=[ana])
+    first, _ = resume()
+    _choose(enabled=True, excluded=[])
+    second, _ = resume(first["id"])
+    assert len(study) == 2
+    _choose("P02", enabled=True, excluded=[ana])
+    resume(second["id"])
+    assert len(study) == 2  # another participant's choice changes nothing here
+
+
+def test_resume_after_a_switch_off_during_the_run(study, monkeypatch, resume):
+    """A run that started redacted may still hold original text."""
+    whisper = transcripts.transcribe_video
+    _switch_during_whisper(monkeypatch, enabled=False)
+    first, _ = resume()
+    assert first["redaction"] is None
+    monkeypatch.setattr(transcripts, "transcribe_video", whisper)
+    _choose(enabled=True)
+    resume(first["id"])
+    assert len(study) == 2
+
+
+@pytest.mark.parametrize(
+    "node", [_node("sheet_selection"), _node("data_export", include_friction=True)]
+)
+def test_study_wide_nodes_watch_every_participant(study, node):
+    blueprint = {"nodes": [node]}
+    marks = set()
+    for enabled in (True, False):
+        _choose("P02", enabled=enabled)
+        marks.add(workflows_server._redaction_mark(blueprint))
+    assert len(marks) == 2
+
+
+@pytest.fixture
+def trigger(study, monkeypatch):
+    """Poll the transcript trigger; returns (poll, fired pids, active passes)."""
     fired: list[str] = []
+    passes: list[dict[str, str]] = []
     monkeypatch.setattr(
         workflows_server, "_maybe_fire_trigger", lambda pid, _type: fired.append(pid)
     )
-    monkeypatch.setattr(workflows_server, "_watch_transcript_baseline", {})
-    monkeypatch.setattr(workflows_server, "_watch_memo", {})
-    poll = workflows_server._poll_transcript_completions
+    monkeypatch.setattr(
+        transcripts_server, "_active_tasks", lambda _kind, _pid=None: passes
+    )
+    for name in ("_watch_transcript_baseline", "_watch_unchecked", "_watch_memo"):
+        monkeypatch.setattr(workflows_server, name, {})
+    return workflows_server._poll_transcript_completions, fired, passes
 
-    _save_transcript(transcribed_at="2026-01-01T00:00:00+00:00")
+
+_DONE_AT = "2026-01-01T00:00:00+00:00"
+
+
+def test_transcript_trigger_waits_for_the_redact_pass(trigger):
+    poll, fired, passes = trigger
+    _save_transcript(transcribed_at=_DONE_AT)
+    poll()  # saved, but the pass is not queued yet
+    passes.append({"participant": "P01"})
     poll()
     poll()
+    passes.clear()
+    poll()  # finished, but its result is not saved yet
     assert fired == []
-    _save_transcript(checked=True, transcribed_at="2026-01-01T00:00:00+00:00")
+    _save_transcript(checked=True, transcribed_at=_DONE_AT)
     poll()
     poll()
     assert fired == ["P01"]
 
 
-def test_transcript_trigger_fires_when_redact_cannot_run(study, monkeypatch):
-    """The node then shows why it stopped."""
-    fired: list[str] = []
-    monkeypatch.setattr(
-        workflows_server, "_maybe_fire_trigger", lambda pid, _type: fired.append(pid)
-    )
-    monkeypatch.setattr(workflows_server, "_watch_transcript_baseline", {})
-    monkeypatch.setattr(workflows_server, "_watch_memo", {})
-    monkeypatch.setattr(redact, "is_redact_model_available", lambda: False)
-    _save_transcript(transcribed_at="2026-01-01T00:00:00+00:00")
-    workflows_server._poll_transcript_completions()
+def test_transcript_trigger_fires_when_no_pass_is_coming(trigger):
+    """Stopped, failed or never queued: the node then shows why it stopped."""
+    poll, fired, passes = trigger
+    passes.append({"participant": "P01"})
+    _save_transcript(transcribed_at=_DONE_AT)
+    poll()
+    passes.clear()
+    for _ in range(3):
+        poll()
     assert fired == ["P01"]
