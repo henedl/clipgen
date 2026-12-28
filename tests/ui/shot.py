@@ -101,6 +101,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="System contrast to simulate; 'more' boots the page in High contrast.",
     )
     parser.add_argument(
+        "--text-size",
+        choices=("large", "larger", "largest"),
+        default="",
+        help="Boot the page with this Text size choice stored.",
+    )
+    parser.add_argument(
         "--state",
         help="Drive into one UI state before capturing, e.g. settings, "
         "cheatsheet, palette, start, tab:map, tool:color. Pass an unknown name "
@@ -483,6 +489,7 @@ def main(argv: list[str] | None = None) -> int:
             viewport=viewport,
             theme=args.theme,
             contrast=args.contrast,
+            text_size=args.text_size,
             full_chromium=args.full_chromium,
             input_dir=args.input_dir,
             output_dir=args.output_dir,

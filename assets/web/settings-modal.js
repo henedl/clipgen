@@ -33,6 +33,14 @@
       optionLabels: { system: "Follow system", on: "On", off: "Off" },
       default: "system",
     },
+    {
+      name: "TEXT_SIZE", key: TEXT_SIZE_STORAGE_KEY, apply: applyTextSize,
+      tab: BROWSER_PAGE, group: "Vision", type: "select", label: "Text size",
+      description: "Larger text and spacing on every page.",
+      options: ["default", "large", "larger", "largest"],
+      optionLabels: { default: "Default", large: "Large", larger: "Larger", largest: "Largest" },
+      default: "default",
+    },
   ];
   // A tab the list above does not know still gets a page.
   var OTHER_SECTION = "More";

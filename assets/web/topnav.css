@@ -129,12 +129,12 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   padding: 0 6px;
   color: var(--fg);
   text-decoration: none;
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 500;
   letter-spacing: -0.01em;
 }
 .topnav-brand .brand-mark {
-  font-size: 18px;
+  font-size: var(--text-lg);
   margin-right: 0;
 }
 .topnav-brand:hover {
@@ -148,7 +148,7 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   align-items: center;
   height: 100%;
   padding: 0 2px;
-  font-size: 14px;
+  font-size: var(--text-base);
   color: var(--fg-muted);
   text-decoration: none;
   border-bottom: 1px solid transparent;
@@ -170,19 +170,19 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   align-items: center;
   justify-content: center;
   white-space: nowrap;
-  height: 30px;
+  height: 1.875rem;
   padding: 0 10px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 5px;
   color: var(--fg-muted);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   cursor: pointer;
   transition: background-color var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast), transform var(--duration-instant);
 }
 .topnav-icon-btn {
-  width: 30px;
+  width: 1.875rem;
   padding: 0;
 }
 .topnav-icon-btn:hover,
@@ -227,15 +227,15 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
 
 .topnav-icon {
   display: inline-block;
-  width: 15px;
-  height: 15px;
+  width: 0.9375rem;
+  height: 0.9375rem;
   background-color: currentColor;
 }
 
 /* Caret on the trigger */
 .topnav-qa-caret {
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   mask-image: url("icons/chevron-down.svg");
   -webkit-mask-image: url("icons/chevron-down.svg");
   transition: transform var(--duration-fast);
@@ -247,7 +247,7 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
 /* Divider between qa trigger and icon buttons */
 .topnav-divider {
   width: 1px;
-  height: 20px;
+  height: 1.25rem;
   background: var(--border);
   margin: 0 4px;
 }
@@ -255,8 +255,8 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
 /* Compact TopNav theme button; the sun/moon icons live in tokens.css. */
 .topnav-right #themeToggle {
   position: relative;
-  width: 30px;
-  height: 30px;
+  width: 1.875rem;
+  height: 1.875rem;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -295,12 +295,12 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
   /* Shrink-to-fit against a narrow trigger pins the panel at min-width and wraps
      any label longer than it; size to the longest label instead. */
   width: max-content;
-  min-width: 240px;
-  max-width: 360px;
+  min-width: 15rem;
+  max-width: 22.5rem;
   padding: var(--space-1-5);
   display: flex;
   flex-direction: column;
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   /* Closed state stays in the tree so open and close can both transition. */
   visibility: hidden;
   opacity: 0;
@@ -390,11 +390,29 @@ html[data-desktop-chrome="macos"][data-desktop-fullscreen] .topnav-left {
 
 .topnav-qa-header {
   padding: 8px 10px 4px;
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--fg-faint);
   font-weight: 500;
+}
+
+/* ---- Text size ----
+ * Larger text drops spacing, then labels, before the bar overflows. */
+
+.topnav {
+  container: topnav / inline-size;
+}
+@container topnav (max-width: 60rem) {
+  html[data-text-size] .topnav-center { gap: var(--space-3); }
+  html[data-text-size] .topnav-brand > :last-child { display: none; }
+  html[data-text-size] .topnav-right { padding-left: var(--space-1-5); }
+}
+@container topnav (max-width: 48rem) {
+  html[data-text-size] .topnav-qa-trigger > :first-child,
+  html[data-text-size] .topnav-brand { display: none; }
+  html[data-text-size] .topnav-center { gap: var(--space-2); }
+  html[data-text-size] .topnav-tab { font-size: var(--text-xs); }
 }
 
 @media (prefers-reduced-motion: reduce) {

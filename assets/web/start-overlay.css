@@ -54,8 +54,8 @@
 
 .start-panel {
   position: relative;
-  width: min(1180px, 96vw);
-  height: min(780px, 94vh);
+  width: min(73.75rem, 96vw);
+  height: min(48.75rem, 94vh);
   display: grid;
   grid-template-columns: 440px minmax(0, 1fr);
   overflow: hidden;
@@ -83,14 +83,14 @@
 
 .start-overlay .so-icon {
   display: inline-block;
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
   background-color: currentColor;
   flex-shrink: 0;
 }
 
-.start-overlay .so-icon--xs { width: 11px; height: 11px; }
-.start-overlay .so-icon--sm { width: 13px; height: 13px; }
+.start-overlay .so-icon--xs { width: 0.6875rem; height: 0.6875rem; }
+.start-overlay .so-icon--sm { width: 0.8125rem; height: 0.8125rem; }
 
 /* ---- Close button --------------------------------------------------- */
 
@@ -102,8 +102,8 @@
   /* Sits between the label line and the strip's center; lower crowds the hairline. */
   top: 14px;
   right: 18px;
-  width: 28px;
-  height: 28px;
+  width: 1.75rem;
+  height: 1.75rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg-input);
@@ -147,7 +147,7 @@
 /* ---- Generic chrome ------------------------------------------------- */
 
 .start-overlay .eyebrow {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   font-weight: 600;
@@ -319,7 +319,7 @@
   left: calc(var(--space-2) * -1);
   right: calc(var(--space-2) * -1);
   bottom: calc(100% + var(--space-2));
-  max-height: min(360px, 40vh);
+  max-height: min(22.5rem, 40vh);
   overflow-y: auto;
   padding: var(--space-2);
   border: 1px solid var(--border);
@@ -532,7 +532,7 @@
   align-items: center;
   gap: 14px;
   color: var(--fg-faint);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .start-overlay .kbd-hint {
@@ -543,7 +543,7 @@
 
 .start-overlay .kbd-hint kbd {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   padding: 2px 6px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -553,7 +553,7 @@
 }
 
 .start-overlay .rail__copyright {
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   color: var(--fg-dim);
   display: flex;
   flex-wrap: wrap;
@@ -597,7 +597,7 @@
   align-items: stretch;
   gap: var(--space-1);
   /* The right pad clears .panel-close, which floats over this row. */
-  padding: 18px 56px 0 32px;
+  padding: 18px 3.5rem 0 32px;
   border-bottom: 1px solid var(--hairline);
   flex-shrink: 0;
 }
@@ -608,7 +608,7 @@
   background: transparent;
   color: var(--fg-faint);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -713,7 +713,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   color: var(--fg-muted);
   font-weight: 500;
   letter-spacing: 0.01em;
@@ -722,7 +722,7 @@
 .start-overlay .path-field > label .hint {
   color: var(--fg-faint);
   font-weight: 400;
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 /* The cascade transform creates a stacking context that traps the recent-pop;
@@ -740,7 +740,7 @@
   border-radius: 10px;
   box-shadow: inset 0 1px 0 var(--so-field-inset);
   overflow: hidden;
-  height: 38px;
+  height: 2.375rem;
   transition: border-color 150ms, box-shadow 150ms, background 150ms;
 }
 
@@ -825,7 +825,7 @@
 }
 
 .start-overlay .path-input__icon {
-  padding: 0 8px 0 14px;
+  padding: 0 var(--space-2) 0 0.875rem;
   color: var(--fg-faint);
   transition: color 150ms;
 }
@@ -841,7 +841,7 @@
   border: 0;
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   /* Left side gap is provided by the icon's own padding. */
   padding: 0 10px 0 2px;
   outline: none;
@@ -865,7 +865,7 @@
   color: var(--fg-faint);
   height: 100%;
   padding: 0 12px;
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -884,7 +884,7 @@
 
 .start-overlay .path-input__btn--icon {
   padding: 0;
-  width: 36px;
+  width: 2.25rem;
   justify-content: center;
 }
 
@@ -903,7 +903,7 @@
   right: 0;
   border-radius: 10px;
   padding: var(--space-1-5);
-  max-height: 220px;
+  max-height: 13.75rem;
 }
 .start-overlay .recent-pop { overflow: auto; }
 
@@ -914,7 +914,7 @@
   border: 0;
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   padding: 8px 10px;
   border-radius: 6px;
   cursor: pointer;
@@ -927,7 +927,7 @@
 .start-overlay .recent-pop__item small {
   display: block;
   color: var(--fg-faint);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   margin-top: 2px;
   font-family: var(--font-sans);
 }
@@ -935,7 +935,7 @@
 .start-overlay .recent-pop__empty {
   padding: 12px 10px;
   color: var(--fg-faint);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   text-wrap: balance;
 }
 
@@ -963,7 +963,7 @@
   border: 0;
   background: transparent;
   color: var(--fg-muted);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   font-weight: 500;
   padding: 10px 14px;
   cursor: pointer;
@@ -1004,7 +1004,7 @@
 .start-overlay .sheet-panel--none {
   display: block;
   color: var(--fg-muted);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   line-height: 1.55;
   padding: 4px 2px;
 }
@@ -1020,7 +1020,7 @@
 }
 
 .start-overlay .sheet-panel__status {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--fg-muted);
   display: flex;
   flex-direction: column;
@@ -1038,8 +1038,8 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 26px;
-  height: 26px;
+  width: 1.625rem;
+  height: 1.625rem;
   padding: 0;
   background: var(--so-field-bg);
   border: 1px solid var(--border);
@@ -1089,8 +1089,8 @@
   box-shadow: inset 0 1px 0 var(--so-field-inset);
   color: var(--fg);
   font-family: inherit;
-  font-size: 12.5px;
-  height: 38px;
+  font-size: var(--text-xs-5);
+  height: 2.375rem;
   padding: 0 12px 0 14px;
   cursor: pointer;
   text-align: left;
@@ -1160,7 +1160,7 @@
   border: 0;
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   padding: 8px 10px;
   border-radius: 6px;
   cursor: pointer;
@@ -1181,7 +1181,7 @@
 
 .start-overlay .sheet-picker__option-sub {
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--fg-faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1190,13 +1190,13 @@
 
 .start-overlay .sheet-picker__option-meta {
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   color: var(--fg-faint);
 }
 
 .start-overlay .sheet-picker__empty {
   padding: 10px 12px;
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   color: var(--fg-faint);
   font-style: italic;
   text-wrap: balance;
@@ -1217,7 +1217,7 @@
 }
 
 .start-overlay .sheet-panel__worksheet-label {
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   color: var(--fg-muted);
   font-weight: 500;
 }
@@ -1226,7 +1226,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--fg-muted);
   padding: 3px 0;
 }
@@ -1256,7 +1256,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--fg-muted);
 }
 
@@ -1278,7 +1278,7 @@
 
 .start-overlay .source-preview__list {
   /* Deep enough for an editing row (input + buttons) not to be clipped. */
-  max-height: 180px;
+  max-height: 11.25rem;
   overflow-y: auto;
   margin-top: 8px;
 }
@@ -1292,7 +1292,7 @@
   align-items: center;
   gap: 8px;
   padding: 3px 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .start-overlay .source-preview__status {
@@ -1321,7 +1321,7 @@
 .start-overlay .mindnode-preview__thumb {
   display: block;
   width: 100%;
-  max-height: 150px;
+  max-height: 9.375rem;
   object-fit: contain;
   border-radius: 6px;
   margin-bottom: 8px;
@@ -1332,19 +1332,19 @@
 }
 
 .start-overlay .mindnode-preview__summary {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--fg-muted);
 }
 
 .start-overlay .source-preview__pid {
   color: var(--fg-muted);
-  min-width: 34px;
+  min-width: 2.125rem;
   flex-shrink: 0;
 }
 
 .start-overlay .source-preview__name {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1370,8 +1370,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 1.25rem;
+  height: 1.25rem;
   padding: 0;
   flex-shrink: 0;
   border: none;
@@ -1408,7 +1408,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   color: var(--fg);
   background: var(--so-field-bg);
   border: 1px solid var(--border-strong);
@@ -1427,8 +1427,8 @@
 }
 
 .start-overlay .so-spinner {
-  width: 13px;
-  height: 13px;
+  width: 0.8125rem;
+  height: 0.8125rem;
   border: 2px solid var(--border-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
@@ -1444,7 +1444,7 @@
 }
 
 .start-overlay .sheet-panel__paste label {
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   color: var(--fg-muted);
   font-weight: 500;
 }
@@ -1456,7 +1456,7 @@
 }
 
 .start-overlay .sheet-panel__connect-msg {
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   color: var(--fg-muted);
   line-height: 1.4;
   min-width: 0;
@@ -1467,14 +1467,14 @@
 .start-overlay .sheet-panel__status-error {
   margin-bottom: var(--space-2);
   color: var(--severity-high);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   line-height: 1.4;
 }
 
 /* "Don't have credentials.json?" disclosure under the Connect button. */
 .start-overlay .sheet-panel__creds {
   margin-top: var(--space-3);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   line-height: 1.5;
 }
 
@@ -1510,7 +1510,7 @@
   padding-left: var(--space-4);
   color: var(--fg-muted);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   word-break: break-all;
 }
 
@@ -1532,10 +1532,10 @@
   border: 1px solid var(--accent);
   background: var(--accent);
   color: var(--accent-fg);
-  height: 32px;
+  height: 2rem;
   padding: 0 14px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -1609,7 +1609,7 @@
 .start-overlay .art-transcripts__line-fill { fill: var(--so-art-line-fill); }
 
 .start-overlay .tool-tile__title {
-  font-size: 13.5px;
+  font-size: var(--text-sm-5);
   font-weight: 600;
   color: var(--fg);
   display: flex;
@@ -1618,13 +1618,13 @@
 }
 
 .start-overlay .tool-tile__dot {
-  width: 7px;
-  height: 7px;
+  width: 0.4375rem;
+  height: 0.4375rem;
   border-radius: var(--radius-full);
 }
 
 .start-overlay .tool-tile__desc {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--fg-muted);
   line-height: 1.5;
 }
@@ -1794,7 +1794,7 @@
 }
 
 .start-overlay .changelog__empty {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--fg-faint);
   padding: 8px 0;
   text-wrap: balance;
@@ -1817,12 +1817,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .start-overlay .changelog__version {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--fg-muted);
   background: var(--so-hover-tint);
   border: 1px solid var(--hairline);
@@ -1853,17 +1853,17 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--fg-muted);
   font-weight: 500;
   /* One release lists several tools down a column; a fixed width keeps their
      text left-aligned with each other instead of ragged. */
-  flex: 0 0 84px;
+  flex: 0 0 5.25rem;
 }
 
 .start-overlay .changelog__tag-dot {
-  width: 6px;
-  height: 6px;
+  width: 0.375rem;
+  height: 0.375rem;
   border-radius: 999px;
   background: var(--fg-faint);
 }
@@ -1879,11 +1879,11 @@
 .start-overlay .changelog__when {
   margin-left: auto;
   color: var(--fg-faint);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .start-overlay .changelog__body {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--fg-muted);
   line-height: 1.5;
   flex: 1;
@@ -1907,7 +1907,7 @@
 
 .start-overlay .about__row {
   display: grid;
-  grid-template-columns: 96px 1fr;
+  grid-template-columns: 6rem 1fr;
   align-items: baseline;
   gap: 14px;
   padding-bottom: 10px;
@@ -1920,7 +1920,7 @@
 }
 
 .start-overlay .about__label {
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   font-weight: 600;
@@ -1928,7 +1928,7 @@
 }
 
 .start-overlay .about__value {
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   color: var(--fg);
   display: flex;
   flex-direction: column;
@@ -1936,7 +1936,7 @@
 }
 
 .start-overlay .about__title {
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--fg);
   letter-spacing: -0.01em;
@@ -1944,7 +1944,7 @@
 
 .start-overlay .about__sub {
   color: var(--fg-muted);
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   font-weight: 400;
 }
 
@@ -1954,7 +1954,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
 }
 
 .start-overlay .about__link:hover {
@@ -1970,7 +1970,7 @@
   border: 1px solid var(--hairline);
   border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 500;
   color: var(--fg);
   letter-spacing: 0.04em;
@@ -2018,14 +2018,10 @@
 
 /* ---- Third-party attribution ---------------------------------------- */
 
-/* The 10.5px/11.5px sizes below are deliberately raw rather than tokenized:
-   this section sits directly under the About rows and has to read as the same
-   typographic rank, so the group headings mirror .about__label and the muted
-   text mirrors .about__sub exactly. Nearest tokens (--text-2xs, 11px) would
-   make the two blocks disagree by half a pixel down the same column. */
+/* Sizes match .about__label and .about__sub in the rows above. */
 
 .start-overlay .attribution__intro {
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   color: var(--fg-muted);
   line-height: 1.5;
   margin-bottom: var(--space-3);
@@ -2037,7 +2033,7 @@
 }
 
 .start-overlay .attribution__group {
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   font-weight: 600;
@@ -2082,7 +2078,7 @@
 
 .start-overlay .attribution__license {
   color: var(--fg-muted);
-  font-size: 11.5px;
+  font-size: var(--text-2xs-5);
   text-align: right;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -2119,9 +2115,22 @@
   align-items: center;
   gap: 8px;
   color: var(--fg-muted);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   cursor: pointer;
   user-select: none;
+}
+
+/* Larger labels wrap; the box keeps its shape. */
+html[data-text-size] .start-overlay .persist-check input {
+  flex-shrink: 0;
+}
+
+/* Small windows drop the wordmark and tab icons to make room. */
+@media (max-height: 700px) {
+  html[data-text-size] .start-overlay .rail__wordmark { display: none; }
+}
+@media (max-width: 1100px) {
+  html[data-text-size] .start-overlay .start-tab .so-icon { display: none; }
 }
 
 /* The display above outranks the UA [hidden] rule, so restate it. */
@@ -2131,8 +2140,8 @@
 
 .start-overlay .persist-check input {
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 1rem;
+  height: 1rem;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: var(--bg-input);
@@ -2150,10 +2159,10 @@
 .start-overlay .persist-check input:checked::after {
   content: "";
   position: absolute;
-  left: 4px;
+  left: 0.25rem;
   top: 1px;
-  width: 5px;
-  height: 9px;
+  width: 0.3125rem;
+  height: 0.5625rem;
   border: solid var(--accent-fg);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
@@ -2164,10 +2173,10 @@
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--fg);
-  height: 40px;
+  height: 2.5rem;
   padding: 0 18px;
   border-radius: 10px;
-  font-size: 13.5px;
+  font-size: var(--text-sm-5);
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -2202,9 +2211,9 @@
 }
 
 .start-overlay .so-btn--lg {
-  height: 44px;
+  height: 2.75rem;
   padding: 0 22px;
-  font-size: 14px;
+  font-size: var(--text-base);
   border-radius: 11px;
 }
 

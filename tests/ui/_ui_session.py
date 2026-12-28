@@ -54,7 +54,9 @@ class Session:
     origin: str
 
 
-def build_init_script(theme: str = "dark", *, dismiss_start: bool = True) -> str:
+def build_init_script(
+    theme: str = "dark", *, dismiss_start: bool = True, text_size: str = ""
+) -> str:
     """JS run before any page script, in every context this module creates.
 
     ``dismiss_start=False`` leaves the start-overlay dismissal key unset so the
@@ -69,10 +71,16 @@ def build_init_script(theme: str = "dark", *, dismiss_start: bool = True) -> str
         if dismiss_start
         else ""
     )
+    size = (
+        f" localStorage.setItem('clipgen-text-size', '{text_size}');"
+        if text_size
+        else ""
+    )
     return (
         "try {"
         f"{dismiss}"
         f" localStorage.setItem('clipgen-theme', '{theme}');"
+        f"{size}"
         "} catch (e) {}"
         # Chromium keeps 250 resource entries; a soak's polls would fall off.
         "try { performance.setResourceTimingBufferSize(10000); } catch (e) {}"
@@ -85,6 +93,7 @@ def new_context(
     viewport: dict[str, int] | None = None,
     theme: str = "dark",
     contrast: str = "no-preference",
+    text_size: str = "",
     dismiss_start: bool = True,
 ) -> Any:
     """Build the one Chromium context shape every UI tool should use.
@@ -103,7 +112,9 @@ def new_context(
         color_scheme="light" if theme == "light" else "dark",
         contrast=contrast,
     )
-    context.add_init_script(build_init_script(theme, dismiss_start=dismiss_start))
+    context.add_init_script(
+        build_init_script(theme, dismiss_start=dismiss_start, text_size=text_size)
+    )
     return context
 
 
@@ -168,6 +179,7 @@ def ui_session(
     viewport: dict[str, int] | None = None,
     theme: str = "dark",
     contrast: str = "no-preference",
+    text_size: str = "",
     full_chromium: bool = False,
     input_dir: Path | None = None,
     output_dir: Path | None = None,
@@ -222,7 +234,11 @@ def ui_session(
             args=_ui_browser.LAUNCH_ARGS,
         )
         context = new_context(
-            browser, viewport=viewport, theme=theme, contrast=contrast
+            browser,
+            viewport=viewport,
+            theme=theme,
+            contrast=contrast,
+            text_size=text_size,
         )
         yield Session(context=context, origin=live.origin)
     finally:

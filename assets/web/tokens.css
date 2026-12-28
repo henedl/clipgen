@@ -13,7 +13,7 @@
  * The declarations below are the authoritative list; this is a map of what lives
  * where, not an enumeration (one went stale by a third before being cut back).
  *
- * SCALES:     --space-* (4-48px) | --text-* (11-24px) | --radius-* (2px-full)
+ * SCALES:     --space-* (4-48px) | --text-* (10-24px) | --radius-* (2px-full)
  *             --shadow-* | --duration-* (120-350ms) | --z-* (float→toast)
  *             --icon-size-* (12-24px) | --bp-tablet (JS-read only, see below)
  * SURFACES:   --bg, --bg-elevated, --bg-input, --bg-hover, --bg-active
@@ -57,9 +57,14 @@
   --space-8: 3rem;
 
   /* Typography */
+  --text-3xs: 0.625rem; /* 10px */
+  --text-3xs-5: 0.65625rem; /* 10.5px, half-step */
   --text-2xs: 0.6875rem; /* 11px — micro labels (dense meta, chips) */
+  --text-2xs-5: 0.71875rem; /* 11.5px, half-step */
   --text-xs: 0.75rem;
+  --text-xs-5: 0.78125rem; /* 12.5px, half-step */
   --text-sm: 0.8125rem;
+  --text-sm-5: 0.84375rem; /* 13.5px, half-step */
   --text-base: 0.875rem;
   --text-md: 1rem;
   --text-lg: 1.125rem;
@@ -318,14 +323,14 @@
   /* Layout */
   --layout-max-width: 1120px;
   --layout-padding-x: var(--space-5);
-  --tooltip-max-width: 320px;
+  --tooltip-max-width: 20rem;
 
   /* Floating chrome — the fixed TopNav + subheader strip. --chrome-height
-   * (48 + 44 = 92px) is the combined offset content clears below both bars. */
-  --topnav-height: 48px;
-  --subheader-height: 44px;
+   * (48 + 44 = 92px by default) is the offset content clears below both bars. */
+  --topnav-height: 3rem;
+  --subheader-height: 2.75rem;
   --chrome-height: calc(var(--topnav-height) + var(--subheader-height));
-  --subheader-font-size: 12.5px; /* intentional off-scale, between --text-xs/--text-sm */
+  --subheader-font-size: var(--text-xs-5);
 
   /* Sidebar widths */
   --sidebar-width-default: 340px;
@@ -334,10 +339,10 @@
   --bottom-panel-height: 400px;
 
   /* Icon sizes */
-  --icon-size-xs: 12px;
-  --icon-size-sm: 14px;
-  --icon-size-md: 16px;
-  --icon-size-xl: 24px;
+  --icon-size-xs: 0.75rem;
+  --icon-size-sm: 0.875rem;
+  --icon-size-md: 1rem;
+  --icon-size-xl: 1.5rem;
 
   /* Breakpoints — for documentation + JS reads only. CSS @media queries
    * cannot consume var() in their conditions; tweaking the dev widget will
@@ -452,6 +457,13 @@ html[data-theme="light"] {
 
   --color-pulse: #a855f7;
 }
+
+/* ---- Text size ----
+ * Layout changes belong under html[data-text-size], so the default never moves. */
+
+html[data-text-size="large"]   { font-size: 18px; }
+html[data-text-size="larger"]  { font-size: 20px; }
+html[data-text-size="largest"] { font-size: 24px; }
 
 /* ---- High contrast ----
  * New colors need a value here; tests/test_high_contrast.py checks the ratios. */
@@ -1793,6 +1805,13 @@ body.dragging #coToolbar {
   height: 100%;
   flex: 1 1 auto;
   margin-left: 50px;
+}
+html[data-text-size] .subheader-tabs {
+  gap: var(--space-3);
+  margin-left: 0;
+}
+@media (max-width: 1100px) {
+  html[data-text-size] .subheader-tabs { gap: var(--space-2); }
 }
 
 /* Studio and Overview sub-tabs: underline on active. */

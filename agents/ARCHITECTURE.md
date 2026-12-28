@@ -129,6 +129,10 @@ PII redaction follows the same shape ([redact.py](../source/redact.py)): `TRANSC
 
 Settings → Accessibility holds rows kept in the browser (`BROWSER_SETTINGS` in `settings-modal.js`), never in `studio_settings.json`. `localStorage["clipgen-contrast"]` is `on` or `off`; no key follows the system's `prefers-contrast`. `applyContrast()` sets `html[data-contrast="more"]`, which `_head.html` and `boot.html` also set before the first paint, then `repaintTheme()` redraws canvases the way the theme button does. Colors live in one block per theme in `tokens.css`; exported viewers follow the reader's system.
 
+## Text size ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))
+
+The Text size row stores `localStorage["clipgen-text-size"]` as `large`, `larger` or `largest`; no key means the default. `_head.html` and `boot.html` copy it to `html[data-text-size]` before the first paint, and `applyTextSize()` does on a change. `tokens.css` turns it into the root font size (18, 20 or 24px over the pages' 16px), so rem sizes grow and pixel sizes do not. A rule that changes layout, not only size, goes under `html[data-text-size]`, so the default never moves. The macOS desktop bar stays 48px at every size, because AppKit centers the traffic lights in it. Exported pages ignore the choice.
+
 ## AI switches ([config.py](../source/config.py), [utils.py](../source/utils.py), [server_utils.py](../source/server_utils.py))
 
 Two settings head Settings → General: `AI_ENABLED` (thinking agents, speaker labels, PII detection, Screenspace OCR, LLM and Redact downloads) and `AI_TRANSCRIPTION_ENABLED` (Whisper and its downloads). Off is enforced in layers, lowest first:

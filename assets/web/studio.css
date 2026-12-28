@@ -61,7 +61,7 @@ body {
 
 .tr-intake-tooltip {
   position: fixed;
-  max-width: 320px;
+  max-width: 20rem;
   padding: var(--space-2) var(--space-3);
   background: var(--color-text);
   color: var(--color-bg);
@@ -130,7 +130,7 @@ body {
 /* ---- Sheet sidebar ---- */
 
 #studioSidebar {
-  flex: 0 0 220px;
+  flex: 0 0 13.75rem;
   display: flex;
   flex-direction: column;
   /* Floating-nav scroll-under: 92px top inset clears the fixed chrome strip
@@ -154,7 +154,7 @@ body {
   transition: transform 180ms ease-out;
 }
 #studioSidebar[data-open="false"] {
-  flex-basis: 32px;
+  flex-basis: 2rem;
 }
 #studioSidebar[data-open="false"] .studio-sidebar-section {
   display: none;
@@ -162,8 +162,8 @@ body {
 
 #studioSidebarToggle {
   align-self: flex-end;
-  width: 22px;
-  height: 22px;
+  width: 1.375rem;
+  height: 1.375rem;
   margin: 0 var(--space-2) var(--space-1);
   padding: 0;
   background: transparent;
@@ -183,8 +183,8 @@ body {
 }
 .studio-sidebar-toggle-icon {
   display: inline-block;
-  width: 11px;
-  height: 11px;
+  width: 0.6875rem;
+  height: 0.6875rem;
   background-color: currentColor;
   mask-image: url("icons/chevron-double-left.svg");
   -webkit-mask-image: url("icons/chevron-double-left.svg");
@@ -231,7 +231,7 @@ body {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1-5) var(--space-4);
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   font-family: inherit;
   font-weight: inherit;
   text-align: left;
@@ -259,8 +259,8 @@ body {
   outline-offset: -2px;
 }
 .studio-sidebar-row-dot {
-  width: 6px;
-  height: 6px;
+  width: 0.375rem;
+  height: 0.375rem;
   border-radius: var(--radius-full);
   background: var(--sev, currentColor); /* tokens.css severity indirection */
   flex-shrink: 0;
@@ -290,7 +290,7 @@ body {
 .studio-sidebar-pill {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 9px;
+  font-size: 0.5625rem;
   padding: var(--space-1) 0;
   text-align: center;
   background: var(--bg-input);
@@ -350,7 +350,7 @@ body[data-active-tab]:not([data-active-tab="sheet"]) #studioSidebar {
 
 .intake-tab-badge {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-3xs);
   padding: 1px var(--space-1-5);
   border-radius: var(--radius-full);
   background: var(--color-accent);
@@ -362,8 +362,8 @@ body[data-active-tab]:not([data-active-tab="sheet"]) #studioSidebar {
 
 .tab-status-dot {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 0.4375rem;
+  height: 0.4375rem;
   border-radius: var(--radius-full);
   background: var(--color-pulse);
   margin-right: var(--space-1);
@@ -454,7 +454,7 @@ body[data-active-tab]:not([data-active-tab="sheet"]) #studioSidebar {
 
 #sheetLoading .sheet-empty-caption {
   align-self: center;
-  max-width: 520px;
+  max-width: 32.5rem;
   margin: auto 0;
   padding: var(--space-5) var(--space-6);
   color: var(--fg-muted);
@@ -497,7 +497,7 @@ body[data-active-tab]:not([data-active-tab="sheet"]) #studioSidebar {
 #sheetGrid table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   table-layout: fixed;
 }
 
@@ -714,7 +714,7 @@ select.fn-select:hover {
   text-align: left;
   color: var(--fg);
   text-overflow: ellipsis;
-  max-width: 280px;
+  max-width: 17.5rem;
 }
 
 #sheetGrid .col-category {
@@ -740,8 +740,8 @@ select.fn-select:hover {
   white-space: nowrap;
 }
 .sev-pill-dot {
-  width: 6px;
-  height: 6px;
+  width: 0.375rem;
+  height: 0.375rem;
   border-radius: var(--radius-full);
   background: currentColor;
   flex-shrink: 0;
@@ -806,8 +806,11 @@ html[data-theme="light"] .sev-pill.sev-very-positive {
   color: var(--color-accent);
 }
 
-/* Participant columns — equal width via table-layout: fixed */
+/* Column widths; table-layout: fixed keeps participants equal. */
 
+.col-observation-col {
+  width: 18rem;
+}
 col.col-participant-col {
   width: 3.5rem;
 }
@@ -825,7 +828,7 @@ col.col-participant-col {
   cursor: pointer;
   text-align: center;
   padding: 0 var(--space-1);
-  height: 30px;
+  height: 1.875rem;
   transition: background-color var(--duration-fast) ease;
   user-select: none;
   vertical-align: middle;
@@ -1024,7 +1027,7 @@ body.panel-dragging #bottomPanel {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: 40px;
+  height: 2.5rem;
   padding: 0 20px;
   border-bottom: 1px solid var(--hairline);
   flex: 0 0 auto;
@@ -1037,7 +1040,7 @@ body.panel-dragging #bottomPanel {
   container-name: artifacts-toolbar;
 }
 
-@container artifacts-toolbar (max-width: 720px) {
+@container artifacts-toolbar (max-width: 45rem) {
   #artifactFormat,
   #titlecardGroup {
     display: none;
@@ -1048,7 +1051,7 @@ body.panel-dragging #bottomPanel {
  * and its spinner add ~215px to a row that only just fits at rest, so at typical
  * column widths they pushed Generate / Stash / Clear off the end. The format and
  * titlecard inputs configure the *next* run, so they are what gives way. */
-@container artifacts-toolbar (max-width: 920px) {
+@container artifacts-toolbar (max-width: 57.5rem) {
   #artifactsToolbar:has(#generateProgress:not(.hidden)) #artifactFormat,
   #artifactsToolbar:has(#generateProgress:not(.hidden)) #titlecardGroup {
     display: none;
@@ -1056,7 +1059,7 @@ body.panel-dragging #bottomPanel {
 }
 
 .bs-label {
-  font-size: 12.5px;
+  font-size: var(--text-xs-5);
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1080,7 +1083,7 @@ body.panel-dragging #bottomPanel {
 .bs-input {
   font-family: inherit;
   font-size: var(--text-xs);
-  height: 24px;
+  height: 1.5rem;
   padding: 0 var(--space-1-5);
   background: var(--bg-input);
   color: var(--fg);
@@ -1092,7 +1095,7 @@ body.panel-dragging #bottomPanel {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
-  height: 22px;
+  height: 1.375rem;
   text-align: center;
 }
 
@@ -1147,7 +1150,7 @@ body.dragging #sheetMain {
   align-items: center;
   justify-content: center;
   height: 100%;
-  min-height: 80px;
+  min-height: 5rem;
   color: var(--color-text-dim);
   font-size: var(--text-sm);
   text-align: center;
@@ -1232,7 +1235,7 @@ body.dragging #sheetMain {
    * intrinsic height and pack them at the top — without both, Chrome distributes
    * free space across rows when the container shrinks below its content and
    * squishes the cards vertically. */
-  grid-template-columns: repeat(auto-fill, 160px);
+  grid-template-columns: repeat(auto-fill, 10rem);
   grid-auto-rows: max-content;
   gap: var(--space-2);
   padding: 14px;
@@ -1247,8 +1250,8 @@ body.dragging #sheetMain {
  * placeholder reads as "the first card will land here". Width matches the
  * grid track (160px); min-height = 90px (16:9 thumb) + ~50px meta strip. */
 .queue-card-ghost {
-  width: 160px;
-  min-height: 140px;
+  width: 10rem;
+  min-height: 8.75rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1288,7 +1291,7 @@ body.dragging #sheetMain {
 
 .queue-card {
   flex-shrink: 0;
-  width: 150px;
+  width: 9.375rem;
   border: 1px solid var(--color-border);
   border-radius: calc(var(--radius) - 2px);
   background: var(--color-surface);
@@ -1496,8 +1499,8 @@ body.dragging #sheetMain {
   color: var(--on-media);
   border: none;
   border-radius: var(--radius-full);
-  width: 18px;
-  height: 18px;
+  width: 1.125rem;
+  height: 1.125rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1523,8 +1526,8 @@ body.dragging #sheetMain {
 }
 
 .queue-card-remove .cg-icon {
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
 }
 
 .queue-card-error {
@@ -1606,7 +1609,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
    * padding) + 32 (card content) + 2 (card border) = 62. align-items: center
    * centers the children when content is shorter (empty hint state). */
   padding: var(--space-2) 14px;
-  height: 44px;
+  height: 2.75rem;
   box-sizing: border-box;
   border-top: 1px solid var(--hairline);
   background: var(--color-panel-bg);
@@ -1638,7 +1641,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 #stashedReelsHeader h3,
 #stashedArtifactsHeader h3 {
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1651,7 +1654,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 #stashedArtifactsHeader h3 span {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   font-weight: 400;
   letter-spacing: 0;
   color: var(--fg-faint);
@@ -1706,8 +1709,8 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 .stash-card-icon {
   position: relative;
   flex: 0 0 auto;
-  width: 30px;
-  height: 22px;
+  width: 1.875rem;
+  height: 1.375rem;
   margin-right: var(--space-1-5);
   border-radius: var(--radius-xs);
   overflow: visible;
@@ -1729,7 +1732,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 140px;
+  max-width: 8.75rem;
   cursor: text;
   padding: 1px 2px;
   border-radius: var(--radius-sm);
@@ -1742,7 +1745,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 
 .stash-card-name-input {
   font-size: var(--text-xs);
-  width: 140px;
+  width: 8.75rem;
   padding: 1px 2px;
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
@@ -1757,7 +1760,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
   gap: var(--space-1-5);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
+  font-size: var(--text-3xs-5);
   color: var(--fg-faint);
 }
 
@@ -1765,14 +1768,14 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
   position: absolute;
   top: -4px;
   right: -4px;
-  width: 16px;
-  height: 16px;
+  width: 1rem;
+  height: 1rem;
   background: var(--bg-active);
   color: var(--fg);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-full);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: var(--text-3xs);
+  line-height: 0.875rem;
   text-align: center;
   cursor: pointer;
   opacity: 0;
@@ -1809,7 +1812,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 
 .stash-drop-reveal #stashedReelsList:empty,
 .stash-drop-reveal #stashedArtifactsList:empty {
-  min-height: 28px;
+  min-height: 1.75rem;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-sm);
 }
@@ -1863,8 +1866,8 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 }
 
 .titlecard-duration-input {
-  width: 36px;
-  height: 22px;
+  width: 2.25rem;
+  height: 1.375rem;
   padding: 0 var(--space-1-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1932,7 +1935,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 
 .highlights-drawer-input {
   width: 5rem;
-  height: 22px;
+  height: 1.375rem;
   padding: 0 var(--space-1-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1950,7 +1953,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: var(--space-5);
-  width: 360px;
+  width: 22.5rem;
   max-width: 90%;
   box-shadow: var(--shadow-pop);
   display: flex;
@@ -1998,7 +2001,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 .gallery-dialog-input {
   font-family: inherit;
   font-size: var(--text-xs);
-  height: 28px;
+  height: 1.75rem;
   padding: 0 var(--space-2);
   background: var(--bg-input);
   color: var(--fg);
@@ -2089,8 +2092,8 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
   position: absolute;
   top: 4px;
   left: 4px;
-  width: 18px;
-  height: 18px;
+  width: 1.125rem;
+  height: 1.125rem;
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
@@ -2107,8 +2110,8 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
 }
 
 .card-gen-badge .cg-icon {
-  width: 12px;
-  height: 12px;
+  width: 0.75rem;
+  height: 0.75rem;
   color: var(--accent-fg);
   display: block;
 }
@@ -2154,7 +2157,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
   background: var(--color-surface);
   border-radius: var(--radius-lg);
   padding: var(--space-6) var(--space-8);
-  max-width: 420px;
+  max-width: 26.25rem;
   width: 90%;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
   text-align: center;
@@ -2244,7 +2247,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
  * (equal specificity, page CSS loads after tokens.css). */
 .confirm-card {
   padding: var(--space-6) var(--space-8);
-  max-width: 420px;
+  max-width: 26.25rem;
   width: 90%;
   text-align: center;
   align-items: center;
@@ -2427,8 +2430,8 @@ html[data-theme="dark"] .log-panel {
 }
 
 .intake-cluster-input {
-  width: 44px;
-  height: 22px;
+  width: 2.75rem;
+  height: 1.375rem;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
@@ -2448,7 +2451,7 @@ html[data-theme="dark"] .log-panel {
 #trIntakeTimeline,
 #coIntakeTimeline {
   width: 100%;
-  height: 48px;
+  height: 3rem;
   border-radius: calc(var(--radius) - 2px);
   cursor: crosshair;
   display: block;
@@ -2511,8 +2514,8 @@ html[data-theme="dark"] .log-panel {
 }
 
 .intake-filter-search {
-  width: 160px;
-  height: 24px;
+  width: 10rem;
+  height: 1.5rem;
   font-size: var(--text-xs);
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
@@ -2542,8 +2545,8 @@ html[data-theme="dark"] .log-panel {
 }
 
 .queue-card-source-badge .cg-icon {
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
   display: block;
 }
 
@@ -2740,8 +2743,8 @@ html[data-theme="light"] .queue-card[data-severity="very-positive"] .queue-card-
 }
 
 .xref-badge .xref-badge-icon {
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
 }
 
 /* ---- High contrast ---- */
@@ -2767,4 +2770,28 @@ html[data-contrast="more"] .trim-add-btn:hover {
 }
 html[data-contrast="more"] :is(.trim-row-label, .trim-inout-sep, .trim-btn-group-label) {
   color: var(--on-media);
+}
+
+/* ---- Text size ---- */
+
+/* Fits a full "0:01-0:05" chip; Observation gives up the space. */
+html[data-text-size] col.col-participant-col {
+  width: 5.75rem;
+}
+html[data-text-size] .col-observation-col {
+  width: 13rem;
+}
+html[data-text-size] .bs-toolbar {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 2.5rem;
+  padding-block: var(--space-1);
+}
+html[data-text-size] :is(#stashedReelsArea, #stashedArtifactsArea) {
+  height: auto;
+  min-height: 2.75rem;
+}
+html[data-text-size] .stash-empty-hint {
+  flex: 0 1 auto;
+  line-height: 1.3;
 }
