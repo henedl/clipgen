@@ -878,9 +878,15 @@ def _transcribe_segments(
                 else [str(utils.resolve_input_path(base_video))]
             )
             fresh = transcripts.transcribe_source(paths, manifest, timeline=timeline)
-            transcript_cache[base_video] = fresh
             if config.TRANSCRIBE_SPEAKERS and fresh and fresh["segments"]:
                 transcripts.label_speakers(paths, fresh["segments"], None)
+            # The entry may exist without a transcript, holding only a switch.
+            entry = {**source_transcripts.get(participant, {}), **(fresh or {})}
+            if fresh and redact.entry_wanted(entry):
+                transcripts.redact_fresh_entry(entry, manifest.get("corrections", []))
+                unsaved = {**manifest, "source_transcripts": {participant: entry}}
+                fresh = _manifest_transcript(unsaved, participant, base_video)
+            transcript_cache[base_video] = fresh
     full_transcript = transcript_cache[base_video]
     if not full_transcript:
         return

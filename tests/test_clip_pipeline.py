@@ -1,3 +1,5 @@
+import json
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -104,6 +106,95 @@ def test_a_missing_whisper_model_stops_clips_before_the_cut(
             pipeline.process_clips([raw_clip])
         run_ffmpeg.assert_not_called()
     transcribe.assert_not_called()
+
+
+def _fresh_transcript_run(monkeypatch, make_clip, fmt="md", entry=None, terms=()):
+    """Cut one clip that needs a fresh transcript; return the file's text and records."""
+    transcripts = pipeline.transcripts
+    raw_clip, _ = _padding_test_setup(monkeypatch, make_clip, [("00:10", "00:20")])
+    segments = [
+        {"start": 1.0, "end": 4.0, "text": "Hi Erik"},
+        {"start": 12.0, "end": 15.0, "text": "Ana met Erik in Lund"},
+    ]
+    fresh = {
+        "segments": segments,
+        "language": "en",
+        "source_file": "s.mp4",
+        "model": "base",
+    }
+    stored = {} if entry is None else {raw_clip["participant"]: entry}
+    manifest = {
+        "source_transcripts": stored,
+        "corrections": [{"from": "Ana", "to": "Anna"}],
+        "redact_terms": list(terms),
+    }
+
+    def detect(texts, **_kwargs):
+        return [
+            [
+                {
+                    "label": "GIVEN_NAME",
+                    "start": m.start(),
+                    "end": m.end(),
+                    "score": 0.9,
+                    "text": m.group(),
+                }
+                for m in re.finditer(r"Anna|Erik", text)
+            ]
+            for text in texts
+        ]
+
+    monkeypatch.setattr(transcripts, "load_transcripts_manifest", lambda: manifest)
+    monkeypatch.setattr(transcripts, "missing_model_error", lambda *_a: None)
+    monkeypatch.setattr(transcripts, "transcribe_video", lambda *_a, **_k: fresh)
+    monkeypatch.setattr(pipeline.redact, "is_redact_model_available", lambda: True)
+    monkeypatch.setattr(pipeline.redact, "detect_spans", detect)
+    monkeypatch.setattr(config, "TRANSCRIBE_FORMAT", fmt)
+    _, artifacts = pipeline.process_clips([raw_clip])
+    path = Path("out" + transcripts.get_transcript_extension(fmt))
+    return path.read_text(encoding="utf-8"), artifacts, manifest
+
+
+@pytest.mark.parametrize("fmt", ["md", "srt", "vtt"])
+@pytest.mark.parametrize("on", [True, False])
+def test_fresh_clip_transcript_follows_redaction(monkeypatch, make_clip, fmt, on):
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", on)
+    text, artifacts, manifest = _fresh_transcript_run(monkeypatch, make_clip, fmt)
+
+    # Numbering covers the whole recording, so Erik keeps _1 in this clip.
+    shown = "[GIVEN_NAME_2] met [GIVEN_NAME_1] in Lund" if on else "Ana met Erik"
+    assert shown in text
+    assert ("Erik" in text) is not on
+    assert [a["type"] for a in artifacts] == ["clip", "transcript"]
+    assert "Erik" not in json.dumps(artifacts)
+    assert manifest["source_transcripts"] == {}
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_fresh_clip_transcript_follows_participant_switch(monkeypatch, make_clip, on):
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", not on)
+    entry = {"redaction": {"enabled": on}}
+    text, _, _ = _fresh_transcript_run(monkeypatch, make_clip, entry=entry)
+    assert ("Erik" in text) is not on
+    assert entry == {"redaction": {"enabled": on}}
+
+
+def test_fresh_and_saved_clip_transcripts_match(monkeypatch, make_clip):
+    """Study terms and corrections apply to both."""
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", True)
+    fresh, _, _ = _fresh_transcript_run(monkeypatch, make_clip, "srt", terms=["Lund"])
+    entry = {
+        "segments": [
+            {"start": 1.0, "end": 4.0, "text": "Hi Erik"},
+            {"start": 12.0, "end": 15.0, "text": "Ana met Erik in Lund"},
+        ],
+    }
+    pipeline.transcripts.redact_fresh_entry(entry, [{"from": "Ana", "to": "Anna"}])
+    saved, _, _ = _fresh_transcript_run(
+        monkeypatch, make_clip, "srt", entry=entry, terms=["Lund"]
+    )
+    assert "[GIVEN_NAME_2] met [GIVEN_NAME_1] in [REDACTED_1]" in fresh
+    assert fresh == saved
 
 
 def test_process_clips_pads_and_clamps_cut_timestamps(monkeypatch, make_clip):
