@@ -83,6 +83,11 @@ def test_start_tabs_carry_the_scroll_shadow():
     assert '"is-scrolled"' in read("start-overlay.js")
 
 
+def test_studio_sheet_header_carries_the_scroll_shadow():
+    assert "#sheetGrid.is-scrolled thead th::after" in read("studio.css")
+    assert 'grid.classList.toggle("is-scrolled"' in read("studio.js")
+
+
 def test_changelog_current_version_classes_have_css():
     """renderChangelog() marks the installed release; without CSS nothing shows."""
     css = read("start-overlay.css")

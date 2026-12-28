@@ -1974,6 +1974,7 @@
 
     grid.addEventListener("scroll", function () {
       if (floatCell) hideFloat();
+      grid.classList.toggle("is-scrolled", grid.scrollTop > 0);
     }, { passive: true });
   }
 
