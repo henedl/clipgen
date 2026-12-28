@@ -72,7 +72,7 @@ import threading
 import time
 import types
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
@@ -1930,6 +1930,65 @@ def redaction_error(entry: dict[str, Any], participant: str) -> str | None:
     if not config.DEBUGGING and not redact.is_redact_model_available():
         return "Redaction is on. Download the Redact model in Settings → Transcription."
     return None
+
+
+def redaction_errors(
+    participants: Iterable[str], stored: dict[str, Any], transcribes: bool = False
+) -> dict[str, str]:
+    """``redaction_error`` for each participant whose text must be left out.
+
+    *transcribes* also counts participants with nothing saved.
+    """
+    errors: dict[str, str] = {}
+    for pid in sorted(set(participants)):
+        entry = stored.get(pid) or {}
+        has_text = entry.get("segments") or (transcribes and "segments" not in entry)
+        if has_text and (error := redaction_error(entry, pid)):
+            errors[pid] = error
+    return errors
+
+
+def left_out_note(errors: dict[str, str]) -> str:
+    """Whose text was left out and what to do about it; empty without errors."""
+    if not errors:
+        return ""
+    fixes = dict.fromkeys(e.partition(". ")[2] for e in errors.values())
+    return f"Transcript text left out for {', '.join(errors)}. {' '.join(fixes)}"
+
+
+def redact_saved_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies of clip and reel records, holding only text a file may show now.
+
+    A record keeps the text it was cut with, perhaps before redaction was on.
+    """
+    manifest = load_transcripts_manifest()
+    stored = manifest["source_transcripts"]
+    hidden: dict[str, dict[str, str]] = {}
+    errors: dict[str, str] = {}
+    shown: list[dict[str, Any]] = []
+    for record in records:
+        text = {k: record[k] for k in ("transcript", "transcriptText") if k in record}
+        if not text:
+            shown.append(record)
+            continue
+        pids = {p.get("participant", "") for p in record.get("components") or [record]}
+        if left_out := redaction_errors(pids, stored):
+            errors.update(left_out)
+            shown.append({k: v for k, v in record.items() if k not in text})
+            continue
+        for pid in pids - hidden.keys():
+            entry = stored.get(pid) or {}
+            segments = entry.get("segments") or []
+            corrected = apply_corrections(segments, manifest["corrections"])
+            texts = [seg["text"] for seg in corrected]
+            view = redact.entry_view(entry, segments, texts, manifest["redact_terms"])
+            hidden[pid] = redact.surface_placeholders(view or [])
+        for pid in pids:
+            text = redact.scrub_value(text, hidden[pid])
+        shown.append({**record, **text})
+    if errors:
+        utils.warning_print(left_out_note(errors))
+    return shown
 
 
 # ---------------------------------------------------------------------------

@@ -1004,9 +1004,9 @@
         }
         showNotice("Could not start transcription.", null, null, pid);
       })
-      .catch(function () {
+      .catch(function (e) {
         if (!rpState.active) return;
-        showNotice("Could not start transcription.", null, null, pid);
+        showNotice(e.serverMessage || "Could not start transcription.", null, null, pid);
       });
   }
 

@@ -7,8 +7,8 @@ imported inside handlers, which keeps this module cheap to import.
 
 Transcript text always leaves through the strict redaction view: every known
 detection and study term is a placeholder, whatever the participant's switch.
-Whether an unchecked transcript leaves at all is the researcher's setting
-(``REQUIRE_REDACTION_FOR_AGENTS``); no agent can agree on their behalf.
+An unchecked transcript never leaves while redaction is on for it; otherwise the
+researcher's setting (``REQUIRE_REDACTION_FOR_AGENTS``) decides, never an agent.
 """
 
 from __future__ import annotations
@@ -110,13 +110,17 @@ def _get_project(args: dict[str, Any], actor: str) -> dict[str, Any]:
     participants: list[dict[str, Any]] = []
     for record in list(screenspace_server._participants):
         pid = record["id"]
+        state = transcripts.get(pid)
         entry: dict[str, Any] = {
             "id": pid,
             "has_video": bool(record.get("has_video")),
             "in_sheet": bool(record.get("in_sheet")),
             "transcript": (
-                {**transcripts[pid], "readable": not _screen_needed(transcripts[pid])}
-                if pid in transcripts
+                {
+                    **{k: v for k, v in state.items() if k != "wanted"},
+                    "readable": not _screen_needed(state),
+                }
+                if state
                 else None
             ),
         }
@@ -389,8 +393,9 @@ def _transcript_state(pid: str) -> dict[str, Any]:
 
 
 def _screen_needed(state: dict[str, Any]) -> bool:
-    """True when the setting requires a Redact pass this transcript lacks."""
-    return config.REQUIRE_REDACTION_FOR_AGENTS and not state.get("screened")
+    """True when this transcript lacks a Redact pass and a setting requires one."""
+    required = config.REQUIRE_REDACTION_FOR_AGENTS or state.get("wanted")
+    return bool(required) and not state.get("screened")
 
 
 def _redact_blocker() -> str:
@@ -415,11 +420,15 @@ def _require_screened(pid: str, state: dict[str, Any]) -> None:
             reason="redacting",
         )
     cause = _redact_blocker()
+    other = (
+        ""
+        if state.get("wanted")
+        else ", or to turn off Agents read only redacted transcripts in Settings"
+    )
     raise ApiError(
         f"Redact has not checked {pid}'s transcript for personal data."
         f"{' ' + cause if cause else ''} Ask the researcher to run Redact in "
-        "Transcripts, or to turn off Agents read only redacted transcripts "
-        "in Settings.",
+        f"Transcripts{other}.",
         403,
         reason="unredacted",
     )

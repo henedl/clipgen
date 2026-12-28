@@ -473,9 +473,13 @@ def _run_transcript_clips(args: argparse.Namespace) -> None:
         return
 
     mark_filter = _split_csv_set(args.transcript_clips_mark)
+    # The title also names the file; process_clips says whose text is left out.
+    withheld = transcripts.redaction_errors(
+        [c["participant"] for c in clusters], manifest["source_transcripts"]
+    )
 
     def label(cluster: dict[str, Any]) -> tuple[str, str]:
-        text = cluster.get("text") or ""
+        text = "" if cluster["participant"] in withheld else cluster.get("text") or ""
         desc = _truncate_for_filename(text) if text else "transcript"
         if mark_filter and cluster.get("mark_categories"):
             return desc, f"mark-{cluster['mark_categories'][0]}"

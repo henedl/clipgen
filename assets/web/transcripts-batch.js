@@ -135,6 +135,7 @@
         if (!data) return;
         if (data.token) job.token = data.token; // echoed by Stop to scope the cancel
         if (data.done) sawDone = true;
+        if (data.notice || data.error) job.reason = data.notice || data.error;
         if (cfg.onLine) cfg.onLine(data, job);
         // Header and trailing sentinel lines have no index; they stay out of the tally.
         if (typeof data.index !== "number") return;
@@ -274,13 +275,18 @@
     };
   }
 
+  // The last line's reason: why a file failed or lost its text.
+  function _reasonSuffix(job) {
+    return job.reason ? ". " + job.reason : "";
+  }
+
   function _clipMarksToast(kind, job, err) {
     if (kind === "cancelled") return "Clip generation cancelled";
     if (kind === "error") return "Clip generation failed: " + (err && err.message);
     var made = job.done - job.failed;
     return job.failed
-      ? clipgenPluralUnit(made, "clip", "clips") + " generated, " + job.failed + " failed"
-      : clipgenPluralUnit(made, "clip", "clips") + " generated — open Studio to review";
+      ? clipgenPluralUnit(made, "clip", "clips") + " generated, " + job.failed + " failed" + _reasonSuffix(job)
+      : clipgenPluralUnit(made, "clip", "clips") + " generated — open Studio to review" + _reasonSuffix(job);
   }
 
   var clipMarks = createBatchJobModal({
@@ -432,7 +438,7 @@
         " of " + job.total + ". Check the clipgen log.";
     }
     return job.failed
-      ? clipgenPluralUnit(made, "subtitled video", "subtitled videos") + " written" + where + ", " + job.failed + " failed"
+      ? clipgenPluralUnit(made, "subtitled video", "subtitled videos") + " written" + where + ", " + job.failed + " failed" + _reasonSuffix(job)
       : clipgenPluralUnit(made, "subtitled video", "subtitled videos") + " written" + where;
   }
 

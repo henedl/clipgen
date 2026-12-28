@@ -445,6 +445,16 @@ def generate_timeline_viewer(
     template_name: str = "viewer.html",
 ) -> Path | None:
     """Create a per-run timeline viewer HTML file with inlined JS/CSS."""
+    import transcripts  # a layer above this module
+
+    data = {
+        **data,
+        **{
+            key: transcripts.redact_saved_records(data[key])
+            for key in ("artifacts", "reels")
+            if data.get(key)
+        },
+    }
     return _generate_viewer_html(
         data,
         template_name=template_name,

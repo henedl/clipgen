@@ -593,6 +593,13 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
 
     manifest = transcripts.load_transcripts_manifest()
     source_transcripts = manifest["source_transcripts"]
+    todo = [p for p in target_ids if not source_transcripts.get(p, {}).get("segments")]
+    if errors := transcripts.redaction_errors(todo, source_transcripts, True):
+        utils.error_print(
+            next(iter(errors.values())),
+            ["Or run with --set TRANSCRIBE_REDACT=false to keep names."],
+        )
+        sys.exit(1)
     # Every participant in a run gets the same vocabulary.
     vocabulary = manifest
 
@@ -1178,11 +1185,17 @@ _AI_GATED_FLAGS = (
 def _apply_ai_switches(args: Any) -> None:
     """Load the AI switches from ``studio_settings.json`` and refuse blocked modes.
 
-    CLI runs read only these and mark categories from that file; switches hold everywhere.
+    CLI runs also follow the redaction settings and mark categories from that file.
     """
-    saved = settings.saved_values("AI_ENABLED", "AI_TRANSCRIPTION_ENABLED")
-    config.AI_ENABLED = saved["AI_ENABLED"]
-    config.AI_TRANSCRIPTION_ENABLED = saved["AI_TRANSCRIPTION_ENABLED"]
+    saved = settings.saved_values(
+        "AI_ENABLED",
+        "AI_TRANSCRIPTION_ENABLED",
+        "TRANSCRIBE_REDACT",
+        "TRANSCRIBE_REDACT_MIN_SCORE",
+        "TRANSCRIBE_REDACT_ORG",
+    )
+    for name, value in saved.items():
+        setattr(config, name, value)
     for attr, kind, flag in _AI_GATED_FLAGS:
         if getattr(args, attr, None) and utils.ai_blocked(kind):
             utils.error_print(f"{flag}: {utils.ai_off_message(kind)}")

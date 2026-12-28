@@ -337,6 +337,8 @@ def _exec_transcribe(
         )
     # Read again: the switch may have changed. Later nodes only see this text.
     result = pipeline.redact_fresh(load_manifest(), participant, result)
+    if result is None:
+        raise RuntimeError("Redaction failed. Run this node again.")
     transcript_val = dict(result)
     transcript_val["source"] = src
     return {
@@ -353,11 +355,9 @@ def _require_redacted(participants: Iterable[str], transcribes: bool = False) ->
     import transcripts
 
     stored = transcripts.load_transcripts_manifest()["source_transcripts"]
-    for pid in sorted(set(participants)):
-        entry = stored.get(pid) or {}
-        has_text = entry.get("segments") or (transcribes and "segments" not in entry)
-        if has_text and (error := transcripts.redaction_error(entry, pid)):
-            raise RuntimeError(error)
+    errors = transcripts.redaction_errors(participants, stored, transcribes)
+    if errors:
+        raise RuntimeError(next(iter(errors.values())))
 
 
 def _require_clip_text(records: list[Any]) -> None:

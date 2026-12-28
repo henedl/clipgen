@@ -863,6 +863,15 @@ def _effective_study() -> str:
     return str((_current_mindnode_doc() or {}).get("study") or "")
 
 
+def _withheld_note(items: list[dict[str, Any]]) -> str:
+    """Whose quoted transcript lines these intake items must leave out."""
+    return pipeline.withheld_text_note(
+        str(i.get("participant") or "")
+        for i in items
+        if i.get("source") == "transcript"
+    )
+
+
 def _process_intake_item(
     item: dict[str, Any],
     output_format: str,
@@ -966,7 +975,9 @@ def _process_intake_item(
         "transcript": "Transcript intake",
         "mindnode": "MindNode intake",
     }.get(source, "Screenspace intake")
-    item_text = str(item.get("text") or "").strip()
+    # The page quotes the line as its own screen shows it, checked or not.
+    withheld = bool(_withheld_note([item]))
+    item_text = "" if withheld else str(item.get("text") or "").strip()
     item_label = str(item.get("label") or "").strip()
     description = event_type or default_desc
     if source == "transcript":
@@ -1287,7 +1298,8 @@ def _build_reel(
     reel = reel_records[0] | (fields or {})
     _extend_generated_reels([reel])
     _save_manifest_quiet()
-    emit_event({"ok": True, "generated": generated, "reels": [reel]})
+    note = pipeline.withheld_text_note(c.get("participant", "") for c in clips)
+    emit_event({"ok": True, "generated": generated, "reels": [reel], "notice": note})
     return reel
 
 
@@ -1420,6 +1432,10 @@ def api_generate() -> FlaskResponse:
     def stream() -> Any:
         # Fall back to the cell count so the readout still shows a denominator.
         _reset_job_state(_generate_job_state, total_artifacts or len(cell_strings))
+        if note := pipeline.withheld_text_note(
+            (c["participant"] for c in clips), config.TRANSCRIBE_FORMAT != "off"
+        ):
+            yield _ndjson_line({"notice": note})
         cancel_flag = _slots["generate"].cancel_event.is_set
         clip_cells: set[str] = set()
         req_cards, req_dur = pipeline._resolve_titlecard_options(
@@ -1742,6 +1758,11 @@ def api_reel() -> FlaskResponse:
     return response
 
 
+def _viewer_note(artifacts: list[dict[str, Any]]) -> str:
+    """Whose transcript text the viewer just built leaves out."""
+    return pipeline.withheld_text_note(a.get("participant", "") for a in artifacts)
+
+
 @studio_bp.route("/api/viewer", methods=["POST"])
 def api_viewer() -> FlaskResponse:
     with _generated_output_lock:
@@ -1761,7 +1782,7 @@ def api_viewer() -> FlaskResponse:
     )
     viewer_path = viewer.generate_timeline_viewer(data)
     if viewer_path:
-        return ok(file=str(viewer_path))
+        return ok(file=str(viewer_path), notice=_viewer_note(artifacts))
     return err("Failed to generate viewer", 500)
 
 
@@ -1873,6 +1894,7 @@ def api_timeline_viewer() -> FlaskResponse:
             return ok(
                 file=str(viewer_path),
                 generated=generated + len(intake_artifacts),
+                notice=_viewer_note(artifacts),
             )
         return err("Failed to generate timeline viewer", 500)
     finally:
@@ -2364,6 +2386,8 @@ def api_generate_intake() -> FlaskResponse:
     def stream() -> Iterator[str]:
         _reset_job_state(_intake_job_state, len(items))
         try:
+            if note := _withheld_note(items):
+                yield _ndjson_line({"notice": note})
             for idx, line, error in pipeline.cut_each(
                 range(len(items)), _run_item, cancel_flag=cancel_flag
             ):
@@ -3373,15 +3397,18 @@ def api_export() -> FlaskResponse:
     transcripts_server._flush_pending_persist()
     output_dir = Path(utils.get_effective_output_dir())
     written = data_export.write_export_bundle()
+    note = data_export.withheld_note()
     if not written:
         return err(
-            f"Nothing to export: no Screenspace or Transcript manifest in {output_dir}. "
+            note
+            or f"Nothing to export: no Screenspace or Transcript manifest in {output_dir}. "
             "Run a Screenspace scan or transcribe a video first.",
             404,
         )
     return ok(
         written=[p.name for p in written],
         output_dir=str(output_dir),
+        notice=note,
     )
 
 
