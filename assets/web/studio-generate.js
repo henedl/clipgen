@@ -103,7 +103,7 @@
   }
 
   // Returns {msg, err} for showResult; appends up to 3 distinct fail reasons.
-  function buildGenerateSummary(cancelled, totalSuccess, totalFail, failReasons) {
+  function buildGenerateSummary(cancelled, totalSuccess, totalFail, failReasons, notices) {
     var msg;
     var err = null;
     if (cancelled) {
@@ -140,6 +140,10 @@
         else if (msg) msg += suffix;
       }
     }
+    // Transcript text the server left out; both halves may say the same.
+    notices.forEach(function (note, i) {
+      if (msg && notices.indexOf(note) === i) msg += (i ? " " : ". ") + note;
+    });
     return { msg: msg, err: err };
   }
 
@@ -178,6 +182,7 @@
     var allArtifacts = [];
     var failReasons = [];
     var cancelled = false;
+    var notices = [];
     var pending = (sheetItems.length > 0 ? 1 : 0) + (intakeItems.length > 0 ? 1 : 0);
     // Counts are artifacts (one per card), never cells; a cell can hold several pairs.
     var sheetArtifactTotal = sheetItems.length;
@@ -204,7 +209,7 @@
       // After setArtifactGenerating(false), or _paintGenerateProgress keeps the readout up.
       updateGenerateProgress(0, 0);
       qs("#cancelGenerateBtn").classList.add("hidden");
-      var summary = buildGenerateSummary(cancelled, totalSuccess, totalFail, failReasons);
+      var summary = buildGenerateSummary(cancelled, totalSuccess, totalFail, failReasons, notices);
       showResult(summary.msg, summary.err);
       revealStatusOverlay();
     }
@@ -250,6 +255,7 @@
           clearQueuedCards(list.querySelectorAll(".queue-card-queued"));
           return;
         }
+        if (data.notice) notices.push(data.notice);
         if (!data.cell) return;
         // One advance per cell; a result line and "No clip found" may both arrive.
         var cellKey = generateCellKey(data.cell);
@@ -336,6 +342,7 @@
           clearQueuedCards(intakeCardEls);
           return;
         }
+        if (data.notice) notices.push(data.notice);
         if (typeof data.index !== "number") return;
         var card = intakeCardEls[data.index];
         if (data.ok) {

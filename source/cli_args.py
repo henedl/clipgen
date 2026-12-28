@@ -194,7 +194,11 @@ def _add_output_format_args(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_transcription_args(parser: argparse.ArgumentParser) -> None:
-    transcription = parser.add_argument_group("transcription")
+    transcription = parser.add_argument_group(
+        "transcription",
+        "Follows the app's redaction setting. "
+        "Override with --set TRANSCRIBE_REDACT=false.",
+    )
     transcription.add_argument(
         "--transcribe",
         nargs="?",
@@ -267,7 +271,7 @@ def _add_viewer_args(parser: argparse.ArgumentParser) -> None:
     viewer_manifest.add_argument(
         "--export",
         action="store_true",
-        help="Export analysis-ready JSON+CSV from manifests in the output directory (Screenspace events, Transcripts). Skips manifests that aren't present.",
+        help="Export analysis-ready JSON+CSV from manifests in the output directory (Screenspace events, Transcripts). Skips manifests that aren't present. Leaves out unredacted transcripts while redaction is on.",
     )
     viewer_manifest.add_argument(
         "--timeline-viewer",

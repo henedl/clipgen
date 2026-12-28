@@ -39,7 +39,8 @@
         var names = surfaceNames(written);
         showToast(
           "Exported " + (names ? names + " — " : "") +
-            clipgenPluralUnit(written.length, "file", "files") + " in " + j.output_dir
+            clipgenPluralUnit(written.length, "file", "files") + " in " + j.output_dir +
+            (j.notice ? ". " + j.notice : "")
         );
       })
       .catch(function (err) { showToast(err.serverMessage || "Export failed: " + err.message); });

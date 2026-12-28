@@ -137,7 +137,7 @@
       if (isCancelled) {
         showResult(null, "Reel generation cancelled");
       } else if (data.ok) {
-        showResult("Reel built successfully", null);
+        showResult("Reel built successfully" + noticeSuffix(data), null);
       } else {
         showResult(null, data.error || "Reel build failed");
       }
@@ -191,9 +191,14 @@
       body: {},
       subtype: "viewer",
       description: "Timeline viewer",
-      okMsg: function (data) { return "Viewer created: " + (data.file || ""); },
+      okMsg: function (data) { return "Viewer created: " + (data.file || "") + noticeSuffix(data); },
       failMsg: "Viewer build failed",
     });
+  }
+
+  // The server's note on transcript text it left out.
+  function noticeSuffix(data) {
+    return data.notice ? ". " + data.notice : "";
   }
 
   // POSTs a viewer build and logs its file; cancelKey names the user-cancel flag.
@@ -327,7 +332,7 @@
         if (data.generated) {
           msg = "Generated " + clipgenPluralUnit(data.generated, "clip", "clips") + ". " + msg;
         }
-        return msg;
+        return msg + noticeSuffix(data);
       },
       failMsg: "Timeline viewer build failed",
     });

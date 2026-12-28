@@ -498,11 +498,14 @@ def test_term_longer_than_a_model_span_wins_and_keeps_its_surface():
 def test_manifest_transcript_applies_terms():
     import pipeline
 
+    entry = _term_entry("Hi Anna")
+    entry["segments"][0]["pii_crc"] = redact.text_crc("Hi Anna")
     manifest = {
-        "source_transcripts": {"P01": _term_entry("Hi Anna")},
+        "source_transcripts": {"P01": entry},
         "redact_terms": ["Anna"],
     }
     result = pipeline._manifest_transcript(manifest, "P01", "")
+    assert result is not None
     assert [s["text"] for s in result["segments"]] == ["Hi [REDACTED_1]"]
 
 
@@ -615,6 +618,7 @@ def test_manifest_transcript_redacts_before_clip_filter(monkeypatch):
     result = pipeline._manifest_transcript(
         {"source_transcripts": {"P01": _pii_entry()}}, "P01", ""
     )
+    assert result is not None
     clipped = transcripts.filter_segments(result, 4.0, 8.0, offset_to_zero=True)
     # Numbering spans the whole entry: Anna stays _1 inside a later clip.
     assert [s["text"] for s in clipped["segments"]] == [
@@ -629,6 +633,7 @@ def test_manifest_transcript_keeps_text_when_off():
     result = pipeline._manifest_transcript(
         {"source_transcripts": {"P01": _pii_entry(False)}}, "P01", ""
     )
+    assert result is not None
     assert result["segments"][1]["text"] == "Erik and Anna"
     assert result["segments"][1]["words"]
 

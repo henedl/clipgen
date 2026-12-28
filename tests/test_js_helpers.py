@@ -678,7 +678,19 @@ _ZONE_SUMMARY = (
     " return [z.start, z.end, z.participants.sort(), z.events.length]; })"
 )
 
+_REASONS = slice_between(
+    read("transcripts-batch.js"),
+    "  function _reasonSuffix(job) {",
+    "  function _clipMarksToast(",
+)
+
 PAGE_CASES: Cases = {
+    # A failed clip must not hide whose text was left out.
+    "batch_reasons_keep_both": (
+        '_reasonSuffix({error: "No video for P02", notice: "Text left out for P01."})',
+        ". No video for P02. Text left out for P01",
+    ),
+    "batch_reasons_none": ("_reasonSuffix({})", ""),
     # Composer lanes: greedy rows, overflow shares the last row.
     "rows_overflow_collapses_onto_last": (
         f"assignRows({_ROW_MARKERS}, 2).map(function (m) {{ return [m.start, m._row]; }})",
@@ -788,7 +800,7 @@ PAGE_CASES: Cases = {
 
 @cache
 def _page_results() -> dict[str, Any]:
-    sources = [read("utils.js"), _ASSIGN_ROWS, _ZONES, _HOTKEYS]
+    sources = [read("utils.js"), _ASSIGN_ROWS, _ZONES, _HOTKEYS, _REASONS]
     return _run(sources, PAGE_CASES)
 
 

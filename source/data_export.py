@@ -255,10 +255,14 @@ def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     Bodies and quotes get the participant's placeholders, as on screen: a
     comment is free text written by someone who saw the real names.
     """
+    from transcripts import title_reader  # a layer above this module
+
     items = [c for c in (manifest.get("items") or []) if isinstance(c, dict)]
     transcripts = manifest_io.load_manifest_section("transcripts")
     transcripts = transcripts if isinstance(transcripts, dict) else {}
     source = transcripts.get("source_transcripts") or {}
+    withheld = _withheld(source)
+    read_title = title_reader(transcripts)
     corrections = _corrections(transcripts)
     terms = list(transcripts.get("redact_terms") or [])
     placeholders_by_pid: dict[str, dict[str, str]] = {}
@@ -283,6 +287,8 @@ def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     for comment in items:
         target = comment.get("target") or {}
         pid = str(target.get("participant") or "")
+        if target.get("kind") == "transcript-segment" and pid in withheld:
+            continue
         hidden = placeholders(pid) if pid else {}
         closed = resolved.get(comment.get("root")) or {}
         records.append(
@@ -295,7 +301,10 @@ def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
                 "x": utils.sanitize_floats(target.get("x", "")),
                 "y": utils.sanitize_floats(target.get("y", "")),
                 "quote": redact.scrub_text(
-                    str(target.get("quote") or target.get("name") or ""), hidden
+                    read_title(
+                        str(target.get("quote") or target.get("name") or ""), pid
+                    ),
+                    hidden,
                 ),
                 "thread": comment.get("root", ""),
                 "id": comment.get("id", ""),
@@ -308,6 +317,23 @@ def build_comments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return records
+
+
+def _withheld(source: dict[str, Any]) -> dict[str, str]:
+    """Participants whose text redaction has not checked, with the reason."""
+    # Late import: transcripts sits a layer above this module.
+    import transcripts
+
+    entries = {pid: e for pid, e in source.items() if isinstance(e, dict)}
+    return transcripts.redaction_errors(entries, entries)
+
+
+def withheld_note() -> str:
+    """Whose transcript text the export leaves out; empty when nobody's."""
+    import transcripts
+
+    saved = manifest_io.load_manifest_section("transcripts") or {}
+    return transcripts.left_out_note(_withheld(saved.get("source_transcripts") or {}))
 
 
 def _corrections(manifest: dict[str, Any]) -> list[dict[str, Any]]:
@@ -559,7 +585,13 @@ def write_export_bundle() -> list[Path]:
     def _load_manifest(section: str) -> dict[str, Any] | None:
         if section not in manifest_cache:
             parsed = manifest_io.load_manifest_section(section)
-            manifest_cache[section] = parsed if isinstance(parsed, dict) else None
+            parsed = parsed if isinstance(parsed, dict) else None
+            if section == "transcripts" and parsed:
+                source = parsed.get("source_transcripts") or {}
+                withheld = _withheld(source)
+                kept = {p: e for p, e in source.items() if p not in withheld}
+                parsed = {**parsed, "source_transcripts": kept}
+            manifest_cache[section] = parsed
         return manifest_cache[section]
 
     def _process_surface(
@@ -599,6 +631,8 @@ def write_export_bundle() -> list[Path]:
 
     for line in summaries:
         utils.info_print(line)
+    if note := withheld_note():
+        utils.warning_print(note)
     return written
 
 

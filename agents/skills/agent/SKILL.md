@@ -136,7 +136,7 @@ the investigation still going.
   on-screen text and sheet text are not redacted.
 - The researcher decides in Settings → General whether agents may read a transcript the
   Redact pass has not checked: **Agents read only redacted transcripts** (on by default).
-  While it is on, `get_transcript`, `find_evidence`, `search_transcript` and
+  While it is on, or redaction is on for the participant, `get_transcript`, `find_evidence`, `search_transcript` and
   `get_analysis` refuse such a transcript (`reason: "redacting"` while the pass runs,
   `"unredacted"` otherwise; a study-wide search lists them under `unchecked`). Study terms
   hide their words but do not count as a check. No argument gets past the refusal: tell
