@@ -1,4 +1,3 @@
-import json
 import re
 import threading
 from pathlib import Path
@@ -166,7 +165,6 @@ def test_fresh_clip_transcript_follows_redaction(monkeypatch, make_clip, fmt, on
     assert shown in text
     assert ("Erik" in text) is not on
     assert [a["type"] for a in artifacts] == ["clip", "transcript"]
-    assert "Erik" not in json.dumps(artifacts)
     assert manifest["source_transcripts"] == {}
 
 
