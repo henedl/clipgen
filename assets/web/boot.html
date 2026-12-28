@@ -18,11 +18,12 @@
 <title>clipgen — starting</title>
 <!-- CLIPGEN_BOOT_CHROME -->
 <script>
-  // Mirror utils.js applyStoredThemePreference without depending on utils.js.
+  // Mirror utils.js applyTheme without depending on utils.js.
   (function () {
     var stored = null;
     try { stored = window.localStorage.getItem("clipgen-theme"); } catch (e) {}
-    if (stored === "light") {
+    if (stored === "light" ||
+        (stored === "system" && window.matchMedia("(prefers-color-scheme: light)").matches)) {
       document.documentElement.setAttribute("data-theme", "light");
     }
     // Mirrors utils.js applyContrast.

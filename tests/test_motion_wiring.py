@@ -386,7 +386,7 @@ def test_motion_exposes_reduced_motion_check():
 def test_theme_switch_runs_as_a_view_transition():
     # Without the freeze rule, component fades replay under the cross-fade.
     utils = (_WEB / "utils.js").read_text(encoding="utf-8")
-    start = utils.index("var initThemeToggle = function")
+    start = utils.index("var fadeTheme = function")
     body = utils[start : utils.index("\n};\n", start)]
     assert 'typeof document.startViewTransition !== "function"' in body
     assert "ClipgenMotion.isReduced()" in body

@@ -2496,7 +2496,15 @@ function categoryColor(label, alpha) {
 
 // ---- Shared settings (localStorage) ----
 
+// "light", "dark" or "system"; no key is dark. _head.html and boot.html apply it before paint.
 var THEME_STORAGE_KEY = "clipgen-theme";
+var _lightQuery = window.matchMedia("(prefers-color-scheme: light)");
+
+var storedTheme = function () {
+  var stored = null;
+  try { stored = window.localStorage.getItem(THEME_STORAGE_KEY); } catch (_) {}
+  return stored === "light" || stored === "system" ? stored : "dark";
+};
 
 // AppKit fills resize-exposed frame from the window appearance; Light flashes white on dark pages.
 var syncDesktopAppearance = function (theme) {
@@ -2512,25 +2520,28 @@ var syncDesktopAppearance = function (theme) {
   else window.addEventListener("pywebviewready", send, { once: true });
 };
 
-var applyStoredThemePreference = function () {
-  var stored = null;
-  try { stored = window.localStorage.getItem(THEME_STORAGE_KEY); } catch (_) {}
-  var theme = stored === "light" ? "light" : "dark";
+var applyTheme = function (choice) {
+  var light = choice === "light" || (choice === "system" && _lightQuery.matches);
+  var theme = light ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", theme);
   updateThemeToggleButton(theme);
-  syncDesktopAppearance(theme);
+  // The choice, not the result: a pinned window would hide system changes.
+  syncDesktopAppearance(choice);
 };
 
-var toggleThemePreference = function () {
-  var root = document.documentElement;
-  var current = root.getAttribute("data-theme") || "dark";
-  var next = current === "light" ? "dark" : "light";
-  root.setAttribute("data-theme", next);
-  try { window.localStorage.setItem(THEME_STORAGE_KEY, next); } catch (_) {}
-  updateThemeToggleButton(next);
-  syncDesktopAppearance(next);
-  repaintTheme();
+var setTheme = function (choice) {
+  try { window.localStorage.setItem(THEME_STORAGE_KEY, choice); } catch (_) {}
+  fadeTheme(choice);
 };
+
+// Leaves "system" for the opposite of the theme on screen.
+var toggleThemePreference = function () {
+  setTheme(document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light");
+};
+
+_lightQuery.addEventListener("change", function () {
+  if (storedTheme() === "system") fadeTheme("system");
+});
 
 // The page's canvas repaint, set by initThemeToggle.
 var _themeRepaint = null;
@@ -2606,34 +2617,43 @@ var updateThemeToggleButton = function (explicitTheme) {
   if (!btn) return;
   var effective = explicitTheme === "light" ? "light" : "dark";
   btn.setAttribute("data-theme", effective);
-  btn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
+  // Only exported pages have a pressed state; the top bar's button opens a menu.
+  if (!btn.hasAttribute("aria-haspopup")) {
+    btn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
+  }
 };
 
 // Latest switch number; a superseded transition must leave the newer one's state.
 var _themeSwitchSeq = 0;
 
+var fadeTheme = function (choice) {
+  var flip = function () {
+    applyTheme(choice);
+    repaintTheme();
+  };
+  if (ClipgenMotion.isReduced() || typeof document.startViewTransition !== "function") {
+    flip();
+    return;
+  }
+  var root = document.documentElement;
+  var seq = ++_themeSwitchSeq;
+  var done = function () {
+    if (seq === _themeSwitchSeq) root.classList.remove("theme-switching");
+  };
+  root.classList.add("theme-switching");
+  var transition = document.startViewTransition(flip);
+  // A skipped transition rejects `ready`; unhandled, it reads as a page error.
+  transition.ready.then(null, function () {});
+  transition.finished.then(done, done);
+};
+
 var initThemeToggle = function (onToggle) {
   _themeRepaint = onToggle || null;
-  applyStoredThemePreference();
+  applyTheme(storedTheme());
   var btn = qs("#themeToggle");
-  if (!btn) return;
-  btn.addEventListener("click", function () {
-    var flip = toggleThemePreference;
-    if (ClipgenMotion.isReduced() || typeof document.startViewTransition !== "function") {
-      flip();
-      return;
-    }
-    var root = document.documentElement;
-    var seq = ++_themeSwitchSeq;
-    var done = function () {
-      if (seq === _themeSwitchSeq) root.classList.remove("theme-switching");
-    };
-    root.classList.add("theme-switching");
-    var transition = document.startViewTransition(flip);
-    // A skipped transition rejects `ready`; unhandled, it reads as a page error.
-    transition.ready.then(null, function () {});
-    transition.finished.then(done, done);
-  });
+  if (btn && !btn.hasAttribute("aria-haspopup")) {
+    btn.addEventListener("click", toggleThemePreference);
+  }
 };
 
 // ---- Shared /api/status ----

@@ -23,7 +23,7 @@ What is pinned in the init script, and why each one:
 * ``clipgen.startOverlayDismissed`` — ``shouldAutoOpen()`` checks this key before
   anything else, and it is the only suppression that works uniformly across all
   six pages. Carried over from both previous copies.
-* ``clipgen-theme`` — ``applyStoredThemePreference`` (utils.js) reads this at boot
+* ``clipgen-theme`` — ``storedTheme`` (utils.js) reads this at boot
   and sets ``data-theme`` on ``<html>``. Setting the key rather than poking the
   attribute afterwards is the path a real user with a stored preference takes, so
   the page boots *already* in the target theme instead of repainting into it.

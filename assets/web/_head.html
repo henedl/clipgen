@@ -13,12 +13,13 @@
     // Pre-paint theme bootstrap, mirroring boot.html: tokens.css defaults to
     // dark and utils.js only applies the stored preference at DOMContentLoaded
     // (initThemeToggle), so without this a light-theme user gets a dark flash
-    // on every navigation. utils.js applyStoredThemePreference re-applies the
+    // on every navigation. utils.js applyTheme re-applies the
     // same value later and syncs the toggle button.
     (function () {
       var stored = null;
       try { stored = window.localStorage.getItem("clipgen-theme"); } catch (e) {}
-      if (stored === "light") {
+      if (stored === "light" ||
+          (stored === "system" && window.matchMedia("(prefers-color-scheme: light)").matches)) {
         document.documentElement.setAttribute("data-theme", "light");
       }
       // Mirrors utils.js applyContrast.
