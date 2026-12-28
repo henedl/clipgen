@@ -546,20 +546,6 @@ html[data-theme="light"] .cv-offset-void {
   );
 }
 
-/* ---- Reduced Motion ---- */
-
-@media (prefers-reduced-motion: reduce) {
-  .cv-stream-btn,
-  .cv-callout,
-  .cv-frame-preview {
-    transition: none;
-  }
-  .cv-offset-lock-btn,
-  .cv-offset-couple-btn {
-    transition: none;
-  }
-}
-
 /* ---- High contrast ---- */
 
 /* !important: overview-convergence.js colors these inline. */

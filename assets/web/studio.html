@@ -164,8 +164,8 @@
         <span class="bs-label">Artifacts</span>
         <!-- Empty-state text only; renderQueueImpl rewrites data-tooltip with the live artifact/cell tally. -->
         <span id="artifactsCount" class="bs-count cg-mono" data-tooltip="Artifacts queued for generation">(0)</span>
-        <!-- Intentional inline SVG (icon convention exception): animated loading spinner (animateTransform), not an icon. -->
-        <svg id="artifactsSpinner" class="title-spinner bs-spinner" width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" opacity="0.25"/><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="20 15" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 7 7" to="360 7 7" dur="0.7s" repeatCount="indefinite"/></circle></svg>
+        <!-- Intentional inline SVG (icon convention exception): animated loading spinner, not an icon. -->
+        <svg id="artifactsSpinner" class="title-spinner bs-spinner" width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" opacity="0.25"/><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="20 15" stroke-linecap="round"></circle></svg>
         <span id="generateProgress" class="generate-progress hidden cg-mono" aria-live="polite"></span>
         <select id="artifactFormat" aria-label="Output format" class="bs-select" data-tooltip="Output format: video clip, screenshot, or animated GIF">
           <option value="clip">Clip (.mp4)</option>
@@ -208,8 +208,8 @@
       <!-- Empty-state text only; renderQueueImpl rewrites data-tooltip with the live clip/cell tally. -->
       <span id="reelCount" class="bs-count cg-mono" data-tooltip="Clips queued for the reel">(0)</span>
       <span id="reelDuration" class="bs-count cg-mono" data-tooltip="Estimated total length of the reel"></span>
-      <!-- Intentional inline SVG (icon convention exception): animated loading spinner (animateTransform), not an icon. -->
-      <svg id="reelSpinner" class="title-spinner bs-spinner" width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" opacity="0.25"/><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="20 15" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 7 7" to="360 7 7" dur="0.7s" repeatCount="indefinite"/></circle></svg>
+      <!-- Intentional inline SVG (icon convention exception): animated loading spinner, not an icon. -->
+      <svg id="reelSpinner" class="title-spinner bs-spinner" width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" opacity="0.25"/><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="20 15" stroke-linecap="round"></circle></svg>
       <div class="bs-actions">
         <div class="highlights-group">
           <button id="buildHighlightsBtn" class="cg-btn cg-btn-solid cg-btn-sm" data-hotkey="studio.buildHighlights" data-tooltip="Auto-select the best clips scored by severity, uniqueness, and keyword annotations."><span class="cg-btn-icon" data-icon="sparkles"></span><span>Find Highlights</span></button>

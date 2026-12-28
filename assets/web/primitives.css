@@ -589,17 +589,6 @@ html[data-theme="light"] .cg-cov-heat {
   color: var(--fg-dim);
 }
 
-/* Reduced motion */
-@media (prefers-reduced-motion: reduce) {
-  .filter-chip,
-  .participant-pill,
-  .cg-btn,
-  .cg-swim-event,
-  .cg-swim-cluster-band {
-    transition: none;
-  }
-}
-
 /* ---- SkeletonGrid ---------------------------------------------------------
  *
  * Responsive table-skeleton row layout. Pairs with the `.skeleton` shimmer

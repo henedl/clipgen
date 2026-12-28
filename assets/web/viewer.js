@@ -115,6 +115,7 @@
         media.src = a.file;
         media.alt = a.description || a.type;
         media.loading = "lazy";
+        if (/\.gif$/i.test(a.file)) media = loopPreview(media);
       }
       card.appendChild(media);
       var label = document.createElement("div");
@@ -438,6 +439,12 @@
 
       if (a.type === "screen" || a.type === "gif") {
         m.style.backgroundImage = "url(" + encodeURI(a.file) + ")";
+        if (a.type === "gif") {
+          // Replaces the looping background while motion is reduced.
+          var gif = new Image();
+          m.appendChild(stillCanvas(gif));
+          gif.src = a.file;
+        }
         m.classList.add("filmstrip-thumb");
         if (hasSev) m.classList.add("filmstrip-sev-border");
       } else if (a.type === "clip") {
@@ -603,6 +610,7 @@
     qsa(".artifact-marker.filmstrip-thumb, .artifact-marker.filmstrip-loading").forEach(function (m) {
       m.classList.remove("filmstrip-thumb", "filmstrip-sev-border", "filmstrip-loading");
       m.style.backgroundImage = "";
+      m.textContent = "";
     });
   }
 
@@ -1415,7 +1423,7 @@
         img.src = a.file;
         img.alt = a.description || "";
         img.loading = "lazy";
-        media.appendChild(img);
+        media.appendChild(a.type === "gif" && !isVideoLoop(a.file) ? loopPreview(img) : img);
       } else if (a.type === "clip") {
         if (_thumbCache.get(a.id)) {
           showThumb(media, _thumbCache.get(a.id), a.description);
@@ -1563,13 +1571,13 @@
   // Screenshot or GIF into container; false for clips, which need a player.
   function appendStillPreview(container, a) {
     if (a.type === "gif" && isVideoLoop(a.file)) {
-      container.appendChild(createLoopVideo(a.file, a.description || "gif"));
+      container.appendChild(loopPreview(createLoopVideo(a.file, a.description || "gif")));
     } else if (a.type === "screen" || a.type === "gif") {
       var img = document.createElement("img");
       img.decoding = "async";
       img.src = a.file;
       img.alt = a.description || (a.type === "screen" ? "screenshot" : "gif");
-      container.appendChild(img);
+      container.appendChild(a.type === "gif" ? loopPreview(img) : img);
     } else {
       return false;
     }

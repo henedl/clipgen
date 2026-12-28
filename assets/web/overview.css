@@ -45,12 +45,6 @@ body {
   transition: opacity 180ms ease-out, transform 220ms var(--ease-out-soft);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #convergencePanel,
-  #metadataPanel,
-  #reportsPanel { transition: none; }
-}
-
 /* Convergence + Metadata panels: full-viewport containers below the chrome.
  * Their inner layout (flex column, scroll areas) lives in each tab's own
  * stylesheet; on Studio they were flex children of #sheetMain instead. */

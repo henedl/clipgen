@@ -211,10 +211,3 @@
   align-items: center;
   gap: var(--space-1);
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .cmdp-panel,
-  .cmdp-overlay::before {
-    transition: none;
-  }
-}

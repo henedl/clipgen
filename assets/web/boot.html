@@ -36,6 +36,12 @@
     var textSize = null;
     try { textSize = window.localStorage.getItem("clipgen-text-size"); } catch (e) {}
     if (textSize) document.documentElement.setAttribute("data-text-size", textSize);
+    // Mirrors utils.js applyMotion.
+    var motion = null;
+    try { motion = window.localStorage.getItem("clipgen-motion"); } catch (e) {}
+    if (motion === "on" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      document.documentElement.setAttribute("data-motion", "reduce");
+    }
   })();
 </script>
 <style>
@@ -105,9 +111,7 @@
     69.2% { stroke-dashoffset: var(--boot-mark-out); }
     100%  { stroke-dashoffset: var(--boot-mark-out); }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .boot-mark__line { animation: none; stroke-dashoffset: 0; }
-  }
+  html[data-motion="reduce"] .boot-mark__line { animation: none; stroke-dashoffset: 0; }
   .boot-msg {
     font-size: 0.8125rem;
     color: rgba(255, 255, 255, 0.62);
@@ -143,24 +147,18 @@
     from { background-position:    0% 0; }
     to   { background-position: -200% 0; }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .cg-shimmer {
-      animation: none;
-      background-image: none;
-      color: rgba(255, 255, 255, 0.62);
-      -webkit-text-fill-color: rgba(255, 255, 255, 0.62);
-    }
-    html[data-theme="light"] .cg-shimmer {
-      background-image: none;
-      color: rgba(20, 21, 26, 0.68);
-      -webkit-text-fill-color: rgba(20, 21, 26, 0.68);
-    }
+  html[data-motion="reduce"] .cg-shimmer {
+    animation: none;
+    background-image: none;
+    color: rgba(255, 255, 255, 0.62);
+    -webkit-text-fill-color: currentColor;
   }
+  html[data-motion="reduce"][data-theme="light"] .cg-shimmer { color: rgba(20, 21, 26, 0.68); }
   /* High contrast: plain text in the page color, no sweep. */
   html[data-contrast="more"] { background: #000000; }
   html[data-contrast="more"][data-theme="light"] { background: #ffffff; color: #000000; }
   html[data-contrast="more"] .boot-msg,
-  html[data-contrast="more"] .cg-shimmer {
+  html[data-contrast="more"] .boot-msg.cg-shimmer {
     animation: none;
     background-image: none;
     color: inherit;

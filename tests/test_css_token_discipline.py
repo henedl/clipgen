@@ -27,7 +27,7 @@ _BASELINE = {
     "primitives.css": (31, 3, 0, 0),
     "screenspace.css": (48, 0, 1, 8),
     "settings-modal.css": (9, 0, 1, 4),
-    "start-overlay.css": (112, 9, 34, 9),
+    "start-overlay.css": (112, 9, 33, 9),
     "studio.css": (40, 5, 9, 24),
     "topnav.css": (17, 0, 0, 0),
     "transcripts.css": (33, 2, 6, 0),
