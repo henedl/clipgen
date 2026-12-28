@@ -580,6 +580,24 @@ body.bottom-animating #stashedArtifactsArea {
 #sheetGrid thead th:last-child {
   border-right: 0;
 }
+/* The .scroll-shadow look, one piece per sticky cell. The clip trims the widened
+ * box to its column and border, so the pieces join without seams. */
+#sheetGrid thead th::after {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * var(--space-5));
+  clip-path: inset(0 calc(var(--space-5) - 1px) calc(-1 * var(--space-5)) var(--space-5));
+  pointer-events: none;
+  transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+/* Kept inside the table, or it would add sideways scroll. */
+#sheetGrid thead th:last-child::after {
+  right: 0;
+  clip-path: inset(0 0 calc(-1 * var(--space-5)) var(--space-5));
+}
+#sheetGrid.is-scrolled thead th::after {
+  box-shadow: var(--shadow-scroll);
+}
 
 /* Sortable column header: centered label + small cycling sort button. */
 .col-header-inner {

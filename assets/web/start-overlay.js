@@ -10,7 +10,7 @@
  *   • the rail's Recently-opened list: RAIL_RECENTS_VISIBLE rows plus a
  *     fold-out that overlays the brand block behind a blurred scrim
  *   • the right column's three top-level tabs: Open (name + folders +
- *     spreadsheet + the confirm footer), About (tool tiles + about rows),
+ *     spreadsheet + the confirm footer), About (version + third-party list),
  *     Recent updates (changelog)
  *   • folder + spreadsheet picker (Google / Excel / No spreadsheet)
  *   • work here or join a remote host's shared session (saved hosts list)
@@ -78,6 +78,7 @@
     // Fetched once; kept in state because renderAttribution() re-runs on every About activation.
     licensesLoaded: false,
     licenseComponents: [],
+    defaultModels: [],
     googleSheets: [],
     googleListLoad: null,   // promise of the newest tab-triggered list load
     // Last unauthenticated Google payload (credentials paths, setup link); the auth poll re-renders without one.
@@ -258,6 +259,7 @@
     els.sourcePreviewList = root.querySelector('[data-role="source-preview-list"]');
     els.sourceFiles = root.querySelector("#startSourceFiles");
 
+    els.startTabBar = root.querySelector(".start-tabs");
     els.startTabs = root.querySelectorAll(".start-tab");
     els.startPanels = {
       open: root.querySelector('[data-start-panel="open"]'),
@@ -265,8 +267,10 @@
       updates: root.querySelector('[data-start-panel="updates"]'),
     };
     els.changelogList = root.querySelector('[data-role="changelog-list"]');
-    els.aboutGrid = root.querySelector('[data-role="about-grid"]');
+    els.aboutVersion = root.querySelector('[data-role="about-version"]');
+    els.aboutUpdate = root.querySelector('[data-role="about-update"]');
     els.attributionList = root.querySelector('[data-role="attribution-list"]');
+    els.defaultModels = root.querySelector('[data-role="default-models"]');
 
     els.aiChoice = root.querySelector('[data-role="ai-choice"]');
     els.aiChoiceAi = root.querySelector('[data-role="ai-choice-ai"]');
@@ -304,6 +308,8 @@
     Array.prototype.forEach.call(els.startTabs, function (tab) {
       on(tab, "click", function () { setStartTab(tab.getAttribute("data-start-tab")); });
     });
+    // Scroll events don't bubble; capture hears every panel's scroller.
+    root.querySelector(".start-tabbody").addEventListener("scroll", syncScrollShadow, true);
 
     on(els.projectName, "input", function () {
       state.projectNameAuthored = true;
@@ -937,6 +943,12 @@
       renderAttribution();
       if (!state.licensesLoaded) loadLicenses();
     }
+    syncScrollShadow();
+  }
+
+  function syncScrollShadow() {
+    var scroll = els.startPanels[state.startTab].querySelector(".start-tabpanel__scroll");
+    els.startTabBar.classList.toggle("is-scrolled", scroll.scrollTop > 0);
   }
 
   // One-shot enter animation; the class must come off so the next switch replays.
@@ -2110,6 +2122,7 @@
     return apiGet("/api/licenses").then(function (r) {
       state.licensesLoaded = true;
       state.licenseComponents = (r && r.components) || [];
+      state.defaultModels = (r && r.models) || [];
       renderAttribution();
     }).catch(function () {
       // Without build/THIRD-PARTY-LICENSES the heading and link still show; only the list stays empty.
@@ -2173,45 +2186,13 @@
   }
 
   function renderAbout() {
-    if (!els.aboutGrid) return;
-    var s = state.statusData || {};
-    els.aboutGrid.innerHTML = "";
-
-    aboutRow("Project", function (val) {
-      val.appendChild(el("span", "about__title", "clipgen"));
-      val.appendChild(el("span", "about__sub", "Generate clips, screenshots, and transcripts from playtest videos."));
-    });
+    if (!els.aboutVersion) return;
     var u = state.update;
-    aboutRow("Version", function (val) {
-      val.appendChild(el("span", "mono", "v" + (s.version || "0.0.0")));
-      if (u && u.supported && !isGuest) val.appendChild(buildAutoCheckToggle(u));
-    });
-    if (u && u.supported) {
-      aboutRow("Update", function (val) { buildUpdateRow(val, u); });
-    }
-    aboutRow("Author", function (val) {
-      val.textContent = s.author || "";
-    });
-    aboutRow("Repository", function (val) {
-      var repo = s.repo_url || "";
-      var label = repo.replace(/^https?:\/\//, "");
-      var link = document.createElement("a");
-      link.className = "about__link mono";
-      link.href = repo;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = label;
-      var icon = document.createElement("span");
-      icon.className = "so-icon so-icon--xs";
-      icon.setAttribute("data-icon", "arrow-up-right");
-      applyIconMask(icon, "arrow-up-right");
-      link.appendChild(icon);
-      val.appendChild(link);
-    });
-    aboutRow("License", function (val) {
-      val.appendChild(el("span", "about__pill", s.license || ""));
-      val.appendChild(el("span", "about__sub", "© 2017–2026 " + (s.author || "")));
-    });
+    els.aboutVersion.textContent = "Version " + ((state.statusData || {}).version || "");
+    els.aboutUpdate.innerHTML = "";
+    if (!u || !u.supported) return;
+    buildUpdateRow(els.aboutUpdate, u);
+    if (!isGuest) els.aboutUpdate.appendChild(buildAutoCheckToggle(u));
   }
 
   // ---- Self-update (frozen desktop app only) ----
@@ -2235,7 +2216,7 @@
 
   function buildUpdateRow(val, u) {
     var phase = u.phase;
-    var line = el("div", "about__update");
+    var line = el("span");
     var actions = el("div", "about__update-actions");
     function button(label, primary, onClick) {
       var b = document.createElement("button");
@@ -2304,9 +2285,9 @@
     }
   }
 
-  // Beside the version: the UPDATE_CHECK_ON_LAUNCH setting via the shared settings route.
+  // The UPDATE_CHECK_ON_LAUNCH setting via the shared settings route.
   function buildAutoCheckToggle(u) {
-    var label = el("label", "persist-check about__auto");
+    var label = el("label", "persist-check");
     var input = document.createElement("input");
     input.type = "checkbox";
     input.checked = !!u.auto_check;
@@ -2370,37 +2351,60 @@
     _updatePoller.stop();
   }
 
-  function aboutRow(label, build) {
-    var row = el("div", "about__row");
-    row.appendChild(el("div", "about__label", label));
-    var val = el("div", "about__value");
-    build(val);
-    row.appendChild(val);
-    els.aboutGrid.appendChild(row);
-  }
-
-  // Rows arrive grouped by license: heading on group change; nested rows never start one.
+  // Sorted by name; a nested row stays under the component it ships in.
   function renderAttribution() {
     if (!els.attributionList) return;
-    var rows = state.licenseComponents || [];
-    els.attributionList.innerHTML = "";
-    if (!rows.length) return;
-
-    var frag = document.createDocumentFragment();
-    var currentGroup = null;
-    rows.forEach(function (item) {
-      if (!item.nested && item.group && item.group !== currentGroup) {
-        currentGroup = item.group;
-        frag.appendChild(el("div", "attribution__group", currentGroup));
-      }
-      var row = el("div", "attribution__row");
-      if (item.nested) row.classList.add("attribution__row--nested");
-      row.appendChild(el("div", "attribution__name", item.component || ""));
-      // The full cell, not the group: platform caveats like "MIT (macOS only)" matter.
-      row.appendChild(el("div", "attribution__license", item.license || ""));
-      frag.appendChild(row);
+    var blocks = [];
+    (state.licenseComponents || []).forEach(function (item) {
+      if (item.nested && blocks.length) blocks[blocks.length - 1].push(item);
+      else blocks.push([item]);
     });
-    els.attributionList.appendChild(frag);
+    blocks.sort(function (a, b) {
+      return a[0].component.localeCompare(b[0].component, "en", { sensitivity: "base" });
+    });
+    els.attributionList.innerHTML = "";
+    blocks.forEach(function (block) {
+      block.forEach(function (item) {
+        var row = el("li", "attribution__row");
+        if (item.nested) row.classList.add("attribution__row--nested");
+        row.appendChild(el("span", "attribution__name", item.component));
+        row.appendChild(el("span", "attribution__license", item.license));
+        els.attributionList.appendChild(row);
+      });
+    });
+    renderDefaultModels();
+  }
+
+  function renderDefaultModels() {
+    var table = els.defaultModels;
+    while (table.tBodies.length) table.removeChild(table.tBodies[0]);
+    appendModelGroup("Included with clipgen", true);
+    appendModelGroup("Optional, downloaded only if you choose to", false);
+  }
+
+  function appendModelGroup(title, bundled) {
+    var group = el("tbody");
+    var heading = el("th", "about__models-group", title);
+    heading.colSpan = 3;
+    heading.scope = "rowgroup";
+    group.appendChild(el("tr")).appendChild(heading);
+    state.defaultModels.forEach(function (item) {
+      if (item.bundled !== bundled) return;
+      var row = el("tr");
+      row.appendChild(el("td", null, item.use));
+      row.appendChild(el("td", null, item.model));
+      var license = el("td", null, item.license_url ? "" : item.license);
+      if (item.license_url) {
+        var link = el("a", "about__link", item.license);
+        link.href = item.license_url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        license.appendChild(link);
+      }
+      row.appendChild(license);
+      group.appendChild(row);
+    });
+    els.defaultModels.appendChild(group);
   }
 
   // ---- Open / dismiss flows ----

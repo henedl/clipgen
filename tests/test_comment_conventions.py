@@ -249,7 +249,6 @@ _TEST_BASELINE: dict[str, int] = {
     "tests/test_hotkeys_frontend_source.py": 5,
     "tests/test_icon_conventions.py": 1,
     "tests/test_js_dead_functions.py": 1,
-    "tests/test_licenses.py": 1,
     "tests/test_llm_client.py": 2,
     "tests/test_media_play_frontend_source.py": 2,
     "tests/test_mindnode.py": 5,
