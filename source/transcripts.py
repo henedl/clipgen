@@ -1903,6 +1903,17 @@ def redact_entry(
     )
 
 
+def redact_fresh_entry(entry: dict[str, Any], corrections: list[Any]) -> None:
+    """Tag PII on the corrected text, as the server's redact pass does."""
+    raw = entry["segments"]
+    shown = [dict(s) for s in apply_corrections(raw, corrections)]
+    if not redact_entry(shown):
+        return
+    for seg, tagged in zip(raw, shown, strict=True):
+        redact.tag_segment(seg, tagged)
+    entry["redaction"] = redact.on_block(entry)
+
+
 # ---------------------------------------------------------------------------
 # Transcripts manifest (source-video transcripts + corrections dictionary)
 # ---------------------------------------------------------------------------

@@ -644,7 +644,7 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
             "transcribed_at": datetime.now(UTC).isoformat(),
         }
         if redact.entry_wanted(entry):
-            _redact_fresh_entry(entry, corrections)
+            transcripts.redact_fresh_entry(entry, corrections)
         if transcripts_server._diarize_wanted(entry):
             block = transcripts.label_speakers(
                 [str(p) for p in source_paths], entry["segments"], None
@@ -666,17 +666,6 @@ def _run_transcribe_sources(worksheet: Any, args: Any) -> None:
     utils.info_print(
         f"Source transcription complete: {transcribed} transcribed, {skipped} skipped."
     )
-
-
-def _redact_fresh_entry(entry: dict[str, Any], corrections: list[Any]) -> None:
-    """Tag PII on the corrected text, as the server's redact pass does."""
-    raw = entry["segments"]
-    shown = [dict(s) for s in transcripts.apply_corrections(raw, corrections)]
-    if not transcripts.redact_entry(shown):
-        return
-    for seg, tagged in zip(raw, shown, strict=True):
-        redact.tag_segment(seg, tagged)
-    entry["redaction"] = redact.on_block(entry)
 
 
 # ---- Thinking-agent CLI ----
