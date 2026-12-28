@@ -20,12 +20,7 @@
     _galleryVideoObserver = new IntersectionObserver(function (entries) {
       for (var i = 0; i < entries.length; i++) {
         var ent = entries[i];
-        var video = ent.target;
-        if (ent.isIntersecting) {
-          video.play().catch(function () {});
-        } else {
-          video.pause();
-        }
+        ent.target.parentNode.setPlaying(ent.isIntersecting && !ClipgenMotion.isReduced());
       }
     }, { rootMargin: "80px" });
   }
@@ -41,7 +36,7 @@
     } else {
       video.autoplay = true;
     }
-    return video;
+    return loopPreview(video);
   }
 
   // ---- Init ----
@@ -128,7 +123,7 @@
         img.src = src;
         img.alt = altText;
         img.loading = "lazy";
-        card.appendChild(img);
+        card.appendChild(a.type === "gif" ? loopPreview(img) : img);
       }
 
       var overlay = document.createElement("span");
@@ -143,7 +138,7 @@
     document.addEventListener("visibilitychange", function () {
       if (!_galleryVideoObserver || !document.hidden) return;
       var videos = grid.querySelectorAll("video");
-      for (var vi = 0; vi < videos.length; vi++) videos[vi].pause();
+      for (var vi = 0; vi < videos.length; vi++) videos[vi].parentNode.setPlaying(false);
     });
 
     grid.addEventListener("click", function (e) {
@@ -190,13 +185,13 @@
     var src = a.data || a.file;
     var altText = stampLabel(a);
     if (isVideoLoop(a.file)) {
-      content.appendChild(createLoopVideo(src, altText));
+      content.appendChild(loopPreview(createLoopVideo(src, altText)));
     } else {
       var img = document.createElement("img");
       img.decoding = "async";
       img.src = src;
       img.alt = altText;
-      content.appendChild(img);
+      content.appendChild(a.type === "gif" ? loopPreview(img) : img);
     }
 
     var caption = qs("#lightboxCaption");

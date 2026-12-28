@@ -349,6 +349,48 @@ var isVideoLoop = function (filename) {
   return /\.webm$/i.test(filename || "");
 };
 
+// Wraps a looping <img> or <video>; reduced motion shows a still and a Play button.
+var loopPreview = function (media) {
+  var wrap = el("span", "cg-loop");
+  var isVideo = media.tagName === "VIDEO";
+  var btn = el("button", "cg-loop-btn");
+  var playing;
+  var show = function (on) {
+    playing = on;
+    wrap.classList.toggle("is-still", !on);
+    btn.textContent = on ? "Pause" : "Play";
+    btn.setAttribute("aria-label", btn.textContent + " preview");
+  };
+  btn.type = "button";
+  wrap.appendChild(media);
+  if (!isVideo) {
+    // Scripts can't pause an animated image, so a canvas holds its first frame.
+    var still = el("canvas", "cg-loop-still");
+    still.setAttribute("aria-hidden", "true");
+    media.addEventListener("load", function () {
+      still.width = media.naturalWidth;
+      still.height = media.naturalHeight;
+      still.getContext("2d").drawImage(media, 0, 0);
+    });
+    wrap.appendChild(still);
+  }
+  wrap.appendChild(btn);
+  wrap.setPlaying = function (on) {
+    show(on);
+    if (!isVideo) return;
+    if (on) media.play().catch(function () {});
+    else media.pause();
+  };
+  btn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    wrap.setPlaying(!playing);
+  });
+  var reduced = ClipgenMotion.isReduced();
+  if (isVideo && reduced) media.autoplay = false;
+  show(!reduced);
+  return wrap;
+};
+
 // Looping, silent, autoplay <video> for .webm artifacts; keeps the attribute set uniform.
 var createLoopVideo = function (src, alt) {
   var v = document.createElement("video");
@@ -2432,6 +2474,24 @@ var applyContrast = function () {
 applyContrast();
 _contrastQuery.addEventListener("change", applyContrast);
 
+// "on", or no key to follow the system; applied before paint like contrast.
+var MOTION_STORAGE_KEY = "clipgen-motion";
+var _motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+var applyMotion = function () {
+  var stored = null;
+  try { stored = window.localStorage.getItem(MOTION_STORAGE_KEY); } catch (_) {}
+  var on = stored === "on" || _motionQuery.matches;
+  var root = document.documentElement;
+  if (on === (root.getAttribute("data-motion") === "reduce")) return;
+  if (on) root.setAttribute("data-motion", "reduce");
+  else root.removeAttribute("data-motion");
+  var loops = document.querySelectorAll(".cg-loop");
+  for (var i = 0; i < loops.length; i++) loops[i].setPlaying(!on);
+};
+applyMotion();
+_motionQuery.addEventListener("change", applyMotion);
+
 var updateThemeToggleButton = function (explicitTheme) {
   var btn = qs("#themeToggle");
   if (!btn) return;
@@ -2450,10 +2510,7 @@ var initThemeToggle = function (onToggle) {
   if (!btn) return;
   btn.addEventListener("click", function () {
     var flip = toggleThemePreference;
-    var reduced = window.ClipgenMotion
-      ? ClipgenMotion.isReduced()
-      : window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || typeof document.startViewTransition !== "function") {
+    if (ClipgenMotion.isReduced() || typeof document.startViewTransition !== "function") {
       flip();
       return;
     }
@@ -2838,5 +2895,5 @@ function onCollapseTransitionEnd(el, cb) {
     if (e.target === el && e.propertyName === "height") done();
   }
   el.addEventListener("transitionend", handler);
-  setTimeout(done, 400);
+  setTimeout(done, ClipgenMotion.isReduced() ? 0 : 400);
 }

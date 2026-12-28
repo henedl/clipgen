@@ -19,7 +19,7 @@ _INLINE_SVG = {
     "gallery.html": 1,  # favicon data-URI (self-contained export)
     "hotkeys.css": 1,  # cheatsheet icon; hotkeys.css inlined into exports
     "start-overlay.html": 5,  # brand tab glyphs + tool-tile artworks
-    "studio.html": 2,  # title-spinner animations (animateTransform)
+    "studio.html": 2,  # title-spinner rings, rotated by CSS
     "studio.js": 1,  # createPulserOverlay animation
     "timeline-viewer.html": 5,  # self-contained export
     "tokens.css": 5,  # --select-caret (background-image, per theme and contrast)

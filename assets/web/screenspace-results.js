@@ -616,6 +616,8 @@
         detach = null;
       }
       media.removeEventListener("click", onToggle);
+      media.removeAttribute("role");
+      media.removeAttribute("tabindex");
       media.classList.remove("paused");
       media.style.backgroundImage = "";
       media.innerHTML = "";
@@ -631,6 +633,14 @@
       else showPaused();
     }
     media.addEventListener("click", onToggle);
+    media.setAttribute("role", "button");
+    media.setAttribute("aria-label", "Play or pause " + view.alt);
+    media.tabIndex = 0;
+    media.addEventListener("keydown", function (e) {
+      if (e.target !== media || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      onToggle();
+    });
 
     // A failing background-image fires no error event, so probe it separately.
     var probe = new Image();
@@ -790,7 +800,7 @@
         var img = document.createElement("img");
         img.decoding = "async";
         img.src = "media/" + filename;
-        wrapper.appendChild(img);
+        wrapper.appendChild(loopPreview(img));
       } else {
         var vid = document.createElement("video");
         vid.src = "media/" + filename;

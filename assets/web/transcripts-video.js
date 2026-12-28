@@ -218,13 +218,6 @@
     return !!(t && state.cancellingTasks[t.id]);
   }
 
-  function _prefersReducedMotion() {
-    return (
-      window.matchMedia &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    );
-  }
-
   // Recompute the band target from state and start/stop the ease. Called per poll.
   function updateTranscribeFill() {
     var target = _selectedTranscribeProgress();
@@ -246,7 +239,7 @@
     }
     _txFillActive = true;
     _txFillTarget = target;
-    if (_prefersReducedMotion()) {
+    if (ClipgenMotion.isReduced()) {
       _txFillDisplay = target;
       renderTimeline();
       return;

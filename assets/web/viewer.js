@@ -115,6 +115,7 @@
         media.src = a.file;
         media.alt = a.description || a.type;
         media.loading = "lazy";
+        if (/\.gif$/i.test(a.file)) media = loopPreview(media);
       }
       card.appendChild(media);
       var label = document.createElement("div");
@@ -1415,7 +1416,7 @@
         img.src = a.file;
         img.alt = a.description || "";
         img.loading = "lazy";
-        media.appendChild(img);
+        media.appendChild(a.type === "gif" && !isVideoLoop(a.file) ? loopPreview(img) : img);
       } else if (a.type === "clip") {
         if (_thumbCache.get(a.id)) {
           showThumb(media, _thumbCache.get(a.id), a.description);
@@ -1563,13 +1564,13 @@
   // Screenshot or GIF into container; false for clips, which need a player.
   function appendStillPreview(container, a) {
     if (a.type === "gif" && isVideoLoop(a.file)) {
-      container.appendChild(createLoopVideo(a.file, a.description || "gif"));
+      container.appendChild(loopPreview(createLoopVideo(a.file, a.description || "gif")));
     } else if (a.type === "screen" || a.type === "gif") {
       var img = document.createElement("img");
       img.decoding = "async";
       img.src = a.file;
       img.alt = a.description || (a.type === "screen" ? "screenshot" : "gif");
-      container.appendChild(img);
+      container.appendChild(a.type === "gif" ? loopPreview(img) : img);
     } else {
       return false;
     }

@@ -581,12 +581,6 @@
   flex-shrink: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hotkey-chips.hotkey-recording {
-    animation: none;
-  }
-}
-
 /* ---- Titlecard / endcard background picker ---- */
 
 .settings-card-picker {
@@ -861,13 +855,6 @@ html[data-theme="light"] .settings-sidebar {
   background: var(--bg);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .settings-overlay::before,
-  .settings-panel {
-    transition: none;
-  }
-}
-
 /* Model rows shared by the Redact block and the Models tab. */
 .settings-llm-models-list {
   display: flex;
@@ -1017,12 +1004,6 @@ html[data-theme="light"] .settings-sidebar {
   width: 0;
   background: var(--color-accent);
   transition: width var(--duration-normal);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .settings-llm-model-bar-fill {
-    transition: none;
-  }
 }
 
 .settings-llm-model-icon--download,
@@ -1403,7 +1384,6 @@ html[data-theme="light"] .settings-sidebar {
 .settings-row--flash {
   box-shadow: var(--shadow-focus);
 }
-
 
 /* A value the server refused: the row turns red and says why. */
 .settings-row--rejected .settings-label-name,

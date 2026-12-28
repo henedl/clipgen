@@ -332,11 +332,8 @@ a.collab-avatar:focus-visible {
   transform: rotate(-45deg);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .collab-toggle-bubble {
-    transform: none;
-    transition: opacity var(--duration-fast);
-  }
+html[data-motion="reduce"] .collab-toggle-bubble {
+  transform: none;
 }
 
 .collab-ghost-toggle .topnav-icon {

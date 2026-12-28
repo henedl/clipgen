@@ -468,6 +468,12 @@
   overflow: hidden;
 }
 
+.artifact-media .cg-loop,
+.attachment-card .cg-loop {
+  width: 100%;
+  height: 100%;
+}
+
 .artifact-media img,
 .artifact-media video {
   width: 100%;
@@ -880,38 +886,6 @@
       0 0 0 2px var(--color-selected-ring),
       0 0 0 5px rgba(29, 79, 114, 0.88),
       0 0 20px rgba(15, 23, 42, 0.45);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .artifact-marker.selected,
-  .artifact-media.thumb-loaded img {
-    animation: none;
-  }
-
-  #timelineTrack,
-  .participant-track {
-    transition: none;
-  }
-
-  .artifact-marker {
-    transition: opacity var(--duration-fast), box-shadow var(--duration-normal);
-  }
-
-  .track-expand-icon {
-    transition: none;
-  }
-
-  .artifact-media.thumb-loaded img {
-    animation: none;
-  }
-
-  .artifact-marker.filmstrip-loading {
-    animation: none;
-  }
-
-  .video-play-overlay {
-    transition: none;
   }
 }
 

@@ -66,9 +66,6 @@ body {
   /* Shared breathe from tokens.css; 0.35 is its default trough. */
   animation: cg-pulse 1s ease-in-out infinite;
 }
-@media (prefers-reduced-motion: reduce) {
-  .status-indicator--working { animation: none; }
-}
 
 /* Search bar */
 
@@ -1578,10 +1575,6 @@ body {
   animation: cg-pulse 1.5s ease-in-out -0.75s infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .streaming-dot { animation: none; }
-}
-
 /* Live elapsed/ETA text keeps a stable width as the digits change. */
 .streaming-text {
   font-variant-numeric: tabular-nums;
@@ -2030,8 +2023,8 @@ body {
   border-color: var(--color-text-dim);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pill-dot--running { animation: none; opacity: 0.7; }
+html[data-motion="reduce"] .pill-dot--running {
+  opacity: 0.7;
 }
 
 .pill {
@@ -2087,10 +2080,6 @@ body {
 
 .pill--failed {
   border-color: color-mix(in srgb, var(--sev-critical) 45%, var(--color-border));
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pill-progress { transition: none; }
 }
 
 /* Trigger — status icon doubles as action button (glyph swaps on hover) */
@@ -2194,13 +2183,8 @@ body {
   color: var(--color-accent);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  /* Must sit AFTER the .pill-trigger--running spin rule above: same selector,
-     same specificity, so source order decides. Placed before it (where this
-     block used to live) the opt-out lost to the animation and the icon kept
-     spinning for every reduced-motion user. */
-  .pill-trigger--running .pill-trigger-icon--rest { animation: none; }
-  .pill-trigger--cancelling { animation: none; opacity: 0.75; }
+html[data-motion="reduce"] .pill-trigger--cancelling {
+  opacity: 0.75;
 }
 
 .pill-chevron {

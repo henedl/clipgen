@@ -1109,12 +1109,6 @@ body[data-frontend="workflows"] {
   animation: spin 0.8s linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .wf-overlay-spinner {
-    animation: none;
-  }
-}
-
 /* ---- Param editors (on the card, below the domain line) ---- */
 
 .wf-node-params {
@@ -1514,11 +1508,8 @@ body[data-frontend="workflows"] {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .wf-node.run-running {
-    animation: none;
-    box-shadow: 0 0 0 2px var(--accent);
-  }
+html[data-motion="reduce"] .wf-node.run-running {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 /* Finished nodes wear a ring in their status colour. */
@@ -1818,11 +1809,6 @@ body[data-frontend="workflows"] {
   background-color: var(--fg-faint);
   mask-image: url("icons/x-circle.svg");
   -webkit-mask-image: url("icons/x-circle.svg");
-}
-@media (prefers-reduced-motion: reduce) {
-  .wf-run-node-icon[data-status="running"] {
-    animation: none;
-  }
 }
 
 /* Non-fatal note under a completed-but-degraded node row. */

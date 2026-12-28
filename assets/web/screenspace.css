@@ -734,10 +734,6 @@ body {
   pointer-events: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .wand-tolerance { transition: none; }
-}
-
 /* Calibration pins: polarity colors are page-local (positive = green,
    negative = red), aliased to the shared severity palette. */
 body[data-frontend="screenspace"] {
@@ -4152,6 +4148,9 @@ body.panel-dragging #bottomPanel {
 .heatmap-thumb-animated {
   cursor: pointer;
 }
+.heatmap-thumb-animated:focus-visible {
+  outline: 2px solid var(--accent);
+}
 
 /* Paused animated thumbs rest on their sprite sheet and scrub on hover, so the
    pointer advertises the horizontal drag rather than a plain click. */
@@ -4210,6 +4209,7 @@ body.panel-dragging #bottomPanel {
   -webkit-mask-image: url(icons/pause.svg);
 }
 
+.heatmap-thumb-animated:focus-visible .heatmap-thumb-glyph,
 .heatmap-thumb-animated:hover .heatmap-thumb-glyph {
   opacity: 0.95;
 }

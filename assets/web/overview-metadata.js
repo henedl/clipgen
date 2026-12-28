@@ -927,7 +927,7 @@
       }
     }
     if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.scrollIntoView({ behavior: ClipgenMotion.isReduced() ? "auto" : "smooth", block: "center" });
       flashRow(target);
     }
   }

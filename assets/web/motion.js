@@ -37,11 +37,10 @@
     Element.prototype &&
     typeof Element.prototype.animate === "function";
 
-  // One cached MediaQueryList; read `.matches` per call, never create one per animation.
-  var REDUCED =
-    typeof global.matchMedia === "function"
-      ? global.matchMedia("(prefers-reduced-motion: reduce)")
-      : { matches: false };
+  // The setting or the system, resolved by utils.js applyMotion.
+  function isReduced() {
+    return !HAS_WAAPI || document.documentElement.getAttribute("data-motion") === "reduce";
+  }
 
   // ---- Tweakable parameters: durations ms, angles deg, distances px ----
   var PARAMS = {
@@ -81,15 +80,13 @@
       risePx: 8,
       scaleFrom: 0.98,
     },
-    // Plain opacity fade; every kind collapses to this under reduced motion / no WAAPI.
+    // Plain opacity fade.
     fade: {
       duration: 150,
       easing: "ease",
     },
     // *All stagger: item i waits min(i*step, maxTotal) ms; clamp bounds long lists.
     stagger: { step: 18, maxTotal: 180 },
-    // Collapsed animation used under prefers-reduced-motion / no WAAPI.
-    reduced: { duration: 80 },
     // Extra headroom for the belt-and-suspenders finish fallback timer.
     slackMs: 120,
     // Size awareness: `reference` diagonal px = full intensity; larger objects scale down, run longer.
@@ -235,20 +232,15 @@
 
   // ---- Public API --------------------------------------------------------------
 
+  // Lands on the end state at once.
   function reducedFade(el, isEntry, lockPointer) {
-    var kf = buildFadeKeyframes(isEntry);
-    return runOne(
-      el,
-      kf,
-      { duration: PARAMS.reduced.duration, delay: 0, easing: "linear", fill: isEntry ? "backwards" : "forwards" },
-      lockPointer
-    );
+    return runOne(el, buildFadeKeyframes(isEntry), { duration: 0, fill: isEntry ? "backwards" : "forwards" }, lockPointer);
   }
 
   // Exit. fill:"forwards" holds the invisible end state until the caller re-renders or hides.
   function animateOut(el, kind, opts) {
     opts = opts || {};
-    if (REDUCED.matches || !HAS_WAAPI) return reducedFade(el, false, true);
+    if (isReduced()) return reducedFade(el, false, true);
     var p = PARAMS[kind] || PARAMS.delete;
     // Size-aware kinds: smaller motion and slightly longer duration on larger elements.
     var scale = 1;
@@ -270,7 +262,7 @@
     opts = opts || {};
     var arr = Array.prototype.slice.call(els || []);
     if (!arr.length) return Promise.resolve();
-    var reduced = REDUCED.matches || !HAS_WAAPI;
+    var reduced = isReduced();
     var step = opts.staggerStep != null ? opts.staggerStep : PARAMS.stagger.step;
     var maxT = opts.staggerMaxTotal != null ? opts.staggerMaxTotal : PARAMS.stagger.maxTotal;
     var p = PARAMS[kind] || PARAMS.delete;
@@ -292,7 +284,7 @@
     opts = opts || {};
     // Force layout first: an element shown this same tick would otherwise skip its opening frames.
     if (el) void el.offsetWidth;
-    if (REDUCED.matches || !HAS_WAAPI) return reducedFade(el, true, false);
+    if (isReduced()) return reducedFade(el, true, false);
     var p = PARAMS[kind] || PARAMS.stashLand;
     var kf;
     if (kind === "pop") kf = buildPopKeyframes(p, true);
@@ -313,7 +305,7 @@
     if (span._cgSwapAnim) span._cgSwapAnim.cancel();
     span._cgSwapGhost = span._cgSwapAnim = null;
     // First call is the page settling into its state, not a user toggle.
-    if (!seen || REDUCED.matches || !HAS_WAAPI || !span.parentNode) {
+    if (!seen || isReduced() || !span.parentNode) {
       span.className = className;
       return;
     }
@@ -343,11 +335,6 @@
     } catch (_e) {
       if (ghost.parentNode) ghost.parentNode.removeChild(ghost);
     }
-  }
-
-  // Shared reduced-motion answer; callers (utils.js popModalOut) must not re-query matchMedia.
-  function isReduced() {
-    return !!REDUCED.matches || !HAS_WAAPI;
   }
 
   global.ClipgenMotion = {
