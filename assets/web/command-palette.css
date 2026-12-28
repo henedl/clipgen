@@ -46,7 +46,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 560px; /* fixed panel width, same exception class as .settings-panel */
+  width: 35rem; /* fixed panel width, same exception class as .settings-panel */
   max-width: 92vw;
   max-height: 60vh;
   background: var(--color-surface);
@@ -80,6 +80,13 @@
   height: var(--icon-size-md);
   flex: 0 0 auto;
   background-color: var(--color-text-dim);
+}
+
+/* The files are 16px wide; the mask grows with the text. */
+.cmdp-search-icon,
+.cmdp-item-icon {
+  -webkit-mask-size: 1rem;
+          mask-size: 1rem;
 }
 
 .cmdp-input {

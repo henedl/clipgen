@@ -1075,7 +1075,7 @@
     colgroup.appendChild(colFn);
     var colObs = document.createElement("col");
     // Explicit width: under table-layout fixed, `auto` collapses to 0 when others overflow.
-    colObs.style.width = "18rem";
+    colObs.className = "col-observation-col";
     colgroup.appendChild(colObs);
     var colCat = document.createElement("col");
     colCat.style.width = "7.5rem";

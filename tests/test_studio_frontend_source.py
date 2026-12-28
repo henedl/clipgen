@@ -66,7 +66,7 @@ def test_artifacts_toolbar_makes_room_for_the_progress_readout():
     "N / M artifacts · elapsed" readout and its spinner appear.
     """
     css = STUDIO_CSS.read_text(encoding="utf-8")
-    assert "@container artifacts-toolbar (max-width: 920px)" in css
+    assert "@container artifacts-toolbar (max-width: 57.5rem)" in css
     assert (
         "#artifactsToolbar:has(#generateProgress:not(.hidden)) #artifactFormat" in css
     )

@@ -15,9 +15,9 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-panel-border);
   box-shadow: var(--shadow-xl);
-  width: 960px;
+  width: 60rem;
   max-width: 92vw;
-  height: 720px;
+  height: 45rem;
   max-height: 85vh;
   display: flex;
   overflow: hidden;
@@ -36,7 +36,7 @@
 /* ---- Sidebar ---- */
 
 .settings-sidebar {
-  flex: 0 0 200px;
+  flex: 0 0 12.5rem;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -307,8 +307,8 @@
 
 .settings-toggle {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 2.25rem;
+  height: 1.25rem;
   appearance: none;
   -webkit-appearance: none;
   background: var(--color-border);
@@ -328,15 +328,15 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 1rem;
+  height: 1rem;
   background: var(--accent-fg);
   border-radius: var(--radius-full);
   transition: transform var(--duration-normal);
 }
 
 .settings-toggle:checked::after {
-  transform: translateX(16px);
+  transform: translateX(1rem);
 }
 
 /* ---- Mark categories editor ---- */
@@ -430,8 +430,8 @@
 
 .mark-cat-color {
   flex-shrink: 0;
-  width: 36px;
-  height: 28px;
+  width: 2.25rem;
+  height: 1.75rem;
   padding: 0;
   border: 1px solid var(--color-border);
   border-radius: calc(var(--radius) - 2px);

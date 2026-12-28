@@ -129,9 +129,13 @@ PII redaction follows the same shape ([redact.py](../source/redact.py)): `TRANSC
 
 Settings → Accessibility holds rows kept in the browser (`BROWSER_SETTINGS` in `settings-modal.js`), never in `studio_settings.json`. `localStorage["clipgen-contrast"]` is `on` or `off`; no key follows the system's `prefers-contrast`. `applyContrast()` sets `html[data-contrast="more"]`, which `_head.html` and `boot.html` also set before the first paint, then `repaintTheme()` redraws canvases the way the theme button does. Colors live in one block per theme in `tokens.css`; exported viewers follow the reader's system.
 
+## Text size ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))
+
+The Text size row stores `localStorage["clipgen-text-size"]` as `large`, `larger` or `largest`; no key means the default. `_head.html` and `boot.html` copy it to `html[data-text-size]` before the first paint, and `applyTextSize()` does on a change. `tokens.css` turns it into the root font size (18, 20 or 24px over the pages' 16px, more when the browser's own font size is larger), so rem sizes grow and pixel sizes do not. A rule that changes layout, not only size, goes under `html[data-text-size]`, so the default never moves. The macOS desktop bar stays 48px at every size, because AppKit centers the traffic lights in it. Exported pages ignore the choice.
+
 ## Reduce motion ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))
 
-The other Accessibility row takes the same path: `localStorage["clipgen-motion"]` is `on`, or absent to follow the system's `prefers-reduced-motion`, and `applyMotion()` sets `html[data-motion="reduce"]`. One rule in `tokens.css` then stops every animation, transition and page fade, so page CSS writes no media block of its own; add a `html[data-motion="reduce"]` rule only when the still state needs a different look. JavaScript asks `ClipgenMotion.isReduced()`. A looping image or video goes through `loopPreview(media)`, which shows its first frame and a Play button. SVG `<animate*>` elements ignore CSS, so rotate with `spin` instead.
+The Reduce motion row takes the same path as High contrast: `localStorage["clipgen-motion"]` is `on`, or absent to follow the system's `prefers-reduced-motion`, and `applyMotion()` sets `html[data-motion="reduce"]`. One rule in `tokens.css` then stops every animation, transition and page fade, so page CSS writes no media block of its own; add a `html[data-motion="reduce"]` rule only when the still state needs a different look. JavaScript asks `ClipgenMotion.isReduced()`. A looping image or video goes through `loopPreview(media)`, which shows its first frame and a Play button. SVG `<animate*>` elements ignore CSS, so rotate with `spin` instead.
 
 ## AI switches ([config.py](../source/config.py), [utils.py](../source/utils.py), [server_utils.py](../source/server_utils.py))
 

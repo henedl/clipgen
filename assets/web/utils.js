@@ -2478,6 +2478,18 @@ var applyContrast = function () {
 applyContrast();
 _contrastQuery.addEventListener("change", applyContrast);
 
+// Never called on load: exported pages inline this file and keep their size.
+var TEXT_SIZE_STORAGE_KEY = "clipgen-text-size";
+
+var applyTextSize = function () {
+  var stored = null;
+  try { stored = window.localStorage.getItem(TEXT_SIZE_STORAGE_KEY); } catch (_) {}
+  var root = document.documentElement;
+  if (stored) root.setAttribute("data-text-size", stored);
+  else root.removeAttribute("data-text-size");
+  repaintTheme();
+};
+
 // "on", or no key to follow the system; applied before paint like contrast.
 var MOTION_STORAGE_KEY = "clipgen-motion";
 var _motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");

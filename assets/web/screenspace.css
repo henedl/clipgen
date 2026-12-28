@@ -1964,6 +1964,11 @@ html[data-theme="light"] .ss-cat-chip.active[data-active-type="numbers"] {
   font-size: var(--text-xs);
 }
 
+/* Larger text needs the full row, or the last column is cut off. */
+html[data-text-size] .mv-readout:has(.mv-readout-grid--color) {
+  flex-basis: max-content;
+}
+
 .mv-readout-note {
   color: var(--color-text-dim);
 }

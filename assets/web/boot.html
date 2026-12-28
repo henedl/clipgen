@@ -32,6 +32,10 @@
         (contrast !== "off" && window.matchMedia("(prefers-contrast: more)").matches)) {
       document.documentElement.setAttribute("data-contrast", "more");
     }
+    // Mirrors utils.js applyTextSize.
+    var textSize = null;
+    try { textSize = window.localStorage.getItem("clipgen-text-size"); } catch (e) {}
+    if (textSize) document.documentElement.setAttribute("data-text-size", textSize);
     // Mirrors utils.js applyMotion.
     var motion = null;
     try { motion = window.localStorage.getItem("clipgen-motion"); } catch (e) {}
@@ -41,7 +45,11 @@
   })();
 </script>
 <style>
-  html { background: #0a0a0b; color: #ffffff; color-scheme: dark; }
+  html { background: #0a0a0b; color: #ffffff; color-scheme: dark; font-size: 16px; }
+  /* Mirrors tokens.css, Text size. */
+  html[data-text-size="large"]   { font-size: max(18px, 112.5%); }
+  html[data-text-size="larger"]  { font-size: max(20px, 125%); }
+  html[data-text-size="largest"] { font-size: max(24px, 150%); }
   html[data-theme="light"] { background: #fafafa; color: #14151a; color-scheme: light; }
   body {
     margin: 0;
@@ -58,7 +66,7 @@
     transform: translateY(-8vh);
   }
   .boot-wordmark {
-    font-size: 22px;
+    font-size: 1.375rem;
     font-weight: 650;
     letter-spacing: 0.02em;
     margin-bottom: 28px;
@@ -105,7 +113,7 @@
   }
   html[data-motion="reduce"] .boot-mark__line { animation: none; stroke-dashoffset: 0; }
   .boot-msg {
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: rgba(255, 255, 255, 0.62);
   }
   html[data-theme="light"] .boot-msg { color: rgba(20, 21, 26, 0.68); }
@@ -159,8 +167,8 @@
   .boot-err {
     display: none;
     margin: 16px auto 0;
-    max-width: 420px;
-    font-size: 12px;
+    max-width: 26.25rem;
+    font-size: 0.75rem;
     line-height: 1.5;
     color: #e5534b;
     white-space: pre-wrap;

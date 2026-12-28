@@ -86,6 +86,7 @@
     var brand = document.createElement("a");
     brand.className = "topnav-brand";
     brand.href = "/studio/";
+    brand.setAttribute("aria-label", "clipgen");
     brand.innerHTML = '<span class="brand-mark" aria-hidden="true"></span><span>clipgen</span>';
     left.appendChild(brand);
     return left;
@@ -118,6 +119,7 @@
     var qaTrigger = document.createElement("button");
     qaTrigger.type = "button";
     qaTrigger.className = "topnav-qa-trigger";
+    qaTrigger.setAttribute("aria-label", "Quick actions");
     qaTrigger.setAttribute("aria-haspopup", "menu");
     qaTrigger.setAttribute("aria-expanded", "false");
     qaTrigger.innerHTML = '<span>Quick actions</span><span class="topnav-icon topnav-qa-caret" aria-hidden="true"></span>';

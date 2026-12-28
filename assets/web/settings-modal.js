@@ -34,6 +34,14 @@
       default: "system",
     },
     {
+      name: "TEXT_SIZE", key: TEXT_SIZE_STORAGE_KEY, apply: applyTextSize,
+      tab: BROWSER_PAGE, group: "Vision", type: "select", label: "Text size",
+      description: "Larger text and spacing on every page.",
+      options: ["default", "large", "larger", "largest"],
+      optionLabels: { default: "Default", large: "Large", larger: "Larger", largest: "Largest" },
+      default: "default",
+    },
+    {
       name: "REDUCE_MOTION", key: MOTION_STORAGE_KEY, apply: applyMotion,
       tab: BROWSER_PAGE, group: "Motion", type: "select", label: "Reduce motion",
       description: "Stops animations, page fades and looping previews.",
