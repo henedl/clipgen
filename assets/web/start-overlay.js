@@ -2376,8 +2376,20 @@
   }
 
   function renderDefaultModels() {
-    els.defaultModels.innerHTML = "";
+    var table = els.defaultModels;
+    while (table.tBodies.length) table.removeChild(table.tBodies[0]);
+    appendModelGroup("Included with clipgen", true);
+    appendModelGroup("Optional, downloaded only if you choose to", false);
+  }
+
+  function appendModelGroup(title, bundled) {
+    var group = el("tbody");
+    var heading = el("th", "about__models-group", title);
+    heading.colSpan = 3;
+    heading.scope = "rowgroup";
+    group.appendChild(el("tr")).appendChild(heading);
     state.defaultModels.forEach(function (item) {
+      if (item.bundled !== bundled) return;
       var row = el("tr");
       row.appendChild(el("td", null, item.use));
       row.appendChild(el("td", null, item.model));
@@ -2390,8 +2402,9 @@
         license.appendChild(link);
       }
       row.appendChild(license);
-      els.defaultModels.appendChild(row);
+      group.appendChild(row);
     });
+    els.defaultModels.appendChild(group);
   }
 
   // ---- Open / dismiss flows ----

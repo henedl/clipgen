@@ -4000,42 +4000,42 @@ def api_licenses() -> Response:
     return ok(components=components, models=_default_models(components))
 
 
-def _default_models(components: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """The model each AI feature starts with, whatever the user has picked since."""
+def _default_models(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The model each AI feature starts with, bundled ones first."""
     import llm_client
     import transcripts
 
+    # The shipped defaults, whatever the user has picked since.
     whisper = config.SETTING_DEFAULTS["TRANSCRIBE_MODEL"]
     llm = config.SETTING_DEFAULTS["LLM_SUMMARY_MODEL"]
-    bundled = {row["component"]: row["license"] for row in components}
-
-    def row(use: str, model: str, license: str = "", license_url: str = "") -> dict:
-        license = license or bundled.get(model, "")
-        return {
-            "use": use,
-            "model": model,
-            "license": license,
-            "license_url": license_url,
-        }
-
+    licenses = {row["component"]: row["license"] for row in components}
     entry = next(m for m in transcripts.WHISPER_MODELS if m["name"] == whisper)
+
+    def bundled(use: str, model: str, component: str) -> dict[str, Any]:
+        license = licenses.get(component, "")
+        return {"use": use, "model": model, "license": license, "bundled": True}
+
+    def optional(use: str, model: str, license: str, license_url: str) -> dict:
+        row = {"use": use, "model": model, "license": license, "bundled": False}
+        return {**row, "license_url": license_url}
+
     return [
-        row(
+        bundled("Speaker labels", "WeSpeaker CAM++", "WeSpeaker CAM++ (bundled)"),
+        bundled("Text detection", "PP-OCR", "PP-OCR models (bundled)"),
+        optional(
             "Transcription",
             f"Whisper {whisper}",
             entry["license"],
             entry["license_url"],
         ),
-        row(
+        optional(
             "Summaries, reports and Investigate",
             llm_client.model_label(llm),
             **llm_client.model_license(llm),
         ),
-        row("Speaker labels", "WeSpeaker CAM++ (bundled)"),
-        row(
+        optional(
             "Personal-data detection", "Redact", redact.LICENSE_NAME, redact.LICENSE_URL
         ),
-        row("Text detection", "PP-OCR models (bundled)"),
     ]
 
 

@@ -119,7 +119,8 @@ def test_licenses_lists_the_default_models(client, monkeypatch):
     # A user's own pick must not change what the table calls a default.
     monkeypatch.setattr(config, "TRANSCRIBE_MODEL", "tiny")
     models = client.get("/api/licenses").get_json()["models"]
-    assert models[0]["model"] == "Whisper base"
+    assert [m["bundled"] for m in models] == [True, True, False, False, False]
+    assert models[2]["model"] == "Whisper base"
     assert all(m["use"] and m["model"] and m["license"] for m in models)
 
 

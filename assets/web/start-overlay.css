@@ -1814,6 +1814,12 @@
   font-weight: 500;
 }
 
+.start-overlay .about__models .about__models-group {
+  padding-top: var(--space-4);
+  color: var(--fg);
+  font-weight: 600;
+}
+
 /* ---- Footer --------------------------------------------------------- */
 
 /* Sits outside the Open tab's scroller (a flex sibling of it), so the action
