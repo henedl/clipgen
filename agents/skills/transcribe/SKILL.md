@@ -132,5 +132,5 @@ uv run clipgen.py --transcript-clips --transcript-clips-mark insight -i IN -o OU
 - `config.DEBUGGING = True` returns stub transcripts without loading the Whisper model, useful for development
 - Thinking agent results are stored in the `transcripts` section of `clipgen.json` under each participant's entry
 - Agents run in dependency order: both `citations` and `friction` depend on `summary` being populated first (friction runs after summary even when citations is disabled)
-- With redaction on, the automatic chain starts after that participant's Redact pass. A failed or stopped pass starts no summary, and running one by hand is refused while Redact runs
+- With redaction on, the automatic chain starts after that participant's Redact pass. A failed or stopped pass starts no summary, and running one by hand is refused until Redact has checked the transcript. The agents then read the redacted text, so results hold placeholders until run again
 - `llama-server` must be installed (brew or bundled); clipgen auto-starts it on demand

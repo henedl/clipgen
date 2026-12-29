@@ -1932,6 +1932,29 @@ def redaction_error(entry: dict[str, Any], participant: str) -> str | None:
     return None
 
 
+def analysis_input(
+    entry: dict[str, Any], participant: str, corrected: list[Any], terms: list[str]
+) -> dict[str, Any]:
+    """*entry* as the local AI reads it: placeholders wherever redaction applies.
+
+    Covers the lines, a summary saved before, and speaker names. ``hidden`` maps
+    names to placeholders. Raises while redaction is on and has not checked the text.
+    """
+    if error := redaction_error(entry, participant):
+        raise RuntimeError(error)
+    texts = [seg["text"] for seg in corrected]
+    view = redact.entry_view(entry, entry.get("segments") or [], texts, terms)
+    hidden = redact.surface_placeholders(view or [])
+    seen = {k: entry[k] for k in ("summary", "speakers") if k in entry}
+    return {
+        **entry,
+        **redact.scrub_value(seen, hidden),
+        "participant": participant,
+        "segments": redact.entry_segments(entry, corrected, terms),
+        "hidden": hidden,
+    }
+
+
 def redaction_errors(
     participants: Iterable[str], stored: dict[str, Any], transcribes: bool = False
 ) -> dict[str, str]:

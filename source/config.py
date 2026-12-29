@@ -584,6 +584,11 @@ topics or themes as bullet points (prefix each with "- ").
 
 Transcript:
 {text}"""
+# Heads every prompt whose text holds placeholders.
+LLM_PLACEHOLDER_NOTE: str = (
+    "Tags like [GIVEN_NAME_1] stand for hidden personal data. "
+    "Copy them unchanged and never guess what they hide."
+)
 LLM_CITATIONS_SYSTEM: str = (
     "You match transcript segments to summary claims. "
     "For each claim, select only the 1-3 most relevant and representative "
@@ -1194,7 +1199,7 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Redaction",
         "label": "Redact personal data",
         "type": "bool",
-        "description": "Hides detected personal data. Without the Redact model or AI, transcripts aren't made or exported.",
+        "description": "Hides detected personal data. Without the Redact model or AI, transcripts aren't made or exported. AI results keep their placeholders until you run them again.",
     },
     "TRANSCRIBE_REDACT_MIN_SCORE": {
         "tab": "Transcription",

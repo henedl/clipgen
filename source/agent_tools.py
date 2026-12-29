@@ -535,7 +535,7 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     ]
     errors = orchestrator.errors_for(pid)
     state = _transcript_state(pid)
-    # The local model wrote it from the real text.
+    # With redaction off, the local model read the real text.
     _require_screened(pid, state)
     made_by = state["analyses"]
     if args.get("kind"):
@@ -545,7 +545,7 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
         ids = [seg.get("id", "") for seg in entry["segments"]]
         spans = {seg.get("id"): (seg["start"], seg["end"]) for seg in entry["segments"]}
         stored = {kind: entry.get(kind) for kind in made_by}
-    # The local model wrote real names; hide them as the transcript does.
+    # It may hold real names; hide them as the transcript does.
     placeholders = transcripts_server._agent_placeholders(pid, strict=True)
     stored = redact.scrub_value(stored, placeholders)
     result: dict[str, Any] = {"participant": pid, "made_by": made_by}

@@ -981,6 +981,11 @@ def scrub_value(value: Any, placeholders: dict[str, str]) -> Any:
 # ---------------------------------------------------------------------------
 
 
+def has_placeholder(text: str) -> bool:
+    """True when *text* holds a ``[LABEL_N]`` placeholder."""
+    return _BAKED.search(text) is not None
+
+
 def baked_counters(texts: Iterable[str]) -> dict[str, int]:
     """Highest ``[LABEL_N]`` number already written into *texts*, per label."""
     counters: dict[str, int] = {}

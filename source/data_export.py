@@ -437,7 +437,7 @@ def build_friction_moments(manifest: dict[str, Any]) -> list[dict[str, Any]]:
         friction_data = entry.get("friction")
         if not isinstance(friction_data, dict):
             continue
-        # Agents read real names; placeholders go on here, as in the UI.
+        # Older results hold real names; placeholders go on here, as in the UI.
         _segs, _texts, pii_view = _entry_pii(entry, corrections, terms)
         placeholders = redact.surface_placeholders(pii_view) if pii_view else {}
         computed_at = friction_data.get("computed_at", "")

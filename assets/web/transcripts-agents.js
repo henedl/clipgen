@@ -626,8 +626,8 @@
           _startSummaryStream(pid);
           _refreshAgentStateNow();
         }
-      }).catch(function () {
-        showToast("Failed to regenerate summary");
+      }).catch(function (e) {
+        showToast(e.serverMessage || "Failed to regenerate summary");
         if (previousText) renderSummary(previousText);
         else renderSummaryEmpty();
       });
@@ -687,8 +687,8 @@
           if (isPending(data)) {
             _startCitationsPoll(pid);
           }
-        }).catch(function () {
-          showToast("Failed to regenerate citations");
+        }).catch(function (e) {
+          showToast(e.serverMessage || "Failed to regenerate citations");
           _clearCitationsStatus();
         });
       });
@@ -996,8 +996,8 @@
           state.frictionGenerating = false;
           renderFriction();
         }
-      }).catch(function () {
-        showToast("Failed to start friction analysis");
+      }).catch(function (e) {
+        showToast(e.serverMessage || "Failed to start friction analysis");
         state.frictionGenerating = false;
         renderFriction();
       });

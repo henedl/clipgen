@@ -832,17 +832,22 @@ def _run_thinking_agent(args: argparse.Namespace, kind: str) -> None:
             )
             skipped += 1
             continue
+        if error := transcripts.redaction_error(entry, pid):
+            utils.warning_print(error)
+            skipped += 1
+            continue
         utils.info_print(f"Running {kind} for {pid}...")
-        # Agents read corrected text, as in the app; reports also need the id.
-        snapshot = {
-            **entry,
-            "participant": pid,
-            "segments": transcripts.apply_corrections(
+        # Agents read corrected and redacted text, as in the app.
+        shown = transcripts.analysis_input(
+            entry,
+            pid,
+            transcripts.apply_corrections(
                 entry.get("segments") or [], manifest["corrections"]
             ),
-        }
+            manifest.get("redact_terms") or [],
+        )
         before = _analysis_inputs(manifest, pid, agent)
-        result = agent["run"](snapshot, None)
+        result = agent["run"](shown, None)
         if not result:
             utils.warning_print(
                 f"{pid}: no {kind} produced (AI server down or input too short)."

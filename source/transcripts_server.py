@@ -1634,7 +1634,7 @@ def api_agent_get(agent_key: str, participant: str) -> FlaskResponse:
         segments_snapshot = list(entry.get("segments") or []) if entry else []
         corrections_snapshot = list(_manifest.get("corrections", []))
         version_snapshot = _corrections_version
-    # Agents read real names; placeholders go on at read time.
+    # Results saved before agents read redacted text still hold names.
     placeholders = _agent_placeholders(participant)
     if result:
         resp: dict[str, Any] = {field: redact.scrub_value(result, placeholders)}
@@ -1700,14 +1700,19 @@ def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
     return ok(generating=True)
 
 
-def _refuse_while_redacting(participant: str) -> None:
-    """A run asked for by hand or by an agent also waits for Redact."""
+def _require_redacted(participant: str) -> None:
+    """Refuse a run asked for by hand or by an agent until Redact is done."""
     if redact_active(participant):
         raise ApiError(
             "Redact is still running. Try again when it finishes.",
             409,
             reason="redacting",
         )
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant) or {}
+        error = transcripts.redaction_error(entry, participant)
+    if error and entry.get("segments"):
+        raise ApiError(error, 409, reason="unredacted")
 
 
 def start_analysis(
@@ -1731,7 +1736,7 @@ def start_analysis(
         raise ApiError("Unknown agent", 404)
     if _orchestrator.is_generating(participant, agent_key):
         return
-    _refuse_while_redacting(participant)
+    _require_redacted(participant)
     field = agent["manifest_field"]
     agent_run = created_by is not None
     if agent_run and not llm_client.is_model_installed(
@@ -1793,7 +1798,7 @@ def write_missing_analyses(
     ``stored`` kinds. Raises ``ApiError`` without a transcript or a model.
     """
     agents = [a for a in thinking_agents.AGENTS if a["key"] in kinds]
-    _refuse_while_redacting(participant)
+    _require_redacted(participant)
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(participant)
         if not entry or not entry.get("segments"):
@@ -2300,7 +2305,7 @@ def _apply_permanent_locked(
         shown = transcripts.apply_corrections(segs, _manifest["corrections"])
         for seg, cor in zip(segs, shown, strict=True):
             redact.rebase_spans(seg, cor["text"], dropped)
-        # Agents read the real text, so their stored output holds it too.
+        # Output written while redaction was off holds the real text too.
         holder = {f: entry[f] for f in fields if f in entry}
         holder["labels"] = (entry.get("speakers") or {}).get("labels") or {}
         counts["strings"] += redact.scrub_in_place(holder, entry_sub)
@@ -3883,6 +3888,19 @@ def _start_redacted_chains() -> None:
         _orchestrator.run_chain(pid)
 
 
+def _hold_for_redact(participant: str) -> bool:
+    """Make the chain wait when Redact came on, or runs again, partway through."""
+    active = redact_active(participant)
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant) or {}
+        held = redact.entry_wanted(entry) and (
+            active or transcripts.redaction_error(entry, participant) is not None
+        )
+        if held:
+            _awaiting_redact.add(participant)
+    return held
+
+
 def _agent_enabled(agent: thinking_agents.Agent) -> bool:
     """Return True if *agent* is enabled in the current config."""
     if utils.ai_blocked():
@@ -4270,23 +4288,25 @@ class AgentOrchestrator:
                     if not entry or not entry.get("segments"):
                         return
                     # Snapshot so the slow model call runs without the lock.
-                    snapshot = dict(entry)
-                    # The report agent's getters need the id; the snapshot is
-                    # never written back.
-                    snapshot["participant"] = participant
-                    # Agents read corrected text like the UI. self._lock is
-                    # _manifest_lock, so no version is needed.
-                    snapshot["segments"] = _corrected_segments(
+                    snapshot = {**entry, "participant": participant}
+                    # What the model reads: corrected, then redacted. self._lock
+                    # is _manifest_lock, so no version is needed.
+                    shown = transcripts.analysis_input(
+                        entry,
                         participant,
-                        list(entry["segments"]),
-                        list(_manifest.get("corrections", [])),
+                        _corrected_segments(
+                            participant,
+                            list(entry["segments"]),
+                            list(_manifest.get("corrections", [])),
+                        ),
+                        _redact_terms(),
                     )
 
                 def _sink(tok: str) -> None:
                     with self._partial_lock:
                         buf.append(tok)
 
-                result = agent["run"](snapshot, cancel_event, _sink)
+                result = agent["run"](shown, cancel_event, _sink)
                 # Defense in depth: a Stop in the same tick drops the result.
                 if cancel_event.is_set():
                     return
@@ -4368,7 +4388,9 @@ class AgentOrchestrator:
         """
         # Only what waited before the look below; a newer request looks itself.
         waiting = self.queued(participant)
-        agent = self.next_eligible(participant, force=force, skip=skip)
+        agent = None
+        if not _hold_for_redact(participant):
+            agent = self.next_eligible(participant, force=force, skip=skip)
         if agent is None or utils.ai_blocked():
             self._drop_stranded(participant, waiting)
             return
