@@ -363,10 +363,6 @@ html[data-text-size] .ss-content-main { max-width: min(1200px, 100%); }
   background: var(--sev, var(--color-text-dim)); /* tokens.css severity indirection */
 }
 
-.ss-info-mark-dot {
-  margin-top: 0.3em;
-}
-
 .ss-info-issue-text {
   flex: 1;
   min-width: 0;
@@ -852,26 +848,12 @@ body[data-frontend="screenspace"] {
 }
 
 .pin-tray-polarity {
-  position: relative;
-  width: 0.75rem;
-  height: 0.75rem;
+  width: 0.6rem;
+  height: 0.6rem;
   border-radius: var(--radius-full, 9999px);
   background: var(--pin-color, var(--color-border));
   flex-shrink: 0;
   cursor: pointer;
-}
-
-/* Minus, or plus: the same signs the timeline draws. */
-:is(.pin-tray-polarity, .cal-dot)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(var(--pin-sign, var(--on-severity)) 0 0) center / 60% 1.5px no-repeat;
-}
-:is(.pin-tray-item--positive .pin-tray-polarity, .cal-dot--positive)::after {
-  background:
-    linear-gradient(var(--pin-sign, var(--on-severity)) 0 0) center / 60% 1.5px no-repeat,
-    linear-gradient(var(--pin-sign, var(--on-severity)) 0 0) center / 1.5px 60% no-repeat;
 }
 
 .pin-tray-stale-tag {
@@ -1206,8 +1188,9 @@ html[data-text-size] #timelineLegend { flex-wrap: wrap; }
 }
 
 .legend-dot {
-  width: 0.625rem;
-  height: 0.625rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-full);
   flex-shrink: 0;
 }
 
@@ -2295,7 +2278,6 @@ html[data-text-size] .mv-readout-grid--color { min-width: max-content; }
 
 /* not-evaluable: hollow ring in the polarity colour. */
 .cal-dot--hollow {
-  --pin-sign: currentColor;
   background: transparent;
   border: 2px solid currentColor;
 }

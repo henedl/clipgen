@@ -1286,9 +1286,8 @@
   function renderInfoMarks(marks) {
     renderInfoList("#ssInfoMarksBlock", "#ssInfoMarks", marks, function (mark) {
       var cat = MARK_CATEGORIES[mark.category] || MARK_CATEGORIES.bookmark;
-      var dot = el("span", "legend-dot ss-info-mark-dot");
+      var dot = el("span", "ss-info-issue-dot");
       if (cat) dot.style.backgroundColor = cat.color;
-      dot.style.clipPath = glyphClipPath(markGlyph(mark.category));
       var label = (mark.label && mark.label.trim()) || mark.text || "(mark)";
       if (label.length > 120) label = label.slice(0, 117) + "…";
       return { dot: dot, text: label, ts: mark.start };

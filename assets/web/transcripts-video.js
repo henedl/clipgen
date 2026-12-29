@@ -395,11 +395,10 @@
       var barX = Math.max(0, startX - 1);
       var barW = Math.max(2, Math.min(endX - startX, 6));
       ctx.fillStyle = color;
-      ctx.fillRect(barX + barW / 2 - 1.5, markerY, 3, markerH);
-      drawGlyph(ctx, markGlyph(mark.category), barX + barW / 2, markerY + 6, 12);
+      ctx.fillRect(barX, markerY, barW, markerH);
       _markerHitRects.push({
-        x1: barX - 4,
-        x2: barX + barW + 4,
+        x1: barX - 3,
+        x2: barX + barW + 3,
         y: markerY,
         h: markerH,
         segIndex: i,

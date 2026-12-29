@@ -178,8 +178,6 @@
   --severity-high:          #f87171;
   --severity-critical:      #ef4444;
   --severity-na:            rgba(255, 255, 255, 0.35);
-  /* Signs drawn on a severity fill */
-  --on-severity:            #0a0a0b;
 
   /* Pop shadow — used by popovers, dropdowns, the annotation editor */
   --shadow-pop: 0 12px 36px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -576,7 +574,6 @@ html[data-contrast="more"][data-theme="light"] {
   --severity-high:          #782607;
   --severity-critical:      #7a0e0e;
   --severity-na:            #26282e;
-  --on-severity:            #ffffff;
 
   --color-selected:         #dbe2f2;
   --color-accent-hover:     #e7ecf6;
@@ -643,7 +640,6 @@ html[data-cvd="on"][data-theme="light"] {
   --severity-medium: #646241;
   --severity-high: #7c3c00;
   --severity-critical: #6f1200;
-  --on-severity:    #ffffff;
   --success:        var(--severity-positive);
   --success-strong: var(--severity-very-positive);
   --danger:         #a33a00;
@@ -660,7 +656,7 @@ html[data-cvd="on"][data-theme="light"] {
   --region-color-8: #361d08;
 }
 
-/* Detectors share the region colors; their shapes tell a pair apart. */
+/* Detectors share the region colors, so some pairs look the same. */
 html[data-cvd="on"]:not([data-theme="light"]),
 html[data-cvd="on"][data-theme="light"] {
   --color-task-multitool: var(--region-color-1);

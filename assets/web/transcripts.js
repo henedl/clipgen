@@ -1133,7 +1133,7 @@
       var markCat = markObj ? (MARK_CATEGORIES[markObj.category] || MARK_CATEGORIES.bookmark) : null;
       var markColor = markCat ? markCat.color : null;
       var markClass = markObj ? "segment-mark marked" : "segment-mark";
-      var markStyle = markColor ? ' style="' + _markStyle(markColor, markObj.category) + '"' : "";
+      var markStyle = markColor ? ' style="background:' + markColor + '"' : "";
       // escapeHtml leaves quotes alone; a quote would end the attribute.
       var markLabel = markObj && markObj.label ? ' data-tooltip="' + escapeHtml(markObj.label).replace(/"/g, "&quot;") + '"' : "";
       var annoBadgeHtml = _sevWordHtml(markObj && markObj.severity);
@@ -1282,10 +1282,6 @@
     );
   }
 
-  function _markStyle(color, category) {
-    return "--mark-color:" + color + ";--mark-shape:" + glyphClipPath(markGlyph(category));
-  }
-
   function _sevWordHtml(sev) {
     if (!sev) return "";
     return '<span class="segment-anno-badge segment-sev-word ' + severityClass(sev) + '">' + escapeHtml(sev) + '</span>';
@@ -1346,7 +1342,7 @@
     var cachedMark = _streamingMarks[segId];
     var cachedColor = cachedMark ? cachedMark.color : null;
     var markClass = "segment-mark" + (cachedColor ? " marked" : "");
-    var markStyle = cachedColor ? ' style="' + _markStyle(cachedColor, cachedMark.category) + '"' : "";
+    var markStyle = cachedColor ? ' style="background:' + cachedColor + '"' : "";
     var html = '<div class="segment-row segment-streaming" data-index="' + i + '" data-start="' + seg.start + '">';
     html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(segId) + '"' + markStyle + _rowButton(cachedMark ? "Edit mark" : "Mark line") + '></span>';
     html += '<span class="segment-timestamp"' + _rowButton() + '>' + formatTime(seg.start) + '</span>';
@@ -1984,7 +1980,7 @@
     if (markObj) {
       var cat = MARK_CATEGORIES[markObj.category] || MARK_CATEGORIES.bookmark;
       dot.classList.add("marked");
-      dot.style.cssText = _markStyle(cat.color, markObj.category);
+      dot.style.background = cat.color;
       if (markObj.label) {
         dot.setAttribute("data-tooltip", markObj.label);
         if (textEl) {
@@ -2000,7 +1996,7 @@
       if (textEl) textEl.insertAdjacentHTML("afterbegin", _sevWordHtml(markObj.severity));
     } else {
       dot.classList.remove("marked");
-      dot.style.cssText = "";
+      dot.style.background = "";
       dot.removeAttribute("data-tooltip");
     }
   }
@@ -2053,7 +2049,7 @@
         var m = data.marks[0];
         showToast("Marked");
         markEl.classList.add("marked");
-        markEl.style.cssText = _markStyle(cat.color, state.lastMarkCategory);
+        markEl.style.background = cat.color;
         _streamingMarks[segmentId] = {
           color: cat.color,
           id: m.id,
@@ -2230,10 +2226,7 @@
         pill.type = "button";
         pill.className = "mark-cat-pill" + (markObj.category === key ? " active" : "");
         if (markObj.category === key) activeIdx = idx;
-        var shape = el("span", "mark-cat-glyph");
-        shape.style.background = cat.color;
-        shape.style.clipPath = glyphClipPath(markGlyph(key));
-        pill.appendChild(shape);
+        pill.style.background = cat.color;
         pill.setAttribute("data-tooltip", cat.label);
         pill.setAttribute("aria-label", cat.label);
         pill.addEventListener("click", function (e) {
