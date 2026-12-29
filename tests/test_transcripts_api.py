@@ -5539,7 +5539,7 @@ def test_merge_redact_task_copies_spans_by_id(monkeypatch):
                             "text": "a@b.se",
                         }
                     ],
-                    "pii_crc": 1,
+                    "pii_crc": transcripts_server.redact.text_crc("a@b.se"),
                 },
                 {"id": "P01:9", "pii": [{"label": "CITY"}], "pii_crc": 2},
             ],
@@ -5564,7 +5564,7 @@ def test_merge_redact_task_copies_spans_by_id(monkeypatch):
 
     first: dict[str, Any] = entry["segments"][0]
     assert first["pii"][0]["label"] == "EMAIL"
-    assert first["pii_crc"] == 1
+    assert first["pii_crc"] == transcripts_server.redact.text_crc("a@b.se")
     assert "pii" not in entry["segments"][1]
     assert "pii_crc" not in entry["segments"][1]
     assert entry["redaction"] == {"enabled": True, "excluded": []}

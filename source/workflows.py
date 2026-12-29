@@ -582,7 +582,9 @@ def _exec_report(
     ctx: NodeContext, inputs: dict[str, Any], params: dict[str, Any]
 ) -> dict[str, Any]:
     import llm_client
+    import redact
     import thinking_agents
+    import transcripts_server
 
     summary = str(inputs.get("summary") or "")
     src = inputs.get("video") or {}
@@ -595,6 +597,9 @@ def _exec_report(
     observation_lines, mark_lines = thinking_agents.report_source_lines(participant)
     if mark_lines:
         _require_redacted([participant])
+        # The lines come redacted; a mark's own label may still hold a hidden name.
+        hidden = transcripts_server._agent_placeholders(participant)
+        mark_lines = redact.scrub_value(mark_lines, hidden)
     text = thinking_agents.build_report(
         summary,
         "\n".join(observation_lines),

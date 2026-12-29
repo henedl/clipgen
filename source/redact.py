@@ -857,8 +857,8 @@ def entry_wanted(entry: dict[str, Any]) -> bool:
 
 
 def is_checked(segments: list[Any]) -> bool:
-    """True once the pass ran: it leaves a crc on every segment, hits or not."""
-    return any("pii_crc" in s for s in segments)
+    """True while every segment carries the crc a pass leaves, hits or not."""
+    return bool(segments) and all("pii_crc" in s for s in segments)
 
 
 def entry_applied(
@@ -979,6 +979,11 @@ def scrub_value(value: Any, placeholders: dict[str, str]) -> Any:
 # ---------------------------------------------------------------------------
 # Permanent redaction (pure)
 # ---------------------------------------------------------------------------
+
+
+def has_placeholder(text: str) -> bool:
+    """True when *text* holds a ``[LABEL_N]`` placeholder."""
+    return _BAKED.search(text) is not None
 
 
 def baked_counters(texts: Iterable[str]) -> dict[str, int]:

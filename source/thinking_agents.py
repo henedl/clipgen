@@ -30,6 +30,7 @@ from typing import Any, TypedDict, cast
 import config
 import friction
 import llm_client
+import redact
 import speakers
 import utils
 
@@ -99,6 +100,13 @@ def _strip_think(text: str) -> str:
     return _THINK_RE.sub("", text).strip()
 
 
+def _with_note(prompt: str) -> str:
+    """*prompt*, headed by the placeholder rule when its text holds any."""
+    if not redact.has_placeholder(prompt):
+        return prompt
+    return f"{config.LLM_PLACEHOLDER_NOTE}\n\n{prompt}"
+
+
 # ---------------------------------------------------------------------------
 # Summary agent (Pass 1)
 # ---------------------------------------------------------------------------
@@ -162,7 +170,7 @@ def summarize_transcript(
     )
     prompt = config.LLM_SUMMARY_PROMPT.format(text=text)
     result = llm_client.generate(
-        prompt,
+        _with_note(prompt),
         model=model,
         cancel_event=cancel_event,
         on_token=on_token,
@@ -370,7 +378,7 @@ def find_citations(
         claims=claims_text, transcript=transcript_text
     )
     response = llm_client.generate(
-        prompt,
+        _with_note(prompt),
         model=model,
         system=config.LLM_CITATIONS_SYSTEM,
         cancel_event=cancel_event,
@@ -645,7 +653,7 @@ def find_friction_moments(
         f"with model {model}"
     )
     response = llm_client.generate(
-        prompt,
+        _with_note(prompt),
         model=model,
         system=config.LLM_FRICTION_SYSTEM,
         cancel_event=cancel_event,
@@ -874,7 +882,7 @@ def build_report(
     )
     utils.verbose_print(f"Generating mini-report for {participant} with model {model}")
     response = llm_client.generate(
-        prompt,
+        _with_note(prompt),
         model=model,
         system=config.LLM_REPORT_SYSTEM,
         cancel_event=cancel_event,
@@ -906,6 +914,8 @@ def _run_report(
     participant = str(entry.get("participant") or "")
 
     observation_lines, mark_lines = report_source_lines(participant)
+    # The lines come redacted; a mark's own label may still hold a hidden name.
+    mark_lines = redact.scrub_value(mark_lines, entry.get("hidden") or {})
 
     if cancel_event is not None and cancel_event.is_set():
         return None

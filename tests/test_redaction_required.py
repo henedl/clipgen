@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -10,11 +11,14 @@ import pytest
 
 Flask = pytest.importorskip("flask").Flask
 
+import agent_loop
 import agent_tools
 import cli
 import cli_event_clips
+import collab
 import config
 import data_export
+import overview
 import pipeline
 import redact
 import server
@@ -387,7 +391,7 @@ def test_pages_are_told_what_was_left_out(study, monkeypatch, state):
         exported.get("notice") or exported.get("error", ""),
         viewer_built["notice"],
     ):
-        assert ("Run redaction on the Transcripts page." in notice) is (
+        assert ("Run redaction from the Redact tab in Transcripts." in notice) is (
             state == "unchecked"
         )
 
@@ -463,3 +467,369 @@ def test_report_skips_lines_still_being_transcribed(study, monkeypatch, on):
         ctx, {"summary": "Fine.", "video": {"participant": "P01"}}, {}
     )
     assert _names(sent) is not on
+
+
+# ---- The local AI ----
+
+_KINDS = ["summary", "citations", "friction", "report"]
+
+
+@pytest.fixture
+def prompts(study, monkeypatch):
+    """P01 as a researcher left it, with every prompt the local model gets."""
+    del study
+    asked: list[str] = []
+
+    def generate(prompt, **kwargs):
+        asked.append(prompt + str(kwargs.get("system")))
+        return "1: 0:05"
+
+    monkeypatch.setattr("llm_client.generate", generate)
+    monkeypatch.setattr(thinking_agents, "_MIN_TEXT_LENGTH", 1)
+    monkeypatch.setattr(collab, "bump", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        thinking_agents,
+        "_participant_marks_getter",
+        transcripts_server.marks_for_participant,
+    )
+    monkeypatch.setattr(
+        thinking_agents,
+        "_observation_rows_getter",
+        lambda: [{"participant": "P01", "text": "Note on Sven"}],
+    )
+    monkeypatch.setattr(
+        transcripts_server,
+        "_orchestrator",
+        transcripts_server.AgentOrchestrator(transcripts_server._manifest_lock),
+    )
+    monkeypatch.setattr(transcripts_server, "_awaiting_redact", set())
+    monkeypatch.setattr(config, "LLM_AUTO_RUN", [])
+    return asked
+
+
+def _save_analysed(monkeypatch, state):
+    """A summary, speaker name and mark label that all name people."""
+    _save(monkeypatch, state)
+    manifest = transcripts_server._manifest
+    entry = manifest["source_transcripts"]["P01"]
+    second = {"id": "P01:1", "start": 5.0, "end": 9.0, "speaker": "S1"}
+    second["text"] = "I'm confused, where is Erik?"
+    entry["segments"].append(second)
+    if state == "checked":
+        transcripts.redact_fresh_entry(entry, [])
+    entry["summary"] = "Ana was lost."
+    entry["speakers"] = {"enabled": True, "labels": {"S1": "Erik"}}
+    manifest["marks"][0]["label"] = "Ana smiles"
+    transcripts.save_transcripts_manifest(
+        manifest["source_transcripts"], [], marks=manifest["marks"]
+    )
+    return entry
+
+
+def _run_and_wait(kind):
+    transcripts_server.start_analysis(kind, "P01")
+    for thread in list(transcripts_server._orchestrator._threads[kind]):
+        thread.join(5)
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("kind", _KINDS)
+def test_local_ai_reads_redacted_text(prompts, monkeypatch, kind, state):
+    entry = _save_analysed(monkeypatch, state)
+    if state == "unchecked":
+        with pytest.raises(server_utils.ApiError, match="isn't redacted") as refusal:
+            _run_and_wait(kind)
+        assert refusal.value.fields["reason"] == "unredacted"
+        assert prompts == []
+        assert entry["summary"] == "Ana was lost."
+        return
+    _run_and_wait(kind)
+    assert len(prompts) == 1
+    assert _names(prompts) is (state == "off")
+    assert (config.LLM_PLACEHOLDER_NOTE in prompts[0]) is (state == "checked")
+    if kind == "report":
+        assert "Note on Sven" in prompts[0]
+    if kind == "citations":
+        # Lines keep their order and times, so a time still finds its line.
+        assert entry["citations"][0]["refs"][0]["segment_index"] == 1
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("kind", _KINDS)
+def test_analyze_reads_redacted_text(prompts, monkeypatch, capsys, kind, state):
+    _save_analysed(monkeypatch, state)
+    cli._run_analyze(
+        argparse.Namespace(analyze=kind, participants="P01", overwrite=True)
+    )
+    assert len(prompts) == (state != "unchecked")
+    assert _names(prompts) is (state == "off")
+    assert ("isn't redacted yet" in capsys.readouterr().out) is (state == "unchecked")
+
+
+def test_participant_switch_off_reads_the_original(prompts, monkeypatch):
+    entry = _save_analysed(monkeypatch, "checked")
+    entry["redaction"]["enabled"] = False
+    _run_and_wait("summary")
+    assert _names(prompts)
+
+
+def test_new_summary_replaces_an_agents_old_one(prompts, monkeypatch):
+    """The kept old text is compared as stored, not as the model read it."""
+    entry = _save_analysed(monkeypatch, "checked")
+    entry["agent_analyses"] = {"summary": {"created_by": "agent:x"}}
+    monkeypatch.setattr("llm_client.is_model_installed", lambda _m: True)
+    transcripts_server.start_analysis("summary", "P01", "agent:x")
+    for thread in list(transcripts_server._orchestrator._threads["summary"]):
+        thread.join(5)
+    assert len(prompts) == 1
+    assert entry["summary"] == "1: 0:05"
+
+
+def test_chain_waits_when_redact_comes_on_partway(prompts, monkeypatch):
+    entry = _save_analysed(monkeypatch, "unchecked")
+    monkeypatch.setattr(config, "LLM_AUTO_RUN", ["friction"])
+    entry.pop("friction")
+    transcripts_server._orchestrator.run_chain("P01")
+    assert prompts == []
+    assert transcripts_server._awaiting_redact == {"P01"}
+    transcripts.redact_fresh_entry(entry, [])
+    transcripts_server._start_redacted_chains()
+    for thread in list(transcripts_server._orchestrator._threads["friction"]):
+        thread.join(5)
+    assert len(prompts) == 1
+    assert not _names(prompts)
+
+
+@pytest.mark.parametrize("state", ["checked", "off"])
+def test_workflow_report_hides_mark_labels(prompts, monkeypatch, state):
+    _save_analysed(monkeypatch, state)
+    monkeypatch.setattr("llm_client.ensure_server", lambda: True)
+    ctx: Any = argparse.Namespace(cancel_event=None)
+    workflows._exec_report(
+        ctx, {"summary": "Fine.", "video": {"participant": "P01"}}, {}
+    )
+    assert "smiles" in prompts[0]
+    assert _names(prompts) is (state == "off")
+
+
+# ---- Investigate reads earlier answers ----
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_follow_up_rereads_earlier_answers(study, monkeypatch, state):
+    """The answers were saved with names, while redaction was off."""
+    _save(monkeypatch, state)
+    monkeypatch.setattr(agent_loop, "_live", {})
+    evidence = [{"participant": "P01", "start": 1, "end": 4, "note": "Ana waves"}]
+    first = agent_loop.save_finding("Who met Ana?", "Erik did.", evidence)
+    sent: list[Any] = []
+
+    def chat(messages, **_kwargs):
+        sent.append(json.dumps(messages))
+        done = {"id": "f", "name": "finish", "arguments": {"answer": "Lund."}}
+        return {"content": "", "tool_calls": [done]}
+
+    monkeypatch.setattr("llm_client.chat", chat)
+    app = Flask("overview", static_folder=None)
+    app.register_blueprint(overview.overview_bp, url_prefix="/overview")
+    started = app.test_client().post(
+        "/overview/api/investigations",
+        json={"question": "Where?", "thread": first["id"]},
+    )
+    assert started.status_code == 200
+    for thread in threading.enumerate():
+        if thread.name == "investigation":
+            thread.join(10)
+    assert len(sent) == 1 and "Where?" in sent[0]
+    assert _names(sent) is (state == "off")
+    assert ("[GIVEN_NAME_2] did." in sent[0]) is (state == "checked")
+    # The page still shows what was saved.
+    (stored,) = agent_loop.list_investigations()
+    assert stored["turns"][0]["answer"] == "Erik did."
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_findings_wait_for_every_redact_pass(study, monkeypatch, state):
+    _save(monkeypatch, state)
+    monkeypatch.setattr(agent_loop, "_live", {})
+    agent_loop.save_finding("Who met Ana?", "Erik did.")
+    if state == "unchecked":
+        with pytest.raises(server_utils.ApiError) as refusal:
+            agent_tools.call_tool("list_findings", {}, "agent:x")
+        assert refusal.value.fields["reason"] == "unredacted"
+    else:
+        found = agent_tools.call_tool("list_findings", {}, "agent:x")
+        assert _names(found["items"]) is (state == "off")
+
+
+# ---- A correction unchecks the line ----
+
+
+class _Worker:
+    """Keeps tasks and lets a test finish them."""
+
+    def __init__(self) -> None:
+        self.tasks: list[dict[str, Any]] = []
+
+    def get_all_tasks(self, include_partials: bool = True) -> list[dict[str, Any]]:
+        return self.tasks
+
+    def enqueue(self, task: dict[str, Any]) -> None:
+        self.tasks.append(task)
+
+    def cancel(self, task_id: str) -> bool:
+        for task in self.tasks:
+            if task["id"] == task_id:
+                task["status"] = transcripts.TASK_STATUS_CANCELLED
+        return True
+
+    def finish(self, status: str) -> None:
+        task = self.tasks[-1]
+        task["status"] = status
+        if status == transcripts.TASK_STATUS_COMPLETED:
+            transcripts.redact_entry(task["segments"])
+            task["result"] = {"segments": task["segments"]}
+        transcripts_server._on_task_complete()
+
+
+@pytest.fixture
+def corrected(study, monkeypatch):
+    """P01, checked, and a way to correct Lund to a name through the page."""
+    _save(monkeypatch, "checked")
+    worker = _Worker()
+    monkeypatch.setattr(transcripts_server, "_worker", worker)
+    monkeypatch.setattr(transcripts_server, "_merged_task_ids", set())
+    monkeypatch.setattr(transcripts_server, "_schedule_persist", lambda: None)
+    monkeypatch.setattr(config, "LLM_AUTO_RUN", [])
+    app = Flask("transcripts", static_folder=None)
+    app.register_blueprint(transcripts_server.transcripts_bp, url_prefix="/transcripts")
+
+    def correct(old, new):
+        body = {"from": old, "to": new}
+        reply = app.test_client().post("/transcripts/api/corrections", json=body)
+        assert reply.status_code == 200
+
+    return worker, correct
+
+
+def _refused() -> bool:
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    return transcripts.redaction_error(entry, "P01") is not None
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_corrected_line_waits_for_a_pass_that_succeeds(corrected, status):
+    worker, correct = corrected
+    assert not _refused()
+    correct("Lund", "Erik")
+    assert _refused()
+    worker.finish(status)
+    assert _refused()
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    assert transcripts_server._redaction_summary(entry)["checked"] is False
+    transcripts_server._enqueue_redact_task("P01", entry)
+    worker.finish("completed")
+    assert not _refused()
+
+
+def test_correction_that_changes_no_line_keeps_the_check(corrected):
+    worker, correct = corrected
+    correct("Oslo", "Bergen")
+    assert not _refused() and worker.tasks == []
+
+
+@pytest.mark.parametrize("off", ["AI_ENABLED", "TRANSCRIBE_REDACT", "model"])
+def test_correction_unchecks_when_no_pass_can_run(corrected, monkeypatch, off):
+    worker, correct = corrected
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    del entry["redaction"]
+    if off == "model":
+        monkeypatch.setattr(redact, "is_redact_model_available", lambda: False)
+    else:
+        monkeypatch.setattr(config, off, False)
+    correct("Lund", "Erik")
+    assert worker.tasks == []
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", True)
+    assert _refused()
+
+
+def test_correction_during_a_pass_starts_another(corrected):
+    worker, correct = corrected
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    for seg in entry["segments"]:
+        del seg["pii_crc"]
+    transcripts_server._enqueue_redact_task("P01", entry)
+    correct("Lund", "Erik")
+    worker.finish("completed")
+    assert _refused() and len(worker.tasks) == 2
+    worker.finish("completed")
+    assert not _refused() and len(worker.tasks) == 2
+
+
+def _join_agents():
+    """Wait for the running pass and every pass it starts."""
+    threads = transcripts_server._orchestrator._threads
+    while live := [t for running in threads.values() for t in list(running)]:
+        for thread in live:
+            thread.join(5)
+            assert not thread.is_alive()
+
+
+def _correct_midway(prompts, monkeypatch, correct):
+    """Ask for a summary and citations; a line is corrected during the summary."""
+    monkeypatch.setattr("llm_client.is_model_installed", lambda _m: True)
+
+    def generate(prompt, **_kwargs):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            correct("Lund", "Erik")
+        return "1: 0:01"
+
+    monkeypatch.setattr("llm_client.generate", generate)
+    kinds = ["summary", "citations"]
+    transcripts_server.write_missing_analyses("P01", kinds, "agent:x")
+    _join_agents()
+    assert len(prompts) == 1
+    assert transcripts_server._orchestrator.queued("P01") == ["citations"]
+
+
+def test_asked_passes_resume_after_redact(prompts, corrected, monkeypatch):
+    worker, correct = corrected
+    _correct_midway(prompts, monkeypatch, correct)
+    worker.finish("failed")
+    assert transcripts_server._orchestrator.queued("P01") == ["citations"]
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    transcripts_server._enqueue_redact_task("P01", entry)
+    worker.finish("completed")
+    _join_agents()
+    assert len(prompts) == 2 and entry["citations"]
+    assert not _names(prompts)
+    assert transcripts_server._orchestrator.queued("P01") == []
+
+
+def test_asked_passes_can_be_cancelled_while_held(prompts, corrected, monkeypatch):
+    worker, correct = corrected
+    _correct_midway(prompts, monkeypatch, correct)
+    assert transcripts_server._orchestrator.stop_asked("P01", "agent:x") == [
+        "citations"
+    ]
+    worker.finish("completed")
+    _join_agents()
+    assert len(prompts) == 1
+
+
+def test_stopping_a_queued_rerun_resumes_the_chain(prompts, corrected, monkeypatch):
+    """The transcript is still checked, and a queued task ends without a callback."""
+    del corrected
+    monkeypatch.setattr("llm_client.is_model_installed", lambda _m: True)
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    transcripts_server._enqueue_redact_task("P01", entry)
+    transcripts_server._orchestrator.note_asked("P01", ["summary"], "agent:x")
+    transcripts_server._orchestrator.run_chain("P01")
+    assert prompts == []
+    app = Flask("transcripts", static_folder=None)
+    app.register_blueprint(transcripts_server.transcripts_bp, url_prefix="/transcripts")
+    reply = app.test_client().post("/transcripts/api/redact/P01/stop")
+    assert reply.get_json()["stopped"] is True
+    _join_agents()
+    assert len(prompts) == 1

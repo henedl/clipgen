@@ -436,6 +436,7 @@ def _seed_transcripts() -> None:
                             "start": 0.0,
                             "end": 2.5,
                             "text": "Where is the export button.",
+                            "pii_crc": zlib.crc32(b"Where is the export button."),
                             # Per-word timing on one segment so the smoke renders
                             # the karaoke path (data-ws spans); the others cover
                             # the words-absent fallback.
@@ -452,12 +453,14 @@ def _seed_transcripts() -> None:
                             "start": 2.5,
                             "end": 6.0,
                             "text": "I expected it in the toolbar.",
+                            "pii_crc": zlib.crc32(b"I expected it in the toolbar."),
                         },
                         {
                             "id": "P01:2",
                             "start": 6.0,
                             "end": 11.0,
                             "text": "Now the upload seems stuck.",
+                            "pii_crc": zlib.crc32(b"Now the upload seems stuck."),
                         },
                         # A tagged line so the smoke renders the placeholder chip path.
                         {

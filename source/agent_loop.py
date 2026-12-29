@@ -913,11 +913,12 @@ def start_investigation(
     offer: dict[str, Any],
     call_tool: Callable[[str, dict[str, Any], str], Any],
     thread_id: str = "",
+    read_turns: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] = list,
 ) -> dict[str, Any] | None:
     """Start a turn on a daemon thread; ``None`` while another one runs.
 
     *thread_id* continues that thread with a follow-up; ``LookupError`` when
-    there is no such thread.
+    there is no such thread. *read_turns* redacts the earlier turns it reads.
     """
     model = investigate_model()
     turn: dict[str, Any] = {
@@ -960,7 +961,7 @@ def start_investigation(
                 cancel,
                 turn["steps"].append,
                 model,
-                history,
+                read_turns(history),
             )
         except Exception as exc:
             utils.warning_print(f"Investigation failed: {exc}")

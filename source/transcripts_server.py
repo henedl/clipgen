@@ -378,6 +378,7 @@ def _redaction_summary(entry: dict[str, Any]) -> dict[str, Any]:
     return {
         "enabled": block.get("enabled") if "enabled" in block else None,
         "detected": any(s.get("pii") for s in entry.get("segments") or []),
+        "checked": redact.is_checked(entry.get("segments") or []),
         "excluded": list(block.get("excluded") or []),
     }
 
@@ -458,26 +459,28 @@ def _agent_placeholders(pid: str, strict: bool = False) -> dict[str, str]:
     return redact.surface_placeholders(view) if view is not None else {}
 
 
+def _recheck_locked(pid: str, entry: dict[str, Any], corrected: list[Any]) -> None:
+    """Uncheck lines whose text changed since the pass, and queue a new one."""
+    stale = False
+    for raw, cor in zip(entry.get("segments") or [], corrected, strict=True):
+        if raw.get("pii_crc") not in (None, redact.text_crc(cor["text"])):
+            del raw["pii_crc"]
+            stale = True
+    can_run = _redact_model_ready() and not utils.ai_blocked()
+    if stale and can_run and redact.entry_wanted(entry):
+        _enqueue_redact_task(pid, entry)
+
+
 def _requeue_stale_redactions() -> None:
-    """After a text-changing correction, re-detect where the spans' text moved.
+    """After a text-changing correction, uncheck and re-detect the changed lines.
 
     Takes _manifest_lock itself; call it after the route's own lock block.
     """
     with _manifest_lock:
-        if not _worker or not _redact_model_ready() or utils.ai_blocked():
-            return
-        src = _manifest.get("source_transcripts", {})
         corrections = list(_manifest.get("corrections", []))
-        for pid, entry in src.items():
+        for pid, entry in _manifest.get("source_transcripts", {}).items():
             segs = entry.get("segments") or []
-            if not redact.entry_wanted(entry) or not redact.is_checked(segs):
-                continue
-            corrected = _corrected_segments(pid, segs, corrections)
-            if any(
-                raw.get("pii_crc") != redact.text_crc(cor["text"])
-                for raw, cor in zip(segs, corrected, strict=True)
-            ):
-                _enqueue_redact_task(pid, entry)
+            _recheck_locked(pid, entry, _corrected_segments(pid, segs, corrections))
 
 
 def _step_state_agent(pid: str, entry: dict[str, Any], agent_key: str) -> str:
@@ -1091,7 +1094,10 @@ def api_redact_regenerate(participant: str) -> FlaskResponse:
 @transcripts_bp.route("/api/redact/<participant>/stop", methods=["POST"])
 @json_endpoint
 def api_redact_stop(participant: str) -> FlaskResponse:
-    return ok(stopped=_cancel_tasks("redact", participant))
+    stopped = _cancel_tasks("redact", participant)
+    # A queued re-run ends here with no callback; its transcript may still count.
+    _start_redacted_chains()
+    return ok(stopped=stopped)
 
 
 @transcripts_bp.route("/api/redact/<participant>/exclude", methods=["PUT"])
@@ -1634,7 +1640,7 @@ def api_agent_get(agent_key: str, participant: str) -> FlaskResponse:
         segments_snapshot = list(entry.get("segments") or []) if entry else []
         corrections_snapshot = list(_manifest.get("corrections", []))
         version_snapshot = _corrections_version
-    # Agents read real names; placeholders go on at read time.
+    # Results saved before agents read redacted text still hold names.
     placeholders = _agent_placeholders(participant)
     if result:
         resp: dict[str, Any] = {field: redact.scrub_value(result, placeholders)}
@@ -1700,14 +1706,19 @@ def api_agent_regenerate(agent_key: str, participant: str) -> FlaskResponse:
     return ok(generating=True)
 
 
-def _refuse_while_redacting(participant: str) -> None:
-    """A run asked for by hand or by an agent also waits for Redact."""
+def _require_redacted(participant: str) -> None:
+    """Refuse a run asked for by hand or by an agent until Redact is done."""
     if redact_active(participant):
         raise ApiError(
             "Redact is still running. Try again when it finishes.",
             409,
             reason="redacting",
         )
+    with _manifest_lock:
+        entry = _manifest.get("source_transcripts", {}).get(participant) or {}
+        error = transcripts.redaction_error(entry, participant)
+    if error and entry.get("segments"):
+        raise ApiError(error, 409, reason="unredacted")
 
 
 def start_analysis(
@@ -1731,7 +1742,7 @@ def start_analysis(
         raise ApiError("Unknown agent", 404)
     if _orchestrator.is_generating(participant, agent_key):
         return
-    _refuse_while_redacting(participant)
+    _require_redacted(participant)
     field = agent["manifest_field"]
     agent_run = created_by is not None
     if agent_run and not llm_client.is_model_installed(
@@ -1793,7 +1804,7 @@ def write_missing_analyses(
     ``stored`` kinds. Raises ``ApiError`` without a transcript or a model.
     """
     agents = [a for a in thinking_agents.AGENTS if a["key"] in kinds]
-    _refuse_while_redacting(participant)
+    _require_redacted(participant)
     with _manifest_lock:
         entry = _manifest.get("source_transcripts", {}).get(participant)
         if not entry or not entry.get("segments"):
@@ -2300,7 +2311,7 @@ def _apply_permanent_locked(
         shown = transcripts.apply_corrections(segs, _manifest["corrections"])
         for seg, cor in zip(segs, shown, strict=True):
             redact.rebase_spans(seg, cor["text"], dropped)
-        # Agents read the real text, so their stored output holds it too.
+        # Output written while redaction was off holds the real text too.
         holder = {f: entry[f] for f in fields if f in entry}
         holder["labels"] = (entry.get("speakers") or {}).get("labels") or {}
         counts["strings"] += redact.scrub_in_place(holder, entry_sub)
@@ -3674,6 +3685,10 @@ def _merge_completed_results_locked() -> list[str]:
                 live = src.get(pid)
                 if live and live.get("segments") and not _redact_off(live):
                     _apply_redact_result(live, task["result"])
+                    # A correction made during the pass left it reading old text.
+                    corrections = _manifest.get("corrections", [])
+                    shown = transcripts.apply_corrections(live["segments"], corrections)
+                    _recheck_locked(pid, live, shown)
                     entries_changed = True
                 _merged_task_ids.add(task["id"])
                 continue
@@ -3881,6 +3896,20 @@ def _start_redacted_chains() -> None:
         _awaiting_redact.difference_update(ready)
     for pid in ready:
         _orchestrator.run_chain(pid)
+
+
+def _hold_for_redact(participant: str) -> bool:
+    """Make the chain wait when Redact came on, or runs again, partway through."""
+    with _manifest_lock:
+        # Under the lock, so a pass that ends now still finds this chain waiting.
+        active = redact_active(participant)
+        entry = _manifest.get("source_transcripts", {}).get(participant) or {}
+        held = redact.entry_wanted(entry) and (
+            active or transcripts.redaction_error(entry, participant) is not None
+        )
+        if held:
+            _awaiting_redact.add(participant)
+    return held
 
 
 def _agent_enabled(agent: thinking_agents.Agent) -> bool:
@@ -4270,23 +4299,25 @@ class AgentOrchestrator:
                     if not entry or not entry.get("segments"):
                         return
                     # Snapshot so the slow model call runs without the lock.
-                    snapshot = dict(entry)
-                    # The report agent's getters need the id; the snapshot is
-                    # never written back.
-                    snapshot["participant"] = participant
-                    # Agents read corrected text like the UI. self._lock is
-                    # _manifest_lock, so no version is needed.
-                    snapshot["segments"] = _corrected_segments(
+                    snapshot = {**entry, "participant": participant}
+                    # What the model reads: corrected, then redacted. self._lock
+                    # is _manifest_lock, so no version is needed.
+                    shown = transcripts.analysis_input(
+                        entry,
                         participant,
-                        list(entry["segments"]),
-                        list(_manifest.get("corrections", [])),
+                        _corrected_segments(
+                            participant,
+                            list(entry["segments"]),
+                            list(_manifest.get("corrections", [])),
+                        ),
+                        _redact_terms(),
                     )
 
                 def _sink(tok: str) -> None:
                     with self._partial_lock:
                         buf.append(tok)
 
-                result = agent["run"](snapshot, cancel_event, _sink)
+                result = agent["run"](shown, cancel_event, _sink)
                 # Defense in depth: a Stop in the same tick drops the result.
                 if cancel_event.is_set():
                     return
@@ -4368,6 +4399,9 @@ class AgentOrchestrator:
         """
         # Only what waited before the look below; a newer request looks itself.
         waiting = self.queued(participant)
+        if _hold_for_redact(participant):
+            # Asked passes wait too; _start_redacted_chains comes back here.
+            return
         agent = self.next_eligible(participant, force=force, skip=skip)
         if agent is None or utils.ai_blocked():
             self._drop_stranded(participant, waiting)

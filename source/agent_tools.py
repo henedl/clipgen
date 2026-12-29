@@ -535,7 +535,7 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
     ]
     errors = orchestrator.errors_for(pid)
     state = _transcript_state(pid)
-    # The local model wrote it from the real text.
+    # With redaction off, the local model read the real text.
     _require_screened(pid, state)
     made_by = state["analyses"]
     if args.get("kind"):
@@ -545,7 +545,7 @@ def _get_analysis(args: dict[str, Any], actor: str) -> dict[str, Any]:
         ids = [seg.get("id", "") for seg in entry["segments"]]
         spans = {seg.get("id"): (seg["start"], seg["end"]) for seg in entry["segments"]}
         stored = {kind: entry.get(kind) for kind in made_by}
-    # The local model wrote real names; hide them as the transcript does.
+    # It may hold real names; hide them as the transcript does.
     placeholders = transcripts_server._agent_placeholders(pid, strict=True)
     stored = redact.scrub_value(stored, placeholders)
     result: dict[str, Any] = {"participant": pid, "made_by": made_by}
@@ -699,18 +699,36 @@ def _save_finding(args: dict[str, Any], actor: str) -> dict[str, Any]:
     }
 
 
+def _known_names() -> dict[str, str]:
+    """Every known name's placeholder; raises while a Redact-on text is unchecked."""
+    import transcripts_server
+
+    hidden: dict[str, str] = {}
+    for pid, state in transcripts_server.transcript_states().items():
+        if state["wanted"]:
+            _require_screened(pid, state)
+        hidden.update(transcripts_server._agent_placeholders(pid, strict=True))
+    return hidden
+
+
+def earlier_turns(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A thread's *turns* as a follow-up reads them; none while names are unknown."""
+    import redact
+
+    try:
+        return redact.scrub_value(turns, _known_names())
+    except ApiError:
+        return []
+
+
 def _list_findings(args: dict[str, Any], actor: str) -> dict[str, Any]:
     import redact
-    import transcripts_server
 
     del actor
     items = list(reversed(agent_loop.list_investigations()))
     offset, limit = args.get("offset", 0), args.get("limit", 20)
     # A finding may quote anyone, so every participant's known names are hidden.
-    hidden: dict[str, str] = {}
-    for pid in transcripts_server.transcript_states():
-        hidden.update(transcripts_server._agent_placeholders(pid, strict=True))
-    page = redact.scrub_value(items[offset : offset + limit], hidden)
+    page = redact.scrub_value(items[offset : offset + limit], _known_names())
     result: dict[str, Any] = {
         "total": len(items),
         "running": agent_loop.running_id(),

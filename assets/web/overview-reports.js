@@ -691,9 +691,9 @@
         renderReportArea();
         startReportPoll(pid, g);
       })
-      .catch(function () {
+      .catch(function (e) {
         if (g !== rpState.gen || !rpState.active) return;
-        showNotice("Could not start the report — re-check the sources above.", null, null, null);
+        showNotice(e.serverMessage || "Could not start the report — re-check the sources above.", null, null, pid);
       });
   }
 
@@ -971,9 +971,9 @@
         renderAll();
         startTaskPoll();
       })
-      .catch(function () {
+      .catch(function (e) {
         if (!rpState.active) return;
-        showNotice("Could not start the summary — is there a transcript?", null, null, pid);
+        showNotice(e.serverMessage || "Could not start the summary — is there a transcript?", null, null, pid);
       });
   }
 

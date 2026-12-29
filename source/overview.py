@@ -142,7 +142,11 @@ def api_investigations_start():
     offer = agent_tools.loop_offer(agent_loop.investigate_model())
     try:
         record = agent_loop.start_investigation(
-            question, offer, agent_tools.call_tool, str(data.get("thread") or "")
+            question,
+            offer,
+            agent_tools.call_tool,
+            str(data.get("thread") or ""),
+            agent_tools.earlier_turns,
         )
     except LookupError:
         return err("Investigation not found", 404)

@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("flask")
 
 import config
+import redact
 import settings
 import thinking_agents
 import transcripts
@@ -84,7 +85,8 @@ def _finish(worker: _Worker, pid: str, status: str = _DONE) -> None:
     )
     task["status"] = status
     if status == _DONE:
-        task["result"] = {"segments": [{"id": f"{pid}:0", "pii": [], "pii_crc": 7}]}
+        line = {"id": f"{pid}:0", "pii": [], "pii_crc": redact.text_crc("Call Anna")}
+        task["result"] = {"segments": [line]}
     else:
         task["error"] = "Redaction failed."
     transcripts_server._on_task_complete()
