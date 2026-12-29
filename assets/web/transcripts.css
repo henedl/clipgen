@@ -1319,9 +1319,7 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   color: var(--anno-badge-fg, currentColor);
 }
 
-/* Severity indicator on a flagged segment row — a small dot tucked beside the
-   mark dot, colored by the shared --sev-* tokens. Rendered only when the mark
-   carries a severity. */
+/* Severity dot beside the mark dot, only when the mark has a severity. */
 .segment-sev-dot {
   flex: 0 0 0.4375rem;
   width: 0.4375rem;
@@ -1332,10 +1330,7 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   background: var(--sev, var(--sev-unknown)); /* tokens.css severity indirection */
 }
 
-/* Mark popover — mirrors the redesign's AnnoPopover anatomy
-   (180 px wide, 10 px padding, 18 px circular swatches with white border on
-   active, 26 px label input, bottom-right Remove button). Categories and
-   colors still come from the manifest, not a hard-coded six. */
+/* Mark popover: category swatches, label, severity, Remove. Categories come from settings. */
 
 .mark-popover {
   /* Shell (bg/border/shadow/z-index) from .cg-menu; keeps its tighter radius. */
