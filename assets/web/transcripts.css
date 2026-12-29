@@ -1319,9 +1319,18 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   color: var(--anno-badge-fg, currentColor);
 }
 
-.segment-sev-word { --anno-badge-fg: var(--sev, var(--sev-unknown)); }
-/* The pale severity colors do not read as text on white. */
-html[data-theme="light"] .segment-sev-word { --anno-badge-fg: color-mix(in oklch, var(--sev) 55%, var(--fg)); }
+/* Severity indicator on a flagged segment row — a small dot tucked beside the
+   mark dot, colored by the shared --sev-* tokens. Rendered only when the mark
+   carries a severity. */
+.segment-sev-dot {
+  flex: 0 0 0.4375rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: var(--radius-full);
+  margin-top: var(--space-2);
+  margin-left: calc(var(--space-1-5) - var(--space-3));
+  background: var(--sev, var(--sev-unknown)); /* tokens.css severity indirection */
+}
 
 /* Mark popover — mirrors the redesign's AnnoPopover anatomy
    (180 px wide, 10 px padding, 18 px circular swatches with white border on

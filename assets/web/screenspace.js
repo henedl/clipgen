@@ -1260,7 +1260,6 @@
       var li = el("li", "ss-info-issue");
       li.appendChild(row.dot);
       li.appendChild(el("span", "ss-info-issue-text", row.text));
-      if (row.severity) li.appendChild(el("span", "ss-info-issue-ts", row.severity));
       if (row.ts != null) {
         li.appendChild(el("span", "ss-info-issue-ts", formatTime(row.ts)));
         li.classList.add("ss-info-issue--clickable");
@@ -1274,10 +1273,15 @@
 
   function renderInfoIssues(issues) {
     renderInfoList("#ssInfoIssuesBlock", "#ssInfoIssues", issues, function (issue) {
+      var dot = el("span", "ss-info-issue-dot " + (severityClass(issue.severity) || ""));
+      if (issue.severity) {
+        dot.setAttribute("role", "img");
+        dot.setAttribute("aria-label", issue.severity + " severity");
+        dot.setAttribute("data-tooltip", issue.severity);
+      }
       return {
-        dot: el("span", "ss-info-issue-dot " + (severityClass(issue.severity) || "")),
+        dot: dot,
         text: issue.observation || "(no observation)",
-        severity: issue.severity,
         ts: issue.timestamp,
       };
     });

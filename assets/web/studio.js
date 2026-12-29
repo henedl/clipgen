@@ -2035,10 +2035,13 @@
     return badge;
   }
 
-  // Card severities are slugs ("very-positive"); the label is the readable word.
-  function appendSeverityWord(row, slug) {
+  // The caption's color shows the severity; name it for hover and screen readers.
+  function nameCardSeverity(row, slug) {
+    // Card severities are slugs ("very-positive").
     var entry = severityEntry(String(slug || "").replace(/-/g, " "));
-    if (entry) row.appendChild(el("span", "queue-card-severity", entry.label));
+    if (!entry) return;
+    row.querySelector(".queue-card-ref").setAttribute("data-tooltip", entry.label);
+    row.appendChild(el("span", "sr-only", entry.label + " severity"));
   }
 
   // Fixed overlay of one queue-style card per segment; cards cascade via --i (studio.css).
@@ -2065,7 +2068,6 @@
       if (n > 1) refText += " (" + (i + 1) + "/" + n + ")";
       var metaRow = el("div", "queue-card-meta-row");
       metaRow.appendChild(el("span", "queue-card-ref", refText));
-      appendSeverityWord(metaRow, info.severity);
       meta.appendChild(metaRow);
       meta.appendChild(el("span", "queue-card-time", formatDuration(seg.start) + "–" + formatDuration(seg.end)));
       card.appendChild(meta);
@@ -2484,7 +2486,7 @@
     var metaRow = el("div", "queue-card-meta-row");
     if (cfg.isReel) metaRow.appendChild(el("span", "reel-card-order", String(idx + 1)));
     metaRow.appendChild(el("span", "queue-card-ref", refText));
-    if (!isIntake) appendSeverityWord(metaRow, item.severity);
+    if (!isIntake) nameCardSeverity(metaRow, item.severity);
     meta.appendChild(metaRow);
     meta.appendChild(el("span", "queue-card-time", formatDuration(item.start) + "\u2013" + formatDuration(item.end)));
     card.appendChild(meta);

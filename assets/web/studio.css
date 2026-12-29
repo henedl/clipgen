@@ -2649,31 +2649,28 @@ html[data-theme="dark"] .log-panel {
   white-space: nowrap;
 }
 
-/* A long reference pushes the word to its own line. */
-.queue-card[data-severity] .queue-card-meta-row {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-.queue-card-severity {
-  margin-left: auto;
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-/* Spreadsheet-sourced queue cards tint their caption (ref, word and time) by the row's
+/* Spreadsheet-sourced queue cards tint their caption (ref + time) by the row's
  * severity, mirroring the .sev-pill mapping. There is no --severity-low token,
  * so low folds into medium; na/unknown get no rule and stay default-muted. */
-.queue-card[data-severity="critical"] :is(.queue-card-ref, .queue-card-time, .queue-card-severity) { color: var(--severity-critical); }
-.queue-card[data-severity="high"] :is(.queue-card-ref, .queue-card-time, .queue-card-severity) { color: var(--severity-high); }
-.queue-card:is([data-severity="medium"], [data-severity="low"]) :is(.queue-card-ref, .queue-card-time, .queue-card-severity) { color: var(--severity-medium); }
-.queue-card[data-severity="positive"] :is(.queue-card-ref, .queue-card-time, .queue-card-severity) { color: var(--severity-positive); }
-.queue-card[data-severity="very-positive"] :is(.queue-card-ref, .queue-card-time, .queue-card-severity) { color: var(--severity-very-positive); }
+.queue-card[data-severity="critical"]      .queue-card-ref,
+.queue-card[data-severity="critical"]      .queue-card-time { color: var(--severity-critical); }
+.queue-card[data-severity="high"]          .queue-card-ref,
+.queue-card[data-severity="high"]          .queue-card-time { color: var(--severity-high); }
+.queue-card[data-severity="medium"]        .queue-card-ref,
+.queue-card[data-severity="medium"]        .queue-card-time,
+.queue-card[data-severity="low"]           .queue-card-ref,
+.queue-card[data-severity="low"]           .queue-card-time { color: var(--severity-medium); }
+.queue-card[data-severity="positive"]      .queue-card-ref,
+.queue-card[data-severity="positive"]      .queue-card-time { color: var(--severity-positive); }
+.queue-card[data-severity="very-positive"] .queue-card-ref,
+.queue-card[data-severity="very-positive"] .queue-card-time { color: var(--severity-very-positive); }
 
-/* Light theme: darker greens for the positive buckets (mirrors .sev-pill);
+/* Light theme — darker greens for the positive buckets (mirrors .sev-pill);
  * the dark-theme green tokens wash out on the light white card surface. */
-html[data-theme="light"] .queue-card[data-severity="positive"] :is(.queue-card-ref, .queue-card-time, .queue-card-severity) { color: var(--success); }
-html[data-theme="light"] .queue-card[data-severity="very-positive"] :is(.queue-card-ref, .queue-card-time, .queue-card-severity) { color: var(--success-strong); }
+html[data-theme="light"] .queue-card[data-severity="positive"] .queue-card-ref,
+html[data-theme="light"] .queue-card[data-severity="positive"] .queue-card-time { color: var(--success); }
+html[data-theme="light"] .queue-card[data-severity="very-positive"] .queue-card-ref,
+html[data-theme="light"] .queue-card[data-severity="very-positive"] .queue-card-time { color: var(--success-strong); }
 
 .queue-card-text {
   font-size: var(--text-xs);

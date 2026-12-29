@@ -1136,14 +1136,15 @@
       var markStyle = markColor ? ' style="background:' + markColor + '"' : "";
       // escapeHtml leaves quotes alone; a quote would end the attribute.
       var markLabel = markObj && markObj.label ? ' data-tooltip="' + escapeHtml(markObj.label).replace(/"/g, "&quot;") + '"' : "";
-      var annoBadgeHtml = _sevWordHtml(markObj && markObj.severity);
+      var annoBadgeHtml = "";
       if (markObj && markObj.label && markColor) {
-        annoBadgeHtml += '<span class="segment-anno-badge" style="--anno-badge-fg:' + markColor + '">' + escapeHtml(markObj.label) + '</span>';
+        annoBadgeHtml = '<span class="segment-anno-badge" style="--anno-badge-fg:' + markColor + '">' + escapeHtml(markObj.label) + '</span>';
       }
 
       // No friction markup here; applyFrictionDecorations() owns it all.
       html += '<div class="segment-row' + activeClass + correctedClass + '" data-index="' + i + '" data-start="' + seg.start + '">';
       html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(seg.id) + '"' + markStyle + markLabel + _rowButton(markObj ? "Edit mark" : "Mark line") + '></span>';
+      html += _sevDotHtml(markObj && markObj.severity);
       html += '<span class="segment-timestamp"' + _rowButton() + '>' + formatTime(seg.start);
       // Gutter badges sit inside the timestamp, at its right edge.
       var gutterHtml = "";
@@ -1282,9 +1283,10 @@
     );
   }
 
-  function _sevWordHtml(sev) {
+  function _sevDotHtml(sev) {
     if (!sev) return "";
-    return '<span class="segment-anno-badge segment-sev-word ' + severityClass(sev) + '">' + escapeHtml(sev) + '</span>';
+    var name = escapeHtml(sev).replace(/"/g, "&quot;");
+    return '<span class="segment-sev-dot ' + severityClass(sev) + '" role="img" aria-label="' + name + ' severity" data-tooltip="' + name + '"></span>';
   }
 
   // ---- Row buttons: one row holds the Tab stops, Up and Down change it ----
@@ -1345,8 +1347,9 @@
     var markStyle = cachedColor ? ' style="background:' + cachedColor + '"' : "";
     var html = '<div class="segment-row segment-streaming" data-index="' + i + '" data-start="' + seg.start + '">';
     html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(segId) + '"' + markStyle + _rowButton(cachedMark ? "Edit mark" : "Mark line") + '></span>';
+    html += _sevDotHtml(cachedMark && cachedMark.severity);
     html += '<span class="segment-timestamp"' + _rowButton() + '>' + formatTime(seg.start) + '</span>';
-    html += '<span class="segment-text">' + _sevWordHtml(cachedMark && cachedMark.severity) + escapeHtml(seg.text) + '</span>';
+    html += '<span class="segment-text">' + escapeHtml(seg.text) + '</span>';
     html += '<span class="segment-copy" data-tooltip="Copy text"' + _rowButton("Copy text") + '><span class="segment-copy-icon"></span></span>';
     html += '</div>';
     return html;
@@ -1733,14 +1736,11 @@
 
   // ---- Inline segment editing ----
 
-  function _removeBadges(textEl) {
-    textEl.querySelectorAll(".segment-anno-badge").forEach(function (badge) { badge.remove(); });
-  }
-
-  // Line text without the badges, which render inside .segment-text.
+  // Line text without the mark label badge, which renders inside .segment-text.
   function _segmentEditText(textEl) {
     var copy = textEl.cloneNode(true);
-    _removeBadges(copy);
+    var badge = copy.querySelector(".segment-anno-badge");
+    if (badge) badge.remove();
     return copy.textContent;
   }
 
@@ -1974,7 +1974,10 @@
     if (!row) return;
     var dot = row.querySelector(".segment-mark");
     var textEl = row.querySelector(".segment-text");
-    if (textEl) _removeBadges(textEl);
+    var oldBadge = textEl ? textEl.querySelector(".segment-anno-badge") : null;
+    if (oldBadge) oldBadge.remove();
+    var oldSevDot = row.querySelector(".segment-sev-dot");
+    if (oldSevDot) oldSevDot.remove();
     if (!dot) return;
     dot.setAttribute("aria-label", markObj ? "Edit mark" : "Mark line");
     if (markObj) {
@@ -1993,7 +1996,7 @@
       } else {
         dot.removeAttribute("data-tooltip");
       }
-      if (textEl) textEl.insertAdjacentHTML("afterbegin", _sevWordHtml(markObj.severity));
+      dot.insertAdjacentHTML("afterend", _sevDotHtml(markObj.severity));
     } else {
       dot.classList.remove("marked");
       dot.style.background = "";
