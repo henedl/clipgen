@@ -1272,10 +1272,9 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   -webkit-mask-image: url(icons/microphone.svg);
 }
 
-/* Segment mark gutter: a hollow 14 px circle, or the category's shape and color. */
+/* Segment mark gutter: a 14 px circle, hollow until marked, then the category's color. */
 
 .segment-mark {
-  position: relative;
   flex: 0 0 0.875rem;
   width: 0.875rem;
   height: 0.875rem;
@@ -1294,16 +1293,11 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
 }
 
 .segment-mark.marked {
-  border: none;
+  border-color: transparent;
 }
 
-/* Clipped here, not on the mark: a clip also limits where clicks land. */
-.segment-mark.marked::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--mark-color);
-  clip-path: var(--mark-shape);
+.segment-mark.marked:hover {
+  box-shadow: 0 0 0 2px var(--color-accent-highlight);
 }
 
 /* Inline annotation badge inside segment text — color-mix(in oklch) chip
@@ -1325,14 +1319,18 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   color: var(--anno-badge-fg, currentColor);
 }
 
-.segment-sev-word { --anno-badge-fg: var(--sev, var(--sev-unknown)); }
-/* The pale severity colors do not read as text on white. */
-html[data-theme="light"] .segment-sev-word { --anno-badge-fg: color-mix(in oklch, var(--sev) 55%, var(--fg)); }
+/* Severity dot beside the mark dot, only when the mark has a severity. */
+.segment-sev-dot {
+  flex: 0 0 0.4375rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: var(--radius-full);
+  margin-top: var(--space-2);
+  margin-left: calc(var(--space-1-5) - var(--space-3));
+  background: var(--sev, var(--sev-unknown)); /* tokens.css severity indirection */
+}
 
-/* Mark popover — mirrors the redesign's AnnoPopover anatomy
-   (180 px wide, 10 px padding, one shape per category with an outline on the
-   active one, 26 px label input, bottom-right Remove button). Categories and
-   colors still come from the manifest, not a hard-coded six. */
+/* Mark popover: category swatches, label, severity, Remove. Categories come from settings. */
 
 .mark-popover {
   /* Shell (bg/border/shadow/z-index) from .cg-menu; keeps its tighter radius. */
@@ -1348,17 +1346,14 @@ html[data-theme="light"] .segment-sev-word { --anno-badge-fg: color-mix(in oklch
 .mark-popover-categories {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
 }
 
 .mark-cat-pill {
-  display: grid;
-  place-items: center;
   width: 1.125rem;
   height: 1.125rem;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: transparent;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   cursor: pointer;
   transition: transform var(--duration-fast), box-shadow var(--duration-fast);
   padding: 0;
@@ -1368,13 +1363,10 @@ html[data-theme="light"] .segment-sev-word { --anno-badge-fg: color-mix(in oklch
   transform: scale(1.1);
 }
 
-.mark-cat-glyph {
-  width: 0.875rem;
-  height: 0.875rem;
-}
-
 .mark-cat-pill.active {
-  outline: 2px solid var(--fg);
+  border: 2px solid var(--accent-fg);
+  outline: 1px solid var(--border-strong);
+  outline-offset: 1px;
 }
 
 .mark-cat-pill:focus {

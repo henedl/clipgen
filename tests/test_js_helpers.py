@@ -136,26 +136,6 @@ UTILS_CASES: Cases = {
     "model_size_gb": ("formatModelSize(1536)", "1.5 GB"),
     "plural_one": ('clipgenPluralUnit(1, "clip", "clips")', "1 clip"),
     "plural_zero": ('clipgenPluralUnit(0, "clip", "clips")', "0 clips"),
-    # Shapes stand in for color, so no two detectors or default marks share one.
-    "every_detector_has_its_own_glyph": (
-        """_DETECTOR_TYPES.filter(function (t, i) {
-          var glyph = DETECTOR_GLYPHS[t];
-          return !GLYPHS[glyph] || _DETECTOR_TYPES.some(function (u, j) {
-            return j !== i && DETECTOR_GLYPHS[u] === glyph;
-          });
-        })""",
-        [],
-    ),
-    "default_marks_have_their_own_glyphs": (
-        """Object.keys(MARK_CATEGORIES).map(markGlyph).filter(function (g, i, all) {
-          return !GLYPHS[g] || all.indexOf(g) !== i;
-        })""",
-        [],
-    ),
-    "unknown_mark_is_a_bookmark": (
-        'markGlyph("gone") === markGlyph("bookmark")',
-        True,
-    ),
     # Severity: case-insensitive label lookup.
     "severity_class_blank": ('severityClass("  ")', ""),
     "severity_class_unknown": ('severityClass("bogus")', "sev-unknown"),

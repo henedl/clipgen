@@ -147,11 +147,9 @@ One `:focus-visible` rule in `tokens.css` draws the outline on every page from `
 
 Make a clickable `div` or `span` usable from the keyboard with `pressable(node, label)`. The hotkey dispatcher then presses it on Space or Enter (`pressFocused`), ahead of any hotkey, and does the same for buttons and links. A clicked control does not take Space, so play/pause still works after clicking a transcript time. `initDragHandle` gives every divider and resize grip arrow keys, and Enter for its double-click. In Transcripts one row at a time holds the Tab stops (`_setRowStop`); Up and Down move between rows. In Settings, Up and Down move by row and land on the row's switch, so it announces on or off. Left, Right and Enter act on the focused switch, else the row's first.
 
-## Color cues and Color-blind safe colors ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))
+## Color-blind safe colors ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))
 
-Color never carries meaning alone. `GLYPHS` in `utils.js` is one table of polygons: `DETECTOR_GLYPHS` gives each Screenspace detector its own, `markGlyph(category)` gives transcript mark categories theirs in list order, and `drawGlyph` (canvas) and `glyphClipPath` (CSS) draw them. A new detector needs an entry there.
-
-The Accessibility switch stores `localStorage["clipgen-cvd"]` as `on` (absent is off), and `applyCvd()` sets `html[data-cvd="on"]` and repaints. `tokens.css` then replaces the severity, success, danger, region and detector colors, with a second set for High contrast; detectors share the region colors. `tests/test_high_contrast.py` checks contrast and the distance between colors under simulated color blindness. Mark colors belong to the user and stay. Exported pages have no switch.
+The Accessibility switch stores `localStorage["clipgen-cvd"]` as `on` (absent is off), and `applyCvd()` sets `html[data-cvd="on"]` and repaints. `tokens.css` then replaces the severity, success, danger, region and detector colors, with a second set for High contrast; detectors share the region colors, so some pairs look the same. It changes colors only. `tests/test_high_contrast.py` checks contrast and the distance between colors under simulated color blindness. Mark colors belong to the user and stay. Exported pages have no switch.
 
 ## AI switches ([config.py](../source/config.py), [utils.py](../source/utils.py), [server_utils.py](../source/server_utils.py))
 

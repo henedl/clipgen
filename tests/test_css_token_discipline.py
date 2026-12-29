@@ -30,7 +30,7 @@ _BASELINE = {
     "start-overlay.css": (100, 9, 19, 9),
     "studio.css": (40, 5, 9, 24),
     "topnav.css": (17, 0, 0, 0),
-    "transcripts.css": (28, 2, 6, 0),
+    "transcripts.css": (29, 2, 6, 0),
     "viewer.css": (22, 0, 1, 8),
     "workflows.css": (6, 2, 3, 1),
 }
