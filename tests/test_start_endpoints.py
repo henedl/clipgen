@@ -1999,6 +1999,7 @@ def test_models_payload_lists_suggested_models_with_install_state(client, monkey
     """Every catalog entry is offered; only the one on disk reads installed."""
     import hardware
     import llm_client
+    import thinking_agents
 
     fixed_hw = {
         "memory_mb": 16384,
@@ -2023,6 +2024,10 @@ def test_models_payload_lists_suggested_models_with_install_state(client, monkey
     )
 
     body = client.get("/api/models").get_json()
+    # Each step names the setting that picks its model, for the Summaries row.
+    assert {a["key"]: a["model_setting"] for a in body["llm"]["agents"]} == {
+        a["key"]: a["model_config_key"] for a in thinking_agents.AGENTS
+    }
     suggested = body["llm"]["suggested"]
     assert [m["name"] for m in suggested] == [
         m["name"] for m in llm_client.SUGGESTED_MODELS

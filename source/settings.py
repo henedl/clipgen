@@ -444,6 +444,8 @@ def records() -> list[dict[str, Any]]:
             "step": meta.get("step"),
             "provider": meta.get("provider"),
             "kind": meta.get("kind"),
+            # Option -> the option it runs after.
+            "needs": meta.get("needs"),
             # Which AI switch greys this row, if any.
             "ai": meta.get("ai"),
             "emptyLabel": meta.get("emptyLabel"),

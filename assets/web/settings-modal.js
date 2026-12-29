@@ -733,6 +733,7 @@
       // A re-render replaced the block while the fetch was out.
       if (view !== _mv) return;
       view.llm = (data && data.llm) || {};
+      view.redact = (data && data.redact) || {};
       view.entries = _modelEntries(view.llm);
       _paintModels();
     });
@@ -800,6 +801,8 @@
       if (s.advanced && !s.value && !_advancedOpen[s.tab]) continue;
       _mv.tiles.appendChild(_buildModelSlot(s));
     }
+    // A step warns when its model is missing.
+    if (_paintRunSteps) _paintRunSteps();
   }
 
   // One role tile: the model it runs, or the summary model it inherits.
@@ -1762,6 +1765,14 @@
     return n;
   }
 
+  // Views that show another row's setting follow each change.
+  function _repaintAfter(settingName) {
+    // The model rows' eyes follow the vision switch.
+    if (settingName === "LLM_VISION_ENABLED" && _mv) _paintModels();
+    // The steps row shows Redact and speaker labels from another page.
+    else if (_paintRunSteps) _paintRunSteps();
+  }
+
   function _buildRow(s) {
     var row = el("div", "settings-row");
     if (_isChanged(s)) row.classList.add("settings-changed");
@@ -1779,8 +1790,7 @@
       else if (setting) setting.value = v;
       _updateChanged(settingName);
       _scheduleSave();
-      // The model rows' eyes follow the vision switch.
-      if (settingName === "LLM_VISION_ENABLED" && _mv) _paintModels();
+      _repaintAfter(settingName);
     }
 
     if (s.type === "bool") {
@@ -1806,6 +1816,8 @@
         commit(numeric ? Number(this.value) : this.value);
       });
       controlDiv.appendChild(sel);
+    } else if (s.type === "multi_select" && s.kind === "steps") {
+      _renderRunSteps(row, labelDiv, controlDiv, s, commit);
     } else if (s.type === "multi_select" && s.options) {
       _renderMultiSelect(controlDiv, s, commit);
     } else if (s.type === "model_select") {
@@ -1931,6 +1943,253 @@
       wrap.appendChild(chip);
     });
     container.appendChild(wrap);
+  }
+
+  // ---- Run steps: the Summaries row ----
+
+  // Set while the steps row exists; other settings and model status repaint it.
+  var _paintRunSteps = null;
+  var STEP_BADGES = {
+    warn: { icon: "octicon/alert-16", text: "Model not downloaded" },
+    wait: { icon: "octicon/clock-16", text: "Waits for a summary" },
+  };
+
+  function _stepIcon(name, cls) {
+    var icon = iconMaskSpan(name, { className: "settings-step-icon" + (cls ? " " + cls : "") });
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+  }
+
+  function _stepArrow() {
+    return _stepIcon("arrow-right", "settings-steps-arrow");
+  }
+
+  // A corner mark; it sits on the chip's edge, so it adds no width.
+  function _stepBadge() {
+    var box = el("span", "settings-step-badge hidden");
+    box.setAttribute("role", "img");
+    box.appendChild(_stepIcon(STEP_BADGES.warn.icon));
+    return box;
+  }
+
+  function _stepItem(node) {
+    var wrap = el("span", "settings-steps-item");
+    wrap.setAttribute("role", "listitem");
+    wrap.appendChild(node);
+    return wrap;
+  }
+
+  // "a", "a and b", "a, b and c".
+  function _joinWords(words) {
+    if (words.length < 2) return words.join("");
+    return words.slice(0, -1).join(", ") + " and " + words[words.length - 1];
+  }
+
+  function _capitalize(text) {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function _settingValue(name) {
+    var found = _findSetting(name);
+    return found ? found.value : null;
+  }
+
+  // Jump to another page's setting, as the AI note's link does.
+  function _openSetting(tab, settingName) {
+    _switchTab(tab);
+    _focusSetting(settingName);
+  }
+
+  function _settingLink(text, tab, settingName) {
+    var link = el("button", "settings-ai-link", text);
+    link.type = "button";
+    link.addEventListener("click", function () { _openSetting(tab, settingName); });
+    return link;
+  }
+
+  // Redact keeps its one switch in Transcription; this chip shows it and links there.
+  function _buildRedactStep(view) {
+    var chip = el("button", "settings-step settings-step--link settings-step-stop");
+    chip.type = "button";
+    chip.appendChild(_stepIcon("eye-slash"));
+    chip.appendChild(el("span", "", "Redact"));
+    view.redactState = chip.appendChild(el("b", "settings-step-state"));
+    chip.appendChild(_stepIcon("octicon/chevron-right-16", "settings-step-go"));
+    view.redactBadge = chip.appendChild(_stepBadge());
+    chip.addEventListener("click", function () { _openSetting("Transcription", "TRANSCRIBE_REDACT"); });
+    view.redact = chip;
+    return chip;
+  }
+
+  // One switch chip; a native checkbox, so Space toggles and state is announced.
+  function _buildSwitchStep(view, option, commit) {
+    var s = view.setting;
+    var chip = el("label", "settings-step");
+    var input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.className = "settings-toggle settings-toggle--sm settings-step-stop";
+    if (view.needs[option]) input.setAttribute("aria-describedby", view.braceId);
+    input.addEventListener("change", function () {
+      // commit repaints the row.
+      commit(s.options.filter(function (o) { return view.chips[o].input.checked; }));
+    });
+    chip.appendChild(input);
+    chip.appendChild(el("span", "", view.labels[option] || option));
+    view.chips[option] = { chip: chip, input: input, badge: chip.appendChild(_stepBadge()) };
+    return chip;
+  }
+
+  // The row in running order: Transcript, Redact, then one switch per step.
+  function _renderRunSteps(row, labelDiv, container, s, commit) {
+    row.classList.add("settings-row-stacked");
+    // The row's own sentences stand in for the description.
+    labelDiv.removeChild(labelDiv.lastChild);
+    var view = {
+      setting: s, labels: s.optionLabels || {}, needs: s.needs || {}, chips: {},
+      braceId: "settingsStepsNeed", lines: el("div", "settings-steps-lines"),
+    };
+    var root = el("div", "settings-steps");
+    var track = root.appendChild(el("div", "settings-steps-track"));
+    track.setAttribute("role", "list");
+    track.setAttribute("aria-label", "Steps for a new transcript");
+    view.lines.setAttribute("aria-live", "polite");
+    root.appendChild(view.lines);
+    container.appendChild(root);
+
+    var head = track.appendChild(el("span", "settings-steps-group"));
+    var start = el("span", "settings-steps-start");
+    start.appendChild(_stepIcon("bars-3-bottom-left"));
+    start.appendChild(document.createTextNode("Transcript"));
+    head.appendChild(_stepItem(start));
+    head.appendChild(_stepArrow());
+    head.appendChild(_stepItem(_buildRedactStep(view)));
+
+    // Steps that need another one sit together under a brace.
+    var tail = null;
+    s.options.forEach(function (option) {
+      var chip = _stepItem(_buildSwitchStep(view, option, commit));
+      if (!view.needs[option]) {
+        head.appendChild(_stepArrow());
+        head.appendChild(chip);
+        return;
+      }
+      if (!tail) {
+        var after = track.appendChild(el("span", "settings-steps-group"));
+        after.appendChild(_stepArrow());
+        tail = after.appendChild(el("span", "settings-steps-needs"));
+        var brace = tail.appendChild(el("span", "settings-steps-brace"));
+        brace.appendChild(el("span", "", "Need a summary")).id = view.braceId;
+      }
+      tail.insertBefore(chip, tail.lastChild);
+    });
+
+    _paintRunSteps = function () { _paintSteps(view); };
+    _paintRunSteps();
+  }
+
+  // True when the model this step runs is known and not downloaded.
+  function _stepModelMissing(option) {
+    var llm = (_mv && _mv.llm) || {};
+    if (llm.installed === false) return true;
+    var agents = llm.agents || [];
+    for (var i = 0; i < agents.length; i++) {
+      if (agents[i].key !== option) continue;
+      var entry = _findModelEntry(
+        _settingValue(agents[i].model_setting) || _settingValue("LLM_SUMMARY_MODEL"));
+      return !(entry && entry.installed);
+    }
+    return false;
+  }
+
+  function _stepsLine(view, icon, text, link, warn) {
+    var row = el("div", "settings-steps-line" + (warn ? " is-warn" : ""));
+    row.appendChild(_stepIcon(icon));
+    var body = row.appendChild(el("span", "", text + (link ? " " : "")));
+    if (link) body.appendChild(link);
+    view.lines.appendChild(row);
+  }
+
+  // Switches, badges and Redact follow the settings; returns what blocks a run.
+  function _paintStepChips(view) {
+    var s = view.setting;
+    var chosen = _settingValue(s.name) || [];
+    var state = { on: {}, blocked: [] };
+    s.options.forEach(function (option) {
+      var need = view.needs[option];
+      var isOn = chosen.indexOf(option) !== -1;
+      var kind = !isOn ? "off"
+        : _stepModelMissing(option) ? "warn"
+        : need && chosen.indexOf(need) === -1 ? "wait"
+        : "on";
+      state.on[option] = isOn;
+      if (kind === "warn") state.blocked.push(option);
+      var c = view.chips[option];
+      c.input.checked = isOn;
+      c.chip.classList.toggle("is-on", isOn);
+      c.chip.classList.toggle("is-warn", kind === "warn");
+      var mark = STEP_BADGES[kind];
+      c.badge.classList.toggle("hidden", !mark);
+      if (!mark) return;
+      applyMaskIcon(c.badge.firstChild, iconMaskUrl(mark.icon));
+      c.badge.setAttribute("aria-label", mark.text);
+      c.badge.title = mark.text;
+    });
+
+    var redactOn = !!_settingValue("TRANSCRIBE_REDACT");
+    // Redact cannot run without its model; transcription then refuses to start.
+    state.redactStuck = redactOn && !!_mv && !!_mv.redact && _mv.redact.installed === false;
+    view.redactState.textContent = redactOn ? "On" : "Off";
+    view.redact.classList.toggle("is-on", redactOn);
+    view.redact.classList.toggle("is-warn", state.redactStuck);
+    view.redactBadge.classList.toggle("hidden", !state.redactStuck);
+    view.redact.setAttribute("aria-label", "Redact: " + (redactOn ? "On" : "Off") +
+      (state.redactStuck ? ", model not downloaded" : "") + ". Open in Transcription");
+    return state;
+  }
+
+  function _paintSteps(view) {
+    var s = view.setting;
+    var state = _paintStepChips(view);
+    var lead = s.options.filter(function (o) { return !view.needs[o]; })[0];
+    view.lines.textContent = "";
+    if (state.redactStuck) {
+      _stepsLine(view, "octicon/alert-16", "Redact needs its model, so transcripts are not made.",
+        _settingLink("Open Transcription", "Transcription", "TRANSCRIBE_REDACT"), true);
+    }
+    if (state.blocked.length) {
+      var text = _mv && _mv.llm && _mv.llm.installed === false
+        ? "The local AI runtime is not installed, so nothing runs by itself."
+        : state.blocked.indexOf(lead) !== -1
+          ? "The summary model is not downloaded, so nothing runs by itself."
+          : "A model is not downloaded, so the marked steps do not run.";
+      _stepsLine(view, "octicon/alert-16", text,
+        _settingLink("Open Models", "Models", "LLM_SUMMARY_MODEL"), true);
+    }
+    if (!state.redactStuck && !state.blocked.length) {
+      _stepsLine(view, "octicon/zap-16", _stepsOutcome(view, state.on, lead));
+    }
+    _stepsLine(view, "users",
+      "Speaker labels are " + (_settingValue("TRANSCRIBE_SPEAKERS") ? "on" : "off") + ". Set in",
+      _settingLink("Transcription", "Transcription", "TRANSCRIBE_SPEAKERS"));
+  }
+
+  // What a new transcript gets by itself, in words.
+  function _stepsOutcome(view, on, lead) {
+    function named(want) {
+      return view.setting.options
+        .filter(function (o) { return o !== lead && on[o] === want; })
+        .map(function (o) { return (view.labels[o] || o).toLowerCase(); });
+    }
+    var run = named(true);
+    var held = named(false);
+    if (!on[lead]) {
+      return "Nothing runs by itself. " + (run.length
+        ? _capitalize(_joinWords(run)) + " start once you run a summary."
+        : "Every step waits for Regenerate.");
+    }
+    return "A new transcript gets a summary" + (run.length ? ", then " + _joinWords(run) : "") + "." +
+      (held.length ? " " + _capitalize(_joinWords(held)) + " wait for Regenerate." : "");
   }
 
   // ---- Hotkeys editor ----
@@ -2492,6 +2751,7 @@
     _tabsEl.innerHTML = "";
     _panelsEl.innerHTML = "";
     _cardPickers = [];
+    _paintRunSteps = null;
 
     // Partition settings by tab, preserving insertion order from the API.
     var byTab = {};
@@ -2781,6 +3041,13 @@
     if (row.hasAttribute("data-advanced")) { _setAdvancedOpen(row.parentNode, dir > 0); return; }
     var control = row.querySelector(".settings-control");
     if (!control) return;
+    // The steps row holds several controls: Left/Right walk them.
+    var stops = control.querySelectorAll(".settings-step-stop");
+    if (stops.length) {
+      var at = Array.prototype.indexOf.call(stops, document.activeElement);
+      stops[Math.max(0, Math.min(stops.length - 1, at + dir))].focus();
+      return;
+    }
     var cb = control.querySelector("input.settings-toggle");
     if (cb) { cb.checked = dir > 0; _fireChange(cb); return; }
     var sel = control.querySelector("select");
@@ -2808,6 +3075,14 @@
     if (row.hasAttribute("data-advanced")) { row.click(); return; }
     var control = row.querySelector(".settings-control");
     if (!control) return;
+    // Steps row: Enter presses the focused control, or focuses the first.
+    var stop = control.querySelector(".settings-step-stop");
+    if (stop) {
+      var active = document.activeElement;
+      if (control.contains(active) && active.click) active.click();
+      else stop.focus();
+      return;
+    }
     var cb = control.querySelector("input.settings-toggle");
     if (cb) { cb.checked = !cb.checked; _fireChange(cb); return; }
     var field = control.querySelector(

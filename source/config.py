@@ -1353,14 +1353,18 @@ STUDIO_SETTINGS: dict[str, dict[str, Any]] = {
         "group": "Automatic runs",
         "label": "Run automatically",
         "type": "multi_select",
+        # Drawn as a row of step switches in Settings → Summaries.
+        "kind": "steps",
         "options": ["summary", "citations", "friction", "report"],
         "option_labels": {
-            "summary": "Summaries",
+            "summary": "Summary",
             "citations": "Citations",
             "friction": "Friction moments",
             "report": "Reports",
         },
-        "description": "Run these when a transcript is ready; the rest wait for Regenerate. Citations, friction and reports need a summary.",
+        # Mirrors each agent's depends_on; a test holds the two equal.
+        "needs": {"citations": "summary", "friction": "summary", "report": "summary"},
+        "description": "Run these when a transcript is ready, after Redact if it is on. The rest wait for Regenerate. Citations, friction and reports need a summary.",
     },
     "LLM_SUMMARY_PROMPT": {
         "tab": "Summaries",

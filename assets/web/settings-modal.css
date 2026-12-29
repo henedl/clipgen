@@ -339,6 +339,215 @@
   transform: translateX(1rem);
 }
 
+/* The same switch at chip size. */
+.settings-toggle--sm {
+  width: 1.375rem;
+  height: 0.75rem;
+}
+
+.settings-toggle--sm::after {
+  width: 0.5rem;
+  height: 0.5rem;
+}
+
+.settings-toggle--sm:checked::after {
+  transform: translateX(0.625rem);
+}
+
+/* ---- Run steps (Summaries): a row of step chips in running order ---- */
+
+.settings-steps {
+  --step-height: 2rem;
+  /* Amber that still reads on white. */
+  --steps-warn: color-mix(in srgb, var(--severity-medium) 62%, var(--fg));
+  /* The panel's own fill, for marks that sit over a line. */
+  --steps-surface: var(--bg-elevated);
+}
+
+html[data-theme="dark"] .settings-steps {
+  --steps-surface: var(--bg-input);
+}
+
+.settings-steps-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-1);
+}
+
+/* A group wraps as one, so no arrow is left at a line end. */
+.settings-steps-group {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  max-width: 100%;
+}
+
+.settings-steps-item {
+  display: inline-flex;
+}
+
+.settings-steps-start {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: var(--step-height);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.settings-step-icon {
+  flex-shrink: 0;
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  background-color: currentColor;
+  -webkit-mask: no-repeat center / contain;
+  mask: no-repeat center / contain;
+}
+
+.settings-steps-arrow,
+.settings-step-go {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+/* Level with the chips' middle. */
+.settings-steps-arrow {
+  margin-top: calc((var(--step-height) - var(--icon-size-xs)) / 2);
+  color: var(--fg-faint);
+}
+
+.settings-step {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: var(--step-height);
+  padding: 0 var(--space-2) 0 var(--space-1-5);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast), border-color var(--duration-fast);
+}
+
+.settings-step.is-on {
+  color: var(--fg);
+}
+
+.settings-step.is-warn {
+  border-color: var(--steps-warn);
+}
+
+.settings-step:has(:focus-visible),
+.settings-step--link:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* Redact: no switch, a state word and a chevron, so it reads as a link. */
+.settings-step--link {
+  padding-right: var(--space-1-5);
+  background: transparent;
+}
+
+.settings-step--link > .settings-step-icon {
+  color: var(--fg-faint);
+}
+
+/* Off reads as skipped: nothing waits for it. */
+.settings-step--link:not(.is-on) {
+  border-style: dashed;
+}
+
+.settings-step-state {
+  font-weight: 600;
+}
+
+/* On the chip's corner, so a warning never widens the row. */
+.settings-step-badge {
+  position: absolute;
+  top: -0.5rem;
+  right: -0.375rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: var(--radius-full);
+  background: var(--steps-surface);
+  color: var(--fg-muted);
+}
+
+.settings-step.is-warn .settings-step-badge {
+  color: var(--steps-warn);
+}
+
+.settings-steps-needs {
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-1-5);
+  padding-bottom: calc(var(--space-4) + var(--space-1) / 2);
+}
+
+/* Ties the steps above it to the one they need. */
+.settings-steps-brace {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.4rem;
+  height: 0.375rem;
+  border: 1px solid var(--border-strong);
+  border-top: none;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+.settings-steps-brace span {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translate(-50%, -50%);
+  padding: 0 var(--space-2);
+  background: var(--steps-surface);
+  font-size: var(--text-2xs);
+  line-height: 1;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+.settings-steps-lines {
+  margin-top: var(--space-2);
+}
+
+.settings-steps-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-1-5);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--fg-muted);
+}
+
+.settings-steps-line > .settings-step-icon {
+  margin-top: calc(var(--space-1) / 2);
+  color: var(--fg-faint);
+}
+
+.settings-steps-line.is-warn {
+  color: var(--fg);
+}
+
+.settings-steps-line.is-warn > .settings-step-icon {
+  color: var(--steps-warn);
+}
+
 /* ---- Mark categories editor ---- */
 
 .settings-row-stacked {
