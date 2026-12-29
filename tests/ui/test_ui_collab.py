@@ -284,6 +284,17 @@ def test_a_comment_thread_travels_both_ways(shared: LiveServer, browser: Any) ->
         browser, shared, "ben", {"width": 1024, "height": 700}
     )
     try:
+        # Every line's comment button is a Tab stop when the line's time is one.
+        anna.wait_for_selector(_COMMENT_BTN)
+        stops = """() => [...document.querySelectorAll('#segmentList .segment-row')].map(
+            r => [r.querySelector('.segment-timestamp').tabIndex,
+                  r.querySelector('.segment-comment').tabIndex])"""
+        for _ in range(2):
+            pairs = anna.evaluate(stops)
+            assert [0, 0] in pairs and all(a == b for a, b in pairs), pairs
+            anna.evaluate("() => window.ClipgenTranscripts.loadTranscript('P01')")
+            anna.wait_for_timeout(400)
+
         anna.click(_COMMENT_BTN)
         anna.fill(".collab-compose-input", "Why here?")
         anna.click(".collab-compose button[type=submit]")

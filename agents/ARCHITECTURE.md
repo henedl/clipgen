@@ -141,6 +141,12 @@ The Text size row stores `localStorage["clipgen-text-size"]` as `large`, `larger
 
 The Reduce motion row takes the same path as High contrast: `localStorage["clipgen-motion"]` is `on`, or absent to follow the system's `prefers-reduced-motion`, and `applyMotion()` sets `html[data-motion="reduce"]`. One rule in `tokens.css` then stops every animation, transition and page fade, so page CSS writes no media block of its own; add a `html[data-motion="reduce"]` rule only when the still state needs a different look. JavaScript asks `ClipgenMotion.isReduced()`. A looping image or video goes through `loopPreview(media)`, which shows its first frame and a Play button. SVG `<animate*>` elements ignore CSS, so rotate with `spin` instead.
 
+## Keyboard and focus ([tokens.css](../assets/web/tokens.css), [hotkeys.js](../assets/web/hotkeys.js), [utils.js](../assets/web/utils.js))
+
+One `:focus-visible` rule in `tokens.css` draws the outline on every page from `--focus-ring`, which High contrast thickens. It hides while `html[data-mouse]` is set: `utils.js` sets that on a pointer press and clears it when a key moves the focus, because browsers also match `:focus-visible` on a clicked text field, and on any clicked control after a key press. Scripts ask `keyboardFocused(node)`. Page CSS writes no `outline: none`; a control at the edge of a scroller sets a negative `outline-offset`. `tests/test_focus_outline.py` guards both.
+
+Make a clickable `div` or `span` usable from the keyboard with `pressable(node, label)`. The hotkey dispatcher then presses it on Space or Enter (`pressFocused`), ahead of any hotkey, and does the same for buttons and links. A clicked control does not take Space, so play/pause still works after clicking a transcript time. `initDragHandle` gives every divider and resize grip arrow keys, and Enter for its double-click. In Transcripts one row at a time holds the Tab stops (`_setRowStop`); Up and Down move between rows. In Settings, Up and Down move by row and land on the row's switch, so it announces on or off. Left, Right and Enter act on the focused switch, else the row's first.
+
 ## Color cues and Color-blind safe colors ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))
 
 Color never carries meaning alone. `GLYPHS` in `utils.js` is one table of polygons: `DETECTOR_GLYPHS` gives each Screenspace detector its own, `markGlyph(category)` gives transcript mark categories theirs in list order, and `drawGlyph` (canvas) and `glyphClipPath` (CSS) draw them. A new detector needs an entry there.

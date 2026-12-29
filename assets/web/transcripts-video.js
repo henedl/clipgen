@@ -406,28 +406,7 @@
       });
     }
 
-    // Scrim outside the In/Out range; fg-based so it works in both themes.
-    if (state.inMarker !== null || state.outMarker !== null) {
-      ctx.fillStyle = hexToRgba(theme.fg, 0.12);
-      if (state.inMarker !== null) {
-        var inX = timeToX(state.inMarker);
-        ctx.fillRect(0, 0, Math.max(0, inX), cssH);
-      }
-      if (state.outMarker !== null) {
-        var outX = timeToX(state.outMarker);
-        ctx.fillRect(outX, 0, cssW - outX, cssH);
-      }
-      ctx.strokeStyle = theme.positive;
-      ctx.lineWidth = 2;
-      if (state.inMarker !== null) {
-        var ix = timeToX(state.inMarker);
-        ctx.beginPath(); ctx.moveTo(ix, 0); ctx.lineTo(ix, cssH); ctx.stroke();
-      }
-      if (state.outMarker !== null) {
-        var ox = timeToX(state.outMarker);
-        ctx.beginPath(); ctx.moveTo(ox, 0); ctx.lineTo(ox, cssH); ctx.stroke();
-      }
-    }
+    drawInOutRange(ctx, state, timeToX, cssW, cssH, theme);
 
     renderPlayhead();
   }
@@ -1082,6 +1061,7 @@
       { id: "transcripts.nextMarked", when: _segmentsReady, handler: function () { _jumpToMarkedSegment(1); } },
       { id: "transcripts.prevMarked", when: _segmentsReady, handler: function () { _jumpToMarkedSegment(-1); } },
       { id: "transcripts.mark", when: _segmentsReady, handler: function () { _markActiveSegment(null); } },
+      { id: "transcripts.edit", when: _segmentsReady, handler: function () { TS.editSegment(); } },
       {
         id: "transcripts.markCategory",
         // Also active with the pill menu open so digits run its agent rows.
@@ -1288,6 +1268,7 @@
     state.activeSegmentIndex = newIndex;
     if (newIndex >= 0 && newIndex < rows.length) {
       rows[newIndex].classList.add("active");
+      TS.resetRowStop();
       if (opts.follow) scrollToSegment(rows[newIndex]);
     }
     if (opts.seek && newIndex >= 0 && state.segments[newIndex]) {

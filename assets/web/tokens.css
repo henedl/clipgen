@@ -220,6 +220,7 @@
   /* Hairline over thumbnails and video so bright frames keep an edge. */
   --outline-media: rgba(255, 255, 255, 0.1);
   --shadow-focus: 0 0 0 2px var(--accent);
+  --focus-ring: 2px solid var(--accent);
 
   /* Severity legacy aliases (--sev-* → --severity-*) */
   --sev-critical:      var(--severity-critical);
@@ -703,6 +704,7 @@ html[data-cvd="on"][data-contrast="more"][data-theme="light"] {
 /* !important: these beat every page rule, whatever its specificity. */
 html[data-contrast="more"] {
   --shadow-focus: 0 0 0 3px var(--fg);
+  --focus-ring: 3px solid var(--fg);
   --shadow-scroll: 0 2px 0 var(--border-strong);
   --bar-bg: var(--bg);
 }
@@ -711,10 +713,6 @@ html[data-contrast="more"] *::before,
 html[data-contrast="more"] *::after {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-}
-/* Not the containers that scripts focus when a window opens. */
-html[data-contrast="more"] :focus-visible:not(.settings-tab-panels, .start-panel, .hk-panel, [role="dialog"]) {
-  outline: 3px solid var(--fg) !important;
 }
 html[data-contrast="more"] ::placeholder {
   color: var(--fg-faint) !important;
@@ -763,6 +761,22 @@ html[data-contrast="more"] :is(.topnav-tab, .preview-tab, .panel-tab, .rp-tab, .
 html[data-contrast="more"] :is(.topnav-tab, .preview-tab) {
   padding-inline: var(--space-2-5);
   margin-inline: calc(var(--space-2) * -1);
+}
+
+/* ---- Focus outline ---- */
+
+/* The one outline for every page. Clipped lists set a negative outline-offset.
+ * utils.js sets data-mouse while a clicked control has the focus. */
+:where(:focus) { outline: none; }
+:where(:focus-visible) {
+  outline-offset: 1px;
+  scroll-margin: var(--space-1);
+}
+.topnav-tab, .preview-resize-handle, :is(#panelDivider, #trDivider),
+.start-overlay :is(.path-input__input, .path-input__btn, .source-preview__btn, .start-tabpanel__scroll) { outline-offset: -3px; }
+/* Not the containers that scripts focus when a window opens. */
+html:is(:not([data-mouse]), [data-contrast="more"]) :focus-visible:not(.settings-tab-panels, .start-panel, .hk-panel, [role="dialog"]) {
+  outline: var(--focus-ring) !important;
 }
 
 /* ---- Shared utilities ---- */
@@ -857,10 +871,6 @@ html:not([data-motion="reduce"]) .cg-loop-btn { display: none; }
   font-size: var(--text-xs);
   line-height: 1.2;
   cursor: pointer;
-}
-.cg-loop-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 /* Skeleton loading placeholder */
@@ -1378,7 +1388,6 @@ audio.cg-audiotrack { display: none; }
   );
   background-repeat: no-repeat;
   cursor: pointer;
-  outline: none;
 }
 .audio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -1633,10 +1642,6 @@ select {
 select:not([multiple]):hover {
   border-color: var(--border-strong); /* matches .sheet-picker__trigger:hover */
 }
-select:not([multiple]):focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus); /* matches .topnav-qa-trigger:focus-visible */
-}
 select:not([multiple]):disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -1818,10 +1823,6 @@ select:not([multiple]):not([size]):not(.cg-select-nocaret) {
 }
 .cg-segtrack-btn:hover { color: var(--fg); }
 .cg-segtrack-btn.active { color: var(--accent-fg); }
-.cg-segtrack-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
 /* Paint + sizing for the masked icon; mask-image is applied inline by
  * iconMaskSpan (mirrors .xref-badge-icon above). */
 .cg-segtrack-icon {
@@ -1921,6 +1922,7 @@ body.dragging #coToolbar {
     radial-gradient(circle, var(--color-text-dim) 1.5px, transparent 1.5px) 2px 6px / 4px 4px no-repeat;
 }
 
+.preview-resize-handle:focus-visible,
 .preview-resize-handle.active {
   opacity: 1;
 }

@@ -180,9 +180,7 @@
 
 .collab-link-btn:focus-visible,
 .collab-icon-btn:focus-visible {
-  outline: none;
   border-radius: var(--radius-xs);
-  box-shadow: var(--shadow-focus);
 }
 
 .collab-resolve {
@@ -220,11 +218,6 @@
   resize: vertical;
 }
 
-.collab-compose-input:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 /* ---- List of all threads ---- */
 
 .collab-list-item {
@@ -244,7 +237,6 @@
 .collab-list-item:hover,
 .collab-list-item:focus-visible {
   background: var(--bg-hover);
-  outline: none;
 }
 
 .collab-list-item.is-resolved {

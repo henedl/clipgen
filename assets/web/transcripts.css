@@ -55,10 +55,6 @@ body {
   cursor: default;
   transition: background var(--duration-fast);
 }
-.status-indicator:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
 .status-indicator--ready { background: var(--sev-very-positive); }
 .status-indicator--error { background: var(--sev-critical); }
 .status-indicator--working {
@@ -95,7 +91,6 @@ body {
   color: var(--color-text);
   font-size: var(--text-sm);
   font-family: inherit;
-  outline: none;
   transition: border-color var(--duration-fast);
   box-sizing: border-box;
 }
@@ -736,7 +731,6 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
 }
 
 .summary-edit-textarea:focus {
-  outline: none;
   border-color: var(--color-accent);
 }
 
@@ -1331,18 +1325,9 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   color: var(--anno-badge-fg, currentColor);
 }
 
-/* Severity indicator on a flagged segment row — a small dot tucked beside the
-   mark dot, colored by the shared --sev-* tokens. Rendered only when the mark
-   carries a severity. */
-.segment-sev-dot {
-  flex: 0 0 0.4375rem;
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: var(--radius-full);
-  margin-top: var(--space-2);
-  margin-left: calc(var(--space-1-5) - var(--space-3));
-  background: var(--sev, var(--sev-unknown)); /* tokens.css severity indirection */
-}
+.segment-sev-word { --anno-badge-fg: var(--sev, var(--sev-unknown)); }
+/* The pale severity colors do not read as text on white. */
+html[data-theme="light"] .segment-sev-word { --anno-badge-fg: color-mix(in oklch, var(--sev) 55%, var(--fg)); }
 
 /* Mark popover — mirrors the redesign's AnnoPopover anatomy
    (180 px wide, 10 px padding, one shape per category with an outline on the
@@ -1409,7 +1394,6 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   color: var(--color-text);
   font-family: inherit;
   font-size: var(--text-xs);
-  outline: none;
   box-sizing: border-box;
 }
 
@@ -1505,7 +1489,6 @@ html[data-text-size] .panel-tabbar { flex-wrap: wrap; }
   font-family: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
-  outline: none;
   box-sizing: border-box;
 }
 
@@ -1894,7 +1877,6 @@ html[data-text-size] .redact-item-surface {
 }
 
 .segment-text-editing {
-  outline: none;
   box-shadow: 0 1px 0 var(--color-accent);
   cursor: text;
 }
@@ -1921,7 +1903,8 @@ html[data-text-size] .redact-item-surface {
   color: var(--color-text-dim);
 }
 
-.segment-row:hover .segment-copy {
+.segment-row:hover .segment-copy,
+.segment-copy:focus-visible {
   opacity: 1;
 }
 
@@ -2500,7 +2483,6 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
   color: var(--color-text);
   font-family: inherit;
   font-size: var(--text-xs);
-  outline: none;
   box-sizing: border-box;
 }
 
@@ -2685,7 +2667,6 @@ html[data-text-size] :is(.param-modal-checkbox, .pill-options-check, .redact-swi
   background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-sm);
-  outline: none;
 }
 
 .correction-form input:focus,

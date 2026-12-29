@@ -315,18 +315,18 @@ def test_status_task_pick_prefers_active_then_newest():
 
 
 _EDIT_TEXT = slice_between(
-    _TRANSCRIPTS, "  function _segmentEditText(", "  function startSegmentEditing("
+    _TRANSCRIPTS, "  function _removeBadges(", "  function startSegmentEditing("
 )
 
-# A .segment-text node whose first child is the mark label badge.
+# A .segment-text node that starts with the severity word and mark label badges.
 _FAKE_TEXT_EL = r"""
-function fakeTextEl(badgeText, wordText) {
-  var parts = badgeText === null ? [wordText] : [badgeText, wordText];
+function fakeTextEl(badges, wordText) {
+  var parts = badges.concat(wordText);
   return { cloneNode: function () {
     var kids = parts.slice();
     return {
-      querySelector: function () {
-        return badgeText === null ? null : { remove: function () { kids.shift(); } };
+      querySelectorAll: function () {
+        return badges.map(function () { return { remove: function () { kids.shift(); } }; });
       },
       get textContent() { return kids.join(""); },
     };
@@ -336,10 +336,10 @@ function fakeTextEl(badgeText, wordText) {
 
 
 def test_segment_edit_text_drops_the_mark_badge():
-    """The label badge must not leak into a saved correction."""
+    """Severity and label badges must not leak into a saved correction."""
     out = _probe(
-        '[_segmentEditText(fakeTextEl("Friction · confusion", "I can not find it")),'
-        ' _segmentEditText(fakeTextEl(null, "plain line"))]',
+        '[_segmentEditText(fakeTextEl(["High", "Friction · confusion"], "I can not find it")),'
+        ' _segmentEditText(fakeTextEl([], "plain line"))]',
         prelude=_FAKE_TEXT_EL,
         snippet=_EDIT_TEXT,
     )

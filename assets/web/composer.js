@@ -1138,7 +1138,7 @@
 
       // Row 1: index, editable name (becomes the clip's event type), delete.
       var nameRow = el("div", "co-cut-row");
-      nameRow.appendChild(el("span", "co-cut-index", String(i + 1)));
+      nameRow.appendChild(pressable(el("span", "co-cut-index", String(i + 1)), "Select cut " + (i + 1)));
       var name = el("input", "co-cut-name");
       name.type = "text";
       name.autocomplete = "off";
@@ -1187,8 +1187,12 @@
       item.appendChild(timeRow);
 
       item.addEventListener("click", function () {
+        var held = item.querySelector(".co-cut-index") === document.activeElement;
         selectCut(cut.id);
         seekVideo(cut.start);
+        // The list was rebuilt; the keyboard stays on the same cut.
+        var again = held && qs("#coCutList .selected .co-cut-index");
+        if (again) again.focus();
       });
       frag.appendChild(item);
     });
@@ -1230,8 +1234,7 @@
       var dot = el("span", "co-marker-dot");
       dot.style.background = color;
       labelRow.appendChild(dot);
-      labelRow.appendChild(el("span", "co-marker-label",
-        m.label || m.eventType || source));
+      labelRow.appendChild(pressable(el("span", "co-marker-label", m.label || m.eventType || source)));
       labelRow.appendChild(iconButton("co-icon-scissors", "Copy to cuts", "Copy to cuts",
         function () { copyMarkerToCut(m); }));
       item.appendChild(labelRow);

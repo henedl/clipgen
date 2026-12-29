@@ -313,11 +313,6 @@ body[data-frontend="composer"] {
   color: var(--fg);
 }
 
-.co-tool-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .co-tool-btn:disabled {
   opacity: 0.4;
   cursor: default;
@@ -360,11 +355,6 @@ body[data-frontend="composer"] {
   background: var(--co-swatch-color, var(--accent));
 }
 
-.co-swatch-slot:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 /* Inset from the corners the chips own, so neither square ever overlaps the
    swap arrow (top right) or the reset glyph (bottom left). */
 .co-swatch-primary {
@@ -398,11 +388,6 @@ body[data-frontend="composer"] {
 
 .co-swatch-chip:hover {
   color: var(--fg);
-}
-
-.co-swatch-chip:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 .co-swatch-chip .co-btn-icon {
@@ -775,7 +760,6 @@ body[data-frontend="composer"] {
 .co-cut-name:focus {
   border-color: var(--accent);
   background: var(--bg-input);
-  outline: none;
 }
 
 /* Chronological cut number — matches the badge drawn on the timeline's cut

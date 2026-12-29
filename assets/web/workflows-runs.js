@@ -537,7 +537,7 @@
       if (ns.hasResult) {
         row.classList.add("wf-run-node-expandable");
         var panel = el("div", "wf-result-panel hidden");
-        row.addEventListener("click", function (e) {
+        pressable(row).addEventListener("click", function (e) {
           e.stopPropagation();
           toggleNodeResult(run, nodeId, panel);
         });
@@ -893,7 +893,7 @@
     if (bp) {
       row.classList.add("clickable");
       row.title = "Open this blueprint and its run";
-      row.addEventListener("click", function () {
+      pressable(row).addEventListener("click", function () {
         state.pendingFocusRunId = run.id;
         setRunScope("blueprint");
         WF.openBlueprint(bp);

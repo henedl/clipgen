@@ -69,10 +69,6 @@ a.collab-avatar:hover {
   transform: translateY(-1px);
 }
 
-a.collab-avatar:focus-visible {
-  box-shadow: var(--shadow-focus);
-}
-
 .collab-avatar.is-away {
   opacity: 0.45;
 }
@@ -107,11 +103,6 @@ a.collab-avatar:focus-visible {
   font-size: var(--text-sm);
 }
 
-.collab-identity-name:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .collab-hues {
   display: flex;
   flex-wrap: wrap;
@@ -137,11 +128,6 @@ a.collab-avatar:focus-visible {
 
 .collab-hue.is-picked {
   border-color: var(--fg);
-}
-
-.collab-hue:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 /* ---- Maker badge: who made a mark, scan or region ---- */
@@ -301,11 +287,6 @@ a.collab-avatar:focus-visible {
 
 .collab-toggle-bubble:hover {
   background: var(--bg-hover);
-}
-
-.collab-toggle-bubble:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 .collab-toggle-bubble:active {

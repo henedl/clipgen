@@ -709,8 +709,7 @@
       "data-tooltip",
       node.disabled ? "Un-mute (run this node)" : "Mute (skip this node + downstream)",
     );
-    mute.setAttribute("role", "button");
-    mute.setAttribute("aria-label", mute.getAttribute("data-tooltip"));
+    pressable(mute, mute.getAttribute("data-tooltip"));
     // Stop the mousedown reaching the canvas's delegated drag/select handler.
     mute.addEventListener("mousedown", function (e) {
       e.stopPropagation();
@@ -719,6 +718,8 @@
       e.stopPropagation();
       node.disabled = !node.disabled;
       if (WF.renderAllNodes) WF.renderAllNodes();
+      var again = qs('.wf-node[data-node-id="' + node.id + '"] .wf-node-mute');
+      if (again) again.focus();
       if (WF.refreshValidation) WF.refreshValidation();
       WF.scheduleSave();
     });

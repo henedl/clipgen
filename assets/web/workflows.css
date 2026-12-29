@@ -342,23 +342,6 @@ body[data-frontend="workflows"] {
   color: var(--severity-high);
 }
 
-/* Keyboard focus rings across the page's interactive controls (matches the
-   #themeToggle pattern). Covers the natively-focusable toolbar/sidebar controls;
-   harmless on the few div-based ones should they gain tabindex later.
-   Selects are absent on purpose — tokens.css gives them a --shadow-focus ring,
-   and an ID-level outline here would paint a second ring around the first.
-   .wf-param-input stays: it also matches text inputs, and on a <select> it is
-   (0,2,0), which loses to the shared (0,2,1) rule. */
-#wfToolbar button:focus-visible,
-.wf-palette-search:focus-visible,
-.wf-param-input:focus-visible,
-.wf-run-menu-item:focus-visible,
-.wf-recipe-chip:focus-visible,
-#wfOverlayRetry:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .wf-canvas {
   position: relative;
   flex: 1;
@@ -1682,12 +1665,6 @@ html[data-motion="reduce"] .wf-node.run-running {
   border-color: var(--accent);
 }
 
-.wf-run-filter-btn:focus-visible,
-.wf-run-scope-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .wf-run-card {
   margin-bottom: var(--space-3);
   padding: var(--space-2) var(--space-3);
@@ -2088,10 +2065,6 @@ html[data-theme="light"] .wf-node.wf-note {
   field-sizing: content;
   cursor: text;
   user-select: text;
-}
-
-.wf-note-text:focus {
-  outline: none;
 }
 
 /* ---- Cross-blueprint history rows (W6) ---- */

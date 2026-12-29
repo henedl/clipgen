@@ -1026,14 +1026,6 @@
 
   // ---- Grid rendering ----
 
-  function isRowEmpty(row, participants) {
-    for (var j = 0; j < participants.length; j++) {
-      var c = row.cells[participants[j]];
-      if (c && c.hasText) return false;
-    }
-    return true;
-  }
-
   function hasSeverityData(rows) {
     for (var i = 0; i < rows.length; i++) {
       if (rows[i].severity) return true;

@@ -1657,6 +1657,7 @@
       // Hidden, never removed: state.cachedSegmentRows is indexed positionally against state.segments.
       row.classList.toggle("segment-hidden", isolate && !flagged);
     }
+    TS.resetRowStop();
 
     if (on) {
       var moments = state.frictionVisibleMoments || [];

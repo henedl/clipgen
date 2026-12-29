@@ -191,26 +191,12 @@
   padding-left: var(--space-3);
 }
 
-/* Keyboard list cursor: the highlighted row for arrow-key navigation. The
-   inset ring is the focus affordance, so the default outline on the
-   (programmatically focused) row is suppressed to avoid a double ring.
-   Applied only once the user actually navigates by keyboard — settings-modal.js
-   withholds the class in mouse mode, so an opened modal shows no ring. */
+/* The arrow-key cursor. settings-modal.js leaves the class off for mouse use. */
 .settings-row.is-nav-selected {
   background: var(--bg-hover);
-  box-shadow: inset 0 0 0 2px var(--color-accent);
   border-radius: var(--radius-sm);
 }
-
-.settings-row:focus {
-  outline: none;
-}
-
-/* The list container is focused on open purely so the arrow-key listener can
-   engage; it is not a visible target. */
-.settings-tab-panels:focus {
-  outline: none;
-}
+.settings-row { outline-offset: -3px; }
 
 .settings-label {
   flex: 1;
@@ -313,7 +299,6 @@
   -webkit-appearance: none;
   background: var(--color-border);
   border-radius: var(--radius-lg);
-  outline: none;
   cursor: pointer;
   transition: background var(--duration-normal);
   border: none;
@@ -442,12 +427,6 @@ html[data-theme="dark"] .settings-steps {
 
 .settings-step.is-warn {
   border-color: var(--steps-warn);
-}
-
-.settings-step:has(:focus-visible),
-.settings-step--link:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 /* Redact: no switch, a state word and a chevron, so it reads as a link. */
@@ -604,7 +583,6 @@ html[data-theme="dark"] .settings-steps {
 }
 
 .settings-prompt-textarea:focus {
-  outline: none;
   border-color: var(--color-accent);
 }
 
@@ -1149,7 +1127,6 @@ html[data-theme="light"] .settings-sidebar {
 
 .settings-llm-model-reveal:focus-visible {
   color: var(--color-accent);
-  outline: none;
 }
 
 .settings-llm-model-icon {
@@ -1308,8 +1285,7 @@ html[data-theme="light"] .settings-sidebar {
 
 .settings-model-slot:focus-visible,
 .settings-model-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: -3px;
 }
 
 /* Armed by a click, or under a dragged model. */

@@ -44,7 +44,8 @@
     var name = opts.name || speakerName(id);
     var attrs = "";
     if (!opts.inert) {
-      attrs = ' data-speaker="' + escapeHtml(id) + '" data-tooltip="Rename speaker"';
+      attrs = ' role="button" tabindex="-1"' +
+        ' data-speaker="' + escapeHtml(id) + '" data-tooltip="Rename speaker"';
     }
     return '<span class="' + cls + '"' + attrs + ">" + escapeHtml(name) + "</span>";
   }
@@ -168,6 +169,7 @@
     input.placeholder = "Speaker " + id;
     _spkOpen = { pid: state.selectedParticipant, id: id, segIndex: segIndex, ver: state.participantReqVer };
     _spkCancelled = false;
+    var back = keyboardFocused(anchorEl) ? anchorEl : null;
     _buildAssignChips(pop.querySelector(".speaker-popover-assign"), id);
     // Buttons keep focus on the input so their click, not a blur, decides.
     pop.onmousedown = function (e) {
@@ -184,7 +186,7 @@
     };
     input.onkeydown = function (e) {
       if (e.key === "Enter") { e.preventDefault(); input.blur(); }
-      if (e.key === "Escape") { e.preventDefault(); _spkCancelled = true; hideSpeakerPopover(); }
+      if (e.key === "Escape") { e.preventDefault(); _spkCancelled = true; hideSpeakerPopover(); if (back) back.focus(); }
       e.stopPropagation();
     };
     input.onblur = function () {

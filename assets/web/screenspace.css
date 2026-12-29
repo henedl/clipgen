@@ -949,7 +949,6 @@ body[data-frontend="screenspace"] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  outline: none;
   cursor: text;
   border-radius: var(--radius-sm);
   padding: 0 2px;
@@ -1219,6 +1218,12 @@ html[data-text-size] #timelineLegend { flex-wrap: wrap; }
   flex-direction: column;
   min-height: 0;
 }
+
+/* These touch the edge of a scroller, which would clip an outer outline. */
+:is(.ss-info-collapse-btn, .ss-info-section-header, .ss-cat-trigger, .tool-info-btn, .ss-adv-toggle, .rp-tab, .rp-tab-panel, #runBtn):focus-visible {
+  outline-offset: -3px;
+}
+.ss-info-issue-text:focus-visible { outline-offset: -2px; }
 
 #workflowTabs {
   display: flex;
@@ -3939,7 +3944,6 @@ html[data-text-size] .rp-tab-sep { display: none; }
   background-repeat: no-repeat;
   border-radius: var(--radius-xs);
   cursor: pointer;
-  outline: none;
 }
 
 .rp-certainty-slider {
@@ -4185,9 +4189,6 @@ html[data-text-size] .rp-tab-sep { display: none; }
 
 .heatmap-thumb-animated {
   cursor: pointer;
-}
-.heatmap-thumb-animated:focus-visible {
-  outline: 2px solid var(--accent);
 }
 
 /* Paused animated thumbs rest on their sprite sheet and scrub on hover, so the

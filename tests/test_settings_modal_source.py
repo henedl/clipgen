@@ -520,6 +520,5 @@ def test_summaries_row_never_shows_state_by_color_alone():
     # A blocked or waiting step gets a glyph with a name; Redact a word.
     assert 'c.badge.setAttribute("aria-label", mark.text)' in paint
     assert 'redactOn ? "On" : "Off"' in paint
-    # Left/Right walk the row's controls; the first switch is not toggled blind.
-    nav = _fn("_actuateNav", "_editNav")
-    assert nav.index(".settings-step-stop") < nav.index("input.settings-toggle")
+    # Left/Right and Enter act on the focused switch, not blindly on the first.
+    assert "_rowSwitch(control)" in _fn("_actuateNav", "_editNav")

@@ -404,7 +404,7 @@
     row.appendChild(body);
     if (issue.nodeId) {
       row.classList.add("clickable");
-      row.addEventListener("click", function () {
+      pressable(row).addEventListener("click", function () {
         if (WF.focusNode) WF.focusNode(issue.nodeId);
       });
     }

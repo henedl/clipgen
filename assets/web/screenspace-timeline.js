@@ -377,29 +377,7 @@
       format: formatDuration,
     });
 
-    // Scrim outside the in/out range; fg lightens in dark theme and darkens in light.
-    if (state.inMarker !== null || state.outMarker !== null) {
-      ctx.fillStyle = hexToRgba(tc.fg, 0.12);
-      if (state.inMarker !== null) {
-        var inX = timeToX(state.inMarker);
-        ctx.fillRect(0, 0, Math.max(0, inX), h);
-      }
-      if (state.outMarker !== null) {
-        var outX = timeToX(state.outMarker);
-        ctx.fillRect(outX, 0, w - outX, h);
-      }
-      // Marker lines
-      ctx.strokeStyle = tc.positive;
-      ctx.lineWidth = 2;
-      if (state.inMarker !== null) {
-        var ix = timeToX(state.inMarker);
-        ctx.beginPath(); ctx.moveTo(ix, 0); ctx.lineTo(ix, h); ctx.stroke();
-      }
-      if (state.outMarker !== null) {
-        var ox = timeToX(state.outMarker);
-        ctx.beginPath(); ctx.moveTo(ox, 0); ctx.lineTo(ox, h); ctx.stroke();
-      }
-    }
+    drawInOutRange(ctx, state, timeToX, w, h, tc);
 
     // Optional amplitude band: event density per task type, drawn under the markers.
     var ampOn = state.amplitudeGraphEnabled;

@@ -1136,16 +1136,15 @@
       var markStyle = markColor ? ' style="' + _markStyle(markColor, markObj.category) + '"' : "";
       // escapeHtml leaves quotes alone; a quote would end the attribute.
       var markLabel = markObj && markObj.label ? ' data-tooltip="' + escapeHtml(markObj.label).replace(/"/g, "&quot;") + '"' : "";
-      var annoBadgeHtml = "";
+      var annoBadgeHtml = _sevWordHtml(markObj && markObj.severity);
       if (markObj && markObj.label && markColor) {
-        annoBadgeHtml = '<span class="segment-anno-badge" style="--anno-badge-fg:' + markColor + '">' + escapeHtml(markObj.label) + '</span>';
+        annoBadgeHtml += '<span class="segment-anno-badge" style="--anno-badge-fg:' + markColor + '">' + escapeHtml(markObj.label) + '</span>';
       }
 
       // No friction markup here; applyFrictionDecorations() owns it all.
       html += '<div class="segment-row' + activeClass + correctedClass + '" data-index="' + i + '" data-start="' + seg.start + '">';
-      html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(seg.id) + '"' + markStyle + markLabel + '></span>';
-      html += _sevDotHtml(markObj && markObj.severity);
-      html += '<span class="segment-timestamp">' + formatTime(seg.start);
+      html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(seg.id) + '"' + markStyle + markLabel + _rowButton(markObj ? "Edit mark" : "Mark line") + '></span>';
+      html += '<span class="segment-timestamp"' + _rowButton() + '>' + formatTime(seg.start);
       // Gutter badges sit inside the timestamp, at its right edge.
       var gutterHtml = "";
       var madeBy = markObj ? agentBadge(markObj.created_by, markObj.author) : null;
@@ -1193,12 +1192,16 @@
         }
       }
       html += '<span class="segment-text" data-id="' + escapeHtml(seg.id) + '">' + annoBadgeHtml + wordHtml + '</span>';
-      html += '<span class="segment-copy" data-tooltip="Copy text"><span class="segment-copy-icon"></span></span>';
+      html += '<span class="segment-copy" data-tooltip="Copy text"' + _rowButton("Copy text") + '><span class="segment-copy-icon"></span></span>';
       html += '</div>';
     }
+    // Only for the keyboard: a refocused clicked time would take Space from play/pause.
+    var focused = document.activeElement;
+    var focusedRow = container.contains(focused) && keyboardFocused(focused) && focused.closest(".segment-row");
     container.innerHTML = html;
     // Decorate before the scroll restore; isolate mode changes scrollHeight.
     applyFrictionDecorations();
+    if (focusedRow) _focusRowButton(container.querySelector('[data-index="' + focusedRow.getAttribute("data-index") + '"]'), focused);
     // Always write, even 0, or the outgoing offset survives a participant switch.
     ignoreNextScroll();
     scrollHost.scrollTop = restoreTop;
@@ -1283,9 +1286,59 @@
     return "--mark-color:" + color + ";--mark-shape:" + glyphClipPath(markGlyph(category));
   }
 
-  function _sevDotHtml(sev) {
+  function _sevWordHtml(sev) {
     if (!sev) return "";
-    return '<span class="segment-sev-dot ' + severityClass(sev) + '" data-tooltip="' + escapeHtml(sev) + '"></span>';
+    return '<span class="segment-anno-badge segment-sev-word ' + severityClass(sev) + '">' + escapeHtml(sev) + '</span>';
+  }
+
+  // ---- Row buttons: one row holds the Tab stops, Up and Down change it ----
+
+  var ROW_BUTTONS = "[role=button], button";
+  var _stopRow = null;
+
+  function _rowButton(label) {
+    return ' role="button" tabindex="-1"' + (label ? ' aria-label="' + label + '"' : "");
+  }
+
+  function _setRowStop(row) {
+    [[_stopRow, -1], [row, 0]].forEach(function (pair) {
+      if (!pair[0]) return;
+      var buttons = pair[0].querySelectorAll(ROW_BUTTONS);
+      for (var i = 0; i < buttons.length; i++) buttons[i].tabIndex = pair[1];
+    });
+    _stopRow = row;
+  }
+
+  // The active row, or the first one friction Isolate left visible.
+  function _resetRowStop() {
+    var list = qs("#segmentList");
+    if (list.contains(document.activeElement)) return;
+    _setRowStop(list.querySelector(".segment-row.active:not(.segment-hidden)") ||
+      list.querySelector(".segment-row:not(.segment-hidden)"));
+  }
+
+  // Focus the row's button of the same kind as `like`, else its time.
+  function _focusRowButton(row, like) {
+    var button = row && (row.querySelector("." + like.classList[0] + "[tabindex]") ||
+      row.querySelector(".segment-timestamp"));
+    if (button) button.focus();
+  }
+
+  function _onRowArrow(e) {
+    var step = { ArrowUp: "previousElementSibling", ArrowDown: "nextElementSibling" }[e.key];
+    if (!step || state.editingTextEl || !keyboardFocused(e.target)) return;
+    var row = e.target.closest(".segment-row");
+    do { row = row && row[step]; } while (row && !row.matches(".segment-row:not(.segment-hidden)"));
+    e.preventDefault();
+    _focusRowButton(row, e.target);
+  }
+
+  // The focused line, else the active one.
+  function editSegment() {
+    var list = qs("#segmentList");
+    var focused = document.activeElement;
+    var row = list.contains(focused) ? focused.closest(".segment-row") : list.querySelector(".segment-row.active");
+    if (row) _editSegmentText(row.querySelector(".segment-text"));
   }
 
   function _renderPartialSegmentRow(seg, i, pid) {
@@ -1295,11 +1348,10 @@
     var markClass = "segment-mark" + (cachedColor ? " marked" : "");
     var markStyle = cachedColor ? ' style="' + _markStyle(cachedColor, cachedMark.category) + '"' : "";
     var html = '<div class="segment-row segment-streaming" data-index="' + i + '" data-start="' + seg.start + '">';
-    html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(segId) + '"' + markStyle + '></span>';
-    html += _sevDotHtml(cachedMark && cachedMark.severity);
-    html += '<span class="segment-timestamp">' + formatTime(seg.start) + '</span>';
-    html += '<span class="segment-text">' + escapeHtml(seg.text) + '</span>';
-    html += '<span class="segment-copy" data-tooltip="Copy text"><span class="segment-copy-icon"></span></span>';
+    html += '<span class="' + markClass + '" data-segment-id="' + escapeHtml(segId) + '"' + markStyle + _rowButton(cachedMark ? "Edit mark" : "Mark line") + '></span>';
+    html += '<span class="segment-timestamp"' + _rowButton() + '>' + formatTime(seg.start) + '</span>';
+    html += '<span class="segment-text">' + _sevWordHtml(cachedMark && cachedMark.severity) + escapeHtml(seg.text) + '</span>';
+    html += '<span class="segment-copy" data-tooltip="Copy text"' + _rowButton("Copy text") + '><span class="segment-copy-icon"></span></span>';
     html += '</div>';
     return html;
   }
@@ -1509,6 +1561,7 @@
     }
     state.segments = mirrored;
     if (!indicatorOnly) {
+      _resetRowStop();
       renderTimeline();
     }
   }
@@ -1597,12 +1650,13 @@
       var textEl = e.target.closest(".segment-text");
       if (!textEl || !row.contains(textEl)) return;
       e.stopPropagation();
-      // The editor seeds from the rendered text; placeholders must not become corrections.
-      if (redactOn() && textEl.querySelector(".segment-pii")) {
-        showToast("Turn off redaction to edit this line");
-        return;
-      }
-      startSegmentEditing(textEl);
+      _editSegmentText(textEl);
+    });
+
+    container.addEventListener("keydown", _onRowArrow);
+    container.addEventListener("focusin", function (e) {
+      var row = e.target.closest(".segment-row");
+      if (row && row !== _stopRow) _setRowStop(row);
     });
 
     // Friction tooltip on hot segments; RAF-coalesced like the timeline canvas.
@@ -1683,15 +1737,30 @@
 
   // ---- Inline segment editing ----
 
-  // Line text without the mark label badge, which renders inside .segment-text.
+  function _removeBadges(textEl) {
+    textEl.querySelectorAll(".segment-anno-badge").forEach(function (badge) { badge.remove(); });
+  }
+
+  // Line text without the badges, which render inside .segment-text.
   function _segmentEditText(textEl) {
     var copy = textEl.cloneNode(true);
-    var badge = copy.querySelector(".segment-anno-badge");
-    if (badge) badge.remove();
+    _removeBadges(copy);
     return copy.textContent;
   }
 
-  function startSegmentEditing(textEl) {
+  function _editSegmentText(textEl) {
+    // The editor seeds from the rendered text; placeholders must not become corrections.
+    if (redactOn() && textEl.querySelector(".segment-pii")) {
+      showToast("Turn off redaction to edit this line");
+      return;
+    }
+    var focused = document.activeElement;
+    startSegmentEditing(textEl, keyboardFocused(focused) ? focused : null);
+    textEl.focus();
+  }
+
+  // Enter and Escape hand the focus to `back`, the control the keyboard came from.
+  function startSegmentEditing(textEl, back) {
     if (state.editingTextEl === textEl) return;
     if (state.editingTextEl) finishSegmentEditing(state.editingTextEl, false);
 
@@ -1712,6 +1781,7 @@
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         textEl.blur();
+        if (back) back.focus();
       }
       if (e.key === "Escape") {
         e.preventDefault();
@@ -1719,6 +1789,7 @@
         textEl.removeEventListener("keydown", onKeydown);
         textEl.removeEventListener("paste", onPaste);
         finishSegmentEditing(textEl, true);
+        if (back) back.focus();
       }
     }
 
@@ -1907,21 +1978,13 @@
     if (!row) return;
     var dot = row.querySelector(".segment-mark");
     var textEl = row.querySelector(".segment-text");
-    var oldBadge = textEl ? textEl.querySelector(".segment-anno-badge") : null;
-    if (oldBadge) oldBadge.remove();
-    var oldSevDot = row.querySelector(".segment-sev-dot");
-    if (oldSevDot) oldSevDot.remove();
+    if (textEl) _removeBadges(textEl);
     if (!dot) return;
+    dot.setAttribute("aria-label", markObj ? "Edit mark" : "Mark line");
     if (markObj) {
       var cat = MARK_CATEGORIES[markObj.category] || MARK_CATEGORIES.bookmark;
       dot.classList.add("marked");
       dot.style.cssText = _markStyle(cat.color, markObj.category);
-      if (markObj.severity) {
-        var sevDot = document.createElement("span");
-        sevDot.className = "segment-sev-dot " + severityClass(markObj.severity);
-        sevDot.setAttribute("data-tooltip", markObj.severity);
-        dot.insertAdjacentElement("afterend", sevDot);
-      }
       if (markObj.label) {
         dot.setAttribute("data-tooltip", markObj.label);
         if (textEl) {
@@ -1934,6 +1997,7 @@
       } else {
         dot.removeAttribute("data-tooltip");
       }
+      if (textEl) textEl.insertAdjacentHTML("afterbegin", _sevWordHtml(markObj.severity));
     } else {
       dot.classList.remove("marked");
       dot.style.cssText = "";
@@ -2191,7 +2255,7 @@
       }
     };
     labelInput.onkeydown = function (e) {
-      if (e.key === "Enter") { e.preventDefault(); labelInput.blur(); hideMarkPopover(); }
+      if (e.key === "Enter") { e.preventDefault(); hideMarkPopover(); labelInput.blur(); }
       if (e.key === "Escape") { e.preventDefault(); hideMarkPopover(); }
     };
 
@@ -2237,6 +2301,7 @@
       }
     };
 
+    _popoverReturn = keyboardFocused(anchorEl) ? anchorEl : null;
     // Position below anchor
     var rect = anchorEl.getBoundingClientRect();
     popover.style.top = (rect.bottom + window.scrollY + 4) + "px";
@@ -2266,10 +2331,15 @@
   }
 
   var _popoverAttachTimer = null;
+  // The mark that gets focus back when the keyboard opened its popover.
+  var _popoverReturn = null;
 
   function hideMarkPopover() {
     var popover = qs("#markPopover");
+    var held = popover && popover.contains(document.activeElement);
     if (popover) popover.classList.add("hidden");
+    if (held && _popoverReturn) _popoverReturn.focus();
+    _popoverReturn = null;
     if (_popoverAttachTimer) {
       clearTimeout(_popoverAttachTimer);
       _popoverAttachTimer = null;
@@ -3218,6 +3288,8 @@
   }; // search
   TS.getMarkForSegment = getMarkForSegment; // video (timeline markers + tooltip)
   TS.toggleMark = toggleMark; // video (keyboard marking)
+  TS.editSegment = editSegment; // video (edit shortcut)
+  TS.resetRowStop = _resetRowStop; // video, agents (rows shown or hidden)
   TS.updateMarkCategory = updateMarkCategory; // video (keyboard category set)
   TS.showMarkPopover = showMarkPopover; // video (keyboard marking on already-marked segment)
   TS.maybeWarmOnPillHover = maybeWarmOnPillHover; // pills

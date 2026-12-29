@@ -86,7 +86,7 @@
         : "Drag or click to add to the canvas"
     );
 
-    item.appendChild(el("span", "wf-stash-label", stash.name));
+    item.appendChild(pressable(el("span", "wf-stash-label", stash.name)));
 
     if (stash.builtin) {
       // A small read-only badge in place of the edit/delete controls.

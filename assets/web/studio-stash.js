@@ -308,7 +308,7 @@
 
   // Click-to-rename name label for a stash card.
   function buildStashName(stash, endpoint) {
-    var span = el("span", "stash-card-name", truncate(stash.name, 18));
+    var span = pressable(el("span", "stash-card-name", truncate(stash.name, 18)), "Rename " + stash.name);
     span.title = stash.name;
     span.addEventListener("click", function (ev) {
       ev.stopPropagation();
@@ -335,7 +335,7 @@
 
     input.addEventListener("blur", commit);
     input.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") { ev.preventDefault(); input.blur(); }
+      if (ev.key === "Enter") { ev.preventDefault(); input.blur(); parent.querySelector(".stash-card-name").focus(); }
       if (ev.key === "Escape") { input.value = stash.name; input.blur(); }
     });
     input.addEventListener("click", function (ev) { ev.stopPropagation(); });

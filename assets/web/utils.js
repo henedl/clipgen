@@ -324,6 +324,21 @@ var el = function (tag, cls, text) {
   return e;
 };
 
+// True when none of these participants has text in the sheet row.
+var isRowEmpty = function (row, participants) {
+  return !participants.some(function (pid) {
+    return row.cells[pid] && row.cells[pid].hasText;
+  });
+};
+
+// Makes a clickable element a button for the keyboard; hotkeys.js presses it.
+var pressable = function (node, label) {
+  node.setAttribute("role", "button");
+  node.tabIndex = 0;
+  if (label) node.setAttribute("aria-label", label);
+  return node;
+};
+
 // English-only count + noun phrase (1 → singular, else plural).
 var clipgenPluralUnit = function (n, singular, plural) {
   return n + " " + (n === 1 ? singular : plural);
@@ -2054,8 +2069,7 @@ var openBlockingModal = function (overlayEl, opts) {
       if (trap.opts.onEscape) trap.opts.onEscape();
       return;
     }
-    // Settings moves between rows on Tab before this runs.
-    if (ev.key !== "Tab" || ev.defaultPrevented) return;
+    if (ev.key !== "Tab") return;
     // Re-query each Tab: button visibility changes between overlay phases.
     var f = visibleFocusable();
     if (f.length === 0) { ev.preventDefault(); return; }
@@ -2401,6 +2415,20 @@ function detectorColor(label, alpha) {
   return "color-mix(in oklch, " + v + " " + pct + "%, transparent)";
 }
 
+// Dims a timeline outside marks.inMarker and marks.outMarker, with a line at each.
+var drawInOutRange = function (ctx, marks, timeToX, w, h, colors) {
+  [marks.inMarker, marks.outMarker].forEach(function (t, isOut) {
+    if (t === null) return;
+    var x = timeToX(t);
+    ctx.fillStyle = hexToRgba(colors.fg, 0.12);
+    if (isOut) ctx.fillRect(x, 0, w - x, h);
+    else ctx.fillRect(0, 0, Math.max(0, x), h);
+    ctx.strokeStyle = colors.positive;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  });
+};
+
 // ---- Glyphs ----
 
 // Points round a circle on the 0-10 grid GLYPHS uses.
@@ -2575,6 +2603,20 @@ var applyContrast = function () {
 };
 applyContrast();
 _contrastQuery.addEventListener("change", applyContrast);
+
+// data-mouse stays on until a key moves the focus; :focus-visible flips on any key.
+var _lastInputKey = true;
+document.addEventListener("pointerdown", function () {
+  _lastInputKey = false;
+  document.documentElement.setAttribute("data-mouse", "");
+}, true);
+document.addEventListener("keydown", function () { _lastInputKey = true; }, true);
+document.addEventListener("focusin", function () {
+  if (_lastInputKey) document.documentElement.removeAttribute("data-mouse");
+}, true);
+var keyboardFocused = function (node) {
+  return !document.documentElement.hasAttribute("data-mouse") && node.matches(":focus-visible");
+};
 
 // Never called on load: exported pages inline this file and keep their size.
 var TEXT_SIZE_STORAGE_KEY = "clipgen-text-size";
@@ -2966,6 +3008,30 @@ function initDragHandle(handle, axis, cfg) {
       cfg.onToggle();
     });
   }
+
+  // Arrow keys resize; Enter does what a double-click does.
+  var keys = axis === "x" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
+  function announce() {
+    var rect = handle.getBoundingClientRect();
+    var at = axis === "x" ? rect.left / window.innerWidth : rect.top / window.innerHeight;
+    handle.setAttribute("aria-valuenow", Math.round(clamp(at, 0, 1) * 100));
+  }
+  handle.tabIndex = 0;
+  handle.setAttribute("role", "separator");
+  handle.setAttribute("aria-orientation", axis === "x" ? "vertical" : "horizontal");
+  if (!handle.hasAttribute("aria-label")) handle.setAttribute("aria-label", "Resize");
+  handle.addEventListener("focus", announce);
+  handle.addEventListener("keydown", function (e) {
+    var step = [-16, 16][keys.indexOf(e.key)];
+    if (e.key === "Enter" && cfg.onToggle) cfg.onToggle();
+    else if (!step) return;
+    else if (!cfg.onStart || cfg.onStart() !== false) {
+      cfg.onDelta(step);
+      if (cfg.onEnd) cfg.onEnd();
+    }
+    e.preventDefault();
+    announce();
+  });
 }
 
 // #panelDivider drag + dblclick for Studio and Screenspace; page specifics arrive as cfg callbacks.

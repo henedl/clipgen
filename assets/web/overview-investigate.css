@@ -36,7 +36,6 @@
 }
 .iv-question::placeholder { color: var(--fg-faint); }
 .iv-question:focus {
-  outline: none;
   border-color: var(--accent);
 }
 
@@ -131,7 +130,6 @@
   border: none;
 }
 .iv-followup-input::placeholder { color: var(--fg-faint); }
-.iv-followup-input:focus { outline: none; }
 
 .iv-status {
   font-size: var(--text-sm);
@@ -297,7 +295,7 @@
   cursor: pointer;
 }
 .iv-frame:hover,
-.iv-frame:focus-visible { background: var(--bg-active); outline: none; }
+.iv-frame:focus-visible { background: var(--bg-active); }
 .iv-frame.is-pinned { box-shadow: var(--shadow-focus); }
 
 .iv-frame-icon {
