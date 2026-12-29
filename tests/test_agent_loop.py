@@ -1271,7 +1271,8 @@ def overview_app():
 def client(overview_app, study, monkeypatch):
     started = []
 
-    def fake_start(question, offer, call_tool, thread_id=""):
+    def fake_start(question, offer, call_tool, thread_id="", read_turns=None):
+        assert read_turns is agent_tools.earlier_turns
         started.append((question, offer, call_tool, thread_id))
         if thread_id == "inv_gone":
             raise LookupError(thread_id)

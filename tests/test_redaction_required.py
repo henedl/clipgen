@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +11,14 @@ import pytest
 
 Flask = pytest.importorskip("flask").Flask
 
+import agent_loop
 import agent_tools
 import cli
 import cli_event_clips
 import collab
 import config
 import data_export
+import overview
 import pipeline
 import redact
 import server
@@ -595,3 +598,151 @@ def test_chain_waits_when_redact_comes_on_partway(prompts, monkeypatch):
         thread.join(5)
     assert len(prompts) == 1
     assert not _names(prompts)
+
+
+# ---- Investigate reads earlier answers ----
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_follow_up_rereads_earlier_answers(study, monkeypatch, state):
+    """The answers were saved with names, while redaction was off."""
+    _save(monkeypatch, state)
+    monkeypatch.setattr(agent_loop, "_live", {})
+    evidence = [{"participant": "P01", "start": 1, "end": 4, "note": "Ana waves"}]
+    first = agent_loop.save_finding("Who met Ana?", "Erik did.", evidence)
+    sent: list[Any] = []
+
+    def chat(messages, **_kwargs):
+        sent.append(json.dumps(messages))
+        done = {"id": "f", "name": "finish", "arguments": {"answer": "Lund."}}
+        return {"content": "", "tool_calls": [done]}
+
+    monkeypatch.setattr("llm_client.chat", chat)
+    app = Flask("overview", static_folder=None)
+    app.register_blueprint(overview.overview_bp, url_prefix="/overview")
+    started = app.test_client().post(
+        "/overview/api/investigations",
+        json={"question": "Where?", "thread": first["id"]},
+    )
+    assert started.status_code == 200
+    for thread in threading.enumerate():
+        if thread.name == "investigation":
+            thread.join(10)
+    assert len(sent) == 1 and "Where?" in sent[0]
+    assert _names(sent) is (state == "off")
+    assert ("[GIVEN_NAME_2] did." in sent[0]) is (state == "checked")
+    # The page still shows what was saved.
+    (stored,) = agent_loop.list_investigations()
+    assert stored["turns"][0]["answer"] == "Erik did."
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_findings_wait_for_every_redact_pass(study, monkeypatch, state):
+    _save(monkeypatch, state)
+    monkeypatch.setattr(agent_loop, "_live", {})
+    agent_loop.save_finding("Who met Ana?", "Erik did.")
+    if state == "unchecked":
+        with pytest.raises(server_utils.ApiError) as refusal:
+            agent_tools.call_tool("list_findings", {}, "agent:x")
+        assert refusal.value.fields["reason"] == "unredacted"
+    else:
+        found = agent_tools.call_tool("list_findings", {}, "agent:x")
+        assert _names(found["items"]) is (state == "off")
+
+
+# ---- A correction unchecks the line ----
+
+
+class _Worker:
+    """Keeps tasks and lets a test finish them."""
+
+    def __init__(self) -> None:
+        self.tasks: list[dict[str, Any]] = []
+
+    def get_all_tasks(self, include_partials: bool = True) -> list[dict[str, Any]]:
+        return self.tasks
+
+    def enqueue(self, task: dict[str, Any]) -> None:
+        self.tasks.append(task)
+
+    def finish(self, status: str) -> None:
+        task = self.tasks[-1]
+        task["status"] = status
+        if status == transcripts.TASK_STATUS_COMPLETED:
+            transcripts.redact_entry(task["segments"])
+            task["result"] = {"segments": task["segments"]}
+        transcripts_server._on_task_complete()
+
+
+@pytest.fixture
+def corrected(study, monkeypatch):
+    """P01, checked, and a way to correct Lund to a name through the page."""
+    _save(monkeypatch, "checked")
+    worker = _Worker()
+    monkeypatch.setattr(transcripts_server, "_worker", worker)
+    monkeypatch.setattr(transcripts_server, "_merged_task_ids", set())
+    monkeypatch.setattr(transcripts_server, "_schedule_persist", lambda: None)
+    monkeypatch.setattr(config, "LLM_AUTO_RUN", [])
+    app = Flask("transcripts", static_folder=None)
+    app.register_blueprint(transcripts_server.transcripts_bp, url_prefix="/transcripts")
+
+    def correct(old, new):
+        body = {"from": old, "to": new}
+        reply = app.test_client().post("/transcripts/api/corrections", json=body)
+        assert reply.status_code == 200
+
+    return worker, correct
+
+
+def _refused() -> bool:
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    return transcripts.redaction_error(entry, "P01") is not None
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_corrected_line_waits_for_a_pass_that_succeeds(corrected, status):
+    worker, correct = corrected
+    assert not _refused()
+    correct("Lund", "Erik")
+    assert _refused()
+    worker.finish(status)
+    assert _refused()
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    assert transcripts_server._redaction_summary(entry)["checked"] is False
+    transcripts_server._enqueue_redact_task("P01", entry)
+    worker.finish("completed")
+    assert not _refused()
+
+
+def test_correction_that_changes_no_line_keeps_the_check(corrected):
+    worker, correct = corrected
+    correct("Oslo", "Bergen")
+    assert not _refused() and worker.tasks == []
+
+
+@pytest.mark.parametrize("off", ["AI_ENABLED", "TRANSCRIBE_REDACT", "model"])
+def test_correction_unchecks_when_no_pass_can_run(corrected, monkeypatch, off):
+    worker, correct = corrected
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    del entry["redaction"]
+    if off == "model":
+        monkeypatch.setattr(redact, "is_redact_model_available", lambda: False)
+    else:
+        monkeypatch.setattr(config, off, False)
+    correct("Lund", "Erik")
+    assert worker.tasks == []
+    monkeypatch.setattr(config, "TRANSCRIBE_REDACT", True)
+    assert _refused()
+
+
+def test_correction_during_a_pass_starts_another(corrected):
+    worker, correct = corrected
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    for seg in entry["segments"]:
+        del seg["pii_crc"]
+    transcripts_server._enqueue_redact_task("P01", entry)
+    correct("Lund", "Erik")
+    worker.finish("completed")
+    assert _refused() and len(worker.tasks) == 2
+    worker.finish("completed")
+    assert not _refused() and len(worker.tasks) == 2

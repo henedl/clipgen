@@ -857,8 +857,8 @@ def entry_wanted(entry: dict[str, Any]) -> bool:
 
 
 def is_checked(segments: list[Any]) -> bool:
-    """True once the pass ran: it leaves a crc on every segment, hits or not."""
-    return any("pii_crc" in s for s in segments)
+    """True while every segment carries the crc a pass leaves, hits or not."""
+    return bool(segments) and all("pii_crc" in s for s in segments)
 
 
 def entry_applied(

@@ -378,6 +378,7 @@ def _redaction_summary(entry: dict[str, Any]) -> dict[str, Any]:
     return {
         "enabled": block.get("enabled") if "enabled" in block else None,
         "detected": any(s.get("pii") for s in entry.get("segments") or []),
+        "checked": redact.is_checked(entry.get("segments") or []),
         "excluded": list(block.get("excluded") or []),
     }
 
@@ -458,26 +459,28 @@ def _agent_placeholders(pid: str, strict: bool = False) -> dict[str, str]:
     return redact.surface_placeholders(view) if view is not None else {}
 
 
+def _recheck_locked(pid: str, entry: dict[str, Any], corrected: list[Any]) -> None:
+    """Uncheck lines whose text changed since the pass, and queue a new one."""
+    stale = False
+    for raw, cor in zip(entry.get("segments") or [], corrected, strict=True):
+        if raw.get("pii_crc") not in (None, redact.text_crc(cor["text"])):
+            del raw["pii_crc"]
+            stale = True
+    can_run = _redact_model_ready() and not utils.ai_blocked()
+    if stale and can_run and redact.entry_wanted(entry):
+        _enqueue_redact_task(pid, entry)
+
+
 def _requeue_stale_redactions() -> None:
-    """After a text-changing correction, re-detect where the spans' text moved.
+    """After a text-changing correction, uncheck and re-detect the changed lines.
 
     Takes _manifest_lock itself; call it after the route's own lock block.
     """
     with _manifest_lock:
-        if not _worker or not _redact_model_ready() or utils.ai_blocked():
-            return
-        src = _manifest.get("source_transcripts", {})
         corrections = list(_manifest.get("corrections", []))
-        for pid, entry in src.items():
+        for pid, entry in _manifest.get("source_transcripts", {}).items():
             segs = entry.get("segments") or []
-            if not redact.entry_wanted(entry) or not redact.is_checked(segs):
-                continue
-            corrected = _corrected_segments(pid, segs, corrections)
-            if any(
-                raw.get("pii_crc") != redact.text_crc(cor["text"])
-                for raw, cor in zip(segs, corrected, strict=True)
-            ):
-                _enqueue_redact_task(pid, entry)
+            _recheck_locked(pid, entry, _corrected_segments(pid, segs, corrections))
 
 
 def _step_state_agent(pid: str, entry: dict[str, Any], agent_key: str) -> str:
@@ -3679,6 +3682,10 @@ def _merge_completed_results_locked() -> list[str]:
                 live = src.get(pid)
                 if live and live.get("segments") and not _redact_off(live):
                     _apply_redact_result(live, task["result"])
+                    # A correction made during the pass left it reading old text.
+                    corrections = _manifest.get("corrections", [])
+                    shown = transcripts.apply_corrections(live["segments"], corrections)
+                    _recheck_locked(pid, live, shown)
                     entries_changed = True
                 _merged_task_ids.add(task["id"])
                 continue

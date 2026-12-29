@@ -342,8 +342,9 @@
     else if (task && task.status === "failed" && enabled) status = "Redaction failed" + (task.error ? " (" + task.error + ")" : "") + heldNote;
     else if (task && task.status === "cancelled" && held) status = "Redaction stopped" + heldNote;
     else if (!enabled) status = "Off";
-    else if (!rd.detected && !items.length) {
-      status = modelOk ? "Not run yet" : aiOff ? CLIPGEN_CONFIG.aiOffMessages.ai : "Model not downloaded";
+    else if (!rd.checked) {
+      status = !modelOk ? (aiOff ? CLIPGEN_CONFIG.aiOffMessages.ai : "Model not downloaded")
+        : rd.detected ? "Text changed. Re-run Redact." : "Not run yet";
     }
     else status = clipgenPluralUnit(items.length, "item", "items") + ", " + clipgenPluralUnit(mentions, "mention", "mentions");
     var statusEl = document.getElementById("redactStatus");
