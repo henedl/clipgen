@@ -2876,7 +2876,13 @@ html[data-text-size] .mv-readout-grid--color { min-width: max-content; }
    last in a left-packed .param-control means showing and hiding it never nudges
    the control or its readout. */
 .param-reset {
+  --hit-x: calc(var(--space-1) * -0.75) calc(var(--space-2) * -1);
   margin-left: calc(var(--space-1) * -1);
+}
+
+/* A text field fills its row; more would add sideways scroll. */
+.param-control input[type="text"] ~ .param-reset {
+  --hit-x: calc(var(--space-1) * -0.75) 0px;
 }
 
 /* Color presence "Min area %" readout: words + pixel estimate, so it needs to
@@ -4347,6 +4353,7 @@ html[data-text-size] .rp-tab-sep { display: none; }
 /* Tool info tooltip */
 
 .tool-info-btn {
+  --hit-x: 0px calc(var(--space-2) * -1);
   display: inline-flex;
   align-items: center;
   height: var(--ss-action-h);

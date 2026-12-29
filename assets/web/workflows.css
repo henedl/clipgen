@@ -662,6 +662,34 @@ body[data-frontend="workflows"] {
   border-color: var(--wf-port-color, var(--accent));
 }
 
+/* Hit slop: rows split their gap, labels stay free for dragging the card. */
+.wf-port-dot::after {
+  --port-x: calc(var(--space-3) + 0.3rem); /* card edge to dot center */
+  content: "";
+  position: absolute;
+  inset-block: calc(var(--space-1-5) * -1);
+  left: calc(var(--space-3) * -1);
+  width: var(--space-5);
+  transform-origin: var(--port-x) 50%;
+  transition: transform var(--duration-fast);
+}
+.wf-port-col.outputs .wf-port-dot::after {
+  left: auto;
+  right: calc(var(--space-3) * -1);
+  transform-origin: calc(100% - var(--port-x)) 50%;
+}
+/* A wire leaves on the outer side and keeps its own clicks there. */
+.wf-port-connected .wf-port-dot::after {
+  clip-path: inset(0 0 0 var(--space-3));
+}
+.wf-port-col.outputs .wf-port-connected .wf-port-dot::after {
+  clip-path: inset(0 var(--space-3) 0 0);
+}
+/* Cancel the dot's growth, so the area holds still. */
+.wf-port-dot:hover::after {
+  transform: scale(calc(1 / 1.35));
+}
+
 /* Per-data-type port colour, grouped into families (see --wf-type-* in :root). */
 .wf-port-dot[data-port-type="timeRange"],
 .wf-port-dot[data-port-type="clipRecords"],

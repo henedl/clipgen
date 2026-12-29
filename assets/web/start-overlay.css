@@ -1361,6 +1361,7 @@
 }
 
 .start-overlay .source-preview__btn {
+  --hit-x: calc(var(--space-1) / -2) 0px; /* the list scrolls, so stay inside it */
   display: inline-flex;
   align-items: center;
   justify-content: center;
