@@ -9,13 +9,13 @@ Timeline (--viewer / interactive 'viewer'), from viewer.html::
       sourceSpreadsheet, sourceFileType, filmstripEnabled},
       artifacts: [{id, type, file, start, end, study, participant, category,
       description, cellRow, cellCol, cellA1, annotations, sourceVideo,
-      thumbnail}],
+      thumbnail, filmstrip}],
       timeline: {duration, startOffset} }
 
 Artifact ``type`` is clip / screen / gif / reel (timeline events) or the
 non-timeline "attachment" types timelapse / heatmap / export, which carry
 start/end 0 — the viewer JS branches on type and gives those their own panel.
-``thumbnail`` is a clip's filmstrip as a data URL, set only in the exported page.
+``thumbnail`` and ``filmstrip`` are a clip's images, set only in the exported page.
 
 Gallery (--gallery), from gallery.html::
 
@@ -32,6 +32,7 @@ deduplicating by id (newer wins), for Studio and standalone --viewer.
 import base64
 import concurrent.futures
 import functools
+import io
 import json
 import math
 import re
@@ -448,37 +449,59 @@ _TRACK_WIDTH = 1120
 _MARKER_HEIGHTS = {"viewer.html": 44, "timeline-viewer.html": 24}
 _STRIP_HEIGHT = 88
 _STRIP_MAX_FRAMES = 20
+# Twice a list card's 306 px, for Retina screens.
+_CARD_SIZE = (612, 344)
 
 
-def _clip_filmstrip(
-    artifact: dict[str, Any], timeline_seconds: float, marker_height: int
-) -> str:
-    """Return a data URL of evenly spaced frames filling the clip's marker, or ""."""
+def _image_url(image: Any) -> str:
+    """Encode a PIL image as a WebP data URL."""
+    out = io.BytesIO()
+    # At card size, text stays as sharp as in a larger JPEG.
+    image.save(out, format="WEBP", quality=20)
+    return "data:image/webp;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _clip_images(
+    artifact: dict[str, Any], timeline_seconds: float, template_name: str
+) -> dict[str, str]:
+    """Return the clip's card image and marker strip, both from one read."""
+    from PIL import Image, ImageOps
+
     path = str(utils.resolve_output_path(artifact.get("file") or ""))
     props = video.probe_video_properties(path)
     if not props or not (props["duration"] and props["width"] and props["height"]):
-        return ""
-    aspect = props["width"] / props["height"]
+        return {}
     span = (artifact.get("end") or 0) - (artifact.get("start") or 0)
     marker_width = _TRACK_WIDTH * span / (timeline_seconds or 1)
-    fit = math.ceil(marker_width / (marker_height * aspect))
-    frames = min(_STRIP_MAX_FRAMES, max(1, fit))
-    strip = video.extract_sprite_sheet_bytes(
+    frame_width = _MARKER_HEIGHTS[template_name] * props["width"] / props["height"]
+    frames = min(_STRIP_MAX_FRAMES, max(1, math.ceil(marker_width / frame_width)))
+    sheet = video.extract_sprite_sheet_bytes(
         path,
         props["duration"] / frames / 2,
         props["duration"],
         frames,
         1,
-        frame_width=round(_STRIP_HEIGHT * aspect),
+        frame_width=_CARD_SIZE[0],
         keyframes_only=True,
     )
-    if not strip:
-        return ""
-    return "data:image/jpeg;base64," + base64.b64encode(strip).decode("ascii")
+    if not sheet:
+        return {}
+    image = Image.open(io.BytesIO(sheet))
+    images = {}
+    # Only this page has cards; one frame serves both the card and the marker.
+    has_cards = template_name == "viewer.html"
+    if has_cards:
+        left = frames // 2 * _CARD_SIZE[0]
+        card = image.crop((left, 0, left + _CARD_SIZE[0], image.height))
+        images["thumbnail"] = _image_url(ImageOps.fit(card, _CARD_SIZE))
+    if frames > 1 or not has_cards:
+        width = round(image.width * _STRIP_HEIGHT / image.height)
+        images["filmstrip"] = _image_url(image.resize((width, _STRIP_HEIGHT)))
+    return images
 
 
-def _add_filmstrips(data: dict[str, Any], marker_height: int) -> dict[str, Any]:
-    """Return *data* with a strip in each clip's ``thumbnail``.
+def _add_clip_images(data: dict[str, Any], template_name: str) -> dict[str, Any]:
+    """Return *data* with images on each clip, for its list card and marker.
 
     Browsers can't read frames from a video on disk, so the page carries them.
     The records are copied because the caller saves its own to the manifest.
@@ -488,9 +511,7 @@ def _add_filmstrips(data: dict[str, Any], marker_height: int) -> dict[str, Any]:
         if artifact.get("type") != "clip":
             return artifact
         seconds = data["timeline"]["duration"]
-        return artifact | {
-            "thumbnail": _clip_filmstrip(artifact, seconds, marker_height)
-        }
+        return artifact | _clip_images(artifact, seconds, template_name)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         return data | {"artifacts": list(pool.map(fill, data["artifacts"]))}
@@ -514,7 +535,7 @@ def generate_timeline_viewer(
         },
     }
     return _generate_viewer_html(
-        _add_filmstrips(data, _MARKER_HEIGHTS[template_name]),
+        _add_clip_images(data, template_name),
         template_name=template_name,
         js_name="viewer.js",
         css_name="viewer.css",
