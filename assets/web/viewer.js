@@ -6,10 +6,9 @@
  * exported standalone viewer (artifacts inlined as base64), so we never
  * assume a live backend is reachable.
  *
- * Lazy thumbnails: clip cards request thumbnails as they scroll into view
- * via _thumbObserver / _thumbQueue, with results cached in _thumbCache for
- * the session. Filmstrip mode shows the strip the export saved in each clip's
- * `thumbnail`, since a page opened from disk can't read frames from a video.
+ * Clip images: a page opened from disk can't read frames from a video, so the
+ * export saves them. Cards show a clip's `thumbnail`; markers show its
+ * `filmstrip`, or the thumbnail when one frame fills the marker.
  */
 (function () {
   "use strict";
@@ -25,12 +24,6 @@
     listSort: null,
     expandedTracks: {},
   };
-
-  var _thumbQueue = [];
-  var _thumbActive = 0;
-  var THUMB_CONCURRENCY = 3;
-  var _thumbObserver = null;
-  var _thumbCache = createBlobCache();
 
   var _filmstripEnabled = false;
   var FILMSTRIP_STORAGE_KEY = "clipgen-viewer-filmstrip";
@@ -165,84 +158,6 @@
     pillEl.className = "detail-badge detail-severity " + severityClass(sev);
   }
 
-  // ---- Clip thumbnails ----
-
-  // Off-DOM video poster capture at ~25%; the 8s timeout covers clips that never fire 'seeked'.
-  function generateClipThumbnail(mediaEl, artifact, callback) {
-    var done = false;
-    function finish() {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      video.onerror = null;
-      video.onloadedmetadata = null;
-      video.onseeked = null;
-      video.src = "";
-      video.load();
-      callback();
-    }
-
-    var video = document.createElement("video");
-    video.preload = "metadata";
-    video.muted = true;
-    video.playsInline = true;
-    video.src = artifact.file;
-
-    var timer = setTimeout(finish, 8000);
-
-    video.onerror = function () {
-      mediaEl.classList.remove("thumb-pending");
-      finish();
-    };
-
-    video.onloadedmetadata = function () {
-      var dur = video.duration;
-      if (!dur || !isFinite(dur)) { finish(); return; }
-      var seek = Math.min(Math.max(dur * 0.25, 0.5), 5, dur - 0.01);
-      video.currentTime = Math.max(0, seek);
-    };
-
-    video.onseeked = function () {
-      try {
-        var canvas = document.createElement("canvas");
-        canvas.width = 320;
-        canvas.height = 180;
-        var ctx = canvas.getContext("2d");
-        ctx.drawImage(video, 0, 0, 320, 180);
-        canvas.toBlob(function (blob) {
-          if (!blob) { mediaEl.classList.remove("thumb-pending"); finish(); return; }
-          showThumb(mediaEl, _thumbCache.setBlob(artifact.id, blob), artifact.description);
-          finish();
-        }, "image/jpeg", 0.7);
-      } catch (_) {
-        mediaEl.classList.remove("thumb-pending");
-        finish();
-      }
-    };
-  }
-
-  // Swaps a card's pending placeholder for its thumbnail image.
-  function showThumb(mediaEl, url, alt) {
-    var img = document.createElement("img");
-    img.decoding = "async";
-    img.src = url;
-    img.alt = alt || "";
-    mediaEl.classList.remove("thumb-pending");
-    mediaEl.classList.add("thumb-loaded");
-    mediaEl.appendChild(img);
-  }
-
-  function processThumbQueue() {
-    while (_thumbActive < THUMB_CONCURRENCY && _thumbQueue.length) {
-      _thumbActive++;
-      var item = _thumbQueue.shift();
-      generateClipThumbnail(item.mediaEl, item.artifact, function () {
-        _thumbActive--;
-        processThumbQueue();
-      });
-    }
-  }
-
   // ---- Sidebar video scrub ----
 
   function cardScrubEnter(mediaEl, ev) {
@@ -347,43 +262,6 @@
     _cardScrub = null;
   }
 
-  // Lazy thumbnails, rebuilt per render; disconnect the old observer or detached cards keep firing.
-  function initClipThumbnails() {
-    if (_thumbObserver) { _thumbObserver.disconnect(); _thumbObserver = null; }
-    _thumbQueue = [];
-    _thumbActive = 0;
-
-    var cards = qsa("#artifactList .artifact-card");
-    if (!cards.length) return;
-
-    function enqueueCard(card) {
-      var id = card.dataset.id;
-      var a = findArtifact(id);
-      if (!a || a.type !== "clip") return;
-      var media = card.querySelector(".artifact-media");
-      if (!media || media.querySelector("img")) return;
-      if (_thumbCache.get(a.id)) {
-        showThumb(media, _thumbCache.get(a.id), a.description);
-        return;
-      }
-      _thumbQueue.push({ mediaEl: media, artifact: a });
-      processThumbQueue();
-    }
-
-    if (typeof IntersectionObserver !== "undefined") {
-      _thumbObserver = new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          if (!entry.isIntersecting) return;
-          _thumbObserver.unobserve(entry.target);
-          enqueueCard(entry.target);
-        });
-      }, { root: qs("#sidebar"), rootMargin: "200px 0px" });
-      cards.forEach(function (card) { _thumbObserver.observe(card); });
-    } else {
-      cards.forEach(enqueueCard);
-    }
-  }
-
   // ---- Filmstrip mode ----
 
   // Returns the stored boolean (else initial); clicks flip it, save, and call onToggle.
@@ -437,8 +315,8 @@
         }
         m.classList.add("filmstrip-thumb");
         if (hasSev) m.classList.add("filmstrip-sev-border");
-      } else if (a.type === "clip" && a.thumbnail) {
-        m.style.backgroundImage = "url(" + a.thumbnail + ")";
+      } else if (a.type === "clip" && (a.filmstrip || a.thumbnail)) {
+        m.style.backgroundImage = "url(" + (a.filmstrip || a.thumbnail) + ")";
         m.classList.add("filmstrip-thumb");
         if (hasSev) m.classList.add("filmstrip-sev-border");
       }
@@ -1256,12 +1134,12 @@
       card.dataset.id = a.id;
 
       var media = el("div", "artifact-media");
-      if (!appendStillPreview(media, a, true) && a.type === "clip") {
-        if (_thumbCache.get(a.id)) {
-          showThumb(media, _thumbCache.get(a.id), a.description);
-        } else {
-          media.classList.add("thumb-pending");
-        }
+      if (!appendStillPreview(media, a, true) && a.thumbnail) {
+        var img = el("img");
+        img.decoding = "async";
+        img.src = a.thumbnail;
+        img.alt = a.description || "";
+        media.appendChild(img);
       }
       card.appendChild(media);
 
@@ -1291,7 +1169,6 @@
       );
       if (sel) sel.classList.add("selected");
     }
-    initClipThumbnails();
   }
 
   function updateListVisibility() {
