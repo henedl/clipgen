@@ -1,5 +1,14 @@
+import base64
+import io
 import json
+import shutil
+import subprocess
 
+import pytest
+from PIL import Image
+
+import utils
+import video
 import viewer
 
 from _frontend_source import WEB
@@ -110,3 +119,35 @@ def test_viewer_renders_reels_from_data():
     # workflow (or CLI `reel --viewer`) produces an empty viewer.
     src = _VIEWER_JS.read_text(encoding="utf-8")
     assert "data.reels" in src
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs real ffmpeg")
+def test_export_carries_clip_filmstrips(tmp_path, monkeypatch):
+    # A page opened from disk can't read frames from a video, so the export must.
+    monkeypatch.setattr(utils, "get_effective_output_dir", lambda: tmp_path)
+    source = "testsrc2=s=320x180:r=10:d=2"
+    argv = ["-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p"]
+    subprocess.run(video.ffmpeg_cmd(*argv, str(tmp_path / "a.mp4")), check=True)
+    clip = {"id": "a", "type": "clip", "file": "a.mp4", "start": 0, "end": 2}
+    short = clip | {"id": "b", "end": 0.1}
+    missing = clip | {"id": "c", "file": "gone.mp4"}
+
+    data = viewer.finalize_timeline_data([clip, short, missing])
+    out_path = viewer.generate_timeline_viewer(data)
+    assert out_path is not None
+
+    html = out_path.read_text(encoding="utf-8")
+    payload = html.split("window.CLIPGEN_DATA=", 1)[1].split(";</script>", 1)[0]
+    strips = [a["thumbnail"] for a in json.loads(payload)["artifacts"]]
+    widths = []
+    for strip in strips[:2]:
+        head, encoded = strip.split(",", 1)
+        assert head == "data:image/jpeg;base64"
+        image = Image.open(io.BytesIO(base64.b64decode(encoded)))
+        assert image.height == 88
+        widths.append(image.width // 156)
+    # The long clip fills the track; the short one needs a single frame.
+    assert widths == [14, 1]
+    assert strips[2] == ""
+    # The caller saves its own records to the manifest, so they stay as they were.
+    assert "thumbnail" not in clip

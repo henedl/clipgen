@@ -1367,6 +1367,7 @@ def extract_sprite_sheet_bytes(
     *,
     frame_width: int = 160,
     seek_frames: bool = False,
+    keyframes_only: bool = False,
 ) -> bytes | None:
     """Extract a single tiled JPEG sprite sheet for hover scrubbing.
 
@@ -1386,6 +1387,9 @@ def extract_sprite_sheet_bytes(
     Measured on 1080p with OBS's 8.3 s keyframes, 5×5 grid: single-pass
     159 ms (10 s span) → 1.09 s (180 s) → 3.5 s (600 s); seek ~1.0 s flat.
     Studio switches at ``STUDIO_SCRUBBER_SEEK_SECONDS``.
+
+    ``keyframes_only=True`` also seeks, but takes the keyframe before each time.
+    That decodes one frame per grab, at the cost of landing up to one GOP early.
     """
     if config.DEBUGGING:
         utils.debug_print(
@@ -1396,9 +1400,15 @@ def extract_sprite_sheet_bytes(
     if not Path(input_file).is_file():
         return None
 
-    if seek_frames:
+    if seek_frames or keyframes_only:
         return _extract_sprite_sheet_seek(
-            input_file, start_seconds, duration_seconds, cols, rows, frame_width
+            input_file,
+            start_seconds,
+            duration_seconds,
+            cols,
+            rows,
+            frame_width,
+            keyframes_only,
         )
 
     frame_count = max(1, cols * rows)
@@ -1426,6 +1436,7 @@ def _extract_sprite_sheet_seek(
     cols: int,
     rows: int,
     frame_width: int,
+    keyframes_only: bool,
 ) -> bytes | None:
     """Seek-based sprite sheet: one fast ``-ss`` grab per frame, PIL composite.
 
@@ -1440,9 +1451,13 @@ def _extract_sprite_sheet_seek(
     step = duration / frame_count
     start = max(0.0, start_seconds)
     times = [start + i * step for i in range(frame_count)]
+    decode = ("-noaccurate_seek", "-skip_frame", "nokey") if keyframes_only else ()
+    # Without this ffmpeg can drop a keyframe that lies before the seek time.
+    keep_early = ("-fps_mode", "passthrough") if keyframes_only else ()
 
     def grab(ts: float) -> bytes | None:
         cmd = ffmpeg_cmd(
+            *decode,
             "-ss",
             str(ts),
             "-i",
@@ -1451,6 +1466,7 @@ def _extract_sprite_sheet_seek(
             "1",
             "-vf",
             f"scale={frame_width}:-1",
+            *keep_early,
             *_MJPEG_PIPE_TAIL,
         )
         return _ffmpeg_bytes(cmd, timeout=15)

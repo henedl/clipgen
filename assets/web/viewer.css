@@ -138,17 +138,6 @@ html[data-motion="reduce"] .artifact-marker.gif { background-image: none !import
   border-bottom-width: 3px;
 }
 
-.artifact-marker.filmstrip-loading {
-  background: linear-gradient(90deg, var(--color-surface-alt) 25%, var(--color-surface) 50%, var(--color-surface-alt) 75%);
-  background-size: 200% 100%;
-  animation: filmstrip-shimmer 1.5s ease-in-out infinite;
-}
-
-@keyframes filmstrip-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
 .timeline-track-wrap {
   display: flex;
   align-items: flex-start;
