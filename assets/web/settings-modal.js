@@ -131,6 +131,7 @@
     if (!row) return;
     var adv = row.closest(".settings-advanced");
     if (adv) _setAdvancedOpen(adv, true);
+    _selectNavRow(row);
     if (row.scrollIntoView) row.scrollIntoView({ block: "center" });
     row.classList.add("settings-row--flash");
     setTimeout(function () { row.classList.remove("settings-row--flash"); }, 1600);
@@ -2009,7 +2010,7 @@
 
   // Redact keeps its one switch in Transcription; this chip shows it and links there.
   function _buildRedactStep(view) {
-    var chip = el("button", "settings-step settings-step--link settings-step-stop");
+    var chip = el("button", "settings-step settings-step--link");
     chip.type = "button";
     chip.appendChild(_stepIcon("eye-slash"));
     chip.appendChild(el("span", "", "Redact"));
@@ -2028,7 +2029,7 @@
     var input = document.createElement("input");
     input.type = "checkbox";
     input.setAttribute("role", "switch");
-    input.className = "settings-toggle settings-toggle--sm settings-step-stop";
+    input.className = "settings-toggle settings-toggle--sm";
     if (view.needs[option]) input.setAttribute("aria-describedby", view.braceId);
     input.addEventListener("change", function () {
       // commit repaints the row.
@@ -3036,20 +3037,20 @@
     return false;
   }
 
+  // The focused switch, or the row's first when no other control has the focus.
+  function _rowSwitch(control) {
+    var active = document.activeElement;
+    if (!control.contains(active)) return control.querySelector("input.settings-toggle:enabled");
+    return active.matches("input.settings-toggle") ? active : null;
+  }
+
   // Left/Right: toggle, cycle, or step. Fires change so per-control handlers persist.
   function _actuateNav(row, dir) {
     if (!row) return;
     if (row.hasAttribute("data-advanced")) { _setAdvancedOpen(row.parentNode, dir > 0); return; }
     var control = row.querySelector(".settings-control");
     if (!control) return;
-    // The steps row holds several controls: Left/Right walk them.
-    var stops = control.querySelectorAll(".settings-step-stop");
-    if (stops.length) {
-      var at = Array.prototype.indexOf.call(stops, document.activeElement);
-      stops[Math.max(0, Math.min(stops.length - 1, at + dir))].focus();
-      return;
-    }
-    var cb = control.querySelector("input.settings-toggle");
+    var cb = _rowSwitch(control);
     if (cb) { cb.checked = dir > 0; _fireChange(cb); return; }
     var sel = control.querySelector("select");
     if (sel && !sel.disabled && sel.options.length) {
@@ -3076,15 +3077,7 @@
     if (row.hasAttribute("data-advanced")) { row.click(); return; }
     var control = row.querySelector(".settings-control");
     if (!control) return;
-    // Steps row: Enter presses the focused control, or focuses the first.
-    var stop = control.querySelector(".settings-step-stop");
-    if (stop) {
-      var active = document.activeElement;
-      if (control.contains(active) && active.click) active.click();
-      else stop.focus();
-      return;
-    }
-    var cb = control.querySelector("input.settings-toggle");
+    var cb = _rowSwitch(control);
     if (cb) { cb.checked = !cb.checked; _fireChange(cb); return; }
     var field = control.querySelector(
       'input[type="text"], input[type="number"], textarea, select, .settings-multi-chip'

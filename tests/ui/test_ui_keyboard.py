@@ -135,6 +135,36 @@ def test_settings_tab_reaches_controls(
         focus = page.evaluate(_FOCUS)
         assert (focus["cls"], focus["ring"]) == ("settings-toggle", 2)
 
+        # The Summaries row holds several switches; keys act on the focused one.
+        page.evaluate("() => window.openSettingsModal({ initialTab: 'Summaries' })")
+        states = "() => [...document.querySelectorAll('.settings-step input')].map(i => i.checked)"
+        page.wait_for_selector(".settings-step input")
+        _tab_to(page, ".settings-step input")
+        page.keyboard.press("Tab")
+        assert page.evaluate(_FOCUS)["ring"] == 2
+        before = page.evaluate(states)
+        page.keyboard.press("ArrowLeft")
+        assert page.evaluate(states) == [before[0], False, *before[2:]]
+        page.keyboard.press("ArrowRight")
+        assert page.evaluate(states) == [before[0], True, *before[2:]]
+        page.keyboard.press("Enter")
+        assert page.evaluate(states) == [before[0], False, *before[2:]]
+        page.keyboard.press("Space")
+        assert page.evaluate(states) == [before[0], True, *before[2:]]
+        if not before[1]:
+            page.keyboard.press("ArrowLeft")
+        # Its Redact chip opens Transcription and takes the focus along.
+        page.keyboard.press("Shift+Tab")
+        page.keyboard.press("Shift+Tab")
+        assert "settings-step--link" in page.evaluate(_FOCUS)["cls"]
+        page.keyboard.press("Enter")
+        assert (
+            page.evaluate(
+                "() => document.activeElement.closest('.settings-row').dataset.setting"
+            )
+            == "TRANSCRIBE_REDACT"
+        )
+
         page.evaluate("() => window.openSettingsModal({ initialTab: 'Hotkeys' })")
         _tab_to(page, ".settings-tab-panel .hotkey-chips")
         page.keyboard.press("Enter")

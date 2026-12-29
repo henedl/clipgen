@@ -429,12 +429,6 @@ html[data-theme="dark"] .settings-steps {
   border-color: var(--steps-warn);
 }
 
-.settings-step:has(:focus-visible),
-.settings-step--link:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 /* Redact: no switch, a state word and a chevron, so it reads as a link. */
 .settings-step--link {
   padding-right: var(--space-1-5);
