@@ -1923,7 +1923,7 @@ def redaction_error(entry: dict[str, Any], participant: str) -> str | None:
             return None
         return (
             f"{participant}'s transcript isn't redacted yet. "
-            "Run redaction on the Transcripts page."
+            "Run redaction from the Redact tab in Transcripts."
         )
     if utils.ai_blocked():
         return "Redaction is on and needs AI. Turn on AI in Settings → General."

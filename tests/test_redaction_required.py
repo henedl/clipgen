@@ -388,7 +388,7 @@ def test_pages_are_told_what_was_left_out(study, monkeypatch, state):
         exported.get("notice") or exported.get("error", ""),
         viewer_built["notice"],
     ):
-        assert ("Run redaction on the Transcripts page." in notice) is (
+        assert ("Run redaction from the Redact tab in Transcripts." in notice) is (
             state == "unchecked"
         )
 
