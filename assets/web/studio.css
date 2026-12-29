@@ -1893,7 +1893,7 @@ html[data-theme="dark"] .queue-card-error .queue-card-thumb {
   max-height: 0;
   opacity: 0;
   overflow: hidden;
-  transition: max-height var(--duration-normal) ease, opacity var(--duration-normal) ease, margin-top var(--duration-normal) ease;
+  transition: max-height var(--duration-normal) ease, opacity var(--duration-normal) ease, margin-top var(--duration-normal) ease, visibility var(--duration-normal);
   margin-top: 0;
   background: var(--color-panel-bg);
   border-radius: calc(var(--radius) - 2px);

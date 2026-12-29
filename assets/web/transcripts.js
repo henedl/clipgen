@@ -1195,8 +1195,9 @@
       html += '<span class="segment-copy" data-tooltip="Copy text"' + _rowButton("Copy text") + '><span class="segment-copy-icon"></span></span>';
       html += '</div>';
     }
-    var focused = container.contains(document.activeElement) ? document.activeElement : null;
-    var focusedRow = focused && focused.closest(".segment-row");
+    // Only for the keyboard: a refocused clicked time would take Space from play/pause.
+    var focused = document.activeElement;
+    var focusedRow = container.contains(focused) && keyboardFocused(focused) && focused.closest(".segment-row");
     container.innerHTML = html;
     // Decorate before the scroll restore; isolate mode changes scrollHeight.
     applyFrictionDecorations();
@@ -1753,11 +1754,13 @@
       showToast("Turn off redaction to edit this line");
       return;
     }
-    startSegmentEditing(textEl);
+    var focused = document.activeElement;
+    startSegmentEditing(textEl, keyboardFocused(focused) ? focused : null);
     textEl.focus();
   }
 
-  function startSegmentEditing(textEl) {
+  // Enter and Escape hand the focus to `back`, the control the keyboard came from.
+  function startSegmentEditing(textEl, back) {
     if (state.editingTextEl === textEl) return;
     if (state.editingTextEl) finishSegmentEditing(state.editingTextEl, false);
 
@@ -1778,6 +1781,7 @@
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         textEl.blur();
+        if (back) back.focus();
       }
       if (e.key === "Escape") {
         e.preventDefault();
@@ -1785,6 +1789,7 @@
         textEl.removeEventListener("keydown", onKeydown);
         textEl.removeEventListener("paste", onPaste);
         finishSegmentEditing(textEl, true);
+        if (back) back.focus();
       }
     }
 
@@ -2250,7 +2255,7 @@
       }
     };
     labelInput.onkeydown = function (e) {
-      if (e.key === "Enter") { e.preventDefault(); labelInput.blur(); hideMarkPopover(); }
+      if (e.key === "Enter") { e.preventDefault(); hideMarkPopover(); labelInput.blur(); }
       if (e.key === "Escape") { e.preventDefault(); hideMarkPopover(); }
     };
 

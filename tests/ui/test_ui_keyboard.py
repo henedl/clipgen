@@ -73,10 +73,35 @@ def test_transcript_rows_and_top_bar(
         )
         page.evaluate("() => document.querySelector('#videoPlayer').pause()")
 
-        page.keyboard.press("e")
-        page.wait_for_selector(".segment-text-editing")
-        page.keyboard.press("Escape")
-        page.wait_for_selector(".segment-text-editing", state="detached")
+        # Escape and Enter return to the line, also after the reload.
+        for key in ("Escape", "Enter"):
+            page.keyboard.press("e")
+            page.wait_for_selector(".segment-text-editing")
+            with page.expect_response("**/api/transcript/*"):
+                page.keyboard.press(key)
+            page.wait_for_timeout(200)
+            assert "segment-timestamp" in page.evaluate(_FOCUS)["cls"]
+            assert int(page.evaluate(row)) == first + 1
+
+        # Enter in the label field returns to the mark.
+        page.keyboard.press("Shift+Tab")
+        assert "segment-mark" in page.evaluate(_FOCUS)["cls"]
+        if "marked" not in page.evaluate(_FOCUS)["cls"]:
+            with page.expect_response("**/api/marks"):
+                page.keyboard.press("Enter")
+            page.wait_for_timeout(200)
+        page.keyboard.press("Enter")
+        _tab_to(page, ".mark-popover-label", 12)
+        label = page.input_value(".mark-popover-label")
+        page.keyboard.type("x")
+        with page.expect_response("**/api/marks/*"):
+            page.keyboard.press("Enter")
+        assert "segment-mark" in page.evaluate(_FOCUS)["cls"]
+        page.keyboard.press("Enter")
+        _tab_to(page, ".mark-popover-label", 12)
+        assert page.input_value(".mark-popover-label") != label
+        page.fill(".mark-popover-label", label)
+        page.keyboard.press("Enter")
 
 
 def test_mouse_click_shows_no_outline(
@@ -98,6 +123,11 @@ def test_mouse_click_shows_no_outline(
         assert page.evaluate("!window.pressed")
         assert "segment-timestamp" in page.evaluate("document.activeElement.className")
         assert page.evaluate(_FOCUS)["ring"] == 0
+        # A re-render leaves the clicked time alone, so Space still plays.
+        page.click(".segment-timestamp")
+        page.keyboard.press("Shift")
+        page.evaluate("() => window.ClipgenTranscripts.renderSegments()")
+        assert page.evaluate(_FOCUS)["tag"] == "BODY"
 
 
 def test_workflows_palette_adds_a_node(
