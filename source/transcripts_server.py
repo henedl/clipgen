@@ -1094,7 +1094,10 @@ def api_redact_regenerate(participant: str) -> FlaskResponse:
 @transcripts_bp.route("/api/redact/<participant>/stop", methods=["POST"])
 @json_endpoint
 def api_redact_stop(participant: str) -> FlaskResponse:
-    return ok(stopped=_cancel_tasks("redact", participant))
+    stopped = _cancel_tasks("redact", participant)
+    # A queued re-run ends here with no callback; its transcript may still count.
+    _start_redacted_chains()
+    return ok(stopped=stopped)
 
 
 @transcripts_bp.route("/api/redact/<participant>/exclude", methods=["PUT"])
@@ -3897,8 +3900,9 @@ def _start_redacted_chains() -> None:
 
 def _hold_for_redact(participant: str) -> bool:
     """Make the chain wait when Redact came on, or runs again, partway through."""
-    active = redact_active(participant)
     with _manifest_lock:
+        # Under the lock, so a pass that ends now still finds this chain waiting.
+        active = redact_active(participant)
         entry = _manifest.get("source_transcripts", {}).get(participant) or {}
         held = redact.entry_wanted(entry) and (
             active or transcripts.redaction_error(entry, participant) is not None
@@ -4395,9 +4399,10 @@ class AgentOrchestrator:
         """
         # Only what waited before the look below; a newer request looks itself.
         waiting = self.queued(participant)
-        agent = None
-        if not _hold_for_redact(participant):
-            agent = self.next_eligible(participant, force=force, skip=skip)
+        if _hold_for_redact(participant):
+            # Asked passes wait too; _start_redacted_chains comes back here.
+            return
+        agent = self.next_eligible(participant, force=force, skip=skip)
         if agent is None or utils.ai_blocked():
             self._drop_stranded(participant, waiting)
             return

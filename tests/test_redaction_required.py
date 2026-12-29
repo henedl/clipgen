@@ -600,6 +600,18 @@ def test_chain_waits_when_redact_comes_on_partway(prompts, monkeypatch):
     assert not _names(prompts)
 
 
+@pytest.mark.parametrize("state", ["checked", "off"])
+def test_workflow_report_hides_mark_labels(prompts, monkeypatch, state):
+    _save_analysed(monkeypatch, state)
+    monkeypatch.setattr("llm_client.ensure_server", lambda: True)
+    ctx: Any = argparse.Namespace(cancel_event=None)
+    workflows._exec_report(
+        ctx, {"summary": "Fine.", "video": {"participant": "P01"}}, {}
+    )
+    assert "smiles" in prompts[0]
+    assert _names(prompts) is (state == "off")
+
+
 # ---- Investigate reads earlier answers ----
 
 
@@ -664,6 +676,12 @@ class _Worker:
 
     def enqueue(self, task: dict[str, Any]) -> None:
         self.tasks.append(task)
+
+    def cancel(self, task_id: str) -> bool:
+        for task in self.tasks:
+            if task["id"] == task_id:
+                task["status"] = transcripts.TASK_STATUS_CANCELLED
+        return True
 
     def finish(self, status: str) -> None:
         task = self.tasks[-1]
@@ -746,3 +764,72 @@ def test_correction_during_a_pass_starts_another(corrected):
     assert _refused() and len(worker.tasks) == 2
     worker.finish("completed")
     assert not _refused() and len(worker.tasks) == 2
+
+
+def _join_agents():
+    """Wait for the running pass and every pass it starts."""
+    threads = transcripts_server._orchestrator._threads
+    while live := [t for running in threads.values() for t in list(running)]:
+        for thread in live:
+            thread.join(5)
+            assert not thread.is_alive()
+
+
+def _correct_midway(prompts, monkeypatch, correct):
+    """Ask for a summary and citations; a line is corrected during the summary."""
+    monkeypatch.setattr("llm_client.is_model_installed", lambda _m: True)
+
+    def generate(prompt, **_kwargs):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            correct("Lund", "Erik")
+        return "1: 0:01"
+
+    monkeypatch.setattr("llm_client.generate", generate)
+    kinds = ["summary", "citations"]
+    transcripts_server.write_missing_analyses("P01", kinds, "agent:x")
+    _join_agents()
+    assert len(prompts) == 1
+    assert transcripts_server._orchestrator.queued("P01") == ["citations"]
+
+
+def test_asked_passes_resume_after_redact(prompts, corrected, monkeypatch):
+    worker, correct = corrected
+    _correct_midway(prompts, monkeypatch, correct)
+    worker.finish("failed")
+    assert transcripts_server._orchestrator.queued("P01") == ["citations"]
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    transcripts_server._enqueue_redact_task("P01", entry)
+    worker.finish("completed")
+    _join_agents()
+    assert len(prompts) == 2 and entry["citations"]
+    assert not _names(prompts)
+    assert transcripts_server._orchestrator.queued("P01") == []
+
+
+def test_asked_passes_can_be_cancelled_while_held(prompts, corrected, monkeypatch):
+    worker, correct = corrected
+    _correct_midway(prompts, monkeypatch, correct)
+    assert transcripts_server._orchestrator.stop_asked("P01", "agent:x") == [
+        "citations"
+    ]
+    worker.finish("completed")
+    _join_agents()
+    assert len(prompts) == 1
+
+
+def test_stopping_a_queued_rerun_resumes_the_chain(prompts, corrected, monkeypatch):
+    """The transcript is still checked, and a queued task ends without a callback."""
+    del corrected
+    monkeypatch.setattr("llm_client.is_model_installed", lambda _m: True)
+    entry = transcripts_server._manifest["source_transcripts"]["P01"]
+    transcripts_server._enqueue_redact_task("P01", entry)
+    transcripts_server._orchestrator.note_asked("P01", ["summary"], "agent:x")
+    transcripts_server._orchestrator.run_chain("P01")
+    assert prompts == []
+    app = Flask("transcripts", static_folder=None)
+    app.register_blueprint(transcripts_server.transcripts_bp, url_prefix="/transcripts")
+    reply = app.test_client().post("/transcripts/api/redact/P01/stop")
+    assert reply.get_json()["stopped"] is True
+    _join_agents()
+    assert len(prompts) == 1
