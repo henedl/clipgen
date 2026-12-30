@@ -2114,6 +2114,10 @@ html[data-motion="reduce"] .pill-dot--running {
 .pill-trigger:active:not(:disabled) {
   transform: scale(0.86);
 }
+/* Undo the shrink, or a press near the edge misses its release. */
+.pill-trigger:active::after {
+  transform: scale(1.17);
+}
 
 .pill-trigger-icon {
   position: absolute;
@@ -2196,6 +2200,7 @@ html[data-motion="reduce"] .pill-trigger--cancelling {
 }
 
 .pill-chevron-btn {
+  --hit-x: calc(var(--space-1) * -1);
   background: none;
   border: none;
   padding: 1px;

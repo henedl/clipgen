@@ -1035,6 +1035,21 @@ html[data-motion="reduce"] .cg-shimmer {
           mask-position: center;
 }
 
+/* Hit slop: an unseen 1.5rem click area. --hit-x sets its sides near other controls. */
+:where(.cv-offset-lock-btn, .cv-offset-couple-btn, .param-reset, .pill-trigger, .pill-chevron-btn, .wf-node-mute,
+.sort-btn, .segment-mark, .segment-copy, .tool-info-btn, .region-toggle-btn, .co-player-btn, .player-btn, .redact-item-undo,
+.rp-icon-btn, .panel-header-btn, .settings-llm-model-reveal, .source-preview__btn, #studioSidebarToggle, #coCutPanelToggle) { position: relative; }
+:where(.cv-offset-lock-btn, .cv-offset-couple-btn, .param-reset, .pill-trigger, .pill-chevron-btn, .wf-node-mute,
+.sort-btn, .segment-mark, .segment-copy, .tool-info-btn, .region-toggle-btn, .co-player-btn, .player-btn, .redact-item-undo,
+.rp-icon-btn, .panel-header-btn, .settings-llm-model-reveal, .source-preview__btn, #studioSidebarToggle, #coCutPanelToggle)::after {
+  content: "";
+  position: absolute;
+  inset-block: min(0px, 50% - var(--space-3));
+  inset-inline: var(--hit-x, min(0px, 50% - var(--space-3)));
+}
+/* Chromium clips clicks to the mask box without this. */
+.cv-offset-lock-btn, .cv-offset-couple-btn, .wf-node-mute { mask-clip: no-clip; }
+
 /* Cross-reference badge icon (mask-image from assets/icons/) */
 .xref-badge-icon {
   display: block;

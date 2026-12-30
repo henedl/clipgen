@@ -145,6 +145,8 @@ The Reduce motion row takes the same path as High contrast: `localStorage["clipg
 
 One `:focus-visible` rule in `tokens.css` draws the outline on every page from `--focus-ring`, which High contrast thickens. It hides while `html[data-mouse]` is set: `utils.js` sets that on a pointer press and clears it when a key moves the focus, because browsers also match `:focus-visible` on a clicked text field, and on any clicked control after a key press. Scripts ask `keyboardFocused(node)`. Page CSS writes no `outline: none`; a control at the edge of a scroller sets a negative `outline-offset`. `tests/test_focus_outline.py` guards both.
 
+Small buttons get an unseen 24px click area from the hit slop rule in `tokens.css`: add the class to its list, and set `--hit-x` (left, right) where another control is close. A button drawn with its own mask also needs `mask-clip: no-clip`, or Chromium clips the clicks.
+
 Make a clickable `div` or `span` usable from the keyboard with `pressable(node, label)`. The hotkey dispatcher then presses it on Space or Enter (`pressFocused`), ahead of any hotkey, and does the same for buttons and links. A clicked control does not take Space, so play/pause still works after clicking a transcript time. `initDragHandle` gives every divider and resize grip arrow keys, and Enter for its double-click. In Transcripts one row at a time holds the Tab stops (`_setRowStop`); Up and Down move between rows. In Settings, Up and Down move by row and land on the row's switch, so it announces on or off. Left, Right and Enter act on the focused switch, else the row's first.
 
 ## Color-blind safe colors ([utils.js](../assets/web/utils.js), [tokens.css](../assets/web/tokens.css))

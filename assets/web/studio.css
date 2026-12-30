@@ -602,6 +602,7 @@ body.bottom-animating #stashedArtifactsArea {
 }
 
 .sort-btn {
+  --hit-x: calc(var(--space-1) * -1) calc(var(--space-2) * -1);
   background: none;
   border: none;
   padding: 0;

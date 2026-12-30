@@ -388,13 +388,10 @@
   position: relative;
 }
 
-/* Hit slop: the visible control stays small, the target does not. */
-.cv-offset-lock-btn::after,
-.cv-offset-couple-btn::after {
-  content: "";
-  position: absolute;
-  inset: calc(var(--space-1) / -2); /* half the 4px gap, so neighbours never overlap */
-}
+/* The two buttons split the gap between them. */
+.cv-offset-lock-btn { --hit-x: calc(var(--space-2) * -1) calc(var(--space-1) * -1); }
+.cv-offset-label.is-unlocked .cv-offset-lock-btn { --hit-x: calc(var(--space-2) * -1) calc(var(--space-1) / -2); }
+.cv-offset-couple-btn { --hit-x: calc(var(--space-1) / -2) calc(var(--space-1) * -1); }
 
 .cv-offset-label.is-unlocked .cv-offset-couple-btn {
   display: inline-block;
