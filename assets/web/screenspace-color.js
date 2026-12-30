@@ -141,13 +141,13 @@
     ctx.stroke();
   }
 
-  // Labels the highlighted chip, not the run-picker selection; renderRegionChips() calls this.
-  function updateColorSampleBtnLabel() {
+  // Shown only while there is a frame and a highlighted region to sample.
+  function updateSampleButton() {
     var btn = qs("#colorSampleBtn");
     if (!btn) return;
-    btn.textContent = state.activeRegion
-      ? 'From region "' + state.activeRegion + '"'
-      : "From region";
+    var ready = !!(state.frameImage && state.regions[state.activeRegion]);
+    btn.classList.toggle("hidden", !ready);
+    if (ready) btn.textContent = 'From region "' + state.activeRegion + '"';
   }
 
   function sampleColorFromRegion() {
@@ -177,7 +177,7 @@
   SS.renderColorPalette = renderColorPalette;
   SS.renderBrightnessStrip = renderBrightnessStrip;
   SS.sampleColorFromRegion = sampleColorFromRegion;
-  SS.updateColorSampleBtnLabel = updateColorSampleBtnLabel;
+  SS.updateSampleButton = updateSampleButton;
   SS.setColorHiddenInputs = function (v) { _colorHiddenInputs = v; };
   SS.getColorHiddenInputs = function () { return _colorHiddenInputs; };
 })();

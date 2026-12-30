@@ -353,22 +353,21 @@
   width: 0.75rem;
   height: 0.75rem;
   flex-shrink: 0;
-  background-color: var(--fg-faint);
-  mask-image: url("icons/lock-closed.svg");
-  -webkit-mask-image: url("icons/lock-closed.svg");
+  color: var(--fg-faint);
+  --btn-icon: url("icons/lock-closed.svg");
+  background: none;
   border: 0;
   padding: 0;
   cursor: pointer;
-  transition: background-color var(--duration-instant) ease-out;
+  transition: color var(--duration-instant) ease-out;
   position: relative;
 }
 .cv-offset-lock-btn:hover {
-  background-color: var(--fg);
+  color: var(--fg);
 }
 .cv-offset-label.is-unlocked .cv-offset-lock-btn {
-  mask-image: url("icons/lock-open.svg");
-  -webkit-mask-image: url("icons/lock-open.svg");
-  background-color: var(--accent, var(--fg));
+  --btn-icon: url("icons/lock-open.svg");
+  color: var(--accent, var(--fg));
 }
 
 /* Uncouple toggle: link icon (coupled) ⇄ link-slash icon (uncoupled). Only
@@ -378,13 +377,13 @@
   width: 0.75rem;
   height: 0.75rem;
   flex-shrink: 0;
-  background-color: var(--fg-faint);
-  mask-image: url("icons/link.svg");
-  -webkit-mask-image: url("icons/link.svg");
+  color: var(--fg-faint);
+  --btn-icon: url("icons/link.svg");
+  background: none;
   border: 0;
   padding: 0;
   cursor: pointer;
-  transition: background-color var(--duration-instant) ease-out;
+  transition: color var(--duration-instant) ease-out;
   position: relative;
 }
 
@@ -397,12 +396,11 @@
   display: inline-block;
 }
 .cv-offset-couple-btn:hover {
-  background-color: var(--fg);
+  color: var(--fg);
 }
 .cv-offset-label.is-uncoupled .cv-offset-couple-btn {
-  mask-image: url("icons/link-slash.svg");
-  -webkit-mask-image: url("icons/link-slash.svg");
-  background-color: var(--accent, var(--fg));
+  --btn-icon: url("icons/link-slash.svg");
+  color: var(--accent, var(--fg));
 }
 
 .cv-offset-pid {

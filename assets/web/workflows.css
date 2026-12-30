@@ -523,15 +523,15 @@ body[data-frontend="workflows"] {
   flex: 0 0 auto;
   width: var(--icon-size-sm);
   height: var(--icon-size-sm);
-  background-color: currentColor;
-  opacity: 0.6;
   cursor: pointer;
-  mask-image: url("icons/eye-slash.svg");
-  -webkit-mask-image: url("icons/eye-slash.svg");
+  --btn-icon: url("icons/eye-slash.svg");
+}
+.wf-node-mute::before {
+  opacity: 0.6;
 }
 
-.wf-node-mute:hover,
-.wf-node-mute.on {
+.wf-node-mute:hover::before,
+.wf-node-mute.on::before {
   opacity: 1;
 }
 

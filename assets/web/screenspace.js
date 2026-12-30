@@ -907,6 +907,7 @@
     state.videoActivePart = 0;
     state.videoOffset = 0;
     state.frameImage = null;
+    if (SS.updateSampleButton) SS.updateSampleButton();
     state.frameLoading = false;
     state.referenceTimestamp = null;
     state.sceneReferences = [];
@@ -1428,6 +1429,7 @@
       // path.
       cancelWandDrag();
       state.frameImage = img;
+      if (SS.updateSampleButton) SS.updateSampleButton();
       state.frameLoading = false;
       qs("#frameEmpty").classList.add("hidden");
       var canvas = qs("#frameCanvas");

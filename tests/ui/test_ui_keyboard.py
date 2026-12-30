@@ -226,3 +226,44 @@ def test_studio_trim_and_divider(live_server: LiveServer, browser_context: Any) 
         page.keyboard.press("Escape")
         assert page.locator(".trim-popover").count() == 0
         assert "queue-card-duration" in page.evaluate(_FOCUS)["cls"]
+
+
+_MASKED = """() => [...document.querySelectorAll('button, a[href], input, [tabindex]')]
+  .filter(e => getComputedStyle(e).maskImage !== 'none').map(e => e.className)"""
+
+
+@pytest.mark.parametrize("name", _ui_pages.PAGES)
+def test_no_mask_hides_outlines(
+    live_server: LiveServer, browser_context: Any, name: str
+) -> None:
+    with _page(browser_context, live_server, name) as page:
+        assert page.evaluate(_MASKED) == []
+        if name == "overview":
+            for tab, button in (
+                ("convergence", ".cv-offset-lock-btn"),
+                ("metadata", ".md-section-chevron"),
+            ):
+                page.click(f'.preview-tab[data-tab="{tab}"]')
+                page.wait_for_selector(button)
+                assert page.evaluate(_MASKED) == []
+                _tab_to(page, button)
+                assert page.evaluate(_FOCUS)["ring"] == 2
+
+
+def test_sample_button_follows_region(
+    live_server: LiveServer, browser_context: Any
+) -> None:
+    with _page(browser_context, live_server, "screenspace") as page:
+        page.evaluate(
+            "() => { const s = window.ClipgenScreenspace;"
+            " s.state.activeWorkflow = 'color'; s.renderWorkflowParams(); }"
+        )
+        button = page.locator("#colorSampleBtn")
+        assert button.is_hidden()
+        page.locator(".region-chip").first.click()
+        assert button.inner_text() == 'From region "toolbar"'
+        # A rebuilt panel keeps the label.
+        page.evaluate("() => window.ClipgenScreenspace.renderWorkflowParams()")
+        assert button.inner_text() == 'From region "toolbar"'
+        page.keyboard.press("Escape")
+        assert button.is_hidden()
