@@ -261,7 +261,6 @@
     sampleBtn.id = "colorSampleBtn";
     sampleBtn.addEventListener("click", SS.sampleColorFromRegion);
     inputRow.appendChild(sampleBtn);
-    SS.updateColorSampleBtnLabel();
 
     pickerGroup.appendChild(inputRow);
 
@@ -277,6 +276,7 @@
     SS.setColorHiddenInputs({ h: hiddenH, s: hiddenS, v: hiddenV, hex: hexInput });
 
     container.appendChild(pickerGroup);
+    SS.updateSampleButton();
 
     var paletteDragging = false;
     var brightDragging = false;

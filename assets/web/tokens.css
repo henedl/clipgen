@@ -732,7 +732,8 @@ html[data-contrast="more"] .log-type-badge {
   background: var(--bg-active) !important;
 }
 /* Dimmed icons and separators at full strength. */
-html[data-contrast="more"] :is(.ai-agent-badge, .task-filter-btn, .wf-node-help, .wf-node-mute, .friction-ev-cell.is-empty, .rp-tab-sep, .rail__copyright-sep) {
+html[data-contrast="more"] :is(.ai-agent-badge, .task-filter-btn, .wf-node-help, .friction-ev-cell.is-empty, .rp-tab-sep, .rail__copyright-sep),
+html[data-contrast="more"] .wf-node-mute::before {
   opacity: 1 !important;
 }
 /* Pale bars and bands get an edge that reads on its own. */
@@ -774,6 +775,9 @@ html[data-contrast="more"] :is(.topnav-tab, .preview-tab) {
 html:is(:not([data-mouse]), [data-contrast="more"]) :focus-visible:not(.settings-tab-panels, .start-panel, .hk-panel, [role="dialog"]) {
   outline: var(--focus-ring) !important;
 }
+/* The accent fades into a blue node title. */
+.wf-node-mute { --focus-ring: 2px solid currentColor; }
+html[data-contrast="more"] .wf-node-mute { --focus-ring: 3px solid currentColor; }
 
 /* ---- Shared utilities ---- */
 
@@ -958,11 +962,11 @@ html[data-motion="reduce"] .cg-shimmer {
 .co-tooltip-icon,
 .co-panel-toggle-icon,
 .media-banner-icon,
-.cv-offset-lock-btn,
-.cv-offset-couple-btn,
+.cv-offset-lock-btn::before,
+.cv-offset-couple-btn::before,
 .md-icon,
 .md-details-chev,
-.md-section-chevron,
+.md-section-chevron::before,
 .md-outlier-icon,
 .cg-btn-icon,
 .ss-task-icon,
@@ -1020,7 +1024,7 @@ html[data-motion="reduce"] .cg-shimmer {
 .wf-btn-icon,
 .wf-label-icon,
 .wf-node-help,
-.wf-node-mute,
+.wf-node-mute::before,
 .wf-stash-btn-icon,
 .wf-stash-badge,
 .wf-trigger-icon,
@@ -1047,8 +1051,15 @@ html[data-motion="reduce"] .cg-shimmer {
   inset-block: min(0px, 50% - var(--space-3));
   inset-inline: var(--hit-x, min(0px, 50% - var(--space-3)));
 }
-/* Chromium clips clicks to the mask box without this. */
-.cv-offset-lock-btn, .cv-offset-couple-btn, .wf-node-mute { mask-clip: no-clip; }
+/* A mask on the button would hide its focus outline and clip its clicks. */
+:is(.cv-offset-lock-btn, .cv-offset-couple-btn, .md-section-chevron, .wf-node-mute)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: currentColor;
+  -webkit-mask-image: var(--btn-icon);
+          mask-image: var(--btn-icon);
+}
 
 /* Cross-reference badge icon (mask-image from assets/icons/) */
 .xref-badge-icon {

@@ -56,7 +56,7 @@
   // (screenspace-color.js) load AFTER this file — reach them late-bound.
   function renderOverlay() { return SS.renderOverlay && SS.renderOverlay.apply(null, arguments); }
   function setTargetColor(h, s, v) { return SS.setTargetColor && SS.setTargetColor(h, s, v); }
-  function updateColorSampleBtnLabel() { return SS.updateColorSampleBtnLabel && SS.updateColorSampleBtnLabel(); }
+  function updateSampleButton() { return SS.updateSampleButton && SS.updateSampleButton(); }
 
   // Overlay-rect cache + render RAF; the timeline satellite drops it via SS.invalidateOverlayRect.
   var _overlayRaf = 0;
@@ -1117,6 +1117,7 @@
 
     toggleRegionsBtn.innerHTML = "";
     toggleRegionsBtn.appendChild(state.showRegionOverlays ? iconSpan("eye") : iconSpan("eye-slash"));
+    updateSampleButton();
   }
 
   // Names at the last render so only new pills animate; null skips the first render.
@@ -1137,7 +1138,6 @@
       container.appendChild(hint);
       // Still refresh the picker so stale runRegions don't reach preview/calibrate and 400.
       renderRunRegionPicker();
-      updateColorSampleBtnLabel();
       return;
     }
     var newPrev = {};
@@ -1194,7 +1194,6 @@
     });
     _prevRegionNames = newPrev;
     renderRunRegionPicker();
-    updateColorSampleBtnLabel();
     updateRegionChipsOverflow();
     _updateMinAreaReadout(""); // region change → refresh color presence pixel estimate
     refreshModelView({ debounce: true });

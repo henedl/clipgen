@@ -346,12 +346,12 @@ html[data-text-size] .md-details-body { overflow-x: auto; }
 }
 
 .md-section-chevron {
+  position: relative;
   display: inline-block;
   width: var(--icon-size-sm);
   height: var(--icon-size-sm);
-  background-color: var(--color-text-dim);
-  mask-image: url("icons/chevron-down.svg");
-  -webkit-mask-image: url("icons/chevron-down.svg");
+  color: var(--color-text-dim);
+  --btn-icon: url("icons/chevron-down.svg");
   transition: transform var(--duration-fast);
   flex-shrink: 0;
 }
